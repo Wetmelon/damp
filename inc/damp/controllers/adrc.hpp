@@ -477,7 +477,7 @@ constexpr auto adrc(const P& plant, const Spec& gains = Spec{}, const Opts&... o
  * @endcode
  *
  * It is a SISO law (`SisoLaw`), with `StateFeedback`'s members: `step(r, y)`, `track(u, r, y)`,
- * `back_calculate(u_sat, u_ff)`, `limits()` and `set_limits(lim)`, `last_command()`, `last_status()`, `applied()`,
+ * `back_calculate(u_sat, u_ff)`, `limits()` and `set_limits(lim)`, `last_command()`, `last_status()`,
  * `state_estimate()` (the output and its derivatives), `disturbance_estimate()` (f̂ / b₀, in u's
  * units), `reset()`, and `valid()`. The observer runs on the clamped command, or on the one
  * `back_calculate(u_sat)` records, so the estimate does not absorb what a limit cut off.

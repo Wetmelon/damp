@@ -37,12 +37,13 @@ enum class LqSlot : uint8_t {
     design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
     design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
     applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
-    applied_command,      ///< AppliedRecord's last command (a law that reports none: all but ADRC)
+    applied_command,      ///< AppliedRecord's last command (a law whose last_command() reads the input applied: all but ADRC)
     disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
     held_outputs,         ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
     held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
+    law_period,           ///< StateFeedbackCore's period (a filter's model holds it, or the integrators' step)
     actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
     mpc_integers,         ///< MPCArtifacts::integer_inputs (no IntegerInputs)
     mpc_move_starts,      ///< MPCArtifacts::move_starts (no HoldSteps)
@@ -106,8 +107,8 @@ inline constexpr bool is_parts<LqParts> = true;
  * with what they asked for, which they hold themselves with the feedforward added
  * (LqIntegrators::asked), so the record keeps the feedforward only where a move limit's base, the
  * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
- * applied input has replaced it, and only a law that reports it (LqParts::last_command, an ADRC on
- * the SISO contract) keeps it beside. A command is once a period: a second one moves from the first.
+ * applied input has replaced it, and a law's last_command() reads that input. Only an ADRC, on the
+ * SISO contract, keeps the command beside it (LqParts::last_command). A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -116,7 +117,7 @@ inline constexpr bool is_parts<LqParts> = true;
  * @tparam NU Inputs
  * @tparam T  Scalar
  * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command,
- *               and LqParts::last_command where it reports the command
+ *               and LqParts::last_command where it keeps the command apart
  */
 template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {
@@ -162,23 +163,6 @@ struct AppliedRecord {
 
 /** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
 struct NoAppliedRecord {};
-
-/**
- * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over
- *        the period each tick moves over (MoveLimit), and that period. The tick bounds the move by
- *        the move box, formed where the rate or the period is set.
- */
-template<size_t N, typename T>
-struct RateLimit {
-    MoveLimit<N, T> limit{};      ///< The limits on the command's rate, in u's units per second, and on one tick's move at the period (default unbounded)
-    T               period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
-
-    /** @brief Unbounded, at no period. */
-    constexpr RateLimit() = default;
-
-    /** @brief The rate box @p rate per second over the period @p Ts [s]. */
-    constexpr RateLimit(const Bounds<N, T>& rate, T Ts) : limit(rate, Ts), period(Ts) {}
-};
 
 /**
  * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID

@@ -132,39 +132,72 @@ struct Validity<Checked::where_declared> {
     constexpr operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
 };
 
+/** @brief A design that says what period it is for: its Ts, or its model's (a filter's design). */
+template<typename Result>
+concept periodic_design = requires(const Result& d) { d.Ts; } || requires(const Result& d) { d.sys.Ts; };
+
+/** @brief [s] The period the design @p design is for, in the scalar @p T. */
+template<typename T, periodic_design Result>
+[[nodiscard]] constexpr T design_period(const Result& design) {
+    if constexpr (requires { design.Ts; }) {
+        return static_cast<T>(design.Ts);
+    } else {
+        return static_cast<T>(design.sys.Ts);
+    }
+}
+
+/** @brief What a redesign is to the runtime its set_gains(res) was called on (redesign_on). */
+enum class Redesign : uint8_t {
+    refused, ///< Not one it runs: nothing changed
+    started, ///< The runtime had no design, and runs on this one now
+    retunes, ///< It runs already, and this is for its period: set_gains(res) installs the gains
+};
+
 /**
- * @brief set_gains(res) of a runtime that set_gains(g) retunes: the gains of @p design, in the
- *        runtime's scalar, with its memory and its limits kept
+ * @brief The rule of every set_gains(res), before a gain is installed
  *
- * A runtime that is not valid() has neither to keep: it starts on the design, as one built from it.
- * @return false, nothing changed, for a failed design, one set_gains(g) refuses, one for another
- *         sample_time() than a running one's, where the design has a period, or one in another frame()
- *         than a running one's, where the runtime has a navigation frame
+ * A runtime that is not valid() has no limits and no memory to keep: it starts on the design, as one
+ * built from it, its limits and its period included. A running one keeps both, so it takes only a
+ * design for the period it runs at: its memory is in samples, and what ticks it does not change.
+ * @return refused, nothing changed, for a failed design, one the runtime is not valid() on, one for
+ *         another sample_time() than a running one's, where the design has a period, or one in another
+ *         frame() than a running one's, where the runtime has a navigation frame
  */
 template<typename Runtime, typename Result>
-[[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
+[[nodiscard]] constexpr Redesign redesign_on(Runtime& runtime, const Result& design) {
     if (!design.success) {
-        return false;
+        return Redesign::refused;
     }
     if (!runtime.valid()) {
         const Runtime started{design};
         if (!started.valid()) {
-            return false;
+            return Redesign::refused;
         }
         runtime = started;
-        return true;
+        return Redesign::started;
     }
-    if constexpr (requires { design.Ts; }) {
-        if (design.Ts != runtime.sample_time()) {
-            return false;
+    if constexpr (periodic_design<Result>) {
+        if (design_period<decltype(runtime.sample_time())>(design) != runtime.sample_time()) {
+            return Redesign::refused;
         }
     }
     if constexpr (requires { design.frame == runtime.frame(); }) {
         if (design.frame != runtime.frame()) {
-            return false;
+            return Redesign::refused;
         }
     }
-    return runtime.set_gains(design.gains);
+    return Redesign::retunes;
+}
+
+/**
+ * @brief set_gains(res) of a runtime that set_gains(g) retunes: the gains of @p design, in the
+ *        runtime's scalar, by the rule of redesign_on
+ * @return false, nothing changed, for a design redesign_on refuses, or one set_gains(g) does
+ */
+template<typename Runtime, typename Result>
+[[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
+    const Redesign redesign = redesign_on(runtime, design);
+    return (redesign == Redesign::retunes) ? runtime.set_gains(design.gains) : redesign == Redesign::started;
 }
 
 /**
@@ -339,7 +372,7 @@ template<const auto& Res>
     } else if constexpr (Res.status == not_schedulable) {
         static_assert(Res.success,
                       "Law<kRes, T>: kRes failed, DesignStatus::not_schedulable: the designs of the schedule differ in more than their gains (their Ts, "
-                      "their limits, the outputs their integrators read, or the outputs, states, and integer inputs an MPC's options list); failed_point names the "
+                      "their limits, the outputs y_ref holds or their integrators read, or the outputs, states, and integer inputs an MPC's options list); failed_point names the "
                       "first that differs from point 0.");
     } else if constexpr (Res.status == bad_filter) {
         static_assert(Res.success,

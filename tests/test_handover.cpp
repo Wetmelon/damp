@@ -165,7 +165,7 @@ TEST_SUITE("Handover") {
             settled.track(ColVec<1>{u}, ColVec<1>{u}, kSampled.C * x);
             x = advance(x, u);
         }
-        CHECK(settled.applied() == u); // the input the step's predict takes: the tracked one
+        CHECK(settled.last_command() == u); // the input the step's predict takes: the tracked one
         CHECK(settled.step(ColVec<1>{u}, kSampled.C * x) == doctest::Approx(u).epsilon(1e-12));
     }
 
@@ -305,7 +305,7 @@ TEST_SUITE("Handover") {
         const ColVec<1> y = kSampled.C * x;
         CHECK(lq.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
         CHECK(mpc.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
-        CHECK(mpc.applied() == doctest::Approx(u).epsilon(1e-9));
+        CHECK(mpc.last_command() == doctest::Approx(u).epsilon(1e-9));
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
@@ -330,7 +330,7 @@ TEST_SUITE("Handover") {
             boxed.track(ColVec<1>{u}, ColVec{0.0}, x);
             x = advance(x, u);
         }
-        CHECK(fast.applied() == u); // the base of the first move
+        CHECK(fast.last_command() == u); // the base of the first move
         const double first_fast = fast.step(ColVec{0.0}, x);
         const double first_slow = slow.step(ColVec{0.0}, x);
         const double first_boxed = boxed.step(ColVec{0.0}, x);
@@ -440,7 +440,7 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, x);
                 x = advance(x, u);
             }
-            CHECK(a.applied() == u); // the base of the first move
+            CHECK(a.last_command() == u); // the base of the first move
             const ColVec<1> first = a.step(x);
             same(first, b.step(r0, x));
             same(af.step(x_ref, u_ref, x), bf.step(r0, x_ref, u_ref, x));
@@ -466,7 +466,7 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, d, x);
                 x = advance(x, u, w);
             }
-            CHECK(a.applied() == u);
+            CHECK(a.last_command() == u);
             same(a.step(d, x), b.step(r0, d, x));
             same(af.step(x_ref, u_ref, d, x), bf.step(r0, x_ref, u_ref, d, x));
         }
@@ -529,7 +529,7 @@ TEST_SUITE("Handover") {
                 x = advance(x, u);
             }
             CHECK(b.step(x_ref, u_ref, x) == doctest::Approx(u).epsilon(1e-12));
-            CHECK(c.applied() == u);
+            CHECK(c.last_command() == u);
             static_cast<void>(c.step(ColVec{0.0}, x_ref, u_ref, x));
         }
     }

@@ -507,6 +507,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             mat::block<NXE + NU, ND>(out.target_d, 0, 0) = under_d.target_d;
         }
     }
+    out.outputs = *rows;
     return out;
 }
 
@@ -571,6 +572,7 @@ constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target
     if constexpr (NZ > 0 && ND > 0) {
         out.reference = ColVec<NZ, T>(map * point.y);
     }
+    out.outputs = res.outputs;
     return out;
 }
 

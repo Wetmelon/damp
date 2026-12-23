@@ -347,10 +347,10 @@ TEST_CASE("MPC reset and bumpless seeding") {
     MPC controller{art};
     controller.back_calculate(ColVec{0.3}); // the input another controller applied
     controller.predict();
-    CHECK(controller.applied() == doctest::Approx(0.3));
+    CHECK(controller.last_command() == doctest::Approx(0.3));
 
     controller.reset();
-    CHECK(controller.applied() == doctest::Approx(0.0));
+    CHECK(controller.last_command() == doctest::Approx(0.0));
     CHECK(controller.last_iterations() == 0);
     CHECK(controller.last_slack() == doctest::Approx(0.0));
 }
@@ -369,14 +369,14 @@ TEST_CASE("MPC step is predict, update, then control; the no-input step holds th
     const ColVec r{0.5};
     for (int k = 0; k < 40; ++k) {
         fused.back_calculate(u_applied);
-        CHECK(fused.applied() == u_applied(0)); // what the step's predict takes
+        CHECK(fused.last_command() == u_applied(0)); // what the step's predict takes
         const ColVec<1> u_fused = fused.step(r, x);
         split.back_calculate(u_applied);
         split.predict();
         split.update(x);
         const ColVec<1> u_split = split.control(r);
         CHECK(u_fused(0) == doctest::Approx(u_split(0)).epsilon(1e-12));
-        CHECK(fused.applied() == u_fused(0)); // then the command, until a back_calculate reports another
+        CHECK(fused.last_command() == u_fused(0)); // then the command, until a back_calculate reports another
         u_applied = ColVec<1>{damp::clamp(u_fused(0), -0.3, 0.3)};
         x = plant_step(x, u_applied(0));
     }
@@ -388,7 +388,7 @@ TEST_CASE("MPC step is predict, update, then control; the no-input step holds th
     ColVec<2> xe{};
     for (int k = 0; k < 40; ++k) {
         const ColVec<1> ui = implicit.step(r, xi);
-        explicit_u.back_calculate(explicit_u.applied());
+        explicit_u.back_calculate(explicit_u.last_command());
         const ColVec<1> ue = explicit_u.step(r, xe);
         CHECK(ui(0) == doctest::Approx(ue(0)).epsilon(1e-12));
         xi = plant_step(xi, ui(0));

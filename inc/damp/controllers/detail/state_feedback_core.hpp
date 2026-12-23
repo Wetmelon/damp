@@ -154,6 +154,9 @@ struct HeldGains {
     using PointMap = Matrix<R, C, T>; ///< The reference's map of y, for set_operating_point
 
     template<typename T>
+    using Period = HeldValue<T>; ///< The law's period, on a law no part of which holds it
+
+    template<typename T>
     using IntegratorStep = HeldValue<T>; ///< The integrators' per-sample gain, the design's Ts
 
     template<typename T>
@@ -177,7 +180,7 @@ struct HeldGains {
     using DisturbanceBox = HeldValue<Bounds<N, T>>; ///< The box on d̂
 
     template<size_t N, typename T>
-    using RateBox = HeldValue<RateLimit<N, T>>; ///< The move limit: its rate per second, its move at the period, and the period
+    using RateBox = HeldValue<MoveLimit<N, T>>; ///< The move limit: its rate per second, and its move at the period
 };
 
 /** @brief HeldGains for a design whose demand limit nests @p NC caps (DemandLimits): the limit holds them all. */
@@ -416,16 +419,16 @@ struct StateFeedbackCore {
     static constexpr bool   kFolded = Store::constant && kTarget;          ///< The target is folded into a gain on [d̂; d; y_ref] (TargetFold): constants of the type
     static constexpr bool   kRecord = (NI > 0) || kEstimated || (NID > 0); ///< The law keeps the applied input
 
-    /** @brief The law reports its last command, last_command(): an ADRC, on the SISO contract (SisoLaw). */
-    static constexpr bool kReportsCommand = kRecord && S.family == LqFamily::adrc;
+    /** @brief The law keeps its last command beside the input applied: an ADRC, on the SISO contract (SisoLaw). */
+    static constexpr bool kKeepsCommand = kRecord && S.family == LqFamily::adrc;
 
     /** @brief K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s), or handover fade. */
     static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !kHandover;
 
-    /** @brief The input applied, the feedforward where the move reads it, and the last command where the law reports it. */
+    /** @brief The input applied, the feedforward where the move reads it, and the last command where the law keeps it apart. */
     using Record = damp::conditional_t<
         kRecord,
-        detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward) | part_if(kReportsCommand, LqParts::last_command)>,
+        detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward) | part_if(kKeepsCommand, LqParts::last_command)>,
         detail::NoAppliedRecord>;
 
     // the matrices' stores
@@ -478,6 +481,11 @@ struct StateFeedbackCore {
 
     /** @brief The box on u, where the store bounds it: its slot, a member or a constant of the type. */
     using ActuatorLim = detail::maybe<Store::actuator_limited, typename Store::template ActuatorBox<NU, T>, detail::LqSlot::actuator_limit>;
+
+    static constexpr bool kPeriodSlot = !kEstimated && NI == 0; ///< The law holds its period itself: a filter's model has it, and so has the integrators' step
+
+    /** @brief The law's period, where it holds one itself: its slot, a member or a constant of the type. */
+    using Period = detail::maybe<kPeriodSlot, typename Store::template Period<T>, detail::LqSlot::law_period>;
 
     /** @brief The move limit, where the design has one: its slot, a member or a constant of the type. */
     using RateLim = detail::maybe<(NDU > 0), typename Store::template RateBox<NDU, T>, detail::LqSlot::actuator_rate>;
@@ -544,7 +552,8 @@ struct StateFeedbackCore {
 
 private:
     [[no_unique_address]] ActuatorLim    u_lim_{};           ///< Limits on the command control returns (default unbounded): none where a `constexpr` design leaves them out
-    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
+    [[no_unique_address]] Period         period_{};          ///< [s] The design's Ts, where no part holds it (0 on a law built from a gain alone)
+    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and on its move at the period (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
@@ -613,7 +622,7 @@ public:
                 integral_lim_.set(damp::as<T>(result.limits.integral));
             }
             if constexpr (NDU > 0 && kLimitsHeld) {
-                rate_lim_.set(detail::RateLimit<NDU, T>(damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)));
+                rate_lim_.set(MoveLimit<NDU, T>(damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)));
             }
             if constexpr (Store::actuator_limited && kLimitsHeld) {
                 u_lim_.set(damp::as<T>(result.limits.actuator));
@@ -848,7 +857,7 @@ public:
             u_lim_.set(lim.actuator);
         }
         if constexpr (NDU > 0) {
-            rate_lim_.set(detail::RateLimit<NDU, T>(lim.actuator_rate, rate_lim_.value().period));
+            rate_lim_.set(MoveLimit<NDU, T>(lim.actuator_rate, sample_time()));
         }
         if constexpr (NI > 0 && Store::integral_limited) {
             integral_lim_.set(lim.integral);
@@ -861,11 +870,24 @@ public:
 
     // ---- state --------------------------------------------------------------------------
 
-    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
-    [[nodiscard]] constexpr decltype(auto) applied() const
-        requires kRecord
+    /**
+     * @brief The command of the last control or step, or the input the last track handed over from; a number on a law with one input
+     *
+     * A law keeps one record, of the input applied, which the next predict takes: its command, until a
+     * back_calculate reports another, which is then what this reads. An ADRC, on the SISO contract, keeps
+     * the command apart. A law whose only memory is its move limit's base keeps the input less its
+     * feedforward, and an LQR without one keeps nothing.
+     */
+    [[nodiscard]] constexpr decltype(auto) last_command() const
+        requires(kRecord || NDU > 0)
     {
-        return detail::held_command(applied_.applied);
+        if constexpr (kKeepsCommand) {
+            return detail::held_command(applied_.command);
+        } else if constexpr (kRecord) {
+            return detail::held_command(applied_.applied);
+        } else {
+            return detail::held_command(last_);
+        }
     }
 
     /**
@@ -876,13 +898,6 @@ public:
         requires kEstimated
     {
         return estimator.last_status();
-    }
-
-    /** @brief The command of the last control or step, or the input the last track handed over from; a number on a law with one input. */
-    [[nodiscard]] constexpr decltype(auto) last_command() const
-        requires kReportsCommand
-    {
-        return detail::held_command(applied_.command);
     }
 
     /** @brief The estimated plant state x̂ (absolute). */
@@ -930,6 +945,17 @@ public:
     }
 
     // ---- gains --------------------------------------------------------------------------
+
+    /** @brief [s] The period the law ticks at, its design's Ts: 0 with no design, and on a law built from a gain alone. */
+    [[nodiscard]] constexpr T sample_time() const {
+        if constexpr (kEstimated) {
+            return estimator.sample_time();
+        } else if constexpr (NI > 0) {
+            return integral.step.value();
+        } else {
+            return period_.value();
+        }
+    }
 
     /**
      * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
@@ -1009,14 +1035,14 @@ public:
      * integrators' tracking time (IntegralAction::tracking_time), the target's maps, the handover's
      * fade factor, and the filter's model and gain (FixedGainObserver::set_gains). The limits
      * (set_limits) and the law's memory (the integrators, the filter's estimate, the
-     * input record) stay. The law runs at the result's Ts from then on, its move limit's rate over
-     * that period too.
+     * input record) stay. A law that was not valid() has neither: it starts as one built from
+     * @p result, with its limits (redesign_on, every law's rule).
      *
-     * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
+     * Refused (false, nothing changed) for a failed or continuous result, one for another
+     * sample_time() than a running law's, a matrix with an entry
      * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
      * design's Law<kRes, T> a matrix with a nonzero where the Law's design has an exact 0. A law
-     * that was not valid() is valid after one it takes, its memory started as the constructor
-     * starts it: at the design's operating point about one.
+     * running on a gain alone has no period, and takes that of the first design it is given.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U, typename Observer>
@@ -1025,17 +1051,17 @@ public:
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
         }
+        const bool             on_gain_alone = valid_ && sample_time() == T{0};
+        const detail::Redesign redesign = on_gain_alone ? detail::Redesign::retunes : detail::redesign_on(*this, result);
+        if (redesign != detail::Redesign::retunes) {
+            return redesign == detail::Redesign::started;
+        }
         if constexpr (kEstimated) {
             if (!estimator.set_gains(result.observer)) {
                 return false; // all or none: nothing of the law's is installed yet
             }
         }
-        const bool started = valid_;
         install(result);
-        if (!started) {
-            start_memory(); // a law with no design before: its memory at the point, as the constructor starts it
-        }
-        valid_ = true;
         return true;
     }
 
@@ -1172,8 +1198,10 @@ private:
         if constexpr (kHandover) {
             handover_.decay.set(static_cast<T>(detail::fade_decay(result.Ts, result.fade_time))); // admits(): fade_time > 0
         }
-        if constexpr (NDU > 0) {
-            rate_lim_.set(detail::RateLimit<NDU, T>(rate_lim_.value().limit.rate, static_cast<T>(result.Ts))); // the rate moves over the redesign's period
+        if constexpr (kPeriodSlot) {
+            if constexpr (!Period::constant) {
+                period_.set(static_cast<T>(result.Ts));
+            }
         }
         install_point(result); // after Ci: a measured state's y_ref reads it
     }
@@ -1671,7 +1699,7 @@ private:
         if constexpr (NDU == 0) {
             return Bounds<0, T>{};
         } else {
-            return rate_lim_.value().limit.rate;
+            return rate_lim_.value().rate;
         }
     }
 
@@ -1679,7 +1707,7 @@ private:
     [[nodiscard]] constexpr Bounds<NDU, T> move_limits() const
         requires(NDU > 0)
     {
-        return rate_lim_.value().limit.move;
+        return rate_lim_.value().move;
     }
 
     /** @brief @p u clamped into the box on u, where held. */

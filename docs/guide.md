@@ -21,7 +21,7 @@ You call the same `design::` functions in every case. The line that declares the
   - The constants sit in flash. On a part with flash wait states and no cache, run the tick from RAM or tightly coupled memory (TCM).
 - **`Law<kRes, float>::Tunable`: retuned at run time.** It has the same structure, with the values as members in RAM.
   - `set_gains()` changes the values within that structure. It refuses a gain outside it (a `Kd` on a PI's law, a nonzero where the design's `K` is 0): it returns `false` and changes nothing.
-  - An LQ law takes `set_gains(K)`, which also recomputes what is derived from `K` (the integrators' back-calculation map), or `set_gains(res)`, a redesign of the same shape, its filter included.
+  - An LQ law takes `set_gains(K)`, which also recomputes what is derived from `K` (the integrators' back-calculation map), or `set_gains(res)`, a redesign of the same shape and sample period, its filter included.
   - An observer takes `set_gains(M)` or `set_gains(res)`, and one of a Kalman design, which reports the NIS, `set_gains(res)` alone: its innovation covariance follows the gain. An ESO and a model inverse take `set_gains(res)`.
   - Retune an `MPC`'s filter through `law.estimator`.
   - A zero that comes from the model stays a zero in any redesign on that model. A zero that one choice of weights happened to give may not. If a retune can make that entry nonzero, use `::Dense`.
@@ -215,7 +215,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 - The reference has the setpoint weights `b` on the proportional term and `c` on the derivative.
 - The integral is stored as the I term, in `u`'s units, so a new `Ki` does not bump the command.
 
-**Gains at run time:** on a `::Tunable` or a `::Dense`, read them with `gains()` and set them with `set_gains()`, which refuses a value that is not finite or not in range: it returns `false` and changes nothing. `set_gains(res)` installs another design of the same structure and sample period, and keeps the limits and the memory.
+**Gains at run time:** on a `::Tunable` or a `::Dense`, read them with `gains()` and set them with `set_gains()`, which refuses a value that is not finite or not in range: it returns `false` and changes nothing. `set_gains(res)` installs another design of the same structure and sample period, and keeps the limits and the memory. A runtime with no design yet, such as a default-constructed `::Dense`, starts on it with the design's limits. The rule is the same on every law, observer, and scheduled table.
 
 | Runtime | `gains()` |
 | --- | --- |

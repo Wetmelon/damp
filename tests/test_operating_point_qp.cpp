@@ -164,7 +164,7 @@ void check_measured(Law& law, Hand& hand, int ticks = 160) {
         CHECK(law.last_qp_status() == hand.last_qp_status());
         dx = next(dx, u, p);
     }
-    CHECK(within_ulps(law.applied(), hand.applied() + p.u(0), T{512}, static_cast<T>(kHigh)));
+    CHECK(within_ulps(law.last_command(), hand.last_command() + p.u(0), T{512}, static_cast<T>(kHigh)));
 }
 
 /** @brief An offset-free MPC about the point against the hand one: absolute readings and r, a load it learns, an absolute estimate. */
@@ -409,7 +409,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         law.reset();
         hand.reset();
         CHECK(within_ulps(law.control(), hand.control() + p.u(0), 512.0, kHigh)); // reset() put x_op in the state's place
-        CHECK(law.applied() != doctest::Approx(p.u(0)));                          // a command off u_op: the state was kept
+        CHECK(law.last_command() != doctest::Approx(p.u(0)));                     // a command off u_op: the state was kept
     }
 
     TEST_CASE("A regulator about a point takes the planned trajectory absolute, and holds the point without one") {
@@ -437,7 +437,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 check_measured<double>(law, hand, 20);
                 law.reset();
                 hand.reset();
-                CHECK(law.applied() == 2.0); // the point's u: the deviation law's 0
+                CHECK(law.last_command() == 2.0); // the point's u: the deviation law's 0
             }
             check_measured<double>(law, hand);
         }
@@ -450,7 +450,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         {
             Law<kMpc, double>::Dense moved{kMpc.as<double>()};
             REQUIRE(moved.set_operating_point(kMoved));
-            CHECK(moved.applied() == kPoint.u(0)); // the held input is absolute, and stays
+            CHECK(moved.last_command() == kPoint.u(0)); // the held input is absolute, and stays
             Law<kMpcMoved, double>::Dense there{kMpcMoved.as<double>()};
             there.back_calculate(kPoint.u(0)); // the law designed there starts from its own u_op: both from the same input applied
             check_alike<double>(moved, there, p, state);

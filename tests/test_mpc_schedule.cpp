@@ -216,6 +216,20 @@ TEST_SUITE("Gain-scheduled MPC") {
         });
         static_assert(!coupled.success && coupled.status == design::DesignStatus::not_schedulable);
 
+        // y_ref on another output, about no point as about one (#666)
+        constexpr auto both = [](double p) { return StateSpace<2, 1, 2>{.A = Matrix{{0.0, 1.0}, {-1.0, -1.0}}, .B = Matrix{{0.0}, {p}}, .C = Matrix{{1.0, 0.0}, {0.5, 1.0}}}; };
+        constexpr auto held = design::schedule({1.0, 2.0}, [=](double p) {
+            return design::mpc<6, 2>(both(p), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{static_cast<size_t>(p) - 1});
+        });
+        static_assert(held.designs[0].success && held.designs[1].success);
+        static_assert(!held.success && held.status == design::DesignStatus::not_schedulable && held.failed_point == 1);
+        constexpr auto held_about = design::schedule({1.0, 2.0}, [=](double p) {
+            return design::mpc<6, 2>(both(1.0), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{static_cast<size_t>(p) - 1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}, .y = {0.0, 0.0}});
+        });
+        static_assert(!held_about.success && held_about.status == design::DesignStatus::not_schedulable);
+        constexpr auto same = design::schedule({1.0, 2.0}, [=](double p) { return design::mpc<6, 2>(both(p), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{1}); });
+        static_assert(same.success && same.designs[1].target.outputs[0] == 1);
+
         // a failed point fails the table with its own status
         constexpr auto failed = design::schedule({1.0, 2.0}, [](double p) { return design::mpc<6, 2>(axis_at(1.0), kTs, design::MPCCost{.Rdu = 1.5 - p}, kForce); });
         CHECK_FALSE(failed.success);
@@ -304,7 +318,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         REQUIRE(law.set_schedule(T{2}));
         REQUIRE(dense.set_schedule(T{2}));
         REQUIRE(tunable.set_schedule(T{2}));
-        CHECK(law.applied() == u);
+        CHECK(law.last_command() == u);
         for (int k = 0; k < 30; ++k) {
             u = law.step(T{1}, x);
             CHECK(within_ulps(own.step(T{1}, x), u, T{256}, T{1}));
@@ -398,7 +412,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         for (int k = 0; k < 40; ++k) {
             y = (static_cast<T>(0.9) * y) + (static_cast<T>(0.1) * (law.step(T{1}, y) + static_cast<T>(0.3)));
         }
-        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.3) * (law.applied() + law.disturbance_estimate()));
+        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.3) * (law.last_command() + law.disturbance_estimate()));
         REQUIRE(damp::abs(expected - law.state_estimate()(0)) > static_cast<T>(0.1)); // the plant moves under the new gain
         REQUIRE(law.set_schedule(T{3}));
         law.predict();
@@ -472,7 +486,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         REQUIRE(law.set_schedule(T{3}));
         CHECK(law.operating_point().x(0) == x3);
         REQUIRE(three.estimator.reset(ColVec{one.state_estimate()(0) + (x1 - x3)}, one.disturbance_estimate()));
-        three.back_calculate(one.applied() + (u1 - u3));
+        three.back_calculate(one.last_command() + (u1 - u3));
         for (int k = 0; k < 15; ++k) {
             const T dy = static_cast<T>(-3.0 + (0.125 * (k % 5)));
             u = law.step(handed_over(x3 + T{1}), handed_over(x3 + dy));

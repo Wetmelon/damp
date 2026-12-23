@@ -276,7 +276,7 @@ TEST_SUITE("Delayed reference") {
             const T            u_ref = static_cast<T>(0.4) * damp::sin(static_cast<T>(1.3) * t);
             const ColVec<4, T> x_ref{T{0}, T{0}, static_cast<T>(0.4) * damp::cos(static_cast<T>(0.7) * t), T{0}};
             const ColVec<2, T> x{static_cast<T>(0.3) * damp::sin(static_cast<T>(0.9) * t), static_cast<T>(0.2) * damp::cos(static_cast<T>(2.1) * t)};
-            const T            u_prev = tight.applied();
+            const T            u_prev = tight.last_command();
             const T            u_free = free.step(x_ref, u_ref, x);
             const T            u = tight.step(x_ref, u_ref, x);
             const T            clamped = damp::max(u_prev - static_cast<T>(0.1), damp::min(u_prev + static_cast<T>(0.1), u_free));
@@ -291,7 +291,7 @@ TEST_SUITE("Delayed reference") {
 
         // A trajectory that is not finite moves nothing.
         const T bad = damp::test::runtime_nan<T>();
-        CHECK(free.step(ColVec<4, T>{T{0}, T{0}, bad, T{0}}, T{0}, ColVec<2, T>{}) == tight.applied());
+        CHECK(free.step(ColVec<4, T>{T{0}, T{0}, bad, T{0}}, T{0}, ColVec<2, T>{}) == tight.last_command());
         CHECK(free.last_qp_status() == QPStatus::NonFinite);
         CHECK(damp::isfinite(tight.step(ColVec<4, T>{T{0}, T{0}, bad, T{0}}, T{0}, ColVec<2, T>{})));
     }

@@ -275,7 +275,7 @@ TEST_SUITE("A bad reading on a law with a filter") {
             static_cast<void>(with_reference<T>(law, plant, [&](const auto&... v) { return law.control(v...); }));
             law.predict();
             CHECK(law.integral.xi(0) == xi);
-            T    last = law.applied();
+            T    last = law.last_command();
             bool moved = false;
             for (int k = 0; k < 5; ++k) { // the law's own commands
                 const T u = tick(law, plant, runtime_nan<T>(), k % 2 == 0);
@@ -288,7 +288,7 @@ TEST_SUITE("A bad reading on a law with a filter") {
             for (int k = 0; k < 50; ++k) {
                 static_cast<void>(tick(law, plant, runtime_nan<T>(), false));
                 law.back_calculate(T{1});
-                CHECK(law.applied() == T{1});
+                CHECK(law.last_command() == T{1});
             }
             CHECK(law.integral.xi(0) == xi);
             CHECK(damp::abs(law.state_estimate()(0) - before(0)) > static_cast<T>(0.01)); // the filter went on

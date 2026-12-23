@@ -3,7 +3,7 @@ law balance (in float)
   status: ok
   sample time [s] = 0.00999999978
   sizes: states 4, inputs 1, references 1, input delay states per input 0, integrators 0, the state estimated by a filter
-  checksum: law_crc 0xB981F119 over 860 bytes
+  checksum: law_crc 0x00809049 over 864 bytes
   gains:
     K (1 x 4):
         -2.9510262 -4.21134424 -38.7318726 -8.77195835

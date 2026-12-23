@@ -151,6 +151,38 @@ TEST_SUITE("Gain scheduling") {
         static_assert(!moving.success && moving.status == design::DesignStatus::not_schedulable && moving.failed_point == 1);
     }
 
+    TEST_CASE("Designs whose y_ref holds different outputs are not schedulable, about no point as about one (#666)") {
+        // One input and two outputs: y_ref is on either, and one of the two at every grid point
+        constexpr auto two_outputs = [](double p) {
+            return StateSpace<2, 1, 2, double, 2, 2>{.A = Matrix{{1.0, 0.1}, {-0.2, 0.9}}, .B = Matrix{{0.0}, {0.1 * (1.0 + p)}}, .C = Matrix{{1.0, 0.0}, {0.5, 1.0}}, .Ts = 0.1};
+        };
+        constexpr design::LQRCost     weights{.Q = Matrix{{4.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+        constexpr design::KalmanNoise noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1, 0.0}, {0.0, 0.1}}};
+        constexpr auto                refused = [](const auto& table) { return !table.success && table.status == design::DesignStatus::not_schedulable && table.failed_point == 1; };
+
+        constexpr auto lqr = design::schedule({0.0, 1.0}, [=](double p) { return design::state_feedback(two_outputs(p), weights, design::TrackedOutputs{static_cast<size_t>(p)}); });
+        static_assert(lqr.designs[0].success && lqr.designs[1].success && refused(lqr));
+        constexpr auto same = design::schedule({0.0, 1.0}, [=](double p) { return design::state_feedback(two_outputs(p), weights, design::TrackedOutputs{1}); });
+        static_assert(same.success);
+        static_assert(same.designs[0].target.outputs[0] == 1 && same.as<float>().designs[1].target.outputs[0] == 1);
+
+        constexpr auto lqg = design::schedule({0.0, 1.0}, [=](double p) { return design::state_feedback(two_outputs(p), weights, noise, design::TrackedOutputs{static_cast<size_t>(p)}); });
+        static_assert(refused(lqg));
+        constexpr auto load = design::schedule({0.0, 1.0}, [=](double p) {
+            return design::state_feedback(two_outputs(p), weights, noise, design::InputDisturbance{.outputs = {static_cast<size_t>(p)}, .walk = 0.1});
+        });
+        static_assert(refused(load));
+        constexpr auto integrated = design::schedule({0.0, 1.0}, [=](double p) {
+            return design::state_feedback(two_outputs(p), weights, design::IntegralAction{.Q = 1.0, .outputs = {static_cast<size_t>(p)}});
+        });
+        static_assert(refused(integrated));
+
+        constexpr auto about_a_point = design::schedule({0.0, 1.0}, [=](double p) {
+            return design::state_feedback(two_outputs(p), weights, design::TrackedOutputs{static_cast<size_t>(p)}, design::OperatingPoint{.x = {1.0, 0.0}, .u = {2.0}, .y = {1.0, 0.5}});
+        });
+        static_assert(refused(about_a_point));
+    }
+
     TEST_CASE_TEMPLATE("A scheduled PI at a grid point is the point's own law, and the blend between", T, double, float) {
         Law<kPiTable, T>      law;
         static constexpr auto kAt1 = pi_at(1.0);
@@ -457,6 +489,31 @@ TEST_SUITE("Gain scheduling") {
         CHECK_FALSE(none.set_schedule(1.0f));
         CHECK(none.set_gains(kPiTable));
         CHECK(none.valid());
+
+        // the rule of every law (#716): it starts with the table's limits, and a running one refuses a table for another period
+        CHECK(none.limits().actuator.upper(0) == 10.0f);
+        const auto refuses_another_period = [](auto law, auto table) {
+            CAPTURE(law.sample_time());
+            const auto Ts = law.sample_time();
+            for (auto& d : table.designs) {
+                if constexpr (requires { d.Ts; }) {
+                    d.Ts *= 2.0;
+                } else {
+                    d.sys.Ts *= 2.0;
+                }
+            }
+            REQUIRE(law.valid());
+            const auto before = law.gains();
+            CHECK_FALSE(law.set_gains(table));
+            CHECK(law.sample_time() == Ts);
+            const auto after = law.gains();
+            CHECK(__builtin_memcmp(&after, &before, sizeof(after)) == 0);
+        };
+        refuses_another_period(tunable, kPiTable);
+        refuses_another_period(Law<kLqrTable, float>::Dense{kLqrTable}, kLqrTable);
+        refuses_another_period(Law<kLqiTable, float>::Dense{kLqiTable}, kLqiTable);
+        refuses_another_period(Law<kLqgiTable, float>::Dense{kLqgiTable}, kLqgiTable);
+        refuses_another_period(Law<kKalmanTable, float>::Dense{kKalmanTable}, kKalmanTable);
 
         // pay for use: the Law's table is in flash, ::Dense holds it in RAM
         static_assert(sizeof(Law<kPiTable, float>) < sizeof(Dense));

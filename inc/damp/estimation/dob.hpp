@@ -1277,18 +1277,9 @@ public:
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::DOBResult<NBn, NAn, NQn, NQd, U>& result) {
-        const auto design = damp::as<T>(result);
-        if (!design.success || (valid_ && design.Ts != sample_time())) {
-            return false;
-        }
-        if (!valid_) {
-            const DOB started{design};
-            if (started.valid()) {
-                *this = started;
-            }
-            return valid_;
-        }
-        return take(design);
+        const auto             design = damp::as<T>(result);
+        const detail::Redesign redesign = detail::redesign_on(*this, design);
+        return (redesign == detail::Redesign::retunes) ? take(design) : redesign == detail::Redesign::started;
     }
 
 private:

@@ -385,7 +385,7 @@ TEST_SUITE("Law of a constexpr design") {
             int                              bound = 0;
             check(law, dense, [&](auto& l, int k) {
                 const T u = l.step(r(k), state(k));
-                bound += (l.integral.asked(0) != l.applied()) ? 1 : 0; // no limit on u: the demand limit's move
+                bound += (l.integral.asked(0) != l.last_command()) ? 1 : 0; // no limit on u: the demand limit's move
                 return u;
             });
             CHECK(bound > 50);

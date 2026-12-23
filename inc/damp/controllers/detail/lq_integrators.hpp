@@ -106,8 +106,8 @@ public:
     [[no_unique_address]] CiStore  Ci{};   ///< Integrated outputs: e = y_ref − Ci·(measurement)
     [[no_unique_address]] CiuStore Ci_u{}; ///< Ci·D: the integrated outputs' feedthrough of the input
 
-    /** @brief Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); a constant of the type on a `constexpr` design's Law, which holds none. */
-    [[no_unique_address]] Step step{held_or_off<Step>(T{1})};
+    /** @brief Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt), 0 before one; a constant of the type on a `constexpr` design's Law, which holds none. */
+    [[no_unique_address]] Step step{};
 
     /**
      * @brief Error held from control for the next predict, before the input's feedthrough (after a

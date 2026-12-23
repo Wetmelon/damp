@@ -126,7 +126,7 @@ namespace damp {
  * forms of one law differ in their number of arguments.
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
- * `applied()` returns. `u`, `u_ref`, `u_sat`, `u_ff`, and a one-entry `y_ref`, `d`, or `m` take a
+ * `last_command()` returns. `u`, `u_ref`, `u_sat`, `u_ff`, and a one-entry `y_ref`, `d`, or `m` take a
  * number too. With more inputs the command is a `ColVec<NU, T>`. The law names these types:
  * `Command` is the command, `State` is `x_ref`, a `ColVec` of the plant's states (`ModelState` with
  * the delay states of an `InputDelay` after them), and `Measurement` is `m`, the plant's state on a
@@ -227,18 +227,18 @@ namespace damp {
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
  * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
- * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | A law that keeps it: with integrators, an estimator, or delay states |
- * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from, as every SISO law reports it | `ADRC` |
+ * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from. After a `back_calculate` it is the input reported, which the next `predict()` uses, but on an `ADRC`, which keeps its command as every SISO law does | A law that keeps it: with integrators, an estimator, delay states, or an `ActuatorRateLimits` (less its feedforward where that limit is all) |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value | Always |
  * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
- * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay. Refused for a failed or continuous result, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
+ * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay, and a law that is not `valid()` starts on the design, limits included. Refused for a failed or continuous result, one for another `sample_time()` than a running law's, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
  * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | A design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the gain, the absolute limits, and the memory. Refused for an entry that is not finite | A design about a point, except on a `Law<kRes, T>` |
  * | `state_estimate()` | the estimate x̂ of the plant's state | An estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | A disturbance model |
  * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | Integrators |
  * | `reset()` | clears the integrators and the memory of the input applied, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
+ * | `sample_time()` | the period of the law's design [s], 0 on a law built from a gain alone | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
  * | `integral` | the integrators, their state in `integral.xi` | Integrators |
@@ -304,7 +304,6 @@ struct StateFeedback
     using Forms::step;
     using Forms::track;
 
-    using Core::applied;
     using Core::back_calculate;
     using Core::disturbance_estimate;
     using Core::gains;
@@ -314,6 +313,7 @@ struct StateFeedback
     using Core::operating_point;
     using Core::predict;
     using Core::reset;
+    using Core::sample_time;
     using Core::set_gains;
     using Core::set_limits;
     using Core::state_estimate;
@@ -323,7 +323,7 @@ struct StateFeedback
      * @brief Moves the operating point to @p op, the plant's, from the next tick on, and keeps the gain, the absolute limits, and the memory.
      *
      * An `ADRC` takes the loop's `.u`, 0 when left out, and its `.y`: its states are the output and its
-     * derivatives, at rest at the point, so the plant's `.x` is not read. Refused (false, nothing changed) for an entry that is not finite.
+     * derivatives, at rest at the point, so the plant's `.x` moves nothing. Refused (false, nothing changed) for an entry that is not finite, an unused `.x`'s too.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
@@ -333,7 +333,7 @@ struct StateFeedback
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         if constexpr (S.family == LqFamily::adrc) {
             static_assert(detail::loop_point_fits<GU, GY>, "An ADRC's point is the loop's input and output: .u one entry, or none for 0, and .y one.");
-            return Core::set_operating_point(detail::chain_point<S.nx>(op));
+            return detail::point_finite(op) && Core::set_operating_point(detail::chain_point<S.nx>(op)); // the plant's whole point, .x too, as every SISO law's
         } else {
             return Core::set_operating_point(op);
         }

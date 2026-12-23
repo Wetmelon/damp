@@ -36,6 +36,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |
 | `limits().operating_point` on an `ExtremumSeekingController`, `ESCLimits::operating_point` | `limits().optimum` |
+| `law.applied()` on an LQ law or an MPC | `law.last_command()`, the same value: the command, or after a `back_calculate` the input it reported. An `ADRC`'s `last_command()` stays the command, and its `applied()` is gone |
 | `.frequency` of `analysis::DiskMarginResult` and `analysis::HinfNormResult` | `.omega` |
 | `.natural_freq` of `analysis::PoleInfo` | `.omega_n` |
 | `.freq_hz` of `design::Tone` and `FrfPoint` | `.frequency` |

@@ -507,6 +507,7 @@ struct HeldESO {
     using Phi = Matrix<NX + 1, NX + 1, T>;                   ///< Φ
     using Gamma = ColVec<NX + 1, T>;                         ///< Γ
     using L = ColVec<NX + 1, T>;                             ///< L
+    using Period = HeldValue<T>;                             ///< T_s
 };
 
 /**
@@ -528,10 +529,12 @@ struct ESOStore {
     static constexpr auto            kPhi = design.Phi;                ///< Φ
     static constexpr Matrix<N, 1, T> kGamma = design.Gamma;            ///< Γ
     static constexpr Matrix<N, 1, T> kL = design.L;                    ///< L
+    static constexpr T               kPeriod = design.Ts;              ///< T_s
 
     using Phi = OnDesign<kPhi, Where>;     ///< Φ
     using Gamma = OnDesign<kGamma, Where>; ///< Γ
     using L = OnDesign<kL, Where>;         ///< L
+    using Period = TypeConstant<kPeriod>;  ///< T_s: the design's on both, as set_gains refuses another
 };
 
 } // namespace detail
@@ -589,13 +592,14 @@ class ESO {
 
     // ---- members ------------------------------------------------------------------------
 
-    [[no_unique_address]] Store::Phi   Phi_{};                         ///< ZOH state map
-    [[no_unique_address]] Store::Gamma Gamma_{};                       ///< ZOH input map
-    [[no_unique_address]] Store::L     L_{};                           ///< Current-estimator gain
-    ColVec<NX + 1, T>                  z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
-    ColVec<1, T>                       innov_{};                       ///< The last innovation y − ŷ the update took
-    T                                  u_prev_{T{0}};                  ///< Last applied command (post-saturation)
-    UpdateStatus                       last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    [[no_unique_address]] Store::Phi    Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] Store::Gamma  Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] Store::L      L_{};                           ///< Current-estimator gain
+    ColVec<NX + 1, T>                   z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    ColVec<1, T>                        innov_{};                       ///< The last innovation y − ŷ the update took
+    T                                   u_prev_{T{0}};                  ///< Last applied command (post-saturation)
+    [[no_unique_address]] Store::Period period_{};                      ///< [s] The design's sample time
+    UpdateStatus                        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
 
     /** @brief A successful discrete (Ts > 0) design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};
@@ -643,6 +647,7 @@ public:
           z_(damp::as<T>(other.z_)),
           innov_(damp::as<T>(other.innov_)),
           u_prev_(static_cast<T>(other.u_prev_)),
+          period_(static_cast<T>(other.sample_time())),
           last_status_(other.last_status_),
           valid_(other.valid_) {}
 
@@ -732,6 +737,9 @@ public:
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
+    /** @brief Returns the sample time its design was made for [s], the period of a `predict`. */
+    [[nodiscard]] constexpr T sample_time() const { return period_.value(); }
+
     /** @brief Returns the estimate, [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2. */
     [[nodiscard]] constexpr const ColVec<NX + 1, T>& state() const { return z_; }
 
@@ -779,13 +787,14 @@ public:
     /**
      * @brief Installs another design of the same order, in any scalar, such as one with another bandwidth.
      *
-     * The estimate and the last input stay. The design's maps are over its own sample time, so from then on the
-     * observer runs at that one. `Law<kRes, T>` has no `set_gains`, since its maps are constants of the type.
+     * The estimate and the last input stay. An observer that was not valid() starts on the design, as the
+     * constructor does. `Law<kRes, T>` has no `set_gains`, since its maps are constants of the type.
      *
      * @param result The design, from `design::eso`.
-     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
-     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0:
-     *         a b₀ other than 0 where that design's is 0.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()` than a running observer's, an entry that is not finite, and, on a `constexpr`
+     *         design's `::Tunable`, for a nonzero where its design has an exact 0: a b₀ other than 0 where that
+     *         design's is 0.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -795,9 +804,11 @@ public:
         if (!r.success || !damp::finite_positive(r.Ts) || !admits(r)) {
             return false;
         }
-        install(r);
-        valid_ = true;
-        return true;
+        const detail::Redesign redesign = detail::redesign_on(*this, r);
+        if (redesign == detail::Redesign::retunes) {
+            install(r);
+        }
+        return redesign != detail::Redesign::refused;
     }
 
 private:
@@ -816,6 +827,9 @@ private:
         Phi_ = typename Store::Phi(result.Phi);
         Gamma_ = typename Store::Gamma(Matrix<NX + 1, 1, T>(result.Gamma));
         L_ = typename Store::L(Matrix<NX + 1, 1, T>(result.L));
+        if constexpr (!Store::Period::constant) {
+            period_.set(result.Ts);
+        }
     }
 };
 

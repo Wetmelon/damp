@@ -912,15 +912,16 @@ public:
      * @brief Installs another design of the same sizes, in any scalar, with its model and its gain.
      *
      * Use it for a plant identified again or a noise tuned again at run time. The estimate, the anchor, and the
-     * last input stay. The design's model is of its own sample time, so from then on the observer runs at that
-     * one. An observer that was not valid() starts on the design, as the constructor does.
+     * last input stay, and so does the box on the disturbance estimate: `set_limits` moves it. An observer that
+     * was not valid() starts on the design, as the constructor does, its box included.
      *
      * On an observer that reports the NIS, the design is of the Kalman kind, and its noise and covariance give
-     * the NIS from then on. The box on the disturbance estimate stays: `set_limits` moves it.
+     * the NIS from then on.
      *
      * @param result The design, from `design::kalman` or `design::observer`.
-     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
-     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()` than a running observer's, an entry that is not finite, and, on a `constexpr`
+     *         design's `::Tunable`, for a nonzero where its design has an exact 0.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
@@ -939,12 +940,15 @@ public:
             return false;
         }
         if constexpr (Store::point) {
-            if (!take_point(damp::as<T>(result.operating_point))) { // the design's, on its model: the same plant's (observer_result_for)
-                return false;                                       // the last check: nothing is installed before it
+            if (!detail::point_finite(damp::as<T>(result.operating_point))) {
+                return false; // the last check of the design: nothing is installed before it
             }
-            if (!valid_) {
-                u_prev_ = start_input(); // an observer with no design before starts as the constructor starts it: at the point
-            }
+        }
+        if (const detail::Redesign redesign = detail::redesign_on(*this, result); redesign != detail::Redesign::retunes) {
+            return redesign == detail::Redesign::started;
+        }
+        if constexpr (Store::point) {
+            static_cast<void>(take_point(damp::as<T>(result.operating_point))); // the design's, on its model: the same plant's (observer_result_for), and finite
         }
         if constexpr (kFitted) {
             W_ = *W;
@@ -955,13 +959,9 @@ public:
         if constexpr (kStartMoves) {
             start_absolute_ = has(R::kStart, detail::FilterStart::estimate);
         }
-        if (!valid_) {
-            x_ = start_estimate(); // an observer with no design before starts as the constructor starts it, its anchor 0
-        }
         carry_anchor(model);
         sys_ = model_store(model);
         M_ = typename Store::Gain(gain);
-        valid_ = true;
         return true;
     }
 

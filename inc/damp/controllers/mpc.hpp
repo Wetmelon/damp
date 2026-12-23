@@ -868,7 +868,7 @@ struct ExplicitMPCResult;
  * are the forms of `StateFeedback`.
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
- * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
+ * `last_command()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
  * more inputs the command is a `ColVec<NU, T>`. The law names these types: `Command` is the command,
  * `State` is `x_ref`, a `ColVec` of the plant's states (`ModelState` with the delay states of an
  * `InputDelay` after them), and `Measurement` is `m`, the plant's state on a law that measures it,
@@ -1002,7 +1002,7 @@ struct ExplicitMPCResult;
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
- * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | Always |
+ * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from; after a `back_calculate`, the input it reported, which the next `predict()` uses | Always |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
@@ -1099,13 +1099,13 @@ public:
     using Forms::step;
     using Forms::track;
 
-    using Core::applied;
     using Core::back_calculate;
     using Core::clear_input_target;
     using Core::disturbance_estimate;
     using Core::estimator;
     using Core::input_target;
     using Core::input_target_preview;
+    using Core::last_command;
     using Core::last_cost;
     using Core::last_iterations;
     using Core::last_qp_status;

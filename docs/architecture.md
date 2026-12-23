@@ -340,7 +340,7 @@ No design can check the kind of a number given to it.
   - With an `InputDelay`, x_ref is the plant's states or the whole model's, delay states included. It is the same argument of the same form: its type (`State` or `ModelState`) says which.
 - The forms of one law differ in their number of arguments, so a call names one.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
-  - `applied()` reads a number too, and u, u_ref, and `back_calculate` take one.
+  - `last_command()` reads a number too, and u, u_ref, and `back_calculate` take one.
   - A one-entry y_ref, d, or m takes a number, as a `ColVec<1>` does.
 - An MPC takes a value for each period of its horizon in the place of a held one, a `Preview` of y_ref and, with a `DisturbancePreview` option, a `DisturbancePreview` of d. It is the same argument of the same form, and its type says which.
   - With more inputs the command is a `ColVec<NU, T>`.
@@ -373,6 +373,8 @@ No design can check the kind of a number given to it.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
+  - `detail::redesign_on` is the one rule of every `set_gains(res)`: a runtime that is not `valid()` starts on the design as one built from it, its limits included, and a running one refuses a design for another `sample_time()`.
+  - A law's period is its filter's model's or its integrators' step where it has one. Only the `::Dense` of an LQ law on the measured state without integrators, and of an ESO, holds it for this alone, one scalar.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(f)` moves the resonance alone, and `gains()` reads it back. It takes Hz, as a PLL's `frequency()` gives it.
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace the readings' noise, the accelerometer's magnitude gate, and the error covariance. An `InnovationGate` is held by no filter: each update or `step` takes its own.
@@ -415,7 +417,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A reading y, an input u | absolute | y − y_op and u − u_op, formed once per tick |
 | A reference y_ref | in y's units | y_ref − y_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
-| The command, `applied()` | absolute | absolute: u_op + δu is formed once, as the command |
+| The command, `last_command()` | absolute | absolute: u_op + δu is formed once, as the command |
 | `ActuatorLimits`, an MPC's `OutputLimits`, `StateLimits`, and `CoupledLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
 | A disturbance estimate d̂, a move limit, x_ref and u_ref beside y_ref | a difference, with no point in it | the same |
 | A target's steady state | `equilibrium(y_ref, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(y_ref − y_op, d)` |
