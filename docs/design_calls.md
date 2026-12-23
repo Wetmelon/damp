@@ -78,7 +78,7 @@ u = law.step(r, y);                                            // the tick
 - `Law<kRes, T>::Tunable` has the same structure with its values as members, which `set_gains` and `set_limits` retune within it.
 - `Law<kRes, T>::Dense` is the family's runtime on dense members, which any design of the same shape fits.
 - A design made at start-up deploys as `Law<kRes, T>::Dense law{kRes.as<T>()};`, and its `Law` is refused, with a message that names `::Dense`.
-- An MPC's `Law` holds its QP's data as constants of the type, and in RAM the limits in force, which its `set_limits` moves. With an `InvariantSet` or an explicit MPC's regions, built for the design's limits, those are constants too. An MHE keeps its QP data and limits in RAM on every spelling. The `Law` of either has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` with one does not compile ([#227](https://github.com/Wetmelon/damp/issues/227)).
+- The `Law` of an MPC and of an MHE holds its QP's data as constants of the type, and in RAM the limits in force, which its `set_limits` moves. With an `InvariantSet` or an explicit MPC's regions, built for the design's limits, those are constants too. The `Law` of either has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` with one does not compile ([#227](https://github.com/Wetmelon/damp/issues/227)).
 - [law.hpp](../inc/damp/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
 
 ## Option matrices

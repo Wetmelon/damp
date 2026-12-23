@@ -415,21 +415,6 @@ template<const auto& Res, typename T>
     return true;
 }
 
-/**
- * @brief Whether the Law of the design @p Res runs in @p T, for a runtime that keeps the design's data
- *        in members (MHE): a `constexpr` design only when it succeeded, in its own scalar and in
- *        @p T (one that did not does not compile, and the error names its status), one initialized at
- *        start-up always (valid() reports it).
- */
-template<const auto& Res, typename T>
-[[nodiscard]] consteval bool member_law_runs() {
-    if constexpr (constant_design<Res>) {
-        return constant_design_runs<Res>() && converted_design_runs<Res, T>();
-    } else {
-        return true;
-    }
-}
-
 /** @brief Whether the design @p Res has a sample time to run at, T_s > 0: its own, or its model's for a filter; true for one that holds none. */
 template<const auto& Res>
 [[nodiscard]] consteval bool sampled_design() {
@@ -499,7 +484,7 @@ template<typename Base, typename T, typename D>
  * @p Base reads its gains from the family's store on constants (ConstantGainSet, or for the matrix
  * families the design's nonzeros, ConstMatrix): they take no RAM, sit in flash and fold into the
  * tick, and its set_gains is absent because there is nothing to set. So are its limits, read
- * as any law's and with no set_limits (an MPC's, whose limits in force are members, excepted). Its memory is
+ * as any law's and with no set_limits (an MPC's and an MHE's, whose limits in force are members, excepted). Its memory is
  * members. The design's checks are Law<kRes, T>'s own, which derives from it, so a failed design
  * does not compile.
  */

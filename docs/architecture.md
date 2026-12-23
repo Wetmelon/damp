@@ -537,7 +537,7 @@ A `constexpr` design deploys as `Law<kRes, T>` in three spellings, const by defa
   - The structure is which terms exist, the sizes, which matrix entries are exactly 0, and which options and limits the design gives.
   - The values are the gains and the limits.
   - It has no `set_gains` or `set_limits`.
-  - An MPC's `Law` holds the QP's matrices, their factor, and the target's maps as constants, and the bounds and limits that `set_limits` moves in members ([#487](https://github.com/Wetmelon/damp/issues/487)). An MHE keeps its QP data and limits in members.
+  - The `Law` of an MPC and of an MHE holds the QP's matrices and their factors as constants, and an MPC's the target's maps too. The bounds and limits that `set_limits` moves are members ([#487](https://github.com/Wetmelon/damp/issues/487)).
   - Both have rows in the QP for the limits the design gave ([#227](https://github.com/Wetmelon/damp/issues/227)): the u rows of an MPC need an `ActuatorLimits`, an MHE's on d̂ a `DisturbanceLimits`.
 - `Law<kRes, T>::Tunable` has the same structure, with its values as members.
   - `set_gains` and `set_limits` retune them within that structure.
@@ -565,7 +565,7 @@ The masked product:
 - Every product with a matrix of a `constexpr` design's `Law` goes through one masked product, `detail::sparse_mul` (`matrix/pattern_matrix.hpp`), the product of the matrix on its `SparsityPattern` (`PatternMatrix`) with a vector.
 - It is expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags.
 - Some stores are dense on purpose:
-  - An MPC's QP data: one table in flash on its `Law` (`detail::MpcConstants`), whose dense matrices the solver reads in loops, and members on `::Tunable` and `::Dense`. An MHE's QP data are members on every spelling.
+  - The QP data of an MPC and of an MHE: tables in flash on the `Law` (`detail::MpcConstants` and `detail::MheConstants`), whose dense matrices the solver reads in loops, and members on `::Tunable` and `::Dense`.
   - A `KalmanFilter`'s covariance, on a `PatternMatrix`.
   - An LQ `::Tunable`'s back-calculation map `Unwind`, which `set_gains` recomputes.
 - A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Where>`, the nonzeros as members (`detail::MaskedOf`, `Where` `detail::Storage::members`) or as constants of the type (`ConstMatrix`, `detail::Storage::constants`).

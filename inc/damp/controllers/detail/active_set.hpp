@@ -464,15 +464,15 @@ template<typename Sides, size_t KMAX, typename T, typename Row>
 }
 
 /**
- * @brief The Cholesky factor of a QP's Hessian, H = LLᵀ, with the reciprocals of its diagonal
+ * @brief The Cholesky factor of a QP's Hessian, H = LLᵀ, with the reciprocals of its diagonal in the
+ *        diagonal's place
  *
- * The substitutions of a solve multiply by the reciprocals, so a factor kept across solves
- * (WarmStartActiveSetSolver) divides when it is set, never on a tick.
+ * The substitutions of a solve multiply by the reciprocals and never read L(i, i), so a factor kept across
+ * solves (WarmStartActiveSetSolver) divides when it is set, never on a tick.
  */
 template<size_t NV, typename T>
 struct HessianFactor {
-    Matrix<NV, NV, T> L{};        ///< Lower triangular: H = LLᵀ
-    ColVec<NV, T>     inv_diag{}; ///< 1/L(i, i)
+    Matrix<NV, NV, T> L{}; ///< Lower triangular, H = LLᵀ, but on its diagonal 1/L(i, i)
 
     /** @brief The factor in another scalar. */
     template<typename U>
@@ -488,7 +488,7 @@ struct HessianFactor {
             for (size_t j = 0; j < i; ++j) {
                 sum -= L(i, j) * out(j);
             }
-            out(i) = sum * inv_diag(i);
+            out(i) = sum * L(i, i);
         }
         return out;
     }
@@ -502,7 +502,7 @@ struct HessianFactor {
             for (size_t j = i + 1; j < NV; ++j) {
                 sum -= L(j, i) * out(j);
             }
-            out(i) = sum * inv_diag(i);
+            out(i) = sum * L(i, i);
         }
         return out;
     }
@@ -522,7 +522,7 @@ struct IdentityFactor {
     constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
 };
 
-/** @brief The factor of @p H with its reciprocal diagonal, or none when H does not factor. */
+/** @brief The factor of @p H, or none when H does not factor. */
 template<size_t NV, typename T>
 [[nodiscard]] constexpr damp::optional<HessianFactor<NV, T>> factor_hessian(const Matrix<NV, NV, T>& H) {
     const auto L = mat::cholesky(H);
@@ -531,7 +531,7 @@ template<size_t NV, typename T>
     }
     HessianFactor<NV, T> out{.L = L.value()};
     for (size_t i = 0; i < NV; ++i) {
-        out.inv_diag(i) = T{1} / out.L(i, i);
+        out.L(i, i) = T{1} / out.L(i, i);
     }
     return out;
 }

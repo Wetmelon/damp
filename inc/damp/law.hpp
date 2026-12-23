@@ -79,8 +79,8 @@ namespace damp {
  *
  * @par Checks and assignment
  * A `Law<kRes, T>` and its `::Tunable` are checked where they are declared. A failed design does
- * not compile, so `valid()` is always true, with no flag and no branch in the tick. An MPC on the
- * measured state and an MHE are the exceptions: their `Law` is their runtime, which keeps the flag.
+ * not compile, so `valid()` is always true, with no flag and no branch in the tick. The `::Tunable` of an
+ * MPC and of an MHE is the exception: it is their runtime on members, which keeps the flag.
  *
  * Assigning a design or another runtime to either is a compile error, whose message names
  * `set_gains` and `::Dense`. For a member that a redesign replaces, declare
@@ -89,11 +89,9 @@ namespace damp {
  * @par A design made at start-up
  * A design made when the program starts, from values measured or identified then, has no structure
  * to keep and no constants to fold. Its `Law<kRes, T>` does not compile, and the message names
- * `::Dense`: deploy it as `Law<kRes, T>::Dense law{kRes.as<T>()};`. Two designs need a note:
- * - A repetitive design's buffer is its period, so one made at start-up names the size of its
- *   buffer in the design call, `design::repetitive<MaxPeriod>(spec, Ts)`.
- * - An MHE holds its data as members on every spelling, so the `Law` of a `design::mhe` made at
- *   start-up compiles. It is the `::Dense` itself.
+ * `::Dense`: deploy it as `Law<kRes, T>::Dense law{kRes.as<T>()};`. A repetitive design's buffer is
+ * its period, so one made at start-up names the size of its buffer in the design call,
+ * `design::repetitive<MaxPeriod>(spec, Ts)`.
  *
  * @par Where the design and the law go
  * Put the design and its law in the file that ticks them, both `static`, as above, and let other
@@ -116,7 +114,7 @@ namespace damp {
  * | `design::mpc` | `MPC`, with rows on `u` only where the design bounds `u`, and its estimator on the design's nonzeros. The `Law` holds the QP's data as constants of the type and the limits in force as members; `::Tunable` holds both as members | `set_limits(opts...)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
  * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table and the limits as constants of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
- * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(opts...)` |
+ * | `design::mhe` | `MHE`, with rows on d̂ only where the design bounds it. The `Law` holds the QP's data and its factors as constants of the type, and the limits and the operating point in force as members; `::Tunable` holds all of them as members | `set_limits(opts...)` and `set_operating_point(op)`, which the `Law` has too |
  * | `design::eso` | `ESO` | `set_gains(res)` |
  * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
  * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(opts...)` |
@@ -178,7 +176,7 @@ struct Law<Res, T, Design> : detail::StartUpLaw<Design, typename detail::law_den
  * which. Nothing is assigned to it.
  */
 template<const auto& Res, typename T, const auto& Design>
-    requires(detail::law_design<Design, T> && detail::constant_design<Design> && !detail::member_law_design<Design>)
+    requires(detail::law_design<Design, T> && detail::constant_design<Design>)
 struct Law<Res, T, Design> : detail::ConstantLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::constants>::type, T>, detail::law_extras<Design, T>::type {
     /** @brief Holds the values of the same structure as members, which set_gains and set_limits change within it. */
     using Tunable = detail::TunableLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::members>::type, T, typename detail::law_extras<Design, T>::type>;
@@ -188,30 +186,6 @@ struct Law<Res, T, Design> : detail::ConstantLaw<Design, typename detail::law_ru
     static_assert(detail::law_runs<Design, T>()); // the error names what does not run
 
     using detail::ConstantLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::constants>::type, T>::operator=;
-};
-
-/**
- * @brief Runs a design whose data stay members on every spelling (an MHE): one of the same type assigned replaces it. A `constexpr` design that failed, or that
- *        `.as<T>()` refuses, does not compile, and the error names its status.
- *
- * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
- * is its limits: a `constexpr` design that leaves out the limit on d̂ (a DisturbanceLimits) gives a Law
- * without its rows, whose set_limits does not compile with it and which is then not its ::Dense.
- */
-template<const auto& Res, typename T, const auto& Design>
-    requires(detail::law_design<Design, T> && detail::member_law_design<Design>)
-struct Law<Res, T, Design> : detail::law_runtime<Design, T, detail::Storage::members>::type {
-    /** @brief Names the runtime that this Law is: ::Dense, or that without the rows of a limit the design leaves out. */
-    using Runtime = detail::law_runtime<Design, T, detail::Storage::members>::type;
-
-    using Dense = detail::law_dense<Design, T>::type;    ///< The runtime the design runs as, every limit's rows held
-    using Tunable = Law;                                 ///< The Law itself: its data are members, which set_limits rewrites
-    static_assert(detail::member_law_runs<Design, T>()); // a constexpr design that failed, or that T cannot hold, does not compile: the error names its status
-
-    /** @brief The design's law. */
-    constexpr Law() : Runtime{detail::design_for<Runtime, T>(Design)} {}
-
-    using Runtime::operator=;
 };
 
 /**

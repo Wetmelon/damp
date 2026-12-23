@@ -309,7 +309,7 @@ public:
     }
 
 private:
-    HessianFactor<NV, T>  factor_{};     // chol(H), with its diagonal's reciprocals
+    HessianFactor<NV, T>  factor_{};     // chol(H)
     damp::array<bool, NV> is_integer_{}; // the integer moves
 };
 

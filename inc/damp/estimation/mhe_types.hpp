@@ -41,6 +41,7 @@ enum class MheSlot : uint8_t {
     mhe_process,        ///< MHEResult::process_factor (a steady-state arrival)
     mhe_reading,        ///< MHEResult::reading_factor (the same)
     mhe_arrival,        ///< MHE's arrival covariance (the same)
+    mhe_start,          ///< MHE's factor of the first state's block (the same, whose factors are the design's)
 };
 
 } // namespace detail
@@ -86,6 +87,12 @@ struct MHELimits {
 /** @brief The kinds of limits an MHE takes at run time, its design's. */
 using mhe_limit_kinds = option_set<design::kind::StateLimits, design::kind::DisturbanceLimits>;
 
+/** @brief Who gives the weight of the window's first state: the design, P∞⁻¹'s, or each tick, a RecursiveArrival's. */
+enum class ArrivalWeight : uint8_t {
+    of_design, ///< The design's, so its factors are too
+    of_tick,   ///< A RecursiveArrival's, which changes as samples leave the window
+};
+
 /**
  * @brief The factor of the window's Hessian, what of it no tick changes: H = G Gᵀ, eliminated from
  *        the newest window state back to the first
@@ -98,28 +105,35 @@ using mhe_limit_kinds = option_set<design::kind::StateLimits, design::kind::Dist
  *   \Pi_{k-1} = V_{k-1} + (L_k^{-1} \Pi_k A)^\top F_k ,
  * @f]
  * Vₖ = 2CᵀR⁻¹C on the readings of state k that have arrived. G is block bidiagonal, Lₖ on its
- * diagonal and −Fₖᵀ above it. The first state's prior is the arrival's, so its block is the factor of
- * Mₐ + Π, the one block that an arrival weight or a window that grows changes (WindowSolve). Every
- * Πₖ is the same whichever state is the first, so they are formed once, in the design's scalar.
+ * diagonal and −Fₖᵀ above it. The prior of the first state with a sample is the arrival's, so its block
+ * is the factor of Mₐ + Πₖ, the one block that a window that grows, or an arrival weight that a
+ * RecursiveArrival moves, changes (WindowSolve). Every Πₖ is the same whichever state is the first. With
+ * the steady-state weight these blocks are the design's too, one for each state the window can start at, and
+ * no tick factors anything. A RecursiveArrival's tick factors the block, from the Πₖ held here.
  *
  * What it guards against. AᵀWA − FᵀF, the elimination as it is usually written, leaves Π's digits in
  * the rounding of W where Q⁻¹ is far above R⁻¹, and a window of a few samples then did not factor in
- * float. With W − W S⁻¹W = ΠS⁻¹W it is the product above, which cancels nothing, and the block formed
- * at run time is a sum of two information matrices.
+ * float. With W − W S⁻¹W = ΠS⁻¹W it is the product above, which cancels nothing, and the first state's
+ * block is a sum of two information matrices.
  *
  * @see "The optimum linear smoother as a combination of two optimum linear filters" (Fraser & Potter,
  *      1969), IEEE TAC 14(4): the backward filter in information form, whose matrix Πₖ is
+ *
+ * @tparam Weight Who weights the first state: the design, or a RecursiveArrival's tick
  */
-template<size_t N, size_t NH, typename T>
+template<size_t N, size_t NH, typename T, ArrivalWeight Weight = ArrivalWeight::of_design>
 struct WindowFactor {
-    damp::array<HessianFactor<N, T>, NH> later{};       ///< Lₖ of window states k = 1 … NH, at k − 1
-    damp::array<Matrix<N, N, T>, NH>     step{};        ///< Fₖ of window states k = 1 … NH, at k − 1
-    damp::array<Matrix<N, N, T>, NH + 1> information{}; ///< Πₖ, what the readings of states k … NH say of state k
-    T                                    slack{1};      ///< The reciprocal of the slack's pivot, 1/√(2ρ_ε·scale_slack²) (unused without a StateLimits)
+    /** @brief What is held of the first state's block: its factor, or the Πₖ that a tick adds its weight to. */
+    using First = damp::conditional_t<Weight == ArrivalWeight::of_design, HessianFactor<N, T>, Matrix<N, N, T>>;
+
+    damp::array<HessianFactor<N, T>, NH> later{};  ///< Lₖ of window states k = 1 … NH, at k − 1
+    damp::array<Matrix<N, N, T>, NH>     step{};   ///< Fₖ of window states k = 1 … NH, at k − 1
+    damp::array<First, NH + 1>           first{};  ///< Of each state k = 0 … NH as the first with a sample: the factor of Mₐ + Πₖ, or with a RecursiveArrival Πₖ, what the readings of states k … NH say of it
+    T                                    slack{1}; ///< The reciprocal of the slack's pivot, 1/√(2ρ_ε·scale_slack²) (unused without a StateLimits)
 
     /** @brief The factor in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr WindowFactor<N, NH, U> as() const {
+    [[nodiscard]] constexpr WindowFactor<N, NH, U, Weight> as() const {
         return convert<T, U>(*this);
     }
 };
@@ -129,11 +143,11 @@ struct WindowFactor {
  *        WindowFactor and the block of the first window state with a sample. The states before it are
  *        in no reading and on no limit, and come out 0.
  */
-template<size_t N, size_t NH, size_t NZ1, typename T>
+template<size_t N, size_t NH, size_t NZ1, typename T, ArrivalWeight Weight = ArrivalWeight::of_design>
 struct WindowSolve {
-    const WindowFactor<N, NH, T>& window; ///< The blocks no tick changes
-    const HessianFactor<N, T>&    start;  ///< The factor of Mₐ + Π, the first state's block
-    size_t                        first;  ///< The first window state with a sample, ≤ NH
+    const WindowFactor<N, NH, T, Weight>& window; ///< The blocks no tick changes
+    const HessianFactor<N, T>&            start;  ///< The factor of Mₐ + Πₖ, the first state's block
+    size_t                                first;  ///< The first window state with a sample, ≤ NH
 
     static constexpr size_t NV = N * (NH + 1);
     static_assert(NZ1 >= NV && NZ1 <= NV + 1, "The window states, then at most one slack.");
@@ -232,24 +246,56 @@ constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, con
     return H;
 }
 
+/** @brief The block of the first state of a full window, Mₐ + Π₀, of the design @p art: from the parts a RecursiveArrival's tick adds, or from its factor. */
+template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
+[[nodiscard]] constexpr Matrix<N, N, T> mhe_first_block(const Result& art) {
+    if constexpr (Result::shape.recursive_arrival()) {
+        return art.M_a + art.window.first[0];
+    } else {
+        Matrix<N, N, T> L = art.window.first[0].L;
+        for (size_t i = 0; i < N; ++i) {
+            L(i, i) = T{1} / L(i, i);
+        }
+        return L * L.transpose();
+    }
+}
+
 /**
  * @brief Whether the window factor of a design holds in the scalar it was converted to, @p out: the blocks
- *        converted from the design's factor have finite pivots, and the first state's, which the runtime
- *        factors on each new arrival weight, factors with the design's
+ *        converted from the design's factor have finite pivots, and the first state's of a full window still
+ *        factors in that scalar
  *
  * A state without noise weighs up to 1/√ε times the others, and the runtime's sums never put that weight
  * beside what a reading says: the information Πₖ is formed as a product (WindowFactor), and the gradient on
  * the moves from the noise-free states (MHE::noise_free). So a wide spread of weights costs no digits, and
  * neither does an H that does not factor in that scalar, which no tick of the default solver forms.
+ *
+ * With the steady-state weight the estimator never factors that block, but one that does not factor has
+ * lost what tells its states apart: of random designs out of scale, 9 in 10 of those it refuses in float gave
+ * an estimate more than 10 % off the window's exact answer, and 1 in 10 with a late reading (#487). The blocks
+ * of a window still filling are the design's, converted, and are not asked to factor again.
  */
 template<typename Deployed>
 [[nodiscard]] constexpr bool mhe_factor_holds(const Deployed& out) {
-    for (const auto& block : out.window.later) {
-        if (!mat::all_of(block.inv_diag, [](auto v) { return damp::finite_positive(v); })) {
+    const auto pivots = [](const auto& blocks) {
+        for (const auto& block : blocks) {
+            for (size_t i = 0; i < Deployed::NXW; ++i) {
+                if (!damp::finite_positive(block.L(i, i))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    if (!pivots(out.window.later)) {
+        return false;
+    }
+    if constexpr (!Deployed::shape.recursive_arrival()) {
+        if (!pivots(out.window.first)) {
             return false;
         }
     }
-    return factor_hessian(Matrix<Deployed::NXW, Deployed::NXW, typename Deployed::scalar>(out.M_a + out.window.information[0])).has_value();
+    return factor_hessian(mhe_first_block(out)).has_value();
 }
 
 } // namespace detail
@@ -257,6 +303,7 @@ template<typename Deployed>
 /** @brief The window's factor and its Hessian, under the designs' own detail: design::mhe forms them and its result holds them. */
 namespace design::detail {
 
+using ::damp::detail::ArrivalWeight;
 using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
@@ -329,10 +376,10 @@ struct RecursiveArrival {
  * forms only the gradient and the bounds, from its measurement and input ring buffers.
  * `set_limits()` rewrites the bound vector, and `hessian()` forms the Hessian on the call. The QP's
  * variables are the NH + 1 window states and, with a StateLimits, the slack ε of its soft rows. Use
- * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a window whose first
+ * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a full window whose first
  * block, the arrival's weight with what the readings say, does not factor in float is refused
  * (`singular`). The default solver
- * runs on that factor and never forms H, so a design whose H does not factor in float can deploy; an
+ * runs on the design's factor and never forms H, so a design whose H does not factor in float can deploy; an
  * MHE on `ActiveSetSolver` or `InteriorPointSolver`, which factor H alone, checks H in its own scalar
  * where it is built, and is not `valid()` where H does not factor (a `constexpr` one does not compile).
  * `AdmmSolver` factors H + σI + ρAᵀA, which holds there, and takes no such check.
@@ -389,6 +436,8 @@ struct [[nodiscard]] MHEResult {
     static constexpr size_t NDB = S.ndc * (S.nh + 1); ///< Rows on d̂, two-sided and hard, at every window state
     static constexpr size_t NI = NIB + NDB + NS;      ///< QP constraint rows: the box rows, the rows on d̂, then ε ≥ 0
 
+    static constexpr detail::ArrivalWeight kWeight = S.recursive_arrival() ? detail::ArrivalWeight::of_tick : detail::ArrivalWeight::of_design; ///< Who weights the window's first state
+
     using HeldLimits = detail::MHELimits<detail::mhe_held_limits_shape<S>, T>; ///< Its limits: the bounded states', and d̂'s where it has rows on it
 
     /** @brief The operating point, where the design took one. */
@@ -418,8 +467,8 @@ struct [[nodiscard]] MHEResult {
     Matrix<S.ny, NXW, T> C{};    ///< Window output matrix C: each reading from the window state it is of (used for RecursiveArrival measurement updates and late readings)
 
     // the factors
-    detail::WindowFactor<NXW, S.nh, T> window{};         ///< The factor of the window's Hessian, by blocks: all but the first block, which the arrival weight sets
-    Matrix<NXW, NXW, T>                arrival_factor{}; ///< Lower-triangular Cholesky factor of P∞ = S·Sᵀ, the arrival's covariance, which a RecursiveArrival starts from
+    detail::WindowFactor<NXW, S.nh, T, kWeight> window{};         ///< The factor of the window's Hessian, by blocks: whole, or with a RecursiveArrival all but the first block, which its weight sets
+    Matrix<NXW, NXW, T>                         arrival_factor{}; ///< Lower-triangular Cholesky factor of P∞ = S·Sᵀ, the arrival's covariance, which a RecursiveArrival starts from
 
     [[no_unique_address]] ArrivalNoise<NXW, detail::MheSlot::mhe_process>  process_factor{}; ///< Lower-triangular Cholesky factor of the window's process covariance Q (with a RecursiveArrival)
     [[no_unique_address]] ArrivalNoise<S.ny, detail::MheSlot::mhe_reading> reading_factor{}; ///< Lower-triangular Cholesky factor of the measurement covariance R (with a RecursiveArrival)
@@ -577,38 +626,44 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 };
 
 /**
- * @brief Write the box rows of the window QP's bounds from @p lim with the design's scales:
- *        the listed states', then d̂'s, each over its state's unit, at every window
- *        state. The design writes the first, set_limits each one after. The first @p empty window
- *        states, which a window still filling holds no sample at, are left unbounded.
+ * @brief Write the box rows of the window QP's bounds @p b from the limits @p lim, each over the unit of its
+ *        state in @p scale: the listed @p states', then d̂'s, at every window state. The design writes the
+ *        first, set_limits each one after. The first @p empty window states, which a window still filling
+ *        holds no sample at, are left unbounded.
  */
 template<MheShape S, typename T>
-constexpr void mhe_box_bounds(design::MHEResult<S, T>& art, const typename design::MHEResult<S, T>::HeldLimits& lim, size_t empty = 0) {
-    using Limits = design::MHEResult<S, T>::HeldLimits;
+constexpr void mhe_box_bounds(
+    Bounds<design::MHEResult<S, T>::NI, T>&                              b,
+    const damp::type_identity_t<MHELimits<mhe_held_limits_shape<S>, T>>& lim,
+    const damp::array<size_t, S.nxc>&                                    states,
+    const ColVec<S.nxw(), T>&                                            scale,
+    size_t                                                               empty = 0
+) {
+    using Limits = MHELimits<mhe_held_limits_shape<S>, T>;
     constexpr size_t NXC = S.nxc;
     constexpr size_t NDC = S.ndc;
     constexpr size_t d_rows = design::MHEResult<S, T>::NIB; // d̂'s
     constexpr Limits none{};
     Limits           scaled = lim;
     for (size_t j = 0; j < NXC; ++j) { // the divisions once, not per window state
-        const T unit = art.scale_state(art.states[j]);
+        const T unit = scale(states[j]);
         scaled.state.upper(j) = scaled_bound(lim.state.upper(j), unit);
         scaled.state.lower(j) = scaled_bound(lim.state.lower(j), unit);
     }
     for (size_t i = 0; i < NDC; ++i) {
-        const T unit = art.scale_state(S.nxw() - S.nd + i);
+        const T unit = scale(S.nxw() - S.nd + i);
         scaled.disturbance.upper(i) = scaled_bound(lim.disturbance.upper(i), unit);
         scaled.disturbance.lower(i) = scaled_bound(lim.disturbance.lower(i), unit);
     }
     for (size_t k = 0; k <= S.nh; ++k) {
         const auto& box = (k < empty) ? none : scaled;
         for (size_t j = 0; j < NXC; ++j) {
-            art.b_bound.upper((k * NXC) + j) = box.state.upper(j);
-            art.b_bound.lower((k * NXC) + j) = box.state.lower(j);
+            b.upper((k * NXC) + j) = box.state.upper(j);
+            b.lower((k * NXC) + j) = box.state.lower(j);
         }
         for (size_t i = 0; i < NDC; ++i) {
-            art.b_bound.upper(d_rows + (k * NDC) + i) = box.disturbance.upper(i);
-            art.b_bound.lower(d_rows + (k * NDC) + i) = box.disturbance.lower(i);
+            b.upper(d_rows + (k * NDC) + i) = box.disturbance.upper(i);
+            b.lower(d_rows + (k * NDC) + i) = box.disturbance.lower(i);
         }
     }
 }

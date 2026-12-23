@@ -268,7 +268,7 @@ Every law follows the same contract:
   - A getter for each kind returns the limit in force as that option. To move one end, change it there: `auto lim = law.actuator_limits(); lim.upper = 0.5f; law.set_limits(lim);`.
   - An option of an MPC's or an MHE's that holds more than its ends (the list and the softness of an `OutputLimits` or a `StateLimits`, the matrices of a `CoupledLimits`) keeps the rest as designed. Its getter returns the whole option, and `set_limits()` returns `false` for one with another list, softness, or matrix.
   - A design's result holds the limits its law starts with, `res.limits`.
-  - A `constexpr` design's `Law<kRes, T>` holds its limits as constants of the type, with no `set_limits()`. An MPC's `Law` keeps them in RAM, where its `set_limits()` moves them, and the rest of its QP in flash.
+  - A `constexpr` design's `Law<kRes, T>` holds its limits as constants of the type, with no `set_limits()`. The `Law` of an MPC and of an MHE keeps them in RAM, where its `set_limits()` moves them, and the rest of its QP in flash.
 - **A limit the design leaves out costs nothing** on a `constexpr` design's `Law<kRes, T>` and its `::Tunable`: no clamp in the tick and no RAM.
   - Its getter reads it back unbounded, and the `::Tunable`'s `set_limits()` of it does not compile.
   - For a law that must gain a limit at run time, use `::Dense`. It holds every limit that its design takes, unbounded until set. An LQ law's move limit is part of its design, and so are an MPC's and an MHE's limits but those on `u` and `d̂`: give the option where a retune may need one, its ends left out. A design made at startup deploys as `::Dense` too.
