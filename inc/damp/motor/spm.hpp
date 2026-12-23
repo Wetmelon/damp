@@ -96,9 +96,7 @@ template<typename T = double>
     return v.abs();
 }
 
-/**
- * @brief Electromagnetic torque of an SPM (i_d = 0): T_e = Kₜ i_q.
- */
+/** @brief Returns the electromagnetic torque of an SPM (i_d = 0): T_e = Kₜ i_q. */
 template<typename T = double>
 [[nodiscard]] constexpr T torque(T pole_pairs, T lambda, T iq) {
     return torque_constant_from_flux(pole_pairs, lambda) * iq;

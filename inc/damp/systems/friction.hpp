@@ -58,9 +58,9 @@ struct FrictionParams {
     T vd{T{0}};     ///< Speed over which σ₁ fades, as σ₁·e^{−(v/vd)²}, which keeps the model passive; ≤ 0 (default 0) keeps σ₁ constant
 
     /**
-     * @brief True for parameters a contact can have: finite, none negative, vs above 0, the
-     *        breakaway level no lower than the sliding one, and a sliding level above 0 where
-     *        there is a breakaway level
+     * @brief Returns true for parameters a contact can have: finite, none negative, vs above 0, the
+     *        breakaway level no lower than the sliding one, and a sliding level above 0 where there
+     *        is a breakaway level.
      */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_non_negative(Fc) && damp::isfinite(Fs) && Fs >= Fc && (Fc > T{0} || !(Fs > T{0}))
@@ -99,7 +99,7 @@ template<typename T>
 }
 
 /**
- * @brief Steady sliding friction at speed @p v: g(v)·sign(v) + Fv·v.
+ * @brief Returns the steady sliding friction at speed @p v: g(v)·sign(v) + Fv·v.
  *
  * With @p v_smooth > 0 the sign is smooth_sign(v, v_smooth): exact outside ±v_smooth, C²
  * through zero. Use the smoothing only when the curve itself drives an actuator; LuGre
@@ -171,7 +171,7 @@ template<typename T>
 template<typename T = float>
 class LuGre {
 public:
-    /** @brief A model without friction: its force is 0. */
+    /** @brief Constructs a model without friction: its force is 0. */
     constexpr LuGre() = default;
 
     /** @brief From its parameters, at rest with the bristles relaxed. Parameters that are not valid() do not compile when constant-evaluated. */
@@ -214,7 +214,8 @@ public:
     }
 
     /**
-     * @brief The model as a Dynamics, ż = f(z, v): the bristles' rate at the deflection @p z and the sliding speed @p v.
+     * @brief Evaluates the model as a Dynamics, ż = f(z, v): the bristles' rate at the deflection
+     *        @p z and the sliding speed @p v.
      *
      * It neither reads nor changes the state step() runs on. It is 0 without bristles.
      */
@@ -222,7 +223,10 @@ public:
         return ColVec<1, T>{bristle_rate(z[0], v[0])};
     }
 
-    /** @brief The model's output F = h(z, v): the friction force at the deflection @p z and the sliding speed @p v, whatever state step() runs on. */
+    /**
+     * @brief Returns the model's output F = h(z, v): the friction force at the deflection @p z and
+     *        the sliding speed @p v, whatever state step() runs on.
+     */
     [[nodiscard]] constexpr T force(T z, T v) const {
         return valid_ ? (p_.sigma0 * z) + (damping(v) * bristle_rate(z, v)) + (p_.Fv * v) : T{0};
     }

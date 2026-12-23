@@ -50,7 +50,7 @@ struct ObserverShape {
     size_t nup{0};  ///< The plant's inputs, before a MeasuredDisturbance's (a filter about a point; 0 without one)
     size_t nidp{0}; ///< The plant's input delay states per input (a filter about a point; 0 without one)
 
-    /** @brief The filter's model before the disturbance: the plant's states, then its delay states. */
+    /** @brief Returns the states of the filter's model before the disturbance: the plant's, then its delay states. */
     [[nodiscard]] constexpr size_t nxe() const { return nx - nd; }
 
     /** @brief Whether the filter runs about an operating point. */

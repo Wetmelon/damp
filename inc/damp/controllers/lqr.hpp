@@ -7,7 +7,8 @@
 
 /**
  * @file lqr.hpp
- * @brief The linear-quadratic regulator: LQR, the StateFeedback of design::state_feedback's law on the measured state
+ * @brief Runs the linear-quadratic regulator: LQR, the StateFeedback of design::state_feedback's
+ *        law on the measured state.
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, Poles{…} or Gain{.K}[, TrackedOutputs{{i, …}}][, MeasuredDisturbance{Bd}][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → StateFeedbackResult → LQR. matlab::lqr, dlqr, and place are MATLAB®'s bare

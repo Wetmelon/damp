@@ -61,16 +61,16 @@ struct LqShape {
     size_t nyp{0};             ///< The operating point's outputs, the plant's ny, for a design about one (0: none)
     Holds  parts{Holds::none}; ///< What the law holds beyond its gains: `Holds::handover`, the fade of the mismatch after a track (a Handover)
 
-    /** @brief The design it comes from: `LqFamily::adrc` for design::adrc's, which only ADRC runs, else design::state_feedback's. */
+    /** @brief Names the design it comes from: `LqFamily::adrc` for design::adrc's, which only ADRC runs, else design::state_feedback's. */
     LqFamily family{LqFamily::state_feedback};
 
-    /** @brief The law's model: the plant's states, then the input delay states. */
+    /** @brief Returns the states of the law's model: the plant's, then the input delay states. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
 
-    /** @brief The gain's state: the law's model, then the integrators. */
+    /** @brief Returns the states the gain reads: the law's model's, then the integrators. */
     [[nodiscard]] constexpr size_t nk() const { return nxl() + ni; }
 
-    /** @brief The size of y_ref: the held outputs, or one per integrator (0: a regulator). */
+    /** @brief Returns the size of y_ref: the held outputs, or one per integrator (0: a regulator). */
     [[nodiscard]] constexpr size_t nr() const { return (nz > 0) ? nz : ni; }
 
     /** @brief Whether two shapes are the same. */

@@ -7,8 +7,9 @@
 
 /**
  * @file lead_lag.hpp
- * @brief Lead-lag compensators: design::lead, lag, and lead_lag → design::LeadLagResult
- *        → LeadLagController, one first-order section or a lead and a lag in series
+ * @brief Designs and runs lead-lag compensators: design::lead, lag, and lead_lag →
+ *        design::LeadLagResult → LeadLagController, one first-order section or a lead and a lag in
+ *        series.
  *
  * A section is @f$C(s) = K(s + z)/(s + p)@f$. A lead (@f$z < p@f$) adds phase at the crossover,
  * which raises the phase margin, as a derivative does over a band of frequencies. A lag
@@ -88,7 +89,7 @@ struct LeadLagGains {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief Continuous-time transfer function C(s) = K(s + z)/(s + p): num = {K, K·z}, den = {1, p}. */
+    /** @brief Returns the continuous-time transfer function C(s) = K(s + z)/(s + p): num = {K, K·z}, den = {1, p}. */
     [[nodiscard]] constexpr TransferFunction<2, 2, T> to_continuous_transfer_function() const {
         return TransferFunction<2, 2, T>{
             .num = {K, K * z},
@@ -96,7 +97,7 @@ struct LeadLagGains {
         };
     }
 
-    /** @brief Continuous-time state-space, controllable canonical form: A = −p, B = 1, C = K(z − p), D = K. */
+    /** @brief Returns the continuous-time state-space model in controllable canonical form: A = −p, B = 1, C = K(z − p), D = K. */
     [[nodiscard]] constexpr StateSpace<1, 1, 1, T> to_continuous_state_space() const {
         return StateSpace{
             .A = Matrix<1, 1, T>{{-p}},
@@ -208,7 +209,10 @@ struct [[nodiscard]] LeadLagResult {
         return tf;
     }
 
-    /** @brief The continuous law C(s) as a state-space model from e = r − y to u: the series, section 0 first, one state per section. A failed design is the zero system. */
+    /**
+     * @brief Returns the continuous law C(s) as a state-space model from e = r − y to u: the
+     *        series, section 0 first, one state per section. A failed design is the zero system.
+     */
     [[nodiscard]] constexpr StateSpace<NS, 1, 1, T> to_continuous_state_space() const {
         return success ? chain<NS - 1>() : StateSpace<NS, 1, 1, T>{};
     }

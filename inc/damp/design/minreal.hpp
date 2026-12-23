@@ -7,7 +7,8 @@
 
 /**
  * @file minreal.hpp
- * @brief Minimal realization: removes the uncontrollable and unobservable modes of a model
+ * @brief Removes the uncontrollable and unobservable modes of a model, which leaves its minimal
+ *        realization.
  *
  * Removes dynamics that do not appear in the input–output map by projecting
  * onto the controllable-and-observable (Kalman) subspace. Continuous and

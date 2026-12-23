@@ -7,8 +7,9 @@
 
 /**
  * @file margins.hpp
- * @brief design::loop_margins and design::Require: a designed law's gain, phase, and delay margins,
- *        its peak sensitivity, disk margin, and bandwidth on its plant, on a fixed frequency grid
+ * @brief Measures a designed law's gain, phase, and delay margins, its peak sensitivity, its disk
+ *        margin, and its bandwidth on its plant, on a fixed frequency grid: design::loop_margins
+ *        and design::Require.
  *
  * The loop is the one the firmware runs: the plant at the law's period, with the design's delays,
  * closed with the law's tick (the result's to_state_space()), broken at the plant's inputs. A

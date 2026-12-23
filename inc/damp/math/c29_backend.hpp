@@ -112,7 +112,7 @@ struct MathBackend<float> : FastMathBackend<float> {
     static float log(float x) { return __builtin_c29_fast_logf(x); }
     static float log10(float x) { return __builtin_c29_i32_log2f32_m(x) * kLog10Of2; }
 
-    /** @brief e^x via IEXP2F (2^(−|u|)): direct for x ≤ 0, reciprocal for x > 0. */
+    /** @brief Computes eˣ via IEXP2F (2^(−|u|)): direct for x ≤ 0, reciprocal for x > 0. */
     static float exp(float x) {
         const float y = __builtin_c29_i32_iexp2f32_m(x * kLog2OfE);
         return (x > 0.0f) ? __builtin_c29_fast_div_f32(1.0f, y) : y;
@@ -122,8 +122,9 @@ struct MathBackend<float> : FastMathBackend<float> {
     static float ceil(float x) { return __builtin_c29_fast_ceilf(x); }
 
     /**
-     * @brief x − y·trunc(x/y), exact, with the sign of x: one DIVF for a quotient under 2¹², and one
-     *        more per 11 bits past it. A NaN or an infinite x gives a result that is not finite.
+     * @brief Computes x − y·trunc(x/y), exact, with the sign of x: one DIVF for a quotient under
+     *        2¹², and one more per 11 bits past it. A NaN or an infinite x gives a result that is
+     *        not finite.
      *
      * It holds for a DIVF within 2⁻¹⁷ of the quotient, which TI gives no figure for. A y under 2⁻¹⁰²,
      * whose low half would be subnormal, and an x from 2¹²⁷, where a multiple of y could overflow, take

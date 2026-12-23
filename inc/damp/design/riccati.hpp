@@ -1672,7 +1672,7 @@ template<size_t N, typename T>
 
 /**
  * @struct LQRResult
- * @brief The bare LQR gain [K, S, e]: what matlab::lqr, dlqr, and lqry return
+ * @brief Holds the bare LQR gain [K, S, e]: what matlab::lqr, dlqr, and lqry return.
  *
  * Contains the optimal gain K, Riccati solution S, and closed-loop poles: the bare gain
  * (MATLAB®'s lqr and dlqr). The law of the same weights, which a runtime runs, is
@@ -1696,7 +1696,7 @@ struct [[nodiscard]] LQRResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief K's columns on the plant's states: all of K, as on a StateFeedbackResult without delay states or integrators. */
+    /** @brief Returns K's columns on the plant's states: all of K, as on a StateFeedbackResult without delay states or integrators. */
     [[nodiscard]] constexpr const Matrix<NU, NX, T>& state_gain() const { return K; }
 
     /** @brief The result in scalar U. */
@@ -1706,7 +1706,8 @@ struct [[nodiscard]] LQRResult {
     }
 
     /**
-     * @brief Convert the LQR law to a static state-space block: no states, input x, output u = −Kx
+     * @brief Converts the LQR law to a static state-space block: no states, input x, output u =
+     *        −Kx.
      *
      * @return StateSpace with 0 states, NX inputs (x), NU outputs (u)
      */

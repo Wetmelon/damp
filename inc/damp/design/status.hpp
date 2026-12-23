@@ -7,7 +7,7 @@
 
 /**
  * @file status.hpp
- * @brief Why a design failed: the status every design result carries
+ * @brief Says why a design failed: the status every design result carries.
  *
  * A design result keeps `bool success` (so `static_assert(res.success)` reads plainly) and
  * adds `DesignStatus status`, which says what to change when it is false. Both are set in

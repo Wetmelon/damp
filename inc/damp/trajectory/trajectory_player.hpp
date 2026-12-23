@@ -152,7 +152,7 @@ public:
         (void)detail::design_runs(profile.success, profile.status);
     }
 
-    /** @brief Not API: how a Law<kRes, T> starts. Its plan is the type's, so the design is not read, and nothing converts it at run time. */
+    /** @brief Starts a Law<kRes, T>, whose plan is the type's, so the design is not read, and nothing converts it at run time. Not API. */
     template<MotionProfile Design>
         requires(Plan::constant)
     constexpr explicit Trajectory(const Design& /*design*/) : Clock(Plan::value().duration) {}

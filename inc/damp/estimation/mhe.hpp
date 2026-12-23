@@ -7,8 +7,8 @@
 
 /**
  * @file mhe.hpp
- * @brief Moving Horizon Estimation: constrained sliding-window state estimation
- *        (`design::mhe` + `damp::MHE`, roadmap #15).
+ * @brief Estimates a plant's state over a sliding window of readings, under constraints: moving
+ *        horizon estimation, `design::mhe` + `damp::MHE`.
  *
  * The estimation counterpart of MPC: instead of the Kalman filter's recursive
  * update, each tick solves a weighted least-squares problem over the last
@@ -333,14 +333,14 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   the readings taken before the first sample are not used, so the estimate differs from that of a
  *   Kalman filter started at the same state. That transient decays with the filter's poles.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the model is that
- *   of `design::kalman(plant, Ts, …)`. A CustomDisturbance's B_d is continuous and discretized with the
- *   plant, and `walk` is the density of d's walk. The noise on [x; d] is one period of
- *   ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). A late reading holds d as it was
- *   when the reading was taken. With an InputDelay, an InputDisturbance adds d to u on its way through
- *   the delay, so the delay states hold u + d and are not known. The window estimates them after the
- *   plant's states (`MheShape::holds_input_delay()` is false), which makes the QP larger. A load on the
- *   plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay states out of
- *   it.
+ *   of `design::kalman(plant, Ts, …)`, and `walk` is the density of d's walk. The noise on [x; d] is one
+ *   period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). A late reading holds d as it
+ *   was when the reading was taken.
+ * - `CustomDisturbance`: its B_d is continuous and discretized with the plant.
+ * - `InputDisturbance`: with an InputDelay it adds d to u on its way through the delay, so the delay
+ *   states hold u + d and are not known. The window estimates them after the plant's states
+ *   (`MheShape::holds_input_delay()` is false), which makes the QP larger. A load on the plant itself,
+ *   `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay states out of it.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or
  *   readings already taken, with no physical limits, and an index past the plant's states is refused
  *   (`invalid_parameter`).

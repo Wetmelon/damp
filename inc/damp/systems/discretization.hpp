@@ -106,7 +106,7 @@ struct [[nodiscard]] DiscretizationResult {
     /** @brief True when the model was produced (success). */
     [[nodiscard]] constexpr bool has_value() const { return success; }
 
-    /** @brief Contextual test, as std::optional: `if (r)`, `!r`, `r && …`. */
+    /** @brief Tests for a model in a condition, as std::optional does: `if (r)`, `!r`, `r && …`. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The model (the zero model when refused). */
@@ -115,10 +115,10 @@ struct [[nodiscard]] DiscretizationResult {
     /** @brief The model (the zero model when refused). */
     [[nodiscard]] constexpr value_type& operator*() { return sys; }
 
-    /** @brief Member access to the model: `r->A`. */
+    /** @brief Reaches a member of the model: `r->A`. */
     [[nodiscard]] constexpr const value_type* operator->() const { return &sys; }
 
-    /** @brief Member access to the model: `r->A`. */
+    /** @brief Reaches a member of the model: `r->A`. */
     [[nodiscard]] constexpr value_type* operator->() { return &sys; }
 
     /** @brief The model; a failed result does not compile when constant-evaluated, and is the zero model at run time. */

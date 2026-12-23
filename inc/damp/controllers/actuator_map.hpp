@@ -7,7 +7,8 @@
 
 /**
  * @file actuator_map.hpp
- * @brief An actuator's dead zone and curve after a law, inverted, and its limits in its own unit: design::actuator_map → design::ActuatorMapResult → ActuatorMap
+ * @brief Inverts an actuator's dead zone and curve after a law, and holds the actuator's limits in
+ *        its own unit: design::actuator_map → design::ActuatorMapResult → ActuatorMap.
  */
 
 #include "damp/backend.hpp"

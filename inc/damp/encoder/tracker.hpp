@@ -75,8 +75,9 @@ struct InterpolatePosition {
 };
 
 /**
- * @brief Design result for an encoder tracking loop: its bandwidth, its gains kₚ and kᵢ, its period,
- *        its starting state, whether it interpolates position, and whether and why it failed.
+ * @brief Holds the design of an encoder tracking loop: its bandwidth, its gains kₚ and kᵢ, its
+ *        period, its starting state, whether it interpolates position, and whether and why it
+ *        failed.
  */
 template<typename T = double>
 struct [[nodiscard]] EncoderTrackerResult {

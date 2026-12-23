@@ -7,8 +7,9 @@
 
 /**
  * @file dob.hpp
- * @brief Disturbance observers: Ohnishi's Pₙ⁻¹·Q disturbance observer (design::dob, DOB) and the
- *        innovation DOB on your own model's prediction (design::innovation_dob, InnovationDOB)
+ * @brief Designs and runs disturbance observers: Ohnishi's Pₙ⁻¹·Q disturbance observer
+ *        (design::dob, DOB) and the innovation DOB on your own model's prediction
+ *        (design::innovation_dob, InnovationDOB).
  *
  * Both take the design shape: `design::dob<NQ>(plant, Ts, design::DOBSpec{.bandwidth}, opts...)` on
  * the continuous nominal plant (or `(sys, design::DOBSpec{.bandwidth}, opts...)` on a discrete one),
@@ -95,7 +96,7 @@ struct InnovationDOBSpec {
     T                        bandwidth{};     ///< Bandwidth ωb at which d̂ follows d [rad/s], finite and > 0
     damp::type_identity_t<T> leak_time{T{0}}; ///< Time constant τ with which d̂ decays between innovations [s], ≥ 0; 0 (the default) or max() is no leak, an integrator
 
-    /** @brief The same tuning in another scalar: a leak time left unbounded stays unbounded. */
+    /** @brief Returns the same tuning in another scalar: a leak time left unbounded stays unbounded. */
     template<typename U>
     [[nodiscard]] constexpr InnovationDOBSpec<U> as() const {
         static_assert(detail::member_count<InnovationDOBSpec> == 2, "InnovationDOBSpec: a member added here needs a line in as<U>()");
@@ -118,8 +119,8 @@ struct InnovationDeadband {
 };
 
 /**
- * @brief Innovation DOB design: its tuning, the per-sample innovation weight and leak
- *        it runs at Ts, its deadband and limits, and the status.
+ * @brief Holds an innovation DOB design: its tuning, the per-sample innovation weight and leak it
+ *        runs at Ts, its deadband and limits, and the status.
  */
 template<typename T = double>
 struct [[nodiscard]] InnovationDOBResult {

@@ -7,7 +7,8 @@
 
 /**
  * @file operating_point.hpp
- * @brief OperatingPoint{.x, .u, .y}: a state, an input, and an output at one point of a model
+ * @brief Defines OperatingPoint{.x, .u, .y}: a state, an input, and an output at one point of a
+ *        model.
  *
  * The point a nonlinear model is linearized about (design::linearize), the one a trim finds
  * (design::trim), and the setpoint and bias a relay test oscillates about (design::relay_test).

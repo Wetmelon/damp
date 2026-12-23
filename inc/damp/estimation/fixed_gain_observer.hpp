@@ -316,8 +316,8 @@ public:
     static constexpr bool kDeviation = Store::point || kAnchored; ///< The stored state is a deviation: from the operating point, and from the anchor
 
     /**
-     * @brief What step() and state() return: the estimate the observer holds, by const reference, or
-     *        where it stores a deviation the absolute estimate, formed on the call.
+     * @brief Names what step() and state() return: the estimate the observer holds, by const
+     *        reference, or where it stores a deviation the absolute estimate, formed on the call.
      */
     using Estimate = damp::conditional_t<kDeviation, ColVec<NX, T>, const ColVec<NX, T>&>;
 

@@ -7,8 +7,9 @@
 
 /**
  * @file model_inverse.hpp
- * @brief Feedforward from the model's inverse: design::state_feedforward → StateFeedforward (u* from a
- *        state reference) and design::output_inverse → OutputInverse (x* and u* from an output reference)
+ * @brief Designs and runs a feedforward from the model's inverse: design::state_feedforward →
+ *        StateFeedforward (u* from a state reference) and design::output_inverse → OutputInverse
+ *        (x* and u* from an output reference).
  *
  * Both run on a discrete model x⁺ = A·x + B·u. StateFeedforward takes a state reference and returns
  * the input that moves the model along it, u*ₖ = B⁺(x*ₖ₊₁ − A·x*ₖ). OutputInverse takes the
@@ -97,8 +98,9 @@ struct [[nodiscard]] StateFeedforwardResult {
     DesignStatus      status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /**
-     * @brief The operating point on the feedforward's model, present only about a point: x_op, each
-     *        delay state at u_op, and u_op (no y: it reads none), so x* and u* are absolute.
+     * @brief Holds the operating point on the feedforward's model, present only about a point:
+     *        x_op, each delay state at u_op, and u_op (no y: it reads none), so x* and u* are
+     *        absolute.
      */
     [[no_unique_address]] Point operating_point{};
 
@@ -268,8 +270,9 @@ struct [[nodiscard]] OutputInverseResult {
     size_t                  unstable_zeros{0}; ///< Number of zeros outside the unit circle, solved over the preview
 
     /**
-     * @brief Largest error of an output of C·x* + D·u* when a unit step in the reference enters at the
-     *        end of the preview: 0 without unstable zeros, above 1 an error larger than the step.
+     * @brief Gives the largest error of an output of C·x* + D·u* when a unit step in the reference
+     *        enters at the end of the preview: 0 without unstable zeros, above 1 an error larger
+     *        than the step.
      */
     T output_miss{0};
 
@@ -277,14 +280,15 @@ struct [[nodiscard]] OutputInverseResult {
     DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /**
-     * @brief The operating point on the inverse's model, present only about a point: x_op, each delay
-     *        state at u_op, u_op, and y_op on the controlled outputs, so y*, x*, and u* are absolute.
+     * @brief Holds the operating point on the inverse's model, present only about a point: x_op,
+     *        each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x*, and u*
+     *        are absolute.
      */
     [[no_unique_address]] Point operating_point{};
 
     /**
-     * @brief The controlled outputs' indices among the plant's, in order, present only about a point:
-     *        where set_operating_point reads y_op in a plant's point.
+     * @brief Lists the controlled outputs' indices among the plant's, in order, present only about
+     *        a point: where set_operating_point reads y_op in a plant's point.
      */
     [[no_unique_address]] Tracked tracked_outputs{};
 
@@ -673,7 +677,7 @@ template<size_t NX, size_t NU, typename T = float, typename Store = detail::Held
 struct StateFeedforward {
     using Command = detail::command_t<NU, T>; ///< What control returns: a number on a plant with one input, else a ColVec<NU, T>
 
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    /** @brief Holds the operating point as the store does: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
         [[no_unique_address]] Store::PointU u{}; ///< u_op
@@ -944,9 +948,9 @@ struct OutputInverse {
     static constexpr size_t ND = NU * (NP - 1);     ///< Preview steps, stacked
     using Preview = damp::array<ColVec<NU, T>, NP>; ///< y*ₖ … y*ₖ₊NP₋₁: preview[0] is now
 
-    /** @brief No controlled outputs kept: a `constexpr` design's Law has no set_operating_point. */
+    /** @brief Keeps no controlled outputs: a `constexpr` design's Law has no set_operating_point. */
     struct NoTracked {};
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    /** @brief Holds the operating point as the store does: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
         [[no_unique_address]] Store::PointU u{}; ///< u_op

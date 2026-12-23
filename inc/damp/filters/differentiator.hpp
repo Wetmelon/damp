@@ -7,8 +7,8 @@
 
 /**
  * @file differentiator.hpp
- * @brief Levant's robust exact differentiator: the derivative of a noisy or
- *        quantized signal without a linear low-pass filter chain.
+ * @brief Differentiates a noisy or quantized signal without a linear low-pass filter chain:
+ *        Levant's robust exact differentiator.
  *
  * A first-order sliding-mode (super-twisting) differentiator. Fed a measured
  * signal f(t), it produces a denoised estimate of f and its derivative ḟ.
@@ -80,7 +80,7 @@ struct ExactDifferentiatorSpec {
     }
 };
 
-/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
+/** @brief Holds the design of an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
 template<typename T = double>
 struct [[nodiscard]] ExactDifferentiatorResult {
     ExactDifferentiatorSpec<T> gains{}; ///< Second-derivative bound L and gains λ₀, λ₁

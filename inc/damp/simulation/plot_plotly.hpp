@@ -301,7 +301,7 @@ inline constexpr double panel_x_right = 1.0;
 }
 
 /**
- * @brief Legend id for subplot row (1-based): "legend", "legend2", …
+ * @brief Returns the legend id of a subplot row (1-based): "legend", "legend2", …
  *
  * Pass to Scatter::legend(...). Layout legends are configured with
  * Layout::legend(index, ...) where index 1 is the default "legend".

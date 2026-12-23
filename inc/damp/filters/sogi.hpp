@@ -516,10 +516,10 @@ struct FrequencyLimits {
     T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
-    /** @brief Whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
+    /** @brief Returns whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
     [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }
 
-    /** @brief The same limits in another scalar: an end left out stays one. */
+    /** @brief Returns the same limits in another scalar: an end left out stays one. */
     template<typename U>
     [[nodiscard]] constexpr FrequencyLimits<U> as() const {
         const auto b = damp::as<U>(Bounds<1, T>{.lower = ColVec<1, T>{lower}, .upper = ColVec<1, T>{upper}});
@@ -527,7 +527,7 @@ struct FrequencyLimits {
     }
 };
 
-/** @brief Design result for a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
+/** @brief Holds the design of a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
 template<typename T = double>
 struct [[nodiscard]] SOGIFLLResult {
     SOGIFLLSpec<T>     gains{};  ///< Starting frequency and both loops' gains

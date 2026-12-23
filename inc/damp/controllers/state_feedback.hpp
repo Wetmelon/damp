@@ -7,7 +7,8 @@
 
 /**
  * @file state_feedback.hpp
- * @brief design::state_feedback: the linear-quadratic state-feedback designs, the law picked by its options
+ * @brief Designs linear-quadratic state feedback, the law picked by its options:
+ *        design::state_feedback.
  *
  * design::state_feedback(plant, [Ts,] spec, opts...) → StateFeedbackResult, which runs as
  * StateFeedback (`Law<kRes, T>`, or `StateFeedback law{res}`) of the kind its options name, each

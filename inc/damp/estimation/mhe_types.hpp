@@ -7,8 +7,8 @@
 
 /**
  * @file mhe_types.hpp
- * @brief The types of an MHE design: the window's factor, the limits it holds, the arrival cost
- *        (RecursiveArrival), and what the design hands its runtime (MHEResult)
+ * @brief Defines the types of an MHE design: the window's factor, the limits it holds, the arrival
+ *        cost (RecursiveArrival), and what the design hands its runtime (MHEResult).
  *
  * The design is design::mhe and the runtime MHE (mhe.hpp), over detail/mhe_design.hpp.
  */
@@ -319,8 +319,8 @@ struct RecursiveArrival {
 
 /**
  * @struct MHEResult
- * @brief Moving-horizon estimator design: the window QP's data, which `design::mhe` forms and `damp::MHE`
- *        runs on.
+ * @brief Holds a moving-horizon estimator design: the window QP's data, which `design::mhe` forms
+ *        and `damp::MHE` runs on.
  *
  * The factor of the Hessian (`window`) and the constraint rows are constant. Each tick the runtime
  * forms only the gradient and the bounds, from its measurement and input ring buffers.
@@ -364,7 +364,7 @@ struct RecursiveArrival {
  */
 template<MheShape S, typename T = double>
 struct [[nodiscard]] MHEResult {
-    /** @brief The design in another scalar: as<U>()'s type. */
+    /** @brief Names the design in another scalar: as<U>()'s type. */
     template<typename U>
     using as_t = MHEResult<S, U>;
 
@@ -436,10 +436,18 @@ struct [[nodiscard]] MHEResult {
     // the point and the start
     [[no_unique_address]] Point operating_point{}; ///< The point the design runs about (Holds::point); the readings, the inputs, the estimate, and the limits are absolute
 
-    /** @brief The state the estimator starts from and reset() returns to: the InitialEstimate, absolute on the model [x; v; late readings; d], else 0 (the point about one: start_absolute). */
+    /**
+     * @brief Holds the state the estimator starts from and reset() returns to: the InitialEstimate,
+     *        absolute on the model [x; v; late readings; d], else 0 (the point about one:
+     *        start_absolute).
+     */
     ColVec<S.nxk(), T> initial_estimate{};
 
-    /** @brief About a point: true where initial_estimate is an InitialEstimate's, which set_operating_point leaves where it is; false where the estimator starts from the point, wherever it is. */
+    /**
+     * @brief Says where the estimator starts about a point: true where initial_estimate is an
+     *        InitialEstimate's, which set_operating_point leaves where it is; false where it starts
+     *        from the point, wherever it is.
+     */
     [[no_unique_address]] StartGiven start_absolute{};
 
     T Ts{0}; ///< Sample time of the design [s]: one reading, and one input held, per period
@@ -447,7 +455,11 @@ struct [[nodiscard]] MHEResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The Hessian H of the window's QP, the window full and its arrival weighted by P∞⁻¹ (positive definite), 2ρ_ε·scale_slack² on the scaled ε: formed on the call, as the estimator holds its factor by blocks and never H. */
+    /**
+     * @brief Returns the Hessian H of the window's QP, the window full and its arrival weighted by
+     *        P∞⁻¹ (positive definite), 2ρ_ε·scale_slack² on the scaled ε: formed on the call, as
+     *        the estimator holds its factor by blocks and never H.
+     */
     constexpr Matrix<NZ1, NZ1, T> hessian() const { return detail::mhe_hessian(*this, M_a, 0); }
 
     /** @brief The design in another scalar; refused (singular) when its window factor does not hold in that scalar (detail::mhe_factor_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */

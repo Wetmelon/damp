@@ -7,10 +7,10 @@
 
 /**
  * @file matrix.hpp
- * @brief The fixed-size matrix type: Matrix, ColVec, and RowVec, blocks, views and concatenation,
- *        ConstMatrix, SparsityPattern and PatternMatrix, and the traits they share. Linear algebra
- *        (factorizations, solves, eigenvalues, the SVD, matrix functions) is in linalg.hpp and
- *        its modules.
+ * @brief Includes the fixed-size matrix type: Matrix, ColVec, and RowVec, blocks, views, and
+ *        concatenation, ConstMatrix, SparsityPattern, and PatternMatrix, and the traits they share.
+ *        Linear algebra (factorizations, solves, eigenvalues, the SVD, and matrix functions) is in
+ *        linalg.hpp and its modules.
  *
  * Each part includes core.hpp itself, so the order here does not matter and the formatter may
  * sort these freely.

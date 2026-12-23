@@ -7,8 +7,8 @@
 
 /**
  * @file composition.hpp
- * @brief SISO composition: Cascade runs an outer law around an inner one, and SwitchedController
- *        hands one actuator between a normal law, an experiment, and a backup
+ * @brief Composes SISO laws: Cascade runs an outer law around an inner one, and SwitchedController
+ *        hands one actuator between a normal law, an experiment, and a backup.
  *
  * `Cascade` takes a reading for each loop, `step(r, y_outer, y_inner)`, so it is not itself a SISO
  * controller: one shared reading would regulate the inner loop to the outer one. Its outer law runs

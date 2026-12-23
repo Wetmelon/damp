@@ -8,8 +8,8 @@
 
 /**
  * @file fir_types.hpp
- * @brief The types of a FIR design: what it is given (FirSpec and FirBandSpec, their FirType and
- *        FirWindow) and the taps it gives (FirResult)
+ * @brief Defines the types of a FIR design: what it is given (FirSpec and FirBandSpec, their
+ *        FirType and FirWindow) and the taps it gives (FirResult).
  */
 
 #include "damp/backend.hpp"

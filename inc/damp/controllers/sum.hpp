@@ -7,7 +7,8 @@
 
 /**
  * @file sum.hpp
- * @brief Terms added to a law's command, behind one clamp: design::augment and design::feedforward → design::SumResult → Sum
+ * @brief Adds terms to a law's command, behind one clamp: design::augment and design::feedforward →
+ *        design::SumResult → Sum.
  */
 
 #include "damp/backend.hpp"

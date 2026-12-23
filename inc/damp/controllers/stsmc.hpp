@@ -7,9 +7,9 @@
 
 /**
  * @file stsmc.hpp
- * @brief Super-twisting (second-order sliding-mode) control: design::stsmc(spec, Ts, opts...) →
- *        STSMCResult → STSMCController, continuous finite-time rejection of a Lipschitz matched
- *        disturbance.
+ * @brief Designs and runs super-twisting (second-order sliding-mode) control: design::stsmc(spec,
+ *        Ts, opts...) → STSMCResult → STSMCController, continuous finite-time rejection of a
+ *        Lipschitz matched disturbance.
  */
 
 #include "damp/backend.hpp"

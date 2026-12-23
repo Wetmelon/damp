@@ -7,8 +7,8 @@
 
 /**
  * @file setpoint_weights.hpp
- * @brief SetpointWeights: how much of the reference acts outside the integral, among the options of
- *        design::pid and design::state_feedback
+ * @brief Sets how much of the reference acts outside the integral: SetpointWeights, among the
+ *        options of design::pid and design::state_feedback.
  */
 
 #include "damp/backend.hpp"

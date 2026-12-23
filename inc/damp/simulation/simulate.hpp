@@ -418,8 +418,9 @@ struct [[nodiscard]] SimulationResult {
     std::vector<ColVec<NU, T>> u; ///< Control input history: the input the plant received, after any InputDelay
 
     /**
-     * @brief false when the run stopped before tf: a failed solve (nfev cap, min step, an implicit stage that did not converge) or
-     *        invalid input (a period ≤ 0, an empty span, an option out of its range).
+     * @brief Says whether the run reached tf: false for a failed solve (nfev cap, min step, an
+     *        implicit stage that did not converge) or invalid input (a period ≤ 0, an empty span,
+     *        an option out of its range).
      */
     bool success{true};
 

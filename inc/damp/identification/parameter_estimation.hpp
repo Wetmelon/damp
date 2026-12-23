@@ -365,7 +365,8 @@ public:
     }
 
     /**
-     * @brief How far the data has shrunk the covariance, from 0 up to 1: scale/(scale + tr P).
+     * @brief Returns how far the data has shrunk the covariance, from 0 up to 1: scale/(scale + tr
+     *        P).
      *
      * It stays near 0 until the plant is excited and rises as the data shrinks the covariance P. `scale` is
      * the design's `confidence_scale`, the trace at which it reads 0.5. It orders estimates and is not a

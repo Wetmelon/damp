@@ -44,7 +44,7 @@ struct [[nodiscard]] StateScaling {
     StateSpace<NX, NU, NY, T, NW, NV> sys{};      ///< The model in the scaled state x̃
     damp::array<int, NX>              exponent{}; ///< x_i = 2^exponent_i · x̃_i (0: state unscaled)
 
-    /** @brief The scale factors 2^exponent: x = diag(scale)·x̃, so MATLAB®'s T (x̃ = T x) is diag(1 / scale). */
+    /** @brief Returns the scale factors 2^exponent: x = diag(scale)·x̃, so MATLAB®'s T (x̃ = T x) is diag(1 / scale). */
     constexpr ColVec<NX, T> scale() const {
         ColVec<NX, T> s{};
         for (size_t i = 0; i < NX; ++i) {

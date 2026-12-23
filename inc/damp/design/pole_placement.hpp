@@ -7,8 +7,9 @@
 
 /**
  * @file pole_placement.hpp
- * @brief State-feedback pole placement: the kernels behind design::state_feedback's Poles, the
- *        placed filter of design::observer, and matlab::place / acker
+ * @brief Places the closed-loop poles of a state feedback or a filter: the kernels behind
+ *        design::state_feedback's Poles, the placed filter of design::observer, and matlab::place
+ *        and acker.
  *
  * @defgroup pole_placement Robust pole placement
  * @brief Placement of any spectrum in any admissible Jordan structure, the eigenvectors of several inputs kept apart
@@ -66,7 +67,7 @@ namespace design {
 
 /**
  * @struct PlaceResult
- * @brief Pole-placement design result: the gain K, the achieved closed-loop poles e, and Ts
+ * @brief Holds a placed gain: K, the achieved closed-loop poles e, and Ts.
  *
  * The bare gain, what matlab::place and matlab::acker return: a law placed at the same poles,
  * which a runtime runs, is design::state_feedback(sys, [Ts,] Poles{…}, opts…)
@@ -89,7 +90,10 @@ struct [[nodiscard]] PlaceResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief Whether the design succeeded and the closed loop is stable: every pole inside the unit circle (Ts > 0) or in the left half plane (Ts = 0). */
+    /**
+     * @brief Returns whether the design succeeded and the closed loop is stable: every pole inside
+     *        the unit circle (Ts > 0) or in the left half plane (Ts = 0).
+     */
     [[nodiscard]] constexpr bool is_stable() const {
         if (!success) {
             return false;

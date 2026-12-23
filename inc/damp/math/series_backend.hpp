@@ -7,8 +7,8 @@
 
 /**
  * @file series_backend.hpp
- * @brief Freestanding runtime math backend: routes scalar math to the constexpr
- *        series in constexpr_math.hpp, pulling no hosted headers (no \<cmath\>).
+ * @brief Routes scalar math at run time to the constexpr series in constexpr_math.hpp, for a
+ *        freestanding build: it pulls no hosted headers (no \<cmath\>).
  *
  * Selected with DAMP_MATH_BACKEND_FREESTANDING. Runtime accuracy is the same
  * series used at compile time: a few ulp (float ≤ 4, double about 1), with

@@ -7,8 +7,9 @@
 
 /**
  * @file plant_model.hpp
- * @brief PlantModel: what a design on a linear model takes as its plant, a StateSpace or a model
- *        linearized about a point (design::linearize's result), and the one place a design reads it
+ * @brief Defines what a design on a linear model takes as its plant: a PlantModel, a StateSpace or
+ *        a model linearized about a point (design::linearize's result), and the one place a design
+ *        reads it.
  *
  * A design on a model has two forms, fn(sys, …, opts...) and fn(plant, Ts, …, opts...), and the
  * plant in either is a PlantModel: a StateSpace, or a model that carries its own operating point
@@ -42,9 +43,9 @@ using ::damp::detail::point_finite; // a point's: every entry finite, a design r
 } // namespace detail
 
 /**
- * @brief A model linearized about a point: its StateSpace from to_state_space(), the point as
- *        operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as
- *        at_rest(), and success and status, as design::linearize's LinearizationResult has them
+ * @brief Carries a model linearized about a point: its StateSpace from to_state_space(), the point
+ *        as operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as
+ *        at_rest(), and success and status, as design::linearize's LinearizationResult has them.
  */
 template<typename P>
 concept LinearizedModel = requires(const P& p) {
@@ -56,8 +57,8 @@ concept LinearizedModel = requires(const P& p) {
 } && detail::is_state_space_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
 
 /**
- * @brief The plant of a design on a linear model: a StateSpace, whose point is given as an
- *        OperatingPoint option (zero without one), or a LinearizedModel, which carries its own
+ * @brief Gives a design its linear plant: a StateSpace, whose point is given as an OperatingPoint
+ *        option (zero without one), or a LinearizedModel, which carries its own.
  */
 template<typename P>
 concept PlantModel = detail::is_state_space_v<P> || LinearizedModel<P>;

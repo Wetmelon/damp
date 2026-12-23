@@ -7,7 +7,8 @@
 
 /**
  * @file rls.hpp
- * @brief Recursive least squares (RLS) for online identification: design::rls and its RLS runtime
+ * @brief Identifies the parameters of a linear regression online by recursive least squares (RLS):
+ *        design::rls and its RLS runtime.
  *
  * RLS for a linear-in-parameters regression @f$ y = \phi^\top \theta + e @f$ with NP parameters,
  * one update per sample; NP = 1 is the scalar case (a ColVec<1, T> regressor converts from T).

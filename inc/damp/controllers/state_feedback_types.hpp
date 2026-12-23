@@ -7,10 +7,11 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction; BrysonWeights in design/bryson_weights.hpp,
- *        ActuatorLimits and ActuatorRateLimits in design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
- *        and what it hands its runtime
- *        (StateFeedbackResult, NoEstimator; its LqShape in lq_shape.hpp)
+ * @brief Defines the types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
+ *        BrysonWeights in design/bryson_weights.hpp, ActuatorLimits and ActuatorRateLimits in
+ *        design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in
+ *        estimation/observer.hpp) and what it hands its runtime (StateFeedbackResult, NoEstimator;
+ *        its LqShape in lq_shape.hpp).
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
  * (state_feedback_runtime.hpp), which LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
@@ -46,15 +47,15 @@
 namespace damp {
 
 /**
- * @brief The estimator of a law that measures its state: none, an empty type, so a
+ * @brief Stands for the estimator of a law that measures its state: none, an empty type, so a
  *        `[[no_unique_address]]` member of it takes no storage.
  */
 struct NoEstimator {
-    /** @brief The estimator in another scalar: still none. */
+    /** @brief Names the estimator in another scalar: still none. */
     template<typename U>
     using as_t = NoEstimator;
 
-    /** @brief Any scalar: still nothing. */
+    /** @brief Converts to any scalar: still nothing. */
     template<typename U>
     [[nodiscard]] constexpr NoEstimator as() const {
         static_assert(detail::member_count<NoEstimator> == 0, "NoEstimator: a member added here needs a line in as<U>()");
@@ -422,11 +423,14 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 Gain(T) -> Gain<1, 1, T>;
 
-/** @brief The spec of a law's gain: LQRCost or BrysonWeights for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
+/**
+ * @brief Gives a law its gain: LQRCost or BrysonWeights the LQ gain, Poles a placed one, and a Gain
+ *        one you have. The spec is an argument, never an option.
+ */
 template<typename W>
 concept GainSpec = OptionOf<W, kind::GainSpec> || OptionOf<W, kind::BrysonWeights>;
 
-/** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, an ObserverGain for one given. */
+/** @brief Gives a law's filter its gain: a KalmanNoise the Kalman gain, ObserverPoles a placed one, and an ObserverGain one you have. */
 template<typename F>
 concept FilterSpec = OptionOf<F, kind::KalmanNoise> || OptionOf<F, kind::ObserverPoles> || OptionOf<F, kind::ObserverGain>;
 
@@ -632,7 +636,7 @@ struct IntegralAction {
     size_t paired_inputs[NP]{}; ///< Zero-based index of the input paired with each integrator, each input at most once (left out: no pairing)
 };
 
-/** @brief Integral action on every tracked output, in order, one integrator each, paired with inputs. */
+/** @brief Adds integral action on every tracked output, in order, one integrator each, paired with inputs. */
 template<typename TQ, typename TE, size_t NP>
 struct IntegralAction<TQ, 0, TE, NP> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
@@ -646,7 +650,7 @@ struct IntegralAction<TQ, 0, TE, NP> {
     size_t paired_inputs[NP]{}; ///< Zero-based index of the input paired with each integrator, each input at most once (left out: no pairing)
 };
 
-/** @brief Integral action on the outputs it lists, with no pairing. */
+/** @brief Adds integral action on the outputs it lists, with no pairing. */
 template<typename TQ, size_t NL, typename TE>
 struct IntegralAction<TQ, NL, TE, 0> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
@@ -660,7 +664,7 @@ struct IntegralAction<TQ, NL, TE, 0> {
     size_t outputs[NL]{}; ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator (left out: every tracked output, in order)
 };
 
-/** @brief Integral action on every tracked output, in order, one integrator each: no list and no pairing. */
+/** @brief Adds integral action on every tracked output, in order, one integrator each: no list and no pairing. */
 template<typename TQ, typename TE>
 struct IntegralAction<TQ, 0, TE, 0> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
@@ -673,8 +677,9 @@ struct IntegralAction<TQ, 0, TE, 0> {
 };
 
 /**
- * @brief The integral action of a design: the integrated outputs, their maps of the state and the
- *        input, the per-sample step, and the maps the anti-windup moves the integrators through.
+ * @brief Holds the integral action of a design: the integrated outputs, their maps of the state and
+ *        the input, the per-sample step, and the maps the anti-windup moves the integrators
+ *        through.
  *
  * The anti-windup moves ξ through `unwind`, (∂u/∂ξ)⁺: back-calculation per unit of a clamp's excess,
  * and conditional integration per unit of what the inputs keep. Conditional integration gives the
@@ -808,7 +813,7 @@ public:
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
+    /** @brief Returns the same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     constexpr StateFeedbackResult<Shape, U, typename Observer::template as_t<U>> as() const {
         return detail::convert<T, U>(*this);
@@ -816,12 +821,13 @@ public:
 
     // ---- the gain's blocks --------------------------------------------------------------
 
-    /** @brief K's columns on the plant's states x (NU × NX): u = −state_gain()·x − … */
+    /** @brief Returns K's columns on the plant's states x (NU × NX): u = −state_gain()·x − … */
     constexpr Matrix<NU, NX, T> state_gain() const { return mat::block<NU, NX>(K, 0, 0); }
 
     /**
-     * @brief K's columns on the delay states v(k−1) … v(k−NID) of a plant whose input arrives late
-     *        (an InputDelay): the commands sent that have not reached it yet (NU × NID·NU; NID > 0).
+     * @brief Returns K's columns on the delay states v(k−1) … v(k−NID) of a plant whose input
+     *        arrives late (an InputDelay): the commands sent that have not reached it yet (NU ×
+     *        NID·NU; NID > 0).
      */
     constexpr Matrix<NU, NID * NU, T> delay_gain() const
         requires(NID > 0)
@@ -829,14 +835,14 @@ public:
         return mat::block<NU, NID * NU>(K, 0, NX);
     }
 
-    /** @brief K's columns on the integrators ξ (NU × NI; NI > 0). */
+    /** @brief Returns K's columns on the integrators ξ (NU × NI; NI > 0). */
     constexpr Matrix<NU, NI, T> integral_gain() const
         requires(kIntegral)
     {
         return mat::block<NU, NI>(K, 0, NXL);
     }
 
-    /** @brief The gain on y_ref the target gives, F = T_ur + K·T_xr (no column where the target holds no y_ref). */
+    /** @brief Returns the gain on y_ref the target gives, F = T_ur + K·T_xr (no column where the target holds no y_ref). */
     constexpr Matrix<NU, NZ, T> reference_gain() const {
         if constexpr (NZ == 0) {
             return {};
@@ -850,7 +856,7 @@ public:
     // ---- the closed loop and its state-space forms --------------------------------------
 
     /**
-     * @brief Check if the closed loop is stable: every pole strictly inside the unit circle
+     * @brief Returns whether the closed loop is stable: every pole strictly inside the unit circle
      *        (Ts > 0), or strictly in the left half plane (Ts = 0). False for a failed design.
      */
     [[nodiscard]] constexpr bool is_stable() const {

@@ -8,9 +8,10 @@
 
 /**
  * @file frequency_response_types.hpp
- * @brief The types of a measured frequency response: its points (FrfPoint) and its estimator's design
- *        (FrequencyResponseEstimatorResult), then what is read from it, the resonances (ResonantMode,
- *        ModeExtractorSpec, ModeExtractorResult, and FrfFeatureResult) and the margins (FrfMargins)
+ * @brief Defines the types of a measured frequency response: its points (FrfPoint) and its
+ *        estimator's design (FrequencyResponseEstimatorResult), then what is read from it, the
+ *        resonances (ResonantMode, ModeExtractorSpec, ModeExtractorResult, and FrfFeatureResult)
+ *        and the margins (FrfMargins).
  */
 
 #include "damp/backend.hpp"

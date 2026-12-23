@@ -7,9 +7,9 @@
 
 /**
  * @file explicit_mpc.hpp
- * @brief Explicit MPC: design::mpc's QP solved offline over a range of its parameter
- *        (design::explicit_mpc), and the piecewise-affine law that replaces the QP solver on the
- *        tick (PiecewiseAffineLaw), run by MPC.
+ * @brief Solves design::mpc's QP offline over a range of its parameter (design::explicit_mpc), and
+ *        replaces the QP solver on MPC's tick with the piecewise-affine law it gives
+ *        (PiecewiseAffineLaw).
  */
 
 #include "damp/backend.hpp"
@@ -30,7 +30,10 @@
 
 namespace damp {
 
-/** @brief What PiecewiseAffineLaw::evaluate returns: the law's value, the region it came from, and whether a region holds the parameter. */
+/**
+ * @brief Holds what PiecewiseAffineLaw::evaluate returns: the law's value, the region it came from,
+ *        and whether a region holds the parameter.
+ */
 template<size_t NL, typename T>
 struct [[nodiscard]] PiecewiseAffineResult {
     ColVec<NL, T> value{};                   ///< F·θ + g of the region
@@ -102,9 +105,9 @@ struct PiecewiseAffineLaw {
     damp::array<Count, NR_max>                      facet_count{};  ///< Each region's facets used, the first of its facets
 
     /**
-     * @brief The law @p other in this one's room: its regions, their facets, and its hyperplanes, as a
-     *        `constexpr` design's Law keeps them, sized on the design's own counts. One that does not
-     *        fit holds no region, and evaluate refuses every θ.
+     * @brief Returns the law @p other in this one's room: its regions, their facets, and its
+     *        hyperplanes, as a `constexpr` design's Law keeps them, sized on the design's own
+     *        counts. One that does not fit holds no region, and evaluate refuses every θ.
      */
     template<size_t NR2, size_t NF2, size_t NP2>
     [[nodiscard]] static constexpr PiecewiseAffineLaw fitted(const PiecewiseAffineLaw<NTH, NL, NR2, NF2, T, NP2>& other) {
@@ -135,7 +138,7 @@ struct PiecewiseAffineLaw {
         return out;
     }
 
-    /** @brief The law at @p theta: the map of the region it lies in, or of the nearest one. */
+    /** @brief Evaluates the law at @p theta: the map of the region it lies in, or of the nearest one. */
     constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
         PiecewiseAffineResult<NL, T> out{};
         if (regions == 0 || !mat::all_of(theta, [](T v) { return damp::isfinite(v); })) {

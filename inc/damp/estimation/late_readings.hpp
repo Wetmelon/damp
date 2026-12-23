@@ -146,7 +146,7 @@ public:
 
     using T = damp::remove_cvref_t<decltype(damp::declval<const Filter&>().sample_time())>; ///< Scalar type
 
-    /** @brief Whether @p H is one of the sensors named: only their readings can be held and applied again. */
+    /** @brief Says whether @p H is one of the sensors named: only their readings can be held and applied again. */
     template<typename H>
     static constexpr bool holds = (damp::is_same_v<H, Hs> || ...);
 

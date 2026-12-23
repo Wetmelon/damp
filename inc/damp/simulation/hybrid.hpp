@@ -89,7 +89,10 @@ struct [[nodiscard]] HybridSimulationResult {
     std::vector<ColVec<NU, T>> u{};    ///< Held input at each sample
     std::vector<std::size_t>   mode{}; ///< Active mode at each sample
 
-    /** @brief false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule. */
+    /**
+     * @brief Says whether the run reached tf: false for max_events, an invalid mode or span, a
+     *        non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule.
+     */
     bool success{true};
 
     std::size_t event_count{0}; ///< Events applied

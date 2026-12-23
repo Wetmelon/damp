@@ -66,35 +66,38 @@ struct MheShape {
     InputDelayStates delay{InputDelayStates::held}; ///< Who holds the input delay states: the runtime, or the window where an InputDisturbance adds d to them
     Holds            parts{Holds::none};            ///< What the estimator holds beyond its window: `Holds::point`, an operating point
 
-    /** @brief The plant's states, then its input delay states: where the late readings' states start on the model. */
+    /** @brief Returns the plant's states and its input delay states: where the late readings' states start on the model. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
 
-    /** @brief The late readings' delay states, nod per output. */
+    /** @brief Returns the late readings' delay states, nod per output. */
     [[nodiscard]] constexpr size_t nxr() const { return nod * ny; }
 
-    /** @brief The model before the disturbance: the plant's states, the input delay states, then the late readings'. */
+    /** @brief Returns the states of the model before the disturbance: the plant's, the input delay states, then the late readings'. */
     [[nodiscard]] constexpr size_t nxe() const { return nxl() + nxr(); }
 
-    /** @brief The filter's states, the model [x; v; late readings; d]: what `MHE::state()` returns. */
+    /** @brief Returns the filter's states, the model [x; v; late readings; d]: what `MHE::state()` returns. */
     [[nodiscard]] constexpr size_t nxk() const { return nxe() + nd; }
 
     /** @brief Whether the runtime holds the input delay states (false: the window estimates them). */
     [[nodiscard]] constexpr bool holds_input_delay() const { return delay == InputDelayStates::held; }
 
-    /** @brief The input delay states the runtime holds, the inputs applied over the last nid periods (0 where the window estimates them). */
+    /**
+     * @brief Returns the input delay states the runtime holds, the inputs applied over the last nid
+     *        periods (0 where the window estimates them).
+     */
     [[nodiscard]] constexpr size_t nxd() const { return holds_input_delay() ? (nid * nu) : 0; }
 
     /**
-     * @brief The states the window estimates at each sample: the model's but the input delay states the
-     *        runtime holds, and the late readings' past the first of each output, which are earlier
-     *        window states' readings.
+     * @brief Returns the states the window estimates at each sample: the model's but the input
+     *        delay states the runtime holds, and the late readings' past the first of each output,
+     *        which are earlier window states' readings.
      */
     [[nodiscard]] constexpr size_t nxw() const { return nxk() - nxd() - ((nod > 1) ? ((nod - 1) * ny) : 0); }
 
-    /** @brief The inputs the runtime takes, [u; d]: u, then the measured disturbance. */
+    /** @brief Returns the inputs the runtime takes, [u; d]: u, then the measured disturbance. */
     [[nodiscard]] constexpr size_t nut() const { return nu + nm; }
 
-    /** @brief The inputs the window reads, [u; d; v]: the runtime's, then the input delay states it holds. */
+    /** @brief Returns the inputs the window reads, [u; d; v]: the runtime's, then the input delay states it holds. */
     [[nodiscard]] constexpr size_t nuw() const { return nut() + nxd(); }
 
     /** @brief Whether the estimator runs about an operating point. */

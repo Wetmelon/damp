@@ -7,8 +7,8 @@
 
 /**
  * @file pll.hpp
- * @brief Phase-locked loops for grid and signal synchronization: design::pll → ThreePhasePLL,
- *        SinglePhasePLL, and DSOGIPLL.
+ * @brief Synchronizes to a grid or another periodic signal with a phase-locked loop: design::pll →
+ *        ThreePhasePLL, SinglePhasePLL, and DSOGIPLL.
  *
  * Every PLL takes the same design call, `design::pll({.frequency, .omega_n, .damping_ratio}, Ts, opts...)`:
  * the loop filter's PI from the phase loop's natural frequency and damping, about the frequency it
@@ -193,8 +193,8 @@ template<typename T = double>
 PositiveSequence(T, bool) -> PositiveSequence<detail::literal_scalar_t<T>>;
 
 /**
- * @brief Design result for a phase-locked loop: its spec, its period, its frequency band, its loop
- *        filter's PI design, the input it locks to, and whether and why it failed.
+ * @brief Holds the design of a phase-locked loop: its spec, its period, its frequency band, its
+ *        loop filter's PI design, the input it locks to, and whether and why it failed.
  *
  * @tparam Input What it locks to: ThreePhase, SinglePhase, or PositiveSequence. It selects the runtime
  *               that `Law<kRes, T>` and `PLL pll{res}` are.

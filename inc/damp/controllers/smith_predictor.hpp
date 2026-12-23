@@ -7,8 +7,9 @@
 
 /**
  * @file smith_predictor.hpp
- * @brief Smith predictor dead-time compensator: design::smith_predictor(model, Ts, design::InputDelay<N>{θ},
- *        primary, opts...) → SmithPredictorResult → SmithPredictor, any SISO law as the primary
+ * @brief Compensates a plant's dead time around any SISO law, its primary (a Smith predictor):
+ *        design::smith_predictor(model, Ts, design::InputDelay<N>{θ}, primary, opts...) →
+ *        SmithPredictorResult → SmithPredictor.
  *
  * Classic structure (Smith 1957): a primary controller @f$C@f$ designed for the
  * delay-free plant model @f$\hat{G}@f$ is wrapped with a parallel model path so the
@@ -139,7 +140,7 @@ struct [[nodiscard]] SmithPredictorResult {
     }
 
     /**
-     * @brief The continuous primary C(s): the packed PID's gains
+     * @brief Returns the continuous primary C(s): the packed PID's gains.
      *
      * The delay is not in this rational map (Smith hides θ from C): C(s) is
      * `primary_pid().to_continuous_transfer_function()`. Failed designs, and a result whose Ts is
