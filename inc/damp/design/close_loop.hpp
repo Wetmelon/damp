@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/shown_modes.hpp"

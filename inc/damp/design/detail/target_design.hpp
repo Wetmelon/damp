@@ -33,6 +33,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"

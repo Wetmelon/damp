@@ -15,8 +15,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/stability.hpp"

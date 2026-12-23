@@ -14,9 +14,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
-#include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
