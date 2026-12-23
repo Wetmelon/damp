@@ -34,9 +34,18 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/disturbance.hpp"
+#include "damp/design/handover.hpp"
+#include "damp/design/margins.hpp"
+#include "damp/design/measurement_filter.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/design/state_limits.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/access.hpp"
+#include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
+#include "damp/estimation/observer.hpp"
+#include "damp/filters/iir_design.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -90,6 +99,53 @@ inline constexpr auto                  kEscBand = design::esc({.dither_amplitude
 inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 
+// Each design bare, and with one option: what the option holds is held only where the design gives it.
+constexpr design::OperatingPoint      kHeldAt{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}};
+constexpr design::MeasuredDisturbance kMeasured{.Bd = Matrix{{0.0}, {0.5}}};
+constexpr design::InputDisturbance    kWalk{.walk = 1.0};
+constexpr design::InputDelay<1>       kLateInput{0.005};
+constexpr design::OutputDelay<1>      kLateReading{0.005};
+constexpr design::Require             kMargin{.phase_margin = 30.0};
+
+template<const auto&... Opts>
+inline constexpr auto kPidOn = design::pid(design::FOPDT{.K = 0.1, .L = 0.02, .tau = 0.5}, 0.01, design::SIMC{.tau_c = 0.15}, Opts...);
+template<const auto&... Opts>
+inline constexpr auto kLqOn = design::state_feedback(kCart, 0.01, kWeights, Opts...);
+template<const auto&... Opts>
+inline constexpr auto kMpcOn = design::mpc<6, 2>(kCart, 0.01, design::MPCCost{.Qy = 10.0}, design::TrackedOutputs{}, Opts...);
+template<const auto&... Opts>
+inline constexpr auto kKalmanOn = design::kalman(kCart, 0.01, kNoise, Opts...);
+template<const auto&... Opts>
+inline constexpr auto kPlacedOn = design::observer(kCart, 0.01, design::ObserverPoles{0.8, 0.82}, Opts...);
+template<const auto&... Opts>
+inline constexpr auto kMheOn = design::mhe<3>(kCart, 0.01, kNoise, Opts...);
+
+constexpr design::MeasurementFilter kReadingFilter{design::lowpass<1>({.cutoff = 10.0}, 0.01)};
+constexpr design::OperatingPoint    kStepTestAt{.x = {}, .u = {1.0}, .y = {1.0}};
+constexpr design::TrackedOutputs<>  kTracked{};
+constexpr design::IntegralAction    kIntegral{.Q = 80.0};
+constexpr design::Handover          kFade{.fade_time = 0.1};
+constexpr design::StateLimits       kLean{.states = {1}, .outer = {0}, .lower = -0.3, .upper = 0.3};
+constexpr design::StateLimits       kSpeed{.states = {1}, .lower = {-0.4}, .upper = {0.4}};
+constexpr design::InitialEstimate   kStart{0.1, 0.0};
+constexpr design::DareCost          kDare{};
+constexpr design::HoldSteps         kHold{2, 4};
+constexpr design::QPIterations      kIterations{20};
+
+/** @brief The option of @p With holds RAM on its ::Tunable, and on no store does the design without it hold more. */
+template<const auto& Bare, const auto& With>
+inline constexpr bool holds_its_own = sizeof(Law<Bare, float>) <= sizeof(Law<With, float>) && sizeof(typename Law<Bare, float>::Tunable) < sizeof(typename Law<With, float>::Tunable)
+                                   && sizeof(typename Law<Bare, float>::Dense) <= sizeof(typename Law<With, float>::Dense);
+
+/** @brief The option of @p With is read at design time alone, or changes a number the law holds anyway: the same RAM on every store. */
+template<const auto& Bare, const auto& With>
+inline constexpr bool holds_nothing = sizeof(Law<Bare, float>) == sizeof(Law<With, float>) && sizeof(typename Law<Bare, float>::Tunable) == sizeof(typename Law<With, float>::Tunable)
+                                   && sizeof(typename Law<Bare, float>::Dense) == sizeof(typename Law<With, float>::Dense);
+
+/** @brief The same on the recursive filter of a Kalman design. */
+template<const auto& Bare, const auto& With>
+inline constexpr bool recursive_holds_no_more = sizeof(typename Law<Bare, float>::Recursive) <= sizeof(typename Law<With, float>::Recursive);
+
 /**
  * @brief A SISO law of a design that gives no limit: the getters read them unbounded, and set_limits has
  *        no place for one, which is refused at compile time (checks/refusals/)
@@ -127,6 +183,31 @@ TEST_SUITE("Pay for what you use") {
         static_assert(!detail::Access::holds_limit<Law<kPidBare, float>, design::kind::ActuatorLimits> && !detail::Access::holds_limit<Law<kPidBare, float>, design::kind::ActuatorRateLimits>);
         static_assert(detail::Access::holds_limit<Law<kPidAll, float>, design::kind::ActuatorLimits> && detail::Access::holds_limit<Law<kPidAll, float>, design::kind::ActuatorRateLimits>);
         static_assert(detail::Access::holds_limit<Law<kPidBare, float>::Dense, design::kind::ActuatorLimits> && detail::Access::holds_limit<Law<kPidBare, float>::Dense, design::kind::ActuatorRateLimits>);
+    }
+
+    TEST_CASE("an option of a PID, an LQ law, an MPC, an MHE, or a filter holds RAM only where the design gives it") {
+        static_assert(holds_its_own<kPidOn<>, kPidOn<kStepTestAt>>);
+        static_assert(holds_its_own<kLqOn<>, kLqOn<kHeldAt>> && holds_its_own<kLqOn<>, kLqOn<kLateInput>> && holds_its_own<kLqOn<>, kLqOn<kMeasured>> && holds_its_own<kLqOn<>, kLqOn<kTracked>>);
+        static_assert(holds_its_own<kLqOn<>, kLqOn<kRate>> && holds_its_own<kLqOn<>, kLqOn<kFade>> && holds_its_own<kLqOn<>, kLqOn<kLean>> && holds_its_own<kLqOn<kTracked>, kLqOn<kIntegral>>);
+        static_assert(holds_its_own<kLqOn<>, kLqOn<kNoise>> && holds_its_own<kLqOn<kNoise>, kLqOn<kNoise, kLateReading>> && holds_its_own<kLqOn<kNoise, kTracked>, kLqOn<kNoise, kWalk>>);
+        static_assert(holds_its_own<kMpcOn<>, kMpcOn<kHeldAt>> && holds_its_own<kMpcOn<>, kMpcOn<kLateInput>> && holds_its_own<kMpcOn<>, kMpcOn<kMeasured>> && holds_its_own<kMpcOn<>, kMpcOn<kHold>>);
+        static_assert(holds_its_own<kMpcOn<>, kMpcOn<kNoise>> && holds_its_own<kMpcOn<kNoise>, kMpcOn<kNoise, kLateReading>> && holds_its_own<kMpcOn<kBox>, kMpcOn<kBox, kHeldAt>>);
+        static_assert(holds_its_own<kMheOn<>, kMheOn<kHeldAt>> && holds_its_own<kMheOn<>, kMheOn<kLateInput>> && holds_its_own<kMheOn<>, kMheOn<kLateReading>> && holds_its_own<kMheOn<>, kMheOn<kMeasured>>);
+        static_assert(holds_its_own<kMheOn<>, kMheOn<kWalk>> && holds_its_own<kMheOn<>, kMheOn<kSpeed>>);
+        static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kHeldAt>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateInput>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateReading>>);
+        static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kMeasured>> && holds_its_own<kKalmanOn<>, kKalmanOn<kWalk>> && holds_its_own<kKalmanOn<kWalk>, kKalmanOn<kWalk, kLoad>>);
+        static_assert(recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kHeldAt>> && recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kLateReading>> && recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kWalk>>);
+        static_assert(holds_its_own<kPlacedOn<>, kPlacedOn<kHeldAt>> && holds_its_own<kPlacedOn<>, kPlacedOn<kLateInput>> && holds_its_own<kPlacedOn<>, kPlacedOn<kLateReading>>);
+    }
+
+    TEST_CASE("an option that only the design reads costs its law no RAM") {
+        //! A MeasurementFilter is in the loop the gains are tuned on, and the firmware ticks it itself: the law does not hold it.
+        static_assert(holds_nothing<kPidOn<>, kPidOn<kReadingFilter>> && holds_nothing<kPidOn<>, kPidOn<kLateInput>> && holds_nothing<kPidOn<>, kPidOn<kMargin>>);
+        static_assert(holds_nothing<kLqOn<>, kLqOn<kMargin>> && holds_nothing<kMpcOn<>, kMpcOn<kMargin>> && holds_nothing<kMpcOn<>, kMpcOn<kDare>>);
+        static_assert(holds_nothing<kMpcOn<kBox>, kMpcOn<kBox, kIterations>> && holds_nothing<kMheOn<kSpeed>, kMheOn<kSpeed, kIterations>>);
+        //! A start is a constant of the Law, and a member of the others with the option or without, 0 there.
+        static_assert(holds_nothing<kLqOn<kNoise>, kLqOn<kNoise, kStart>> && holds_nothing<kMpcOn<kNoise>, kMpcOn<kNoise, kStart>> && holds_nothing<kKalmanOn<>, kKalmanOn<kStart>>);
+        static_assert(holds_nothing<kPlacedOn<>, kPlacedOn<kStart>> && holds_nothing<kMheOn<>, kMheOn<kStart>>);
     }
 
     TEST_CASE_TEMPLATE("every SISO law's Law refuses a limit its design left out, its Law sets none; ::Dense takes it", T, float, double) {
@@ -415,12 +496,12 @@ TEST_SUITE("Pay for what you use") {
         for (int k = 0; k < 20; ++k) {
             static_cast<void>(free.step(1.0, 0.0, 0.0));
         }
-        CHECK(free.outer().i_term() > 1.0); // 20 ticks of Káµ¢Â·T_sÂ·1, never held
+        CHECK(free.outer().i_term() > 1.0); // 20 ticks of Kᵢ·T_s·1, never held
     }
 
     TEST_CASE("PIDController: a back_calculate after a measured tick that did not run gives nothing back") {
         auto pid = PIController<double>{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, kBox)};
-        static_cast<void>(pid.step(0.1, 0.0)); // inside the limits: the tick added Káµ¢Â·T_sÂ·0.1 to the integral
+        static_cast<void>(pid.step(0.1, 0.0)); // inside the limits: the tick added Kᵢ·T_s·0.1 to the integral
         const double held = pid.i_term();
         REQUIRE(held > 0.0);
         static_cast<void>(pid.step(10.0, 0.0, -1.0)); // no period: the state holds

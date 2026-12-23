@@ -6,9 +6,21 @@
 // ticks of one build, so it needs no stored budget and does not move with the compiler.
 //
 // Each tick is pfu__<family>__<option>__<spelling>, extern "C" so its symbol is its name, and
-// flatten so its size is the whole tick, inlined. A tracking time is not here: it replaces the
-// default anti-windup (conditional integration) rather than adding to it, and on the Law, whose
-// gains are constants, back-calculation can be the shorter of the two.
+// flatten so its size is the whole tick, inlined.
+//
+// An option without a row, on pid, state_feedback, mpc, kalman, observer, and mhe, adds no code to compare:
+// - AntiWindup's tracking time replaces the default anti-windup (conditional integration) rather than
+//   adding to it, and on the Law, whose gains are constants, back-calculation can be the shorter of the two.
+// - Read by the design alone: a Require, pid's InputDelay and MeasurementFilter (the firmware ticks the filter
+//   itself, ahead of the law), and an MPC's DareCost and TerminalCost.
+// - A number the tick reads anyway: SlackWeight, QPIterations, a KalmanNoise's or ObserverPoles' gain, and
+//   an ObserverGain's.
+// - A start, which reset() reads and the tick does not: InitialEstimate and InitialCovariance.
+// tests/test_pay_for_use.cpp compares the RAM of the same options.
+//
+// One option left out does cost code, and has no row until it does not: RecursiveArrival. An MHE holds its
+// design as a member, so its tick reads whether the arrival's covariance is propagated at run time and
+// carries both: 1.7 kB of the 5.7 kB of a bare MHE on two states, and its RAM is the same with the option.
 
 #include <numbers>
 
@@ -116,16 +128,26 @@ constexpr auto kLqrRate = lqr_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2
 constexpr auto kLqrDemand = lqr_of(StateLimits{.states = {1}, .outer = {0}, .lower = -0.3, .upper = 0.3});
 constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
+constexpr auto kLqrDelay = lqr_of(InputDelay<1>{0.005});                        // the command still on its way: K's gain on it, and its memory
+constexpr auto kLqrMeasured = lqr_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}});
+
+constexpr auto kLqrTracked = lqr_of(TrackedOutputs{}); // y_ref's feedforward, and what each way to hold y_ref adds to it
 
 constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0}, SetpointWeights{.b = 0.0}); // the integrators alone
 constexpr auto kLqiFeedforward = lqr_of(IntegralAction{.Q = 80.0});                     // y_ref's feedforward beside them
 constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0}, IntegralLimits{.lower = -1.0, .upper = 1.0}, SetpointWeights{.b = 0.0});
 constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0}, SetpointWeights{.b = 0.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // and y_ref at the point
 
+constexpr OperatingPoint kHeldAt{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}; // a point that the filters, the MPCs, and the MHEs run about
+
 constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
 constexpr auto              kLqgInput = lqr_of(kNoise, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // the filter's y − y_op and u − u_op
+constexpr auto              kLqgDelay = lqr_of(kNoise, InputDelay<1>{0.005});
+constexpr auto              kLqgLate = lqr_of(kNoise, OutputDelay<1>{0.005});
+
+constexpr auto kLqgTracked = lqr_of(kNoise, TrackedOutputs{}); // without the disturbance model of kLqgDistBare
 
 constexpr auto kLqgDistBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
 constexpr auto kLqgDistDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
@@ -144,6 +166,17 @@ constexpr auto kMpcInteger = mpc_of(IntegerInputs{0});
 constexpr auto kMpcHold = mpc_of(HoldSteps{2, 4}); // code of its own only under a Preview: Ru's target over each hold
 constexpr auto kMpcCoupled = mpc_of(CoupledLimits{.Eu = 1.0, .Ey = 0.5, .upper = {1.5}});
 constexpr auto kMpcState = mpc_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
+constexpr auto kMpcPoint = mpc_of(kHeldAt); // x − x_op, y_ref − y_op, and u_op + δu
+constexpr auto kMpcDelay = mpc_of(InputDelay<1>{0.005});
+constexpr auto kMpcMeasured = mpc_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}});
+constexpr auto kMpcFiltered = mpc_of(kNoise); // without the disturbance model of kMpcDistBare
+
+// An InvariantSet keeps rows on the last state, and a move at every step (NC = NP): on an integrator, whose set has few.
+constexpr auto mpc_terminal_of(const auto&... opts) {
+    return mpc<3, 3>(StateSpace{.A = Matrix{{0.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.5, MPCCost{.Qy = 10.0}, TrackedOutputs{}, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, opts...);
+}
+constexpr auto kMpcTerminalBare = mpc_terminal_of();
+constexpr auto kMpcTerminalSet = mpc_terminal_of(InvariantSet<16>{});
 
 // With a measured disturbance: held over the horizon, or over it (a DisturbancePreview).
 constexpr auto mpc_measured_of(const auto&... opts) {
@@ -158,6 +191,8 @@ constexpr auto mpc_dist_of(const auto&... opts) {
 constexpr auto kMpcDistBare = mpc_dist_of();
 constexpr auto kMpcDistInput = mpc_dist_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto kMpcDistDisturbance = mpc_dist_of(DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto kMpcDistPoint = mpc_dist_of(kHeldAt);
+constexpr auto kMpcDistLate = mpc_dist_of(OutputDelay<1>{0.005});
 
 constexpr auto mhe_of(const auto&... opts) {
     return mhe<3>(kCart, 0.01, kNoise, InputDisturbance{.walk = 1.0}, opts...);
@@ -165,6 +200,33 @@ constexpr auto mhe_of(const auto&... opts) {
 constexpr auto kMheBare = mhe_of();
 constexpr auto kMheState = mhe_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 constexpr auto kMheDisturbance = mhe_of(DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto kMhePoint = mhe_of(kHeldAt); // u − u_op, and x̂ + x_op
+constexpr auto kMheDelay = mhe_of(InputDelay<1>{0.005});
+constexpr auto kMheLate = mhe_of(OutputDelay<1>{0.005});
+constexpr auto kMheMeasured = mhe_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}});
+
+constexpr auto kMheFree = mhe<3>(kCart, 0.01, kNoise); // without the disturbance model of kMheBare
+
+// The filters alone: a Kalman design on its fixed gain and on the recursive filter, and an observer of
+// placed poles, on the fixed gain. With a disturbance model, which a DisturbanceLimits needs, a family of its own.
+constexpr auto kalman_of(const auto&... opts) {
+    return kalman(kCart, 0.01, kNoise, opts...);
+}
+constexpr auto kKalmanBare = kalman_of();
+constexpr auto kKalmanPoint = kalman_of(kHeldAt); // y − y_op, u − u_op, and x̂ + x_op
+constexpr auto kKalmanDelay = kalman_of(InputDelay<1>{0.005});
+constexpr auto kKalmanLate = kalman_of(OutputDelay<1>{0.005});
+constexpr auto kKalmanLoad = kalman_of(InputDisturbance{.walk = 1.0});
+constexpr auto kKalmanMeasured = kalman_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}});
+constexpr auto kKalmanDistDisturbance = kalman_of(InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto kKalmanDistPoint = kalman_of(InputDisturbance{.walk = 1.0}, kHeldAt);
+
+constexpr auto observer_of(const auto&... opts) {
+    return observer(kCart, 0.01, ObserverPoles{0.8, 0.82}, opts...);
+}
+constexpr auto kObserverBare = observer_of();
+constexpr auto kObserverPoint = observer_of(kHeldAt);
+constexpr auto kObserverDelay = observer_of(InputDelay<1>{0.005});
 
 // The LQG on a nonlinear model linearized (#396): at the origin with no point, which the design
 // runs about none, and at a point where u = x + x³ holds it, which it runs about. The origin
@@ -331,6 +393,50 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
         return law.step(ColVec{y}, ColVec{u})(0);                                              \
     }
 
+// An estimator's own input u, and with a measured disturbance d after it.
+#define PFU_MEASURED_ESTIMATOR(family, option, res)                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y, float u, float d) { \
+        static constinit Law<res, float>::Tunable law;                                                  \
+        return law.step(ColVec{y}, ColVec{u, d})(0);                                                    \
+    }                                                                                                   \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y, float u, float d) {     \
+        static constinit Law<res, float> law;                                                           \
+        return law.step(ColVec{y}, ColVec{u, d})(0);                                                    \
+    }
+
+// An MHE's predict alone. Its update solves the window's QP, 10 to 30 kB in which a point is a dozen
+// operations, less than the compiler's layout of the rest moves: with the update, the tick about a point is the
+// shorter by 12 bytes of 9752.
+#define PFU_PREDICT(family, option, res)                                              \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float u) { \
+        static constinit Law<res, float>::Tunable law;                                \
+        law.predict(ColVec{u});                                                       \
+        return law.state_estimate()(0);                                               \
+    }                                                                                 \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float u) {     \
+        static constinit Law<res, float> law;                                         \
+        law.predict(ColVec{u});                                                       \
+        return law.state_estimate()(0);                                               \
+    }
+
+// A Kalman design on the recursive filter, whose covariance the tick carries.
+#define PFU_RECURSIVE(family, option, res)                                                       \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__recursive(float y, float u) { \
+        static constinit Law<res, float>::Recursive law;                                         \
+        return law.step(ColVec{y}, ColVec{u})(0);                                                \
+    }
+
+// A law on the state with a measured disturbance.
+#define PFU_MEASURED_STATE(family, option, res)                                                           \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float d, float x0, float x1) { \
+        static constinit Law<res, float>::Tunable law;                                                    \
+        return law.step(ColVec{d}, ColVec{x0, x1});                                                       \
+    }                                                                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float d, float x0, float x1) {     \
+        static constinit Law<res, float> law;                                                             \
+        return law.step(ColVec{d}, ColVec{x0, x1});                                                       \
+    }
+
 PFU_SISO(pid, bare, kPidBare)
 PFU_SISO(pid, input, kPidInput)
 PFU_SISO(pid, rate, kPidRate)
@@ -386,6 +492,12 @@ PFU_STATE(lqr, rate, kLqrRate)
 PFU_STATE(lqr, demand, kLqrDemand)
 PFU_STATE(lqr, handover, kLqrHandover)
 PFU_STATE(lqr, point, kLqrPoint)
+PFU_STATE(lqr, delay, kLqrDelay)
+PFU_MEASURED_STATE(lqr, measured, kLqrMeasured)
+PFU_TRACKING(lqr, tracked, kLqrTracked)
+
+PFU_TRACKING(lqr_tracked, bare, kLqrTracked)
+PFU_TRACKING(lqr_tracked, integral, kLqiFeedforward)
 
 PFU_TRACKING(lqi, bare, kLqiBare)
 PFU_TRACKING(lqi, feedforward, kLqiFeedforward)
@@ -395,6 +507,11 @@ PFU_TRACKING(lqi, point, kLqiPoint)
 PFU_FILTERED(lqg, bare, kLqgBare)
 PFU_FILTERED(lqg, input, kLqgInput)
 PFU_FILTERED(lqg, point, kLqgPoint)
+PFU_FILTERED(lqg, delay, kLqgDelay)
+PFU_FILTERED(lqg, late, kLqgLate)
+
+PFU_OFFSET(lqg_tracked, bare, kLqgTracked)
+PFU_OFFSET(lqg_tracked, load, kLqgDistBare)
 
 PFU_FILTERED(lqg_lin, bare, kLqgLinBare)
 PFU_FILTERED(lqg_lin, point, kLqgLinPoint)
@@ -410,6 +527,12 @@ PFU_TRACKING(mpc, output, kMpcOutput)
 PFU_TRACKING(mpc, state, kMpcState)
 PFU_TRACKING(mpc, integer, kMpcInteger)
 PFU_TRACKING(mpc, coupled, kMpcCoupled)
+PFU_TRACKING(mpc, point, kMpcPoint)
+PFU_TRACKING(mpc, delay, kMpcDelay)
+PFU_MEASURED(mpc, measured, kMpcMeasured)
+
+PFU_OFFSET(mpc_terminal, bare, kMpcTerminalBare)
+PFU_OFFSET(mpc_terminal, set, kMpcTerminalSet)
 
 PFU_PREVIEW(mpc_preview, bare, kMpcBare)
 PFU_PREVIEW(mpc_preview, hold, kMpcHold)
@@ -420,10 +543,49 @@ PFU_MEASURED_AHEAD(mpc_measured, ahead, kMpcMeasuredAhead)
 PFU_OFFSET(mpc_dist, bare, kMpcDistBare)
 PFU_OFFSET(mpc_dist, input, kMpcDistInput)
 PFU_OFFSET(mpc_dist, disturbance, kMpcDistDisturbance)
+PFU_OFFSET(mpc_dist, point, kMpcDistPoint)
+PFU_OFFSET(mpc_dist, late, kMpcDistLate)
+
+PFU_OFFSET(mpc_filtered, bare, kMpcFiltered)
+PFU_OFFSET(mpc_filtered, load, kMpcDistBare)
 
 PFU_ESTIMATOR(mhe, bare, kMheBare)
 PFU_ESTIMATOR(mhe, state, kMheState)
 PFU_ESTIMATOR(mhe, disturbance, kMheDisturbance)
+PFU_ESTIMATOR(mhe, delay, kMheDelay)
+PFU_ESTIMATOR(mhe, late, kMheLate)
+PFU_MEASURED_ESTIMATOR(mhe, measured, kMheMeasured)
+
+PFU_PREDICT(mhe_predict, bare, kMheBare)
+PFU_PREDICT(mhe_predict, point, kMhePoint)
+
+PFU_ESTIMATOR(mhe_free, bare, kMheFree)
+PFU_ESTIMATOR(mhe_free, load, kMheBare)
+
+PFU_ESTIMATOR(kalman, bare, kKalmanBare)
+PFU_ESTIMATOR(kalman, point, kKalmanPoint)
+PFU_ESTIMATOR(kalman, delay, kKalmanDelay)
+PFU_ESTIMATOR(kalman, late, kKalmanLate)
+PFU_ESTIMATOR(kalman, load, kKalmanLoad)
+PFU_MEASURED_ESTIMATOR(kalman, measured, kKalmanMeasured)
+
+PFU_ESTIMATOR(kalman_dist, bare, kKalmanLoad)
+PFU_ESTIMATOR(kalman_dist, disturbance, kKalmanDistDisturbance)
+PFU_ESTIMATOR(kalman_dist, point, kKalmanDistPoint)
+
+PFU_RECURSIVE(kalman, bare, kKalmanBare)
+PFU_RECURSIVE(kalman, point, kKalmanPoint)
+PFU_RECURSIVE(kalman, delay, kKalmanDelay)
+PFU_RECURSIVE(kalman, late, kKalmanLate)
+PFU_RECURSIVE(kalman, load, kKalmanLoad)
+
+PFU_RECURSIVE(kalman_dist, bare, kKalmanLoad)
+PFU_RECURSIVE(kalman_dist, disturbance, kKalmanDistDisturbance)
+PFU_RECURSIVE(kalman_dist, point, kKalmanDistPoint)
+
+PFU_ESTIMATOR(observer, bare, kObserverBare)
+PFU_ESTIMATOR(observer, point, kObserverPoint)
+PFU_ESTIMATOR(observer, delay, kObserverDelay)
 
 PFU_FEEDFORWARD(bare, kFeedforwardBare)
 PFU_FEEDFORWARD(point, kFeedforwardPoint)
