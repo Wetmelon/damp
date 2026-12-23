@@ -35,6 +35,8 @@
  *    twin left alone does, its last_status() included. An MHE that is not valid() refuses them all. Its
  *    P₀ is tested in tests/test_mhe_arrival.cpp.
  *
+ * 11. Every store ticks under constant evaluation (AGENTS.md, Tenets), and 8 holds there.
+ *
  * A table of design::kalman or design::observer (design::schedule) runs as its first point's filter
  * until a set_schedule, and takes the contract as one: it has no set_gains(res) of a point (its
  * gains are the table's), and its Law's live filter is on members, so its point moves.
@@ -343,9 +345,12 @@ inline constexpr auto kLaw = law_design<A, L>(0.0);
 // The cases: a family's design and its stores, named from the design alone
 // ---------------------------------------------------------------------------------------------
 
-/** @brief @p v as a sensor or an actuator hands it over: read back from memory the compiler cannot see through. */
+/** @brief @p v as a sensor or an actuator hands it over: read back from memory the compiler cannot see through (at run time; a constant evaluation takes @p v). */
 template<typename T>
-T handed_over(T v) {
+constexpr T handed_over(T v) {
+    if (damp::is_constant_evaluated()) {
+        return v;
+    }
     volatile T held = v;
     return held;
 }
@@ -385,7 +390,7 @@ struct Observer {
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
         static_assert(CopiesOnto<typename Deployed<float>::Dense, Deployed<float>> && CopiesOnto<typename Deployed<float>::Dense, typename Deployed<double>::Dense>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kObserver<A, S>)};
@@ -411,7 +416,7 @@ struct Table {
         static_assert(!Redesigns<typename Deployed<float>::Tunable, Redesign> && !Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && MovesPoint<Deployed<float>> == A.point);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kTable<A, S>)};
@@ -433,7 +438,7 @@ struct Recursive {
         static_assert(MovesPoint<Members<float>> == A.point && !MovesPoint<typename Deployed<float>::Recursive>);
         static_assert(CopiesOnto<Members<float>, Members<double>>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             typename Deployed<T>::Recursive on_constants;
             KalmanFilter                    on_members{damp::as<T>(kKalman<A>)};
             run(on_constants, on_members);
@@ -453,7 +458,7 @@ struct TimeVarying {
         static_assert(!A.point);
         /** @brief Φ of period @p k on every state of the filter: the design's, its speed's row scaled. */
         template<typename T>
-        static auto transition(int k) {
+        static constexpr auto transition(int k) {
             auto    Phi = damp::as<T>(kKalman<A>.sys.A);
             const T decay = handed_over(static_cast<T>(1.0 - (0.02 * static_cast<double>(k % 3))));
             for (size_t j = 0; j < Phi.cols(); ++j) {
@@ -478,7 +483,7 @@ struct Horizon {
         static auto             make(double s) { return mhe_design<A>(s); }
         static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                 law;
             typename Deployed<T>::Dense dense{damp::as<T>(kMhe<A>)};
             run(law, dense);
@@ -499,7 +504,7 @@ struct Loop {
         static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> == (L != LawKind::mpc) && Redesigns<typename Deployed<float>::Dense, Redesign> == (L != LawKind::mpc)); // an MPC retunes its filter alone, estimator.set_gains(M)
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kLaw<A, L>)};
@@ -555,7 +560,7 @@ ColVec<kLoads<C::axes>, T> disturbance_start() {
 
 /** @brief The estimate of the model's states, absolute: a law's is its filter's, the delay states after the plant's. */
 template<typename T, typename E>
-auto estimate_of(const E& e) {
+constexpr auto estimate_of(const E& e) {
     if constexpr (IsLaw<E>) {
         return e.estimator.state_estimate();
     } else {
@@ -565,7 +570,7 @@ auto estimate_of(const E& e) {
 
 /** @brief The estimate of the disturbance as a vector, with no entries without a disturbance model. */
 template<typename T, typename E>
-auto disturbance_of(const E& e) {
+constexpr auto disturbance_of(const E& e) {
     if constexpr (IsLaw<E>) {
         return ColVec{e.estimator.disturbance_estimate()};
     } else {
@@ -601,7 +606,7 @@ constexpr design::OperatingPoint<2, 1, 1, double> ticked_point() {
  * stores predict on the same input whatever their commands' rounding.
  */
 template<typename C, typename T, typename E>
-void tick(E& e, int k) {
+constexpr void tick(E& e, int k) {
     constexpr auto p = ticked_point<C>();
     const T        u = handed_over(static_cast<T>(p.u(0) + (0.1 * static_cast<double>(k % 5)) - 0.2));
     const T        y = handed_over(static_cast<T>(p.y(0) + (0.05 * static_cast<double>(k % 7)) - 0.1 + (0.002 * static_cast<double>(k))));
@@ -969,7 +974,7 @@ void check_conversion(E& e) {
 
 /** @brief The largest entry of @p v, at least @p floor. */
 template<size_t N, typename T>
-T largest(const ColVec<N, T>& v, T floor) {
+constexpr T largest(const ColVec<N, T>& v, T floor) {
     for (size_t i = 0; i < N; ++i) {
         floor = damp::max(floor, damp::abs(v(i)));
     }
@@ -994,9 +999,25 @@ void check_agree(First& first, Rest&... rest) {
     }
 }
 
+/** @brief 11: every store of the case @p C ticks under constant evaluation, and 8 holds there over the first ticks. */
+template<typename C, typename T>
+constexpr bool ticks_at_compile_time() {
+    bool agree = true;
+    C::template with_stores<T>([&](auto& first, auto&... rest) {
+        for (int k = 0; k < 3; ++k) {
+            tick<C, T>(first, k);
+            (tick<C, T>(rest, k), ...);
+            const T scale = largest(estimate_of<T>(first), largest(disturbance_of<T>(first), T{1}));
+            agree = agree && (within_ulps(estimate_of<T>(rest), estimate_of<T>(first), T{8}, scale) && ...) && (within_ulps(disturbance_of<T>(rest), disturbance_of<T>(first), T{8}, scale) && ...);
+        }
+    });
+    return agree;
+}
+
 /** @brief Every property on every store of the case @p C, in @p T. */
 template<typename C, typename T>
 void check_case() {
+    static_assert(ticks_at_compile_time<C, T>());
     C::template with_stores<T>([](auto&... store) { (check_start_and_reset<C, T>(store), ...); });
     C::template with_stores<T>([](auto&... store) { (check_refused_setters<C, T>(store), ...); });
     C::template with_stores<T>([](auto&... store) { (check_point_moves<C, T>(store), ...); });
@@ -1314,7 +1335,7 @@ struct ArmPose {
 
 /** @brief The IMUs' samples of tick @p k, each handed over. */
 template<typename T>
-damp::array<ImuSample<T>, 3> arm_imus(int k) {
+constexpr damp::array<ImuSample<T>, 3> arm_imus(int k) {
     damp::array<ImuSample<T>, 3> imus{};
     for (size_t i = 0; i < 3; ++i) {
         for (size_t a = 0; a < 3; ++a) {
@@ -1325,16 +1346,22 @@ damp::array<ImuSample<T>, 3> arm_imus(int k) {
     return imus;
 }
 
-/** @brief @p n ticks of an arm filter: the IMUs, a reading of each joint, and the tool's position. */
+/** @brief One tick @p k of an arm filter, the IMUs, a reading of each joint, and the tool's position: whether each was taken. */
+template<typename T, typename E>
+constexpr bool tick_arm(E& e, int k) {
+    e.predict(arm_imus<T>(k), handed_over(static_cast<T>(kTs)));
+    bool taken = e.last_status() == UpdateStatus::ok;
+    e.update_joint(static_cast<size_t>(k % 2), handed_over(static_cast<T>(0.3)));
+    taken = taken && e.last_status() == UpdateStatus::ok;
+    e.update_position(2, Vec3<T>{handed_over(T{1}), handed_over(T{0.5}), handed_over(T{1.5})});
+    return taken && e.last_status() == UpdateStatus::ok;
+}
+
+/** @brief @p n ticks of an arm filter. */
 template<typename T, typename E>
 void ticks_arm(E& e, int n = 30) {
     for (int k = 0; k < n; ++k) {
-        e.predict(arm_imus<T>(k), handed_over(static_cast<T>(kTs)));
-        CHECK(e.last_status() == UpdateStatus::ok);
-        e.update_joint(static_cast<size_t>(k % 2), handed_over(static_cast<T>(0.3)));
-        CHECK(e.last_status() == UpdateStatus::ok);
-        e.update_position(2, Vec3<T>{handed_over(T{1}), handed_over(T{0.5}), handed_over(T{1.5})});
-        CHECK(e.last_status() == UpdateStatus::ok);
+        CHECK(tick_arm<T>(e, k));
     }
 }
 
@@ -1358,6 +1385,11 @@ bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
 template<typename C, typename T, typename U>
 void check_arm_case(bool telescope) {
     using Filter = typename C::template Filter<T>;
+    // 11. Its ticks under constant evaluation.
+    static_assert([] {
+        Filter arm{C::design(false), damp::array<T, 2>{T{0.25}, T{-0.5}}};
+        return tick_arm<T>(arm, 0) && tick_arm<T>(arm, 1);
+    }());
     const auto              res = C::design(telescope);
     const damp::array<T, 2> q0{T{0.25}, T{-0.5}};
     Filter                  e{res, q0};

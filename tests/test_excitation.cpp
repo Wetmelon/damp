@@ -406,6 +406,10 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         // The Schroeder helper carries the step() clock like multi_sine.
         CHECK(design::schroeder_multi_sine(cfg2, 0.01).Ts == 0.01);
         CHECK_FALSE(design::schroeder_multi_sine(cfg2, -0.01).success);
+
+        constexpr design::MultiSineSpec<2, double> two{.tones = {{1.0, 1.0, 99.0}, {1.0, 2.0, 99.0}}};
+        static_assert(design::with_schroeder_phases(two).tones[0].phase == 0.0 && design::with_schroeder_phases(two).tones[1].phase == -180.0);
+        static_assert(design::schroeder_multi_sine(two, 0.01).success && design::schroeder_multi_sine(two, 0.01).spec.tones[1].phase == -180.0);
     }
 
     TEST_CASE("the design carries the step() clock; an invalid one is refused") {

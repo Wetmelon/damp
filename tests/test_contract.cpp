@@ -19,6 +19,9 @@
  * checked against each other, for the SISO laws and for the matrix families (the LQ laws, the
  * observers, the ESO and MPC): what each holds, which retunes, and that they run the same law.
  *
+ * Every law's ticks run under constant evaluation as well (AGENTS.md, Tenets), on each spelling: a row of
+ * `ticks_at_compile_time`, and the matrix families' beside their runs.
+ *
  * A runtime law default-constructed has no design, so it is not valid() until it is assigned one
  * (#256), as an estimator is; its Law and ::Tunable carry the design in their type.
  *
@@ -556,7 +559,7 @@ namespace {
  * never bit for bit.
  */
 template<const auto& Res, typename T, typename Tick>
-double worst_of_three(Tick tick, int n) {
+constexpr double worst_of_three(Tick tick, int n) {
     Law<Res, T>                   constant;
     typename Law<Res, T>::Tunable law;
     typename Law<Res, T>::Dense   runtime{Res};
@@ -565,25 +568,64 @@ double worst_of_three(Tick tick, int n) {
         const T      uc = tick(constant, k);
         const T      ul = tick(law, k);
         const T      ur = tick(runtime, k);
-        const double scale = 1.0 + std::abs(static_cast<double>(ur));
-        worst = std::max({worst, std::abs(static_cast<double>(uc) - static_cast<double>(ur)) / scale, std::abs(static_cast<double>(ul) - static_cast<double>(ur)) / scale});
+        const double scale = 1.0 + damp::abs(static_cast<double>(ur));
+        worst = std::max({worst, damp::abs(static_cast<double>(uc) - static_cast<double>(ur)) / scale, damp::abs(static_cast<double>(ul) - static_cast<double>(ur)) / scale});
     }
     return worst;
 }
 
 /** @brief A reference that keeps every law inside its limits and away from a steady state. */
 template<typename T>
-T reference_at(int k) {
-    return static_cast<T>(0.5 * std::sin(0.05 * k));
+constexpr T reference_at(int k) {
+    return static_cast<T>(0.5 * damp::sin(0.05 * k));
 }
 
 /** @brief The reading paired with reference_at. */
 template<typename T>
-T reading_at(int k) {
-    return static_cast<T>((0.3 * std::sin(0.031 * k)) + 0.1);
+constexpr T reading_at(int k) {
+    return static_cast<T>((0.3 * damp::sin(0.031 * k)) + 0.1);
 }
 
+/** @brief Tick @p k of a law's every form: step, once an input applied that was not the command (back_calculate), and once a handover (track). */
+inline constexpr auto kEveryTick = []<typename L>(L& law, int k) {
+    using T = damp::remove_cvref_t<decltype(law.last_command())>;
+    const T r = reference_at<T>(k);
+    const T y = reading_at<T>(k);
+    const T applied = static_cast<T>(0.2);
+    T       u{};
+    if constexpr (SisoLaw<L, T>) {
+        if (k == 3) {
+            law.track(applied, r, y);
+        }
+        u = law.step(r, y);
+    } else {
+        if (k == 3) {
+            if constexpr (OptimizerTracking<L, T>) {
+                law.track(applied);
+            } else {
+                law.track(applied, r - y);
+            }
+        }
+        u = law.step(r - y); // an error, or an ESC's objective
+    }
+    if (k == 1) {
+        law.back_calculate(static_cast<T>(0.5) * u);
+    }
+    return u;
+};
+
+/** @brief Whether the three spellings of every design of @p Res tick under constant evaluation, and give the same commands there. */
+template<const auto&... Res>
+inline constexpr bool ticks_at_compile_time = ((worst_of_three<Res, float>(kEveryTick, 6) <= 1024.0 * static_cast<double>(eps<float>())) && ...);
+
 } // namespace
+
+// Every SISO law's ticks are constant-evaluated (AGENTS.md, Tenets), on its Law, its ::Tunable, and its ::Dense.
+static_assert(ticks_at_compile_time<kPid, kPidRaw, kIpd, kPiLoop, kPidPoint, kPiSlewed>);
+static_assert(ticks_at_compile_time<kPr, kPrFaded, kLeadLag, kLeadLagFaded, kRepetitive>);
+static_assert(ticks_at_compile_time<kSmc, kStsmc, kAdrc, kAdrc1, kAdrcSlewed, kEsc, kSmith>);
+static_assert(ticks_at_compile_time<kChain, kChainNested, kPrefiltered, kPrefilteredPoint, kSeries, kSeriesPoint>);
+static_assert(ticks_at_compile_time<kSum, kSumPoint, kForward, kForwardPoint, kMapped, kMappedPoint, kScheduledPi::table>);
 
 TEST_SUITE("Runtime contract") {
     TEST_CASE("a recursive filter that cannot run changes nothing and refuses every reading") {
@@ -1074,7 +1116,7 @@ namespace {
  *        output|. @p tick maps a law and k to its output.
  */
 template<const auto& Res, typename T, typename Tick>
-double worst_of_three_matrices(Tick tick, int n) {
+constexpr double worst_of_three_matrices(Tick tick, int n) {
     Law<Res, T>                   constant;
     typename Law<Res, T>::Tunable law;
     typename Law<Res, T>::Dense   dense{damp::as<T>(Res)};
@@ -1083,22 +1125,22 @@ double worst_of_three_matrices(Tick tick, int n) {
         const double uc = static_cast<double>(tick(constant, k));
         const double ul = static_cast<double>(tick(law, k));
         const double ud = static_cast<double>(tick(dense, k));
-        const double scale = 1.0 + std::abs(ud);
-        worst = std::max({worst, std::abs(uc - ud) / scale, std::abs(ul - ud) / scale});
+        const double scale = 1.0 + damp::abs(ud);
+        worst = std::max({worst, damp::abs(uc - ud) / scale, damp::abs(ul - ud) / scale});
     }
     return worst;
 }
 
 /** @brief A reading with some structure, inside every law's limits. */
 template<typename T>
-T matrix_reading(int k) {
-    return static_cast<T>((0.5 * std::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2));
+constexpr T matrix_reading(int k) {
+    return static_cast<T>((0.5 * damp::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2));
 }
 
 /** @brief A second signal: a reference, an input. */
 template<typename T>
-T matrix_second(int k) {
-    return static_cast<T>((0.2 * std::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
+constexpr T matrix_second(int k) {
+    return static_cast<T>((0.2 * damp::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
 }
 
 // Every tick form of detail::TickForms (#270), on a law of each shape: no r and no d, r, a measured
@@ -1122,9 +1164,9 @@ static_assert(kFormsMpc.success && kFormsMpcR.success && kFormsMpcD.success && k
  *        returns 0). Track takes a step's place every 20 ticks.
  */
 template<typename L, typename Forms>
-double forms_gap(L a, L b, const Forms& forms) {
+constexpr double forms_gap(L a, L b, const Forms& forms, int n = 60) {
     double worst = 0.0;
-    for (int k = 0; k < 60; ++k) {
+    for (int k = 0; k < n; ++k) {
         if (k % 20 == 10) {
             static_cast<void>(forms(a, k, 4));
             static_cast<void>(forms(b, k, 5));
@@ -1133,7 +1175,7 @@ double forms_gap(L a, L b, const Forms& forms) {
         for (const int i : {2, 0}) {
             const double ua = static_cast<double>(forms(a, k, i));
             const double ub = static_cast<double>(forms(b, k, i + 1));
-            worst = std::max(worst, std::abs(ua - ub) / (1.0 + std::abs(ub)));
+            worst = std::max(worst, damp::abs(ua - ub) / (1.0 + damp::abs(ub)));
         }
     }
     return worst;
@@ -1145,14 +1187,14 @@ TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("every tick form of StateFeedback and MPC gives the widest form's command, the trajectory zero", T, float, double) {
         using C1 = ColVec<1, T>;
         using X = ColVec<2, T>;
-        const X    x0{};
-        const C1   u0{};
-        const auto m = [](int k) { return X{matrix_reading<T>(k), matrix_second<T>(k)}; };
-        const auto r = [](int k) { return matrix_second<T>(k + 11); };
-        const auto d = [](int k) { return C1{matrix_reading<T>(k + 5)}; };
-        const auto u = [](int k) { return static_cast<T>(0.5) * matrix_reading<T>(k); };
+        static constexpr X    x0{};
+        static constexpr C1   u0{};
+        static constexpr auto m = [](int k) { return X{matrix_reading<T>(k), matrix_second<T>(k)}; };
+        static constexpr auto r = [](int k) { return matrix_second<T>(k + 11); };
+        static constexpr auto d = [](int k) { return C1{matrix_reading<T>(k + 5)}; };
+        static constexpr auto u = [](int k) { return static_cast<T>(0.5) * matrix_reading<T>(k); };
 
-        const auto plain = [&](auto& l, int k, int i) -> T {
+        static constexpr auto plain = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control();
                 case 1: return l.control(x0, u0);
@@ -1162,7 +1204,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), x0, u0, m(k)); return T{0};
             }
         };
-        const auto held = [&](auto& l, int k, int i) -> T {
+        static constexpr auto held = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(r(k));
                 case 1: return l.control(r(k), x0, u0);
@@ -1172,7 +1214,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), r(k), x0, u0, m(k)); return T{0};
             }
         };
-        const auto loaded = [&](auto& l, int k, int i) -> T {
+        static constexpr auto loaded = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(d(k));
                 case 1: return l.control(x0, u0, d(k));
@@ -1182,7 +1224,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), x0, u0, d(k), m(k)); return T{0};
             }
         };
-        const auto both = [&](auto& l, int k, int i) -> T {
+        static constexpr auto both = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(r(k), d(k));
                 case 1: return l.control(r(k), x0, u0, d(k));
@@ -1192,7 +1234,16 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), r(k), x0, u0, d(k), m(k)); return T{0};
             }
         };
-        const double tol = 64.0 * static_cast<double>(eps<T>());
+        constexpr double tol = 64.0 * static_cast<double>(eps<T>());
+        //! The first ticks of each form under constant evaluation, a track among them (k = 10).
+        static_assert(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, held, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsSfRD, T>::Tunable{}, typename Law<kFormsSfRD, T>::Tunable{}, both, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsMpc, T>{}, Law<kFormsMpc, T>{}, plain, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, held, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsMpcD, T>{}, Law<kFormsMpcD, T>{}, loaded, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsMpcRD, T>::Tunable{}, typename Law<kFormsMpcRD, T>::Tunable{}, both, 12) <= tol);
         CHECK(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain) <= tol);
         CHECK(forms_gap(typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, held) <= tol);
         CHECK(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded) <= tol);
@@ -1205,21 +1256,33 @@ TEST_SUITE("Runtime contract") {
 
     TEST_CASE_TEMPLATE("the matrix families' Law and ::Tunable give their ::Dense's outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
-        const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
-        const auto lqr = [&](auto& l, int k) { return l.step(state_of(k)); };
-        const auto lqi = [&](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k)); };
-        const auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)}); };
-        const auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
-        const auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
-        const auto observe = [](auto& o, int k) {
+        static constexpr auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
+        static constexpr auto lqr = [](auto& l, int k) { return l.step(state_of(k)); };
+        static constexpr auto lqi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k)); };
+        static constexpr auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)}); };
+        static constexpr auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
+        static constexpr auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
+        static constexpr auto observe = [](auto& o, int k) {
             o.predict(C1{matrix_second<T>(k)});
             o.update(C1{matrix_reading<T>(k)});
             return o.state()[0] + o.state()[1];
         };
-        const auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
-        const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
+        static constexpr auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
+        static constexpr auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
         // A few ulps a tick, which the filters' and the integrators' memory carries on.
-        const double tol = 4096.0 * static_cast<double>(eps<T>());
+        constexpr double tol = 4096.0 * static_cast<double>(eps<T>());
+        //! The first ticks under constant evaluation, on each store.
+        static_assert(worst_of_three_matrices<kLqrAxes, T>(axes, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqrSpring, T>(lqr, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqiSpring, T>(lqi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgSpring, T>(lqg, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgiSpring, T>(lqgi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgDistSpring, T>(lqgi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kKalmanSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kPlacedSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kGivenSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kEsoChain, T>(eso, 3) <= tol);
+        static_assert(worst_of_three_matrices<kMpcDistSpring, T>(mpc, 3) <= tol);
         CHECK(worst_of_three_matrices<kLqrAxes, T>(axes, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqrSpring, T>(lqr, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqiSpring, T>(lqi, 2000) <= tol);

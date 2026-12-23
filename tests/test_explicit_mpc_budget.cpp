@@ -56,6 +56,10 @@ constexpr auto kExplicit = design::explicit_mpc<16, 16>(
 TEST_CASE("explicit MPC: a control horizon of 3 on a range of 4 entries fits clang's default constexpr budget") {
     static_assert(kExplicit.success);
     static_assert(kExplicit.regions.regions == 13);
+    static_assert([] { // its tick too
+        Law<kExplicit, float> law{};
+        return law.step(15.0F, 0.0F) > 0.0F && law.last_qp_status() == QPStatus::Success && damp::isfinite(law.step(15.0F, 1.0F));
+    }());
     static constinit Law<kExplicit, float> law{};
     MPC                                    online{kOnline.as<float>()};
 

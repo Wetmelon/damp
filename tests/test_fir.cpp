@@ -102,8 +102,8 @@ TEST_SUITE("FIR") {
     }
 
     TEST_CASE("bandpass and bandstop design succeed") {
-        const auto bp = design::fir<64, double>(design::FirBandSpec{.taps = 41, .lower = 100.0, .upper = 250.0, .window = design::FirWindow::Blackman}, kTs);
-        REQUIRE(bp.success);
+        constexpr auto bp = design::fir<64, double>(design::FirBandSpec{.taps = 41, .lower = 100.0, .upper = 250.0, .window = design::FirWindow::Blackman}, kTs);
+        static_assert(bp.success);
         CHECK(std::abs(dc_gain(bp)) < 0.15); // stopband at DC (window leakage ok)
 
         const auto bs = design::fir<64, double>(design::FirBandSpec{.taps = 41, .lower = 100.0, .upper = 250.0, .type = design::FirType::Bandstop, .window = design::FirWindow::Hamming}, kTs);

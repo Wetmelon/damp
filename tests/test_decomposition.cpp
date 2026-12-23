@@ -152,6 +152,7 @@ TEST_SUITE("cholesky") {
         // x(1) = 5.5/3 ≈ 1.8333 (since U(2,1) = 0)
         // x(0) = 7/2 = 3.5 (since U(1,0) = 0, U(2,0) = 0)
         auto x = backward_substitute_transpose(U, b);
+        static_assert(mat::backward_substitute_transpose(Matrix{{2.0, 0.0}, {1.0, 4.0}}, ColVec{5.0, 8.0}) == ColVec{1.5, 2.0}); // Lᵀx = b: x₁ = 8/4, x₀ = (5 − 2)/2
 
         CHECK(x(0) == doctest::Approx(3.5));
         CHECK(x(1) == doctest::Approx(5.5 / 3.0));
@@ -595,6 +596,18 @@ TEST_SUITE("cholesky") {
         // A 1x1 complex matrix with nonzero imaginary part is NOT Hermitian
         Matrix<1, 1, Cplx> A{{Cplx{1.0, 0.5}}};
         CHECK_FALSE(is_symmetric_or_hermitian(A));
+        static_assert(mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {1.0, 3.0}}) && !mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {0.5, 3.0}}));
+    }
+
+    TEST_CASE("solve, lu_solve, inverse, and qr_decompose are constexpr, on A = [2 1; 1 3]") {
+        constexpr Matrix A{{2.0, 1.0}, {1.0, 3.0}};
+        constexpr auto   near = [](const auto& a, const auto& b) { return mat::all_of(a - b, [](double e) { return damp::abs(e) < 1e-14; }); };
+        constexpr auto   x = mat::lu_solve(A, Matrix{{3.0}, {5.0}});
+        static_assert(x && near(*x, Matrix{{0.8}, {1.4}}));
+        constexpr auto inv = mat::inverse(A);
+        static_assert(inv && near(*inv, Matrix{{0.6, -0.2}, {-0.2, 0.4}})); // det A = 5
+        constexpr auto qr = mat::qr_decompose(A);
+        static_assert(near(qr.Q * qr.R, A) && near(qr.Q.transpose() * qr.Q, Matrix<2, 2>::identity()) && qr.R(1, 0) == 0.0);
     }
 
     TEST_CASE("LU solve - complex non-Hermitian system") {

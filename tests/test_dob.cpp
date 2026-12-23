@@ -92,6 +92,17 @@ TEST_SUITE("Innovation DOB") {
         CHECK(dob.disturbance_estimate() == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
     }
 
+    TEST_CASE("InnovationDOB ticks under constant evaluation: d̂ follows d at the bandwidth") {
+        constexpr double d_hat = [] {
+            InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3)};
+            for (int k = 0; k < 5; ++k) {
+                dob.update(dob.disturbance_estimate(), 2.0);
+            }
+            return dob.disturbance_estimate();
+        }();
+        static_assert(damp::abs(d_hat - (2.0 * (1.0 - damp::exp(-1.0)))) < 1e-12); // ω·k·Ts = 1
+    }
+
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
         InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3)};
         for (int k = 0; k < 200; ++k) {

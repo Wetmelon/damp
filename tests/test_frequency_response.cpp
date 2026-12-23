@@ -398,6 +398,26 @@ TEST_SUITE("Mode extractor") {
         CHECK(ok);
     }
 
+    TEST_CASE("extract_valleys and extract_frf_features are constexpr on a tiny table: a peak at 20 Hz, a valley at 40 Hz") {
+        static_assert([] {
+            const damp::array<FrfPoint<double>, 5> table{{{10.0, 1.0, 0.0, 1.0, true}, {20.0, 3.0, 0.0, 1.0, true}, {30.0, 1.0, 0.0, 1.0, true}, {40.0, 0.2, 0.0, 1.0, true}, {50.0, 1.0, 0.0, 1.0, true}}};
+            design::ModeExtractorSpec<double>      cfg{};
+            cfg.require_damping_ratio = false; // a coarse table
+            const auto valleys = design::extract_valleys<1>(table, cfg);
+            const auto both = design::extract_frf_features<1, 1>(table, cfg);
+            return valleys.success && valleys.modes[0].frequency == 40.0 && both.success && both.peak_count == 1 && both.valley_count == 1
+                && both.peaks[0].frequency == 20.0 && both.peaks[0].kind == FrfFeatureKind::Peak && both.valleys[0].frequency == 40.0 && both.valleys[0].kind == FrfFeatureKind::Valley;
+        }());
+    }
+
+    TEST_CASE("margins_from_frf is constexpr on a tiny table") {
+        // |L| crosses 1 two thirds of the way from 1 Hz to 2 Hz, at −130°; ∠L crosses −180° halfway from 2 Hz to 3 Hz, at |L| = 0.375.
+        constexpr auto m = design::margins_from_frf(damp::array<FrfPoint<double>, 3>{{{1.0, 2.0, -90.0, 1.0, true}, {2.0, 0.5, -150.0, 1.0, true}, {3.0, 0.25, -210.0, 1.0, true}}});
+        static_assert(m.success && m.has_phase_margin && m.has_gain_margin);
+        static_assert(damp::abs(m.phase_margin - 50.0) < 1e-9 && damp::abs(m.gain_crossover_frequency - (5.0 / 3.0)) < 1e-9);
+        static_assert(damp::abs(m.gain_margin_db + (20.0 * damp::log10(0.375))) < 1e-9 && damp::abs(m.phase_crossover_frequency - 2.5) < 1e-9);
+    }
+
     TEST_CASE("extract_valleys finds a synthetic anti-resonance") {
         damp::array<FrfPoint<double>, 7> table{};
         // Magnitude dips at 40 Hz.

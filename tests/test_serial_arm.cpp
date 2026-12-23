@@ -62,7 +62,7 @@ Matrix<4, 4, double> dh_mat(double a, double alpha, double d, double theta) {
 }
 
 // Build a generic (non-spherical) 6R chain for stress-testing the numerics.
-DhChain<6, double> generic_chain() {
+constexpr DhChain<6, double> generic_chain() {
     DhChain<6, double> c{};
     c.joints[0] = {0.10, pi / 2, 0.30, 0.0, -pi, pi};
     c.joints[1] = {0.45, 0.0, 0.05, -pi / 2, -pi, pi};
@@ -93,6 +93,8 @@ TEST_SUITE("serial_arm") {
         constexpr auto cfg = wrist_arm<double>();
         static_assert(cfg.success, "builder must produce a valid chain");
         static_assert(kinematics::is_spherical_wrist(cfg.chain), "builder must be a spherical wrist");
+        static_assert(design::arm_spherical_wrist(SphericalWristGeometry<double>{.base_height = 0.4, .upper_arm = 0.5, .forearm = 0.4, .tool = 0.1}).chain.joints[1].a == 0.5); // the upper arm, a₂
+        static_assert(design::serial_arm(generic_chain()).success && design::serial_arm(generic_chain()).chain.joints[1].a == 0.45);
         CHECK(cfg.success);
         CHECK(kinematics::is_spherical_wrist(cfg.chain));
 

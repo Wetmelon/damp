@@ -46,6 +46,9 @@ TEST_SUITE("Thermistor") {
         CHECK(sh.kelvin(r1) == doctest::Approx(t1).epsilon(1e-9));
         CHECK(sh.kelvin(r2) == doctest::Approx(t2).epsilon(1e-9));
         CHECK(sh.kelvin(r3) == doctest::Approx(t3).epsilon(1e-9));
+
+        constexpr Thermistor<double> at_compile_time{design::steinhart_hart<double>({32650.0, 273.15}, {10000.0, 298.15}, {3603.0, 323.15})};
+        static_assert(damp::abs(at_compile_time.kelvin(10000.0) - 298.15) < 1e-9 && damp::abs(at_compile_time.kelvin(3603.0) - 323.15) < 1e-9);
     }
 
     TEST_CASE("direct coefficient construction matches design::thermistor_beta") {

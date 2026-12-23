@@ -100,7 +100,7 @@ static_assert(!can_eliminate<2, 2>);    // index out of range
 static_assert(!can_eliminate<3, 1, 1>); // duplicate index
 
 /// Stable fully coupled 2nd-order plant (both modes well excited).
-StateSpace<2, 1, 1> coupled_2nd_order() {
+constexpr StateSpace<2, 1, 1> coupled_2nd_order() {
     return StateSpace{
         .A = Matrix{{-2.0, 1.0}, {0.0, -3.0}},
         .B = Matrix{{1.0}, {1.0}},
@@ -139,6 +139,13 @@ TEST_SUITE("model reduction") {
 
         // Lyapunov residual still holds for the balanced system
         CHECK(lyap_resid(bal.balanced.A, *Wc, bal.balanced.B * bal.balanced.B.transpose()) < 1e-8);
+    }
+
+    TEST_CASE("balanced_realization is constexpr: the gramian of the balanced model is diag(σ)") {
+        constexpr auto bal = balanced_realization(coupled_2nd_order());
+        static_assert(bal.success && bal.sigma(0) >= bal.sigma(1) && bal.sigma(1) > 0.0);
+        constexpr auto Wc = stability::controllability_gramian(bal.balanced);
+        static_assert(Wc && damp::abs((*Wc)(0, 0) - bal.sigma(0)) < 1e-12 && damp::abs((*Wc)(1, 1) - bal.sigma(1)) < 1e-12 && damp::abs((*Wc)(1, 0)) < 1e-12);
     }
 
     TEST_CASE("balanced_realization: preserves transfer function (DC + poles)") {
