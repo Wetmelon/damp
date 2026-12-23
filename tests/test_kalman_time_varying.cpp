@@ -19,7 +19,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: keep (defines Law<kRes, T>::Recursive)
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/kalman_filter.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

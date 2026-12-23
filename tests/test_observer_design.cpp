@@ -21,10 +21,11 @@
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::place_filter_gain)
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"

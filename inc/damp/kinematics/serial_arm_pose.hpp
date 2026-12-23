@@ -28,11 +28,12 @@
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/joseph.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"              // IWYU pragma: export
 #include "damp/estimation/ins_mechanization.hpp" // IWYU pragma: export
-#include "damp/estimation/joseph.hpp"
-#include "damp/estimation/sensor_fusion.hpp" // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/sensor_fusion.hpp"     // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"     // IWYU pragma: export
 #include "damp/kinematics/detail/shared.hpp"
 #include "damp/kinematics/pose.hpp"       // IWYU pragma: export
 #include "damp/kinematics/serial_arm.hpp" // IWYU pragma: export

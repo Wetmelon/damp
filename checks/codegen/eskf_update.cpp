@@ -7,9 +7,10 @@
 // position reading and its lever arm (#302, #306), H's pattern known at compile time, as
 // ins_update_position runs it.
 
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"
 
 extern "C" bool tick__eskf_update(const float* innovation, const float* lever_block) {
     static constinit damp::ErrorStateKalmanFilter<damp::kInsErrorDim, float> eskf{damp::ErrorStateKalmanFilterSpec<damp::kInsErrorDim, float>{}};

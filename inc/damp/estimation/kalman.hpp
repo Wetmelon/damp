@@ -71,8 +71,8 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp" // innovation_whitener
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"

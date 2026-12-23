@@ -115,10 +115,11 @@
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/mhe_design.hpp"
-#include "damp/estimation/mhe_shape.hpp"       // IWYU pragma: export
-#include "damp/estimation/mhe_types.hpp"       // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
-#include "damp/law.hpp"                        // IWYU pragma: export
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/mhe_shape.hpp"     // IWYU pragma: export
+#include "damp/estimation/mhe_types.hpp"     // IWYU pragma: export
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"

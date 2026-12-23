@@ -10,7 +10,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/relay_autotune.hpp"
+#include "damp/identification/relay_autotune.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"

@@ -149,7 +149,7 @@ chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a chirp, a sine whose frequency sweeps from one value to another over a set time.
  *
  * Call `step()` once per tick: it returns the chirp's value until the sweep is over, then 0. `step(t)`

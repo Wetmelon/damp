@@ -24,8 +24,10 @@
 #include "damp/detail/masked_gains.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/observer_shape.hpp" // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/observer_shape.hpp"  // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

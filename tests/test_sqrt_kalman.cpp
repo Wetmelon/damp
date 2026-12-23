@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The recursive filters carry the triangular factor S of their covariance, P = S Sᵀ
-// (estimation/sqrt_covariance.hpp). These tests hold that form to what the covariance form could
+// (estimation/detail/sqrt_covariance.hpp). These tests hold that form to what the covariance form could
 // not do (a prior far wider than a reading's noise, in float), to what it did where it was sound
 // (a Joseph-form reference kept here as the oracle), and to the statistics of the model itself.
 // Float is the first case of every template.
@@ -18,11 +18,12 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: keep (defines Law<kRes, T>::Recursive)
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"

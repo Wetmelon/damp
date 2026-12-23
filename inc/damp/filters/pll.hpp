@@ -24,7 +24,8 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
 #include "damp/filters/sogi.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"

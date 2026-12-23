@@ -115,7 +115,7 @@ ramp(const RampSpec<T>& spec, T Ts = T{0}) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there.
  *
  * Call `step()` once per tick: it returns the ramp's value, then the target. `done()` is true once the

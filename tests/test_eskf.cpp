@@ -9,9 +9,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/sensor_fusion.hpp" // detail::kAttitudeTransitionPattern
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"

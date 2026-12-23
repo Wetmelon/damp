@@ -27,7 +27,7 @@
  *
  * The sigma points are @f$ \hat x @f$ and @f$ \hat x \pm \gamma s_j @f$, @f$ s_j @f$ the columns
  * of the lower-triangular factor S of the covariance, P = S Sᵀ, which the filter carries as
- * ExtendedKalmanFilter and KalmanFilter do (estimation/sqrt_covariance.hpp): it never forms P.
+ * ExtendedKalmanFilter and KalmanFilter do (estimation/detail/sqrt_covariance.hpp): it never forms P.
  * The scaling parameters follow the standard @f$(\alpha,\beta,\kappa)@f$ parameterization of the
  * scaled unscented transform.
  *
@@ -44,8 +44,10 @@
 #include "damp/backend.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"

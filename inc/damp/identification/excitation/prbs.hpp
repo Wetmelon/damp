@@ -205,7 +205,7 @@ prbs(const PRBSSpec<T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern.
  *
  * Call `step()` once per tick: it returns `+amplitude` or `-amplitude` for one whole period of the

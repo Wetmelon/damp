@@ -113,7 +113,7 @@ step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a step train, which alternates a command between two opposite levels for a set number of cycles.
  *
  * Call `step()` once per tick: it returns `+amplitude` or `-amplitude` until the cycles are complete,

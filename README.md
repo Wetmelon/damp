@@ -59,7 +59,7 @@ inc/damp/
   control.hpp       # the embeddable core, exports every public header
   workbench.hpp     # host: analysis, simulation, matlab::
   math/  matrix/  systems/  design/  controllers/  estimation/
-  filters/  encoder/  toolbox/  simulation/  analysis/
+  identification/  filters/  encoder/  toolbox/  simulation/  analysis/
   motion_pack.hpp       # opt-in: trajectory/ and kinematics/
   motor/  trajectory/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double

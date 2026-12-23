@@ -54,6 +54,14 @@
  */
 
 /**
+ * @defgroup identification Identification on target
+ * @brief Test signals, a plant's frequency response and parameters measured on the machine, and relay tests.
+ *
+ * Headers under `damp/identification/`. Recursive least squares is here and not among the estimators: it
+ * estimates a plant's parameters, not its state.
+ */
+
+/**
  * @defgroup trajectory Trajectory generators
  * @brief Motion profiles and path generators for multi-axis motion.
  *
