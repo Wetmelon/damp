@@ -739,7 +739,7 @@ template<typename T>
 /**
  * @brief Reads the FOPDT @p m through @p filter (NoFilter: as it is), as a loop at @p Ts well below the
  *        filter's cutoff sees it: its gain at DC on K, and its low-frequency delay on L (filter_lag)
- * @return ok; filter_status's; or invalid_parameter for a filter that no dead time stands for
+ * @return ok; filter_status's; or bad_filter for a filter that no dead time stands for
  */
 template<typename T, typename Filter>
 [[nodiscard]] constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
@@ -750,7 +750,7 @@ template<typename T, typename Filter>
         }
         const auto lag = filter_lag(model.sys);
         if (!lag) {
-            return DesignStatus::invalid_parameter;
+            return DesignStatus::bad_filter;
         }
         m.K *= static_cast<T>(lag->gain);
         m.L = dead_time_with(m.L, static_cast<T>(lag->delay));
@@ -1145,8 +1145,9 @@ template<PlantModel P, typename Design, typename... Opts>
  *   tracking time that is negative or not finite, a setpoint weight that is not finite, or a limit
  *   that is not a box. Also a gain that is not finite, or one whose per-tick coefficient (`Ki * Ts`,
  *   `Kd / (Ts + Tf)`, `1 / T_t`) overflows. Also an operating point with an entry that is not
- *   finite, or a `Handover` whose `fade_time` is not finite and positive. Also a `MeasurementFilter`
- *   that is not stable, blocks DC (a high-pass), or leads at low frequency: no dead time stands for it.
+ *   finite, or a `Handover` whose `fade_time` is not finite and positive.
+ * - `bad_filter`: a `MeasurementFilter` that is not stable, blocks DC (a high-pass), or leads at low
+ *   frequency: no dead time stands for it.
  * - `invalid_sample_time`: also a `MeasurementFilter` designed at another period than `Ts`, or a
  *   continuous one on a discrete plant. One whose own design failed gives its status.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a

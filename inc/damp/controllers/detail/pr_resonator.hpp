@@ -214,10 +214,24 @@ public:
     /** @brief Most recent output y[n−1]. */
     [[nodiscard]] constexpr T last_output() const { return y_; }
 
-    /** @brief Add @p dy to the most recent output y[n−1] and leave y[n−2] in place: the increment moves with it. */
+    /** @brief Add @p dy to the most recent output y[n−1] and leave y[n−2] in place, as for an output another source gave (a track): the increment moves with it. */
     constexpr void shift_last_output(T dy) {
         y_ += dy;
         d_ += dy;
+    }
+
+    /**
+     * @brief Move the most recent output by @p dy, a clamp's correction: the increment gives up what pushed
+     *        against it, down to 0, and never turns around
+     *
+     * The next output is the last one plus the increment. With all of @p dy in the increment the resonator would
+     * go on by as much again on the next tick: a step whose proportional part alone passes the limit then takes
+     * the command to the other one. With none of it, the push of each tick held on the clamp would add up in
+     * the increment.
+     */
+    constexpr void unwind(T dy) {
+        y_ += dy;
+        d_ = (dy < T{0}) ? damp::max(d_ + dy, damp::min(d_, T{0})) : damp::min(d_ + dy, damp::max(d_, T{0}));
     }
 
     /**

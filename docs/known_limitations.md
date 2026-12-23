@@ -75,6 +75,7 @@ All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with the
 - The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
+- Behind a filter that rings, such as a low-pass with a Q above 1, the input of a `design::series` swings off its limit for as long as the clamp lasts if the law's tracking time is short. Give the law a tracking time of `Q/(π·f_c)` or more, or none ([#720](https://github.com/Wetmelon/damp/issues/720)).
 
 **Units:**
 

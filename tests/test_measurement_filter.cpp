@@ -201,7 +201,7 @@ TEST_SUITE("Measurement filter") {
             CHECK(res.gains.Kp == doctest::Approx(5.0 / (1.0 + delay)).epsilon(1e-4));
         }
         CHECK(tuned(design::lowpass<4, T>({.cutoff = T{20}}, static_cast<T>(kTs))).success);
-        CHECK(tuned(TransferFunction<1, 3, T>{.num = {T{1}}, .den = {static_cast<T>(1e-4), T{-1}, T{1}}}).status == DesignStatus::invalid_parameter); // grows
+        CHECK(tuned(TransferFunction<1, 3, T>{.num = {T{1}}, .den = {static_cast<T>(1e-4), T{-1}, T{1}}}).status == DesignStatus::bad_filter); // grows
     }
 
     TEST_CASE("LoopShape's crossover and margin are the loop's through the filter, sampled or continuous") {
@@ -310,10 +310,10 @@ TEST_SUITE("Measurement filter") {
         CHECK(design::pid(plant, spec, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0})}).status == DesignStatus::invalid_sample_time);
 
         // No dead time stands for a high-pass, which blocks DC, a filter that leads, or an unstable one.
-        CHECK(simc(1.0, 0.02, MeasurementFilter{design::highpass_1st({.cutoff = 5.0}, kTs)}).status == DesignStatus::invalid_parameter);
-        CHECK(simc(1.0, 0.02, MeasurementFilter{design::highpass_1st({.cutoff = 5.0})}).status == DesignStatus::invalid_parameter);
-        CHECK(simc(1.0, 0.02, MeasurementFilter{TransferFunction{.num = {0.1, 1.0}, .den = {0.01, 1.0}}}).status == DesignStatus::invalid_parameter);
-        CHECK(simc(1.0, 0.02, MeasurementFilter{StateSpace{.A = {{1.0}}, .B = {{1.0}}, .C = {{-1.0}}}}).status == DesignStatus::invalid_parameter);
+        CHECK(simc(1.0, 0.02, MeasurementFilter{design::highpass_1st({.cutoff = 5.0}, kTs)}).status == DesignStatus::bad_filter);
+        CHECK(simc(1.0, 0.02, MeasurementFilter{design::highpass_1st({.cutoff = 5.0})}).status == DesignStatus::bad_filter);
+        CHECK(simc(1.0, 0.02, MeasurementFilter{TransferFunction{.num = {0.1, 1.0}, .den = {0.01, 1.0}}}).status == DesignStatus::bad_filter);
+        CHECK(simc(1.0, 0.02, MeasurementFilter{StateSpace{.A = {{1.0}}, .B = {{1.0}}, .C = {{-1.0}}}}).status == DesignStatus::bad_filter);
         // An equalizer of 0 dB passes the reading as it is: no lag, to rounding.
         CHECK(simc(1.0, 0.02, MeasurementFilter{design::peaking({.frequency = 50.0, .gain_db = 0.0, .Q = 1.0}, kTs)}).gains.Kp == doctest::Approx(simc(1.0, 0.02).gains.Kp).epsilon(1e-9));
     }
@@ -544,7 +544,7 @@ TEST_SUITE("Measurement filter") {
         CHECK(held(design::InputDelay<20>{2.0}, lpf) == DesignStatus::invalid_parameter);
         CHECK(held(design::InputDelay<24>{2.0}, lpf) == DesignStatus::ok);
         CHECK(held(design::InputDelay<24>{-0.1}, lpf) == DesignStatus::invalid_parameter); // the filter's lag does not hide it
-        CHECK(held(design::InputDelay<24>{2.0}, MeasurementFilter{design::highpass_1st({.cutoff = 0.5}, kSlowTs)}) == DesignStatus::invalid_parameter);
+        CHECK(held(design::InputDelay<24>{2.0}, MeasurementFilter{design::highpass_1st({.cutoff = 0.5}, kSlowTs)}) == DesignStatus::bad_filter);
     }
 
     TEST_CASE("a dead time below 0 is refused with a filter or a delay added to it, as without") {

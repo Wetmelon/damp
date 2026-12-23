@@ -211,6 +211,34 @@ TEST_SUITE("Series") {
         on_lqi(kLqiFast, kLead);
     }
 
+    TEST_CASE_TEMPLATE("behind a filter that rings the input holds the limit from a tracking time of Q/(pi fc) on, or with none", T, float, double) {
+        // The table on design::series, and one of its filters that do not ring.
+        constexpr double kCut = 3.0;
+        const auto       lowest = [](const auto& filter, double tracking) {
+            const auto pi = design::pid(design::Parallel{.Kp = 3.0, .Ki = 4.0}, kTs, design::AntiWindup{.tracking_time = tracking});
+            Series     loop{damp::as<T>(design::series(pi, filter, kOne))};
+            const T    a = static_cast<T>(damp::exp(-kTs));
+            T          y{0};
+            T          low{1};
+            for (int k = 0; k < 2000; ++k) {
+                const T u = loop.step(T{3}, y);
+                low = (k >= 300) ? damp::min(low, u) : low;
+                y = (a * y) + ((T{1} - a) * u);
+            }
+            return static_cast<double>(low);
+        };
+        for (const double q : {1.0, 2.0, 3.0}) {
+            CAPTURE(q);
+            const auto filter = design::lowpass_2nd({.cutoff = kCut, .Q = q}, kTs);
+            CHECK(lowest(filter, q / (damp::numbers::pi_v<double> * kCut)) == 1.0);
+            CHECK(lowest(filter, 0.0) == 1.0);
+        }
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 1.0}, kTs), kTs) == 1.0);
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 2.0}, kTs), kTs) == doctest::Approx(0.84).epsilon(0.02));
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 3.0}, kTs), kTs) == doctest::Approx(0.41).epsilon(0.05));
+        CHECK(lowest(design::notch({.center = 2.0, .Q = 20.0}, kTs), kTs) == 1.0);
+    }
+
     TEST_CASE_TEMPLATE("a clamp after its own is counted once: as if the limits were the tighter ones", T, float, double) {
         static constexpr auto kWide = design::series(kPiTracking, kNotch, kTwo);
         static constexpr auto kTight = design::series(kPiTracking, kNotch, kOne);
@@ -307,8 +335,8 @@ TEST_SUITE("Series") {
 
     TEST_CASE_TEMPLATE("it nests with a prefilter both ways, in a cascade on either side, and on a table's law", T, float, double) {
         static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 3.0}, kTs);
-        static constexpr auto kOuter = design::prefilter(kSmooth, kPiNotch);
-        static constexpr auto kInner = design::series(design::prefilter(kSmooth, kPi), kNotch, kOne);
+        static constexpr auto kOuter = design::prefilter(kPiNotch, kSmooth);
+        static constexpr auto kInner = design::series(design::prefilter(kPi, kSmooth), kNotch, kOne);
         static_assert(SisoLaw<Law<kOuter, T>, T> && SisoLaw<Law<kInner, T>, T>);
         Law<kOuter, T> outer;
         Law<kInner, T> inner;
@@ -417,5 +445,45 @@ TEST_SUITE("Series") {
         check(typename Law<kPiAbout, T>::Tunable{}, number);
         check(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, number);
         check(typename Law<kLqiAbout, T>::Tunable{}, state);
+    }
+
+    TEST_CASE_TEMPLATE("a point moved off its rest moves the input by the change of u at once on a PID, and through the filter by what an LQ law's gain adds", T, float, double) {
+        const auto to = design::OperatingPoint{.x = {kFar + 0.25, 0.0}, .u = {kFarU + 0.25}, .y = {kFar + 0.25}};
+        const T    r = static_cast<T>(kFar);
+        const T    tol = T{16} * eps<T>() * r;
+
+        typename Law<kPiAbout, T>::Tunable pid;
+        for (int k = 0; k < 900; ++k) {
+            static_cast<void>(pid.step((k < 20) ? r + static_cast<T>(0.25) : r, r)); // the integral holds something, and the filter has settled on it
+        }
+        const T before = pid.step(r, r);
+        CHECK(damp::abs(before - static_cast<T>(kFarU)) > static_cast<T>(0.01));
+        CHECK(pid.set_operating_point(to));
+        CHECK(damp::abs((pid.step(r, r) - before) - static_cast<T>(0.25)) <= tol);
+
+        typename Law<kLqiAbout, T>::Tunable lqi;
+        auto                                alone = lqi.law();
+        CHECK(lqi.step(r, ColVec<2, T>{r, T{0}}) == static_cast<T>(kFarU));
+        CHECK(lqi.set_operating_point(to));
+        CHECK(alone.set_operating_point(to));
+        const T moved = alone.step(r, ColVec<2, T>{r, T{0}}) - static_cast<T>(kFarU);
+        const T first = lqi.step(r, ColVec<2, T>{r, T{0}}) - static_cast<T>(kFarU);
+        const T through = static_cast<T>(kNotch.b0) * (moved - static_cast<T>(0.25)); // the law's own change, less the point's: the filter's direct term of it
+        CHECK(damp::abs(first - (static_cast<T>(0.25) + through)) <= tol);
+    }
+
+    TEST_CASE_TEMPLATE("a redesign and a point it refuses change nothing, the law not told of the clamp before its time", T, float, double) {
+        typename Law<kPiAbout, T>::Tunable law;
+        for (int k = 0; k < 20; ++k) {
+            CHECK(law.step(static_cast<T>(kFar + 3.0), static_cast<T>(kFar)) <= static_cast<T>(kFarU + 1.0));
+        }
+        auto twin = law;
+        CHECK_FALSE(law.set_gains(design::series(kPiFar, design::highpass_1st({.cutoff = 1.0}, kTs), kFarLimits)));
+        CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {kFar}, .u = {runtime_nan<double>()}, .y = {kFar}}));
+        CHECK(law.law().i_term() == twin.law().i_term());
+        law.back_calculate(static_cast<T>(kFarU + 0.5)); // a later clamp: the law learns of both at once
+        twin.back_calculate(static_cast<T>(kFarU + 0.5));
+        CHECK(law.law().i_term() == twin.law().i_term());
+        CHECK(law.step(static_cast<T>(kFar), static_cast<T>(kFar)) == twin.step(static_cast<T>(kFar), static_cast<T>(kFar)));
     }
 }

@@ -668,10 +668,14 @@ public:
 
     /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
-        x_[write_] = x;
-        const T y = detail::fir_dot(k_->b, x_, write_, k_->n_taps);
-        write_ = detail::ring_next(write_, k_->n_taps - 1);
-        return y;
+        if constexpr (MaxTaps == 1) {
+            return k_->b[0] * x; // a gain reads no past sample
+        } else {
+            x_[write_] = x;
+            const T y = detail::fir_dot(k_->b, x_, write_, k_->n_taps);
+            write_ = detail::ring_next(write_, k_->n_taps - 1);
+            return y;
+        }
     }
 
     /** @brief Clears the delay line and keeps the taps. */

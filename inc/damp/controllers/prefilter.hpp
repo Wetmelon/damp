@@ -14,7 +14,9 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
 #include "damp/filters/detail/signal_filter.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
@@ -33,16 +35,16 @@ namespace design {
  * `design::loop_margins(plant, res.law)`, takes `law`: the filter is outside the feedback loop.
  *
  * @tparam T      The law's scalar
- * @tparam FilterDesign The filter's design
  * @tparam Inner  The law's design
+ * @tparam FilterDesign The filter's design
  */
-template<typename T, typename FilterDesign, typename Inner>
+template<typename T, typename Inner, typename FilterDesign>
 struct [[nodiscard]] PrefilterResult {
-    static constexpr size_t parts = 2;       ///< The filter and the law
+    static constexpr size_t parts = 2;       ///< The law and the filter
     static constexpr size_t kReferences = 1; ///< The reference r
 
-    FilterDesign filter{};                                ///< The filter's design
     Inner        law{};                                   ///< The law's design
+    FilterDesign filter{};                                ///< The filter's design
     T            Ts{};                                    ///< [s] The sample period of both
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -50,21 +52,21 @@ struct [[nodiscard]] PrefilterResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The filter's design, part 0, or the law's, part 1. */
+    /** @brief The law's design, part 0, or the filter's, part 1. */
     template<size_t I>
         requires(I < parts)
     [[nodiscard]] constexpr const auto& part() const {
         if constexpr (I == 0) {
-            return filter;
-        } else {
             return law;
+        } else {
+            return filter;
         }
     }
 
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        PrefilterResult<U, decltype(damp::as<U>(filter)), decltype(damp::as<U>(law))> out = detail::convert<T, U>(*this);
+        PrefilterResult<U, decltype(damp::as<U>(law)), decltype(damp::as<U>(filter))> out = detail::convert<T, U>(*this);
         return detail::set_composite_status(out, status); // a filter may lose its poles in U
     }
 };
@@ -99,7 +101,7 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  * constexpr double kTs = 1e-3;
  * constexpr auto   kSmooth = design::lowpass_2nd({.cutoff = 5.0}, kTs);
  * constexpr auto   kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
- * constexpr auto   kLoop = design::prefilter(kSmooth, kSpeed);
+ * constexpr auto   kLoop = design::prefilter(kSpeed, kSmooth);
  *
  * static constinit Law<kLoop, float> loop; // both designs are constants of the type
  * float u = loop.step(r, y);               // each period: the PID takes the filtered r
@@ -110,27 +112,27 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  *   would scale the setpoint: at 0.9 the output would settle at 0.9·r. A high-pass has a gain of 0.
  *   Scale the numerator of a filter of your own, and use a low-pass with a ripple of 0 dB at DC.
  * - `invalid_sample_time`: the filter is designed at another sample period than the law.
- * - Any status of the filter's design or the law's that failed, the filter's first.
+ * - Any status of the law's design or the filter's that failed, the law's first.
  *
- * @param filter The design of the filter, at the law's sample period
  * @param law    The design of the law, with one reference
+ * @param filter The design of the filter, at the law's sample period
  * @return A @ref PrefilterResult, which holds both designs
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §5.3: setpoint filtering
  */
-template<typename FilterDesign, typename Inner>
-[[nodiscard]] constexpr auto prefilter(const FilterDesign& filter, const Inner& law) {
-    constexpr bool kFilter = detail::prefilter_takes_filter<FilterDesign>;
+template<typename Inner, typename FilterDesign>
+[[nodiscard]] constexpr auto prefilter(const Inner& law, const FilterDesign& filter) {
     constexpr bool kLaw = detail::prefilter_takes_law<Inner>;
-    static_assert(kFilter, "design::prefilter(filter, law) takes a filter's design first: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
+    constexpr bool kFilter = detail::prefilter_takes_filter<FilterDesign>;
     static_assert(
         kLaw,
-        "design::prefilter filters one reference: give it a law with one, a SISO law's design or an LQ law's or an MPC's with one tracked output "
+        "design::prefilter(law, filter) takes a law with one reference first: a SISO law's design, or an LQ law's or an MPC's with one tracked output "
         "(TrackedOutputs{i}, or an IntegralAction). For several references, run a filter on each ahead of the law's tick."
     );
-    if constexpr (kFilter && kLaw) {
+    static_assert(kFilter, "design::prefilter(law, filter) takes a filter's design second: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
+    if constexpr (kLaw && kFilter) {
         using T = damp::remove_cvref_t<decltype(detail::law_period(law))>;
-        PrefilterResult<T, FilterDesign, Inner> out{.filter = filter, .law = law, .Ts = detail::law_period(law)};
+        PrefilterResult<T, Inner, FilterDesign> out{.law = law, .filter = filter, .Ts = detail::law_period(law)};
 
         const auto f = detail::signal_filter(filter);
         using F = damp::remove_cvref_t<decltype(f.dc)>;
@@ -139,7 +141,7 @@ template<typename FilterDesign, typename Inner>
         const DesignStatus own = !detail::same_period(filter.Ts, out.Ts) ? DesignStatus::invalid_sample_time : (fits ? DesignStatus::ok : DesignStatus::bad_filter);
         return detail::set_composite_status(out, own);
     } else {
-        return PrefilterResult<double, FilterDesign, Inner>{}; // the message says why: nothing further
+        return PrefilterResult<double, Inner, FilterDesign>{}; // the message says why: nothing further
     }
 }
 
@@ -163,7 +165,7 @@ template<typename R>
 template<typename R>
 inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
 
-/** @brief The reference at the operating point of a law about one, where its filter rests, and the map that moves it with the point. */
+/** @brief The reference at the operating point of a law about one, which its filter's input is taken less, and the map that moves it with the point. */
 template<typename T, size_t NY, Checked C = Checked::at_run_time>
 struct PrefilterSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
@@ -206,9 +208,9 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * SISO law and `step(r, x)` on an LQI. The law gets the filtered r and the rest as it is.
  *
  * @code
- * static constinit Law<kLoop, float> loop; // kLoop = design::prefilter(kSmooth, kSpeed)
+ * static constinit Law<kLoop, float> loop; // kLoop = design::prefilter(kSpeed, kSmooth)
  * float u = loop.step(r, y);               // each period
- * float shown = loop.filter().last_output(); // the reference the PID took, to plot
+ * float shown = loop.filter().last_output(); // the reference the PID took, to plot; about a point, its difference from the point's
  * @endcode
  *
  * | Member | What it is |
@@ -223,15 +225,17 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * | valid(), sample_time() | whether both run; their sample period |
  * | reset() | the filter and the law at rest |
  * | set_gains(res) | installs another design of `design::prefilter`, or nothing |
- * | filter(), law() | the two parts, each with its own functions |
+ * | law(), filter() | the two parts, each with its own functions |
  *
  * @par Handing over
  * `track(u, r, …)` puts the filter at rest at r, so the next `step` at the same arguments starts from u, as
  * the law's own does. A change of r after that is filtered.
  *
  * @par About an operating point
- * r is absolute, as the law takes it. The filter starts at rest at the reference's value at the point, and so
- * does `reset()`. `set_operating_point(op)` leaves the filter where it is, so the reference does not jump.
+ * r is absolute, as the law takes it. The filter runs on r less the reference's value at the point, so a small
+ * step far from 0 keeps its resolution in float, and it starts at rest there, as `reset()` leaves it. With
+ * `set_operating_point(op)` or a redesign about another point, the reference the law takes stays where it is and
+ * the filter goes on from there.
  *
  * An LQG that splits its tick into `update`, `control`, and `predict` runs its filter as a `Law` of its own:
  * `u = law.control(filter.step(r))`.
@@ -242,9 +246,9 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * @tparam Store Where the two designs live, set by `Law<kRes, T>` or deduced from the design
  */
 template<typename T, typename Store>
-class Prefilter : public detail::CompositeCore<T, Store, 2> {
-    using Core = detail::CompositeCore<T, Store, 2>;
-    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<1>())>; ///< The law
+class Prefilter : public detail::CompositeCore<T, Store, 2, 0> {
+    using Core = detail::CompositeCore<T, Store, 2, 0>;
+    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
 
     static constexpr bool kPoint = requires(const Store::Set& set) { set.rest; }; ///< The law is about an operating point
 
@@ -252,14 +256,12 @@ public:
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs the law of a `constexpr` design, whose type holds it; one without a design is not `valid()`. */
-    constexpr Prefilter() { rest(); }
+    constexpr Prefilter() = default;
 
     /** @brief Constructs the law from its design. A failed one does not compile when constant-evaluated, and at run time leaves the law not `valid()`. */
     template<detail::composite_result R>
     constexpr Prefilter(const R& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Core(result) {
-        rest();
-    }
+        : Core(result) {}
 
     // ---- the tick -----------------------------------------------------------------------
 
@@ -277,7 +279,7 @@ public:
         if (!this->valid()) {
             return Command{};
         }
-        return Command(law().step(filter().step(r), m...));
+        return Command(law().step(reference(filter().step(about(r))), m...));
     }
 
     /**
@@ -295,7 +297,7 @@ public:
             return;
         }
         law().track(u, r, m...);
-        filter().reset(r);
+        filter().reset(about(r));
     }
 
     /** @brief Records the input the plant received, and what was added to the command before the clamp, as the law's own `back_calculate` does. */
@@ -305,15 +307,7 @@ public:
         law().back_calculate(u...);
     }
 
-    // ---- state --------------------------------------------------------------------------
-
-    /** @brief Resets the law and puts the filter at rest: at 0, or at the reference's value at the operating point. */
-    constexpr void reset() {
-        Core::reset();
-        rest();
-    }
-
-    // ---- operating point ----------------------------------------------------------------
+    // ---- the point and the gains --------------------------------------------------------
 
     /** @brief Returns the operating point the law works about, as the law's own does. */
     [[nodiscard]] constexpr auto operating_point() const
@@ -325,8 +319,7 @@ public:
     /**
      * @brief Moves the law to another operating point, from the next tick on.
      *
-     * The filter keeps its output, so the reference the law takes does not jump. Refused (false, nothing
-     * changed) as the law refuses it.
+     * The reference the law takes does not jump. Refused (false, nothing changed) as the law refuses it.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
@@ -334,43 +327,89 @@ public:
     template<typename Point>
         requires(kPoint && !Store::constant && requires(Inner& in, const Point& op) { in.set_operating_point(op); })
     [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
-        if (!law().set_operating_point(op)) {
-            return false;
-        }
-        this->data().rest = ColVec<1, T>(this->data().from_y * damp::as<T>(op.y))(0);
-        return true;
+        return carrying_filter([&] {
+            if (!law().set_operating_point(op)) {
+                return false;
+            }
+            this->data().rest = ColVec<1, T>(this->data().from_y * damp::as<T>(op.y))(0);
+            return true;
+        });
+    }
+
+    /**
+     * @brief Installs another design of `design::prefilter`, from the next tick on: the limits (`set_limits`) and
+     *        the memory stay, and the reference the law takes does not jump where the design is about another point.
+     *
+     * @return False, nothing changed, for a design a part refuses
+     */
+    template<detail::composite_result R>
+        requires requires(Core& core, const R& r) { core.set_gains(r); }
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        return carrying_filter([&] { return Core::set_gains(result); });
     }
 
     // ---- parts --------------------------------------------------------------------------
 
-    /** @brief Returns the filter, with its own functions. */
-    [[nodiscard]] constexpr decltype(auto) filter() { return this->template part<0>(); }
-    /** @brief Returns the filter, read only. */
-    [[nodiscard]] constexpr decltype(auto) filter() const { return this->template part<0>(); }
     /** @brief Returns the law, with its own functions: its gains, its limits, an estimator. */
-    [[nodiscard]] constexpr decltype(auto) law() { return this->template part<1>(); }
+    [[nodiscard]] constexpr decltype(auto) law() { return this->template part<0>(); }
     /** @brief Returns the law, read only. */
-    [[nodiscard]] constexpr decltype(auto) law() const { return this->template part<1>(); }
+    [[nodiscard]] constexpr decltype(auto) law() const { return this->template part<0>(); }
+    /** @brief Returns the filter, with its own functions. */
+    [[nodiscard]] constexpr decltype(auto) filter() { return this->template part<1>(); }
+    /** @brief Returns the filter, read only. */
+    [[nodiscard]] constexpr decltype(auto) filter() const { return this->template part<1>(); }
 
 private:
-    /** @brief The filter at rest where the law rests: at the point's reference on a law about one. */
-    constexpr void rest() {
+    /** @brief The reference @p r as the filter takes it: less its value at the point, formed once; as it is without a point. */
+    [[nodiscard]] constexpr T about(T r) const {
         if constexpr (kPoint) {
-            filter().reset(this->data().rest);
+            return detail::formed(r - this->data().rest);
+        } else {
+            return r;
+        }
+    }
+
+    /** @brief The filter's output @p v as the law takes its reference: plus the reference's value at the point; as it is without one. */
+    [[nodiscard]] constexpr T reference(T v) const {
+        if constexpr (kPoint) {
+            return v + this->data().rest;
+        } else {
+            return v;
+        }
+    }
+
+    /**
+     * @brief @p move(), which may move the point's reference, then the filter as though its input had always been
+     *        taken less the new one, so its output plus that stays where it was: false where @p move() is
+     */
+    template<typename Move>
+    [[nodiscard]] constexpr bool carrying_filter(const Move& move) {
+        if constexpr (kPoint) {
+            const bool runs = this->valid(); // a filter that has not run starts at rest at the new point
+            const T    from = this->data().rest;
+            if (!move()) {
+                return false;
+            }
+            if (runs) {
+                detail::Access::shift_inputs(filter(), detail::formed(from - this->data().rest));
+            }
+            return true;
+        } else {
+            return move();
         }
     }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
-template<typename T, typename FilterDesign, typename Inner>
-Prefilter(const design::PrefilterResult<T, FilterDesign, Inner>&)
-    -> Prefilter<T, detail::dense_composite_store_t<design::PrefilterResult<T, FilterDesign, Inner>, T, detail::prefilter_set_t<Inner, T>>>;
+template<typename T, typename Inner, typename FilterDesign>
+Prefilter(const design::PrefilterResult<T, Inner, FilterDesign>&)
+    -> Prefilter<T, detail::dense_composite_store_t<design::PrefilterResult<T, Inner, FilterDesign>, T, detail::prefilter_set_t<Inner, T>>>;
 
 namespace detail {
 
 /** @brief A law with a prefilter deploys as Prefilter. */
-template<typename U, typename FilterDesign, typename Inner>
-struct law_family<design::PrefilterResult<U, FilterDesign, Inner>> : composite_family {
+template<typename U, typename Inner, typename FilterDesign>
+struct law_family<design::PrefilterResult<U, Inner, FilterDesign>> : composite_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = Prefilter<T, composite_store_t<Res, T, Gains, prefilter_set_t<Inner, T>>>; ///< The runtime on a gain store
     /** @brief The reference at the point. */

@@ -64,11 +64,11 @@ struct ActuatorInverse {
         return ok;
     }
 
-    /** @brief Whether the bounded ends of @p limits, in the actuator's unit, are commands the curve covers. */
+    /** @brief Whether the bounded ends of @p limits, in the actuator's unit, are commands the curve covers: up to its ends past the dead zone's edges, which a soft inverse comes just short of. */
     [[nodiscard]] constexpr bool spans(const Bounds<1, T>& limits) const {
         if constexpr (N > 0) {
-            const T one = command_for(output[0]);
-            const T other = command_for(output[N - 1]);
+            const T one = inverse_deadband(sign * command[0], lower, upper);
+            const T other = inverse_deadband(sign * command[N - 1], lower, upper);
             const T tol = T{8} * eps<T>() * damp::max(damp::abs(one), damp::abs(other));
             const T unbounded = damp::numeric_limits<T>::max() / T{4};
             return (limits.lower(0) <= -unbounded || limits.lower(0) >= damp::min(one, other) - tol) && (limits.upper(0) >= unbounded || limits.upper(0) <= damp::max(one, other) + tol);
@@ -96,7 +96,7 @@ struct ActuatorInverse {
         return (softness > T{0}) ? inverse_deadband_soft(x, (x > T{0}) ? upper : lower, softness) : inverse_deadband(x, lower, upper);
     }
 
-    /** @brief What the actuator gives at the command @p u. */
+    /** @brief What the actuator gives at the command @p u: inside the dead zone, what the curve gives at 0. */
     [[nodiscard]] constexpr T output_at(T u) const {
         const T x = deadband(u, lower, upper);
         if constexpr (N > 0) {
@@ -158,14 +158,16 @@ template<size_t N, typename C, typename O>
 ActuatorCurve(C (&&)[N], O (&&)[N]) -> ActuatorCurve<N, damp::conditional_t<damp::is_integral_v<decltype(C{} + O{})>, double, decltype(C{} + O{})>>;
 
 /**
- * @brief Gives the edges of an actuator's dead zone, the commands around 0 at which it does nothing.
+ * @brief Gives the edges of an actuator's dead zone, the commands around 0 that do not move it.
  *
  * Use it on `design::actuator_map` for the overlap of a valve's spool, or a motor's voltage below its static
  * friction. A positive command goes out raised by `.upper`, a negative one lowered by `.lower`, and 0 goes out as 0.
  *
  * The command then jumps across the zone each time the law's changes sign, which wears an actuator that rests
  * near 0 under a noisy law. A `.softness` above 0 makes the jump a smooth step, about that wide: within it
- * the actuator gives less than the law asks for.
+ * the actuator gives less than the law asks for. Far from 0 the command comes short of the edge's whole step
+ * by about softness²/(2x²) of it at x past the edge: at the end of a curve to 1.0 past an edge at 0.2, with a
+ * softness of 0.05, 1.19975. The limits are the actuator's all the same, 1.2.
  *
  * @tparam T The edges' scalar
  */
@@ -319,8 +321,9 @@ template<typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto actuator_map(const Inner& law, const Opts&... opts) {
     constexpr bool kLaw = detail::one_command<Inner>;
     constexpr bool kMap = detail::actuator_mapped<Opts...>;
+    detail::check_map_last<Inner>();
     static_assert(
-        kLaw,
+        kLaw || detail::has_actuator_map<Inner>,
         "design::actuator_map(law, opts...) takes a law with one command first: a SISO law's design, or an LQ law's or an MPC's of a plant with one input. "
         "For several inputs, invert each command's curve after the law's tick, and report what the actuators give with back_calculate."
     );
@@ -404,7 +407,7 @@ struct ActuatorMapSet {
  *
  * @par Handing over
  * With `track(u, …)` the law tracks what the actuator gives at u, so the next `step` at the same arguments
- * starts from u. From a u inside the dead zone it starts from 0, where the actuator does nothing either.
+ * starts from u. From a u inside the dead zone it starts from 0, where the actuator gives the same.
  *
  * @see design::actuator_map
  *
@@ -501,7 +504,12 @@ public:
 
     using Core::law;
 
-    /** @brief Returns what the actuator gives at the command @p u, in the law's unit: 0 inside its dead zone. */
+    /**
+     * @brief Returns what the actuator gives at the command @p u, in the law's unit.
+     *
+     * Inside a dead zone that is what the curve gives at 0: 0 for a curve through the origin or none, and the
+     * whole flow for a normally open valve.
+     */
     [[nodiscard]] constexpr T output_at(T u) const { return map().output_at(u); }
 
 private:

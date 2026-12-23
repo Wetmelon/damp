@@ -19,7 +19,7 @@
  * | Member | Who reads it |
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
- * | `shift_inputs(...)` | Sum, moving the point a disturbance observer's or a feedforward filter's inputs are taken about (DOB, the filters) |
+ * | `shift_inputs(...)` | Sum and Prefilter, moving the point a disturbance observer's or a filter's inputs are taken about (DOB, the filters) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |

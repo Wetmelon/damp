@@ -1,4 +1,4 @@
-// expect-error: design::prefilter filters one reference
+// expect-error: run a filter on each ahead of the law's tick
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A prefilter on a law that takes no reference, or several (design::detail::prefilter_takes_law).
@@ -9,4 +9,4 @@ constexpr auto kLaw = design::state_feedback(kCart, kTs, kCost, design::Integral
 #else
 constexpr auto kLaw = design::state_feedback(kCart, kTs, kCost);
 #endif
-constexpr auto kLoop = design::prefilter(design::lowpass_1st({.cutoff = 2.0}, kTs), kLaw);
+constexpr auto kLoop = design::prefilter(kLaw, design::lowpass_1st({.cutoff = 2.0}, kTs));

@@ -332,14 +332,10 @@ public:
     template<composite_result R>
         requires(kHeld && R::parts == N && (takes_design<Part<I>, part_design_t<R, I>> && ...))
     [[nodiscard]] constexpr bool set_gains(const R& result) {
-        if (!result.success) {
-            return false;
-        }
         CompositeCore redesigned{*this};
-        if (!(redesigned.template retune<I>(result) && ...) || !redesigned.install(result)) {
+        if (!redesigned.redesign(result)) {
             return false;
         }
-        redesigned.valid_ = true;
         *this = redesigned;
         return true;
     }
@@ -383,6 +379,16 @@ public:
     }
 
 protected:
+    /** @brief set_gains in place, on a copy that the caller installs or drops: false, some of the parts changed, where the design failed or a part refuses. */
+    template<composite_result R>
+    [[nodiscard]] constexpr bool redesign(const R& result) {
+        if (!result.success || !(retune<I>(result) && ...) || !install(result)) {
+            return false;
+        }
+        valid_ = true;
+        return true;
+    }
+
     /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
     [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
     /** @brief The operator's data, for a setter of its own (an operating point) to change: members alone. */
@@ -517,16 +523,17 @@ public:
     template<composite_result R>
         requires requires(Core& core, const R& r) { core.set_gains(r); }
     [[nodiscard]] constexpr bool set_gains(const R& result) {
-        const bool runs = this->valid();
-        settle();
-        if (!Core::set_gains(result)) {
-            return false;
-        }
-        if (!runs) {
-            cmd_ = limited(result);
-            rest();
-        }
-        return true;
+        return changed([&](Op& next) {
+            const bool runs = next.valid();
+            if (!next.redesign(result)) {
+                return false;
+            }
+            if (!runs) {
+                next.cmd_ = limited(result);
+                next.rest();
+            }
+            return true;
+        });
     }
 
     /** @brief The operating point the law works about, as the law's own does. */
@@ -537,14 +544,13 @@ public:
     }
 
     /**
-     * @brief Move the law to another operating point, from the next tick on; the other parts keep their memory,
-     *        deviations from the point, so at rest the input moves by the difference of the points' u
+     * @brief Move the law to another operating point, from the next tick on, as its own set_operating_point does; the
+     *        other parts keep their memory, deviations from the point
      */
     template<typename Point>
         requires(kPoint && requires(Inner& in, const Point& op) { in.set_operating_point(op); })
     [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
-        settle(); // about the point the command was formed at
-        return law().set_operating_point(op);
+        return changed([&](Op& next) { return next.law().set_operating_point(op); });
     }
 
     /** @brief The law, with its own functions: its gains, its limits, an estimator. */
@@ -558,6 +564,21 @@ protected:
         if (pending_) {
             tell(cmd_.last(), T{0});
         }
+    }
+
+    /**
+     * @brief @p change(a copy) in place of this, the parts told of their last commands first, on the gains and
+     *        about the point those were formed with: false, nothing changed, the clamp still pending, where it refuses
+     */
+    template<typename Change>
+    [[nodiscard]] constexpr bool changed(const Change& change) {
+        Op next{static_cast<const Op&>(*this)};
+        next.settle();
+        if (!change(next)) {
+            return false;
+        }
+        static_cast<Op&>(*this) = next;
+        return true;
     }
 
     /** @brief The input @p u less the operating point's, formed once; as it is without a point. */
@@ -636,10 +657,22 @@ inline constexpr size_t references_of = [] {
 template<typename R>
 concept observer_design = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
 
-/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. A law with its actuator's map has none to give: its command is in the actuator's unit. */
+/** @brief Whether the design @p R is of a law with its actuator's map after it (design::actuator_map), a prefilter ahead of the two or none: its command is in the actuator's unit. */
+template<typename R>
+inline constexpr bool has_actuator_map = [] {
+    if constexpr (requires(const R& r) { R::parts; r.map; }) {
+        return true;
+    } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
+        return has_actuator_map<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>;
+    } else {
+        return false;
+    }
+}();
+
+/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. A law with its actuator's map has none to give (has_actuator_map). */
 template<typename R>
 inline constexpr bool one_command = [] {
-    if constexpr (requires(const R& r) { R::parts; r.map; }) {
+    if constexpr (has_actuator_map<R>) {
         return false;
     } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
         return one_command<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>; // a composite's is its law's
@@ -656,6 +689,7 @@ inline constexpr bool one_command = [] {
 
 namespace design::detail {
 using ::damp::detail::design_type;
+using ::damp::detail::has_actuator_map;
 using ::damp::detail::law_dense;
 using ::damp::detail::observer_design;
 using ::damp::detail::one_command;
@@ -674,6 +708,16 @@ template<typename R>
     } else {
         return law_period(r.designs[0]);
     }
+}
+
+/** @brief Refuses the law's design @p Inner where its actuator's map is on it already: the map goes last, and a composite after it would work in the actuator's unit. */
+template<typename Inner>
+constexpr void check_map_last() {
+    static_assert(
+        !has_actuator_map<Inner>,
+        "Put design::actuator_map last: this law has its actuator's map on it already, so its command is in the actuator's unit. Give the map the law with its filter, "
+        "its feedforward, or its terms, actuator_map(series(law, filter), ActuatorCurve{...}, ActuatorLimits{...})."
+    );
 }
 
 /** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the coarser of their two scalars. */

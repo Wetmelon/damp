@@ -146,8 +146,9 @@ template<typename Inner, typename... Terms, typename... Opts>
 [[nodiscard]] constexpr auto augment_with(const Inner& law, const damp::tuple<Terms...>& terms, const Opts&... opts) {
     constexpr bool kLaw = sum_takes_law<Inner>;
     constexpr bool kTerms = augment_takes_terms<Terms...>;
+    check_map_last<Inner>();
     static_assert(
-        kLaw,
+        kLaw || has_actuator_map<Inner>,
         "design::augment(law, terms..., opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
         "with one input and one tracked output. An MPC plans its inputs without the terms' share."
     );
@@ -230,10 +231,8 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * tracking times would correct the sum N times over: the input swings to the other limit, and three parts
  * chatter for as long as the clamp lasts. Bounded by its room, no part takes up what another one pushes: a PR
  * does not grow behind the law, and a repetitive controller does not drift against it. The law goes first,
- * as its integral holds the command's level, and a term's memory rings when it is corrected: a PR's
- * correction moves its resonator's output and the output's increment. A PR whose proportional part alone is
- * past the limit, at a tracking time of Ts, still swings for a few ticks after a step, as it does alone. The
- * observer is told the plant's input instead, which its estimate needs, and so is an estimator in the law.
+ * as its integral holds the command's level, and a term's memory rings when it is corrected. The observer is
+ * told the plant's input instead, which its estimate needs, and so is an estimator in the law.
  *
  * Back-calculation is Åström and Hägglund's. The split between the parts is Damp's own, chosen on runs of a
  * PI beside a PR, two PRs, a repetitive controller, and a lag, at tracking times from Ts to 50 ms.
@@ -272,7 +271,7 @@ template<typename Inner, typename... Rest>
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{5.0}}, .C = Matrix{{1.0}}}; // 5/(s + 10): 0.5 at DC
  * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 5.0});
- * constexpr auto       kDrive = design::feedforward(1.0 / 0.5, kSpeed, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto       kDrive = design::feedforward(kSpeed, 1.0 / 0.5, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  *
  * static constinit Law<kDrive, float> drive; // both designs and the limits are constants of the type
  * float u = drive.step(r, y);                // each period: 2·r, the PID, the clamp on their sum
@@ -294,28 +293,29 @@ template<typename Inner, typename... Rest>
  * which has nothing to unwind, as a stable filter does not wind up. Told of all of it, a law with a short
  * tracking time would discharge its integral by F's excess, and take as long to charge it again.
  *
- * @param ff   The gain from r to u, a number, or the design of a filter at the law's sample period
  * @param law  The design of the law, with one command and one reference
+ * @param ff   The gain from r to u, a number, or the design of a filter at the law's sample period
  * @param opts Trailing options, in any order, at most one of each kind
  * @return A @ref SumResult, which holds both designs and the limits
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), ch. 5: feedforward
  */
-template<typename Forward, typename Inner, typename... Opts>
-[[nodiscard]] constexpr auto feedforward(const Forward& ff, const Inner& law, const Opts&... opts) {
-    constexpr bool kForward = detail::feedforward_takes<Forward>;
+template<typename Inner, typename Forward, typename... Opts>
+[[nodiscard]] constexpr auto feedforward(const Inner& law, const Forward& ff, const Opts&... opts) {
     constexpr bool kLaw = detail::sum_takes_law<Inner>;
+    constexpr bool kForward = detail::feedforward_takes<Forward>;
+    detail::check_map_last<Inner>();
     static_assert(
-        kForward,
-        "design::feedforward(ff, law, opts...) runs ff on the reference: a number, the gain from r to u, or a filter's design, a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter."
-    );
-    static_assert(
-        kLaw,
-        "design::feedforward(ff, law, opts...) takes a law with one command and one reference second: a SISO law's design, or an LQ law's of a plant "
+        kLaw || detail::has_actuator_map<Inner>,
+        "design::feedforward(law, ff, opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
         "with one input and one tracked output. An MPC plans its inputs without the feedforward's share."
     );
+    static_assert(
+        kForward,
+        "design::feedforward(law, ff, opts...) runs ff on the reference: a number, the gain from r to u, or a filter's design, a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter."
+    );
     detail::check_siso_options<detail::feedforward_options, Opts...>();
-    if constexpr (kForward && kLaw) {
+    if constexpr (kLaw && kForward) {
         constexpr bool kPoint = detail::sum_point_known<Inner>;
         static_assert(
             kPoint,
@@ -436,6 +436,11 @@ class Sum : public detail::ClampedComposite<Sum<T, Store, N>, T, Store, N> {
     /** @brief A term runs on a difference from the law's operating point: a disturbance observer, on y and u less the point's, or a feedforward, on r less its y. */
     static constexpr bool kTermAbout = Core::kPoint && []<size_t... I>(damp::index_sequence<I...> /*terms*/) {
         return (!kUnwinds<typename Store::template sub<I + 1, void>> || ...);
+    }(damp::make_index_sequence<N - 1>{});
+
+    /** @brief A term unwinds against the clamp (kUnwinds), and shares what it cut off with the law. */
+    static constexpr bool kShares = []<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+        return (kUnwinds<typename Store::template sub<I + 1, void>> || ...);
     }(damp::make_index_sequence<N - 1>{});
 
     /** @brief Every term is a feedforward, which reads r alone: beside a law on its own reading, nothing reads y. */
@@ -673,19 +678,26 @@ private:
     /** @brief Tells the parts of @p u_sat, and each of its share of @p cut, off a sum of which @p sent went out (design::augment, Algorithm). */
     constexpr void tell_parts(T u_sat, T sent, T cut) {
         const T at = this->absolute(T{0});
-        const T past = toward(cut, sent - asked_[0], sent - asked_[0]); // what the law alone asked past the input that went out
-        const T rest = cut - past;
-        const T held = asked_[0] + past;
-        const T lower = damp::min(at, sent) - held; // the law's room: to its rest, or to the input that went out where that is farther
-        const T upper = damp::max(at, sent) - held;
-        T       room = reach(rest, lower, upper);
-        each_term([&](auto& term, T asked) {
-            if constexpr (kUnwinds<damp::remove_cvref_t<decltype(term)>>) {
-                room += reach(rest, -asked, -asked);
-            }
-        });
-        const T share = (damp::abs(room) > damp::abs(rest)) ? rest / room : T{1}; // the same fraction of every part's room
-        law().back_calculate(u_sat, u_sat - held - (share * reach(rest, lower, upper)));
+        const T down = damp::min(at, sent); // as far as the law goes: to its rest, or to the input that went out where that is farther
+        const T up = damp::max(at, sent);
+        T       rest{0}; // what no part asked alone
+        T       share{0};
+        if constexpr (kShares) {
+            const T past = toward(cut, sent - asked_[0], sent - asked_[0]); // what the law alone asked past the input that went out
+            const T held = asked_[0] + past;
+            rest = cut - past;
+            const T own = reach(rest, down - held, up - held);
+            T       room = own;
+            each_term([&](auto& term, T asked) {
+                if constexpr (kUnwinds<damp::remove_cvref_t<decltype(term)>>) {
+                    room += reach(rest, -asked, -asked);
+                }
+            });
+            share = (damp::abs(room) > damp::abs(rest)) ? rest / room : T{1}; // the same fraction of every part's room
+            law().back_calculate(u_sat, u_sat - held - (share * own));
+        } else {
+            law().back_calculate(u_sat, u_sat - asked_[0] - toward(cut, down - asked_[0], up - asked_[0])); // the law's room is all there is
+        }
         each_term([&](auto& term, T asked) {
             using Term = damp::remove_cvref_t<decltype(term)>;
             if constexpr (detail::ObserverTerm<Term>) {

@@ -49,31 +49,31 @@ constexpr auto kLqi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = di
 constexpr auto kLqgi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 50.0});
 constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
 
-constexpr auto kOnPi = design::prefilter(kSmooth, kPi);
-constexpr auto kZeroOut = design::prefilter(design::lowpass_1st({.cutoff = 12.0 / 4.0 / (2.0 * 3.14159265358979)}, kTs), kPi); // the filter's pole on the PI's zero, at Ki/Kp
-constexpr auto kOnLqi = design::prefilter(kSmooth, kLqi);
-constexpr auto kOnLqgi = design::prefilter(kSmooth, kLqgi);
-constexpr auto kOnMpc = design::prefilter(kSmooth, kMpc);
-constexpr auto kTwice = design::prefilter(design::lowpass_1st({.cutoff = 3.0}, kTs), kOnPi); // a composite is a law as any
+constexpr auto kOnPi = design::prefilter(kPi, kSmooth);
+constexpr auto kZeroOut = design::prefilter(kPi, design::lowpass_1st({.cutoff = 12.0 / 4.0 / (2.0 * 3.14159265358979)}, kTs)); // the filter's pole on the PI's zero, at Ki/Kp
+constexpr auto kOnLqi = design::prefilter(kLqi, kSmooth);
+constexpr auto kOnLqgi = design::prefilter(kLqgi, kSmooth);
+constexpr auto kOnMpc = design::prefilter(kMpc, kSmooth);
+constexpr auto kTwice = design::prefilter(kOnPi, design::lowpass_1st({.cutoff = 3.0}, kTs)); // a composite is a law as any
 static_assert(kOnPi && kOnLqi && kOnLqgi && kOnMpc && kTwice);
 
 // Every filter of one signal, at a gain of 1 at DC.
-static_assert(design::prefilter(design::lowpass<5>({.cutoff = 4.0}, kTs), kPi));
-static_assert(design::prefilter(design::lowpass_1st({.cutoff = 1e-3}, kTs), kPi)); // far below the sample rate
-static_assert(design::prefilter(design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F), kPi));
-static_assert(design::prefilter(design::FirResult<4, double>{.b = {0.25, 0.25, 0.25, 0.25}, .n_taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}, kPi));
+static_assert(design::prefilter(kPi, design::lowpass<5>({.cutoff = 4.0}, kTs)));
+static_assert(design::prefilter(kPi, design::lowpass_1st({.cutoff = 1e-3}, kTs))); // far below the sample rate
+static_assert(design::prefilter(kPi, design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F)));
+static_assert(design::prefilter(kPi, design::FirResult<4, double>{.b = {0.25, 0.25, 0.25, 0.25}, .n_taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
 
 // The refusals: a gain at DC other than 1, a filter that is not stable, another period, and a part's own failure first.
 constexpr auto section_of = [](double b0, double b1, double a1, double Ts = kTs) { return design::FirstOrderSectionResult<double>{.b0 = b0, .b1 = b1, .a1 = a1, .Ts = Ts}; };
-static_assert(design::prefilter(section_of(0.1, 0.0, -0.9), kPi));
-static_assert(design::prefilter(section_of(0.09, 0.0, -0.9), kPi).status == design::DesignStatus::bad_filter);                // a gain of 0.9
-static_assert(design::prefilter(design::highpass_1st({.cutoff = 1.0}, kTs), kPi).status == design::DesignStatus::bad_filter); // of 0
-static_assert(design::prefilter(section_of(-0.1, 0.0, -1.1), kPi).status == design::DesignStatus::bad_filter);                // b/a = 1, its pole at z = 1.1
-static_assert(design::prefilter(section_of(1.0, 1.0, 1.0), kPi).status == design::DesignStatus::bad_filter);                  // a pole at z = −1
-static_assert(design::prefilter(section_of(0.1, 0.0, -0.9, 0.02), kPi).status == design::DesignStatus::invalid_sample_time);
-static_assert(design::prefilter(design::lowpass_2nd({.cutoff = -1.0}, kTs), kPi).status == design::DesignStatus::invalid_parameter);
-static_assert(design::prefilter(kSmooth, design::pid(design::Parallel{.Kp = 1.0}, -1.0)).status == design::DesignStatus::invalid_sample_time);
-static_assert(design::prefilter(section_of(0.09, 0.0, -0.9), kOnPi).status == design::DesignStatus::bad_filter);
+static_assert(design::prefilter(kPi, section_of(0.1, 0.0, -0.9)));
+static_assert(design::prefilter(kPi, section_of(0.09, 0.0, -0.9)).status == design::DesignStatus::bad_filter);                // a gain of 0.9
+static_assert(design::prefilter(kPi, design::highpass_1st({.cutoff = 1.0}, kTs)).status == design::DesignStatus::bad_filter); // of 0
+static_assert(design::prefilter(kPi, section_of(-0.1, 0.0, -1.1)).status == design::DesignStatus::bad_filter);                // b/a = 1, its pole at z = 1.1
+static_assert(design::prefilter(kPi, section_of(1.0, 1.0, 1.0)).status == design::DesignStatus::bad_filter);                  // a pole at z = −1
+static_assert(design::prefilter(kPi, section_of(0.1, 0.0, -0.9, 0.02)).status == design::DesignStatus::invalid_sample_time);
+static_assert(design::prefilter(kPi, design::lowpass_2nd({.cutoff = -1.0}, kTs)).status == design::DesignStatus::invalid_parameter);
+static_assert(design::prefilter(design::pid(design::Parallel{.Kp = 1.0}, -1.0), kSmooth).status == design::DesignStatus::invalid_sample_time);
+static_assert(design::prefilter(kOnPi, section_of(0.09, 0.0, -0.9)).status == design::DesignStatus::bad_filter);
 
 // The two parts in one type, and nothing more: no RAM for the operator.
 static_assert(sizeof(Law<kOnPi, float>) == sizeof(Law<kSmooth, float>) + sizeof(Law<kPi, float>));
@@ -178,16 +178,16 @@ TEST_SUITE("Prefilter") {
 
     TEST_CASE_TEMPLATE("a composite that failed commands 0 and says so, and set_gains takes a redesign whole", T, float, double) {
         volatile double gain = 0.09;
-        const auto      bad = design::prefilter(section_of(gain, 0.0, -0.9), kPi);
+        const auto      bad = design::prefilter(kPi, section_of(gain, 0.0, -0.9));
         Prefilter       idle{damp::as<T>(bad)};
         CHECK_FALSE(idle.valid());
         CHECK(idle.step(T{1}, T{0}) == T{0});
 
         typename Law<kOnPi, T>::Tunable law;
         static_cast<void>(law.step(T{1}, T{0}));
-        const auto slower = design::prefilter(design::lowpass_2nd({.cutoff = 0.5}, kTs), design::pid(design::Parallel{.Kp = 2.0, .Ki = 3.0}, kTs));
-        CHECK_FALSE(law.set_gains(design::prefilter(design::highpass_2nd({.cutoff = 0.5}, kTs), slower.law))); // another filter, refused
-        CHECK_FALSE(law.set_gains(design::prefilter(design::lowpass_2nd({.cutoff = 0.5}, 2.0 * kTs), slower.law)));
+        const auto slower = design::prefilter(design::pid(design::Parallel{.Kp = 2.0, .Ki = 3.0}, kTs), design::lowpass_2nd({.cutoff = 0.5}, kTs));
+        CHECK_FALSE(law.set_gains(design::prefilter(slower.law, design::highpass_2nd({.cutoff = 0.5}, kTs)))); // another filter, refused
+        CHECK_FALSE(law.set_gains(design::prefilter(slower.law, design::lowpass_2nd({.cutoff = 0.5}, 2.0 * kTs))));
         CHECK(law.law().gains().Kp == T{4}); // nothing changed
         const T kept = law.filter().last_output();
         CHECK(law.set_gains(slower));
@@ -253,11 +253,14 @@ constexpr auto   kPiNear = design::pid(kLag, kTs, design::LoopShape{.crossover =
 constexpr auto   kLqiFar = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::IntegralAction{.Q = 50.0}, kFarPoint);
 constexpr auto   kLqgiFar = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 50.0}, kFarPoint);
 
-constexpr auto kPiAbout = design::prefilter(kSmooth, kPiFar);
-constexpr auto kPiAbove = design::prefilter(kSmooth, kPiNear);
-constexpr auto kLqiAbout = design::prefilter(kSmooth, kLqiFar);
-constexpr auto kLqgiAbout = design::prefilter(kSmooth, kLqgiFar);
-constexpr auto kPiAboutTwice = design::prefilter(design::lowpass_1st({.cutoff = 3.0}, kTs), kPiAbout);
+constexpr auto kPiAbout = design::prefilter(kPiFar, kSmooth);
+constexpr auto kPiAbove = design::prefilter(kPiNear, kSmooth);
+constexpr auto kLater = design::lowpass_2nd({.cutoff = 0.05}, kTs); // a time constant of 200 ticks and more: on the absolute r, its rounding adds up
+constexpr auto kPiLater = design::prefilter(kPiFar, kLater);
+constexpr auto kPiLaterAbove = design::prefilter(kPiNear, kLater);
+constexpr auto kLqiAbout = design::prefilter(kLqiFar, kSmooth);
+constexpr auto kLqgiAbout = design::prefilter(kLqgiFar, kSmooth);
+constexpr auto kPiAboutTwice = design::prefilter(kPiAbout, design::lowpass_1st({.cutoff = 3.0}, kTs));
 static_assert(kPiAbout && kLqiAbout && kLqgiAbout && kPiAboutTwice);
 static_assert(sizeof(Law<kPiAbout, float>) == sizeof(Law<kPiAbove, float>)); // the point is the type's
 
@@ -289,21 +292,22 @@ TEST_SUITE("Prefilter") {
     TEST_CASE_TEMPLATE("about a far point it is the law on the deviations, to a few ulps of the reference", T, float, double) {
         const auto number = [](T y) { return y; };
         const auto state = [](T y) { return ColVec<2, T>{y, T{0}}; };
-        // u is Kp = 4 of an ulp of r, and the integral of one that stays: 5 s of Ki·ulp, 60
-        CHECK(ulps_apart<T>(Law<kPiAbout, T>{}, Law<kPiAbove, T>{}, number) <= 80.0);
-        CHECK(ulps_apart<T>(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, Law<kPiAbove, T>{}, number) <= 80.0);
-        CHECK(ulps_apart<T>(Law<kLqiAbout, T>{}, Law<kOnLqi, T>{}, state) <= 200.0);
-        CHECK(ulps_apart<T>(Law<kLqgiAbout, T>{}, Law<kOnLqgi, T>{}, number) <= 200.0);
+        // The filter runs on r less the point's: what is left is half an ulp of r a tick, where the law takes the filtered one, in the integral
+        CHECK(ulps_apart<T>(Law<kPiAbout, T>{}, Law<kPiAbove, T>{}, number) <= 32.0);
+        CHECK(ulps_apart<T>(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, Law<kPiAbove, T>{}, number) <= 32.0);
+        CHECK(ulps_apart<T>(Law<kPiLater, T>{}, Law<kPiLaterAbove, T>{}, number) <= 32.0); // 384 with the filter on r itself
+        CHECK(ulps_apart<T>(Law<kLqiAbout, T>{}, Law<kOnLqi, T>{}, state) <= 32.0);
+        CHECK(ulps_apart<T>(Law<kLqgiAbout, T>{}, Law<kOnLqgi, T>{}, number) <= 32.0);
     }
 
-    TEST_CASE_TEMPLATE("it starts and resets at rest at the point, and a point moved leaves the filter where it is", T, float, double) {
+    TEST_CASE_TEMPLATE("it starts and resets at rest at the point, and a point moved leaves the reference where it is", T, float, double) {
         const T    r = static_cast<T>(kFar);
         const auto check = [&](auto law, auto at, const auto& moved) {
             CHECK(law.step(r, at(r)) == static_cast<T>(kFarU));
             static_cast<void>(law.step(r + T{8}, at(r)));
             const T shown = law.filter().last_output();
             law.reset();
-            CHECK(law.filter().last_output() == r);
+            CHECK(law.filter().last_output() == T{0}); // it runs on r less the point's
             CHECK(law.step(r, at(r)) == static_cast<T>(kFarU));
 
             static_cast<void>(law.step(r + T{8}, at(r)));
@@ -313,10 +317,10 @@ TEST_SUITE("Prefilter") {
             bad.y(0) = runtime_nan<double>();
             CHECK_FALSE(law.set_operating_point(bad));
             CHECK(law.set_operating_point(moved));
-            CHECK(law.filter().last_output() == again);
+            CHECK(damp::abs((law.filter().last_output() + T{2048}) - (again + r)) <= T{4} * eps<T>() * r);
             CHECK(law.operating_point().u(0) == T{100});
             law.reset();
-            CHECK(law.filter().last_output() == T{2048});
+            CHECK(law.filter().last_output() == T{0});
             CHECK(law.step(T{2048}, at(T{2048})) == T{100});
         };
         const auto number = [](T y) { return y; };
@@ -329,9 +333,26 @@ TEST_SUITE("Prefilter") {
         check(typename Law<kLqgiAbout, T>::Tunable{}, number, to);
     }
 
+    TEST_CASE_TEMPLATE("a redesign about another point leaves the reference where it is, and a law without a design starts at rest at its own", T, float, double) {
+        static constexpr auto            kPiMoved = design::prefilter(design::pid(kLag, kTs, design::LoopShape{.crossover = 4.0}, design::OperatingPoint{.x = {2048.0}, .u = {256.0}, .y = {2048.0}}), kSmooth);
+        typename Law<kPiAbout, T>::Dense law{damp::as<T>(kPiAbout)};
+        const T                          r = static_cast<T>(kFar + 8.0);
+        for (int k = 0; k < 5; ++k) {
+            static_cast<void>(law.step(r, r));
+        }
+        const T before = law.filter().last_output() + static_cast<T>(kFar);
+        CHECK(law.set_gains(kPiMoved));
+        CHECK(damp::abs((law.filter().last_output() + T{2048}) - before) <= T{4} * eps<T>() * r);
+
+        typename Law<kPiAbout, T>::Dense idle;
+        CHECK(idle.set_gains(kPiMoved));
+        CHECK(idle.filter().last_output() == T{0});
+        CHECK(idle.step(T{2048}, T{2048}) == T{256});
+    }
+
     TEST_CASE("a table's law takes one, resting at its first point") {
         static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, kTs); });
-        static constexpr auto kSmoothTable = design::prefilter(kSmooth, kTable);
+        static constexpr auto kSmoothTable = design::prefilter(kTable, kSmooth);
         static_assert(kSmoothTable);
         Law<kSmoothTable, float> law;
         CHECK(law.law().set_schedule(0.5F));

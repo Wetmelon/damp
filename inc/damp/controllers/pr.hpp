@@ -544,7 +544,8 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * Against the last two clamps, and one reported with `back_calculate`, the resonators give back
  * what the tick added to their outputs, in the order listed, until the command meets the clamp
  * (conditional integration). With a tracking time they unwind instead, by
- * `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation).
+ * `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation), past 0 where the proportional
+ * part alone is past the limit.
  *
  * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
@@ -1071,7 +1072,7 @@ private:
             if constexpr (kTracking) {
                 if (k_->track.tracking_time != T{0}) {
                     const T shift = k_->track.unwind * excess;
-                    res_[i].shift_last_output(shift);
+                    res_[i].unwind(shift);
                     excess -= shift;
                     continue;
                 }
@@ -1107,7 +1108,7 @@ private:
             for (size_t i = 0; i < NH; ++i) {
                 left -= res_[i].hold_against_clamp(left);
             }
-            res_[0].shift_last_output(left);
+            res_[0].unwind(left);
             return excess;
         }
     }

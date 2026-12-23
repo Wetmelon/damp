@@ -70,6 +70,9 @@ static_assert(status_of(design::ActuatorCurve{.command = {0.0, 2.0, 1.0}, .outpu
 static_assert(status_of(kCurve, kOverlap, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}) == design::DesignStatus::ok); // its ends, the overlap added
 static_assert(status_of(kCurve, kOverlap, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.3}}) == kBad);
 static_assert(status_of(kCurve, design::ActuatorLimits{.lower = {-1.1}, .upper = {1.0}}) == kBad);
+constexpr design::DeadZone kSoft{.lower = -0.2, .upper = 0.2, .softness = 0.05};
+static_assert(status_of(kCurve, kSoft, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}) == design::DesignStatus::ok); // the same ends, 1.19975 at most asked for
+static_assert(status_of(kCurve, kSoft, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.3}}) == kBad);
 static_assert(status_of(design::DeadZone{.lower = 0.1, .upper = 0.2}) == kBad);
 static_assert(status_of(design::DeadZone{.lower = -0.1, .upper = 0.2, .softness = -1.0}) == kBad);
 static_assert(status_of(kOverlap, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}) == kBad);
@@ -144,6 +147,14 @@ TEST_SUITE("Actuator map") {
             CHECK(damp::abs(valve.output_at(amps) - valve_flow(amps)) <= T{64} * eps<T>() * T{30});
         }
 
+        // Inside a dead zone the actuator gives what its curve does at 0: nothing on a curve through the origin, and else that.
+        CHECK(valve.output_at(static_cast<T>(0.1)) == T{0});
+        const auto leaks = damp::as<T>(design::actuator_map(kPi, design::ActuatorCurve{.command = {0.0, 1.0}, .output = {2.0, 30.0}}, kOverlap)).map;
+        CHECK(leaks.output_at(static_cast<T>(0.1)) == T{2});
+        CHECK(leaks.output_at(leaks.command_for(T{1})) == T{2}); // the least it gives
+        const auto open = damp::as<T>(design::actuator_map(kPi, design::ActuatorCurve{.command = {0.0, 1.0}, .output = {30.0, 0.0}}, kOverlap)).map;
+        CHECK(open.output_at(static_cast<T>(0.1)) == T{30});
+
         // A soft step across the zone is continuous through 0, and full past it.
         const auto soft = damp::as<T>(design::actuator_map(kPi, design::DeadZone{.lower = -10.0, .upper = 5.0, .softness = 0.1})).map;
         CHECK(damp::abs(soft.command_for(static_cast<T>(0.001)) - soft.command_for(static_cast<T>(-0.001))) < static_cast<T>(0.2));
@@ -189,6 +200,18 @@ TEST_SUITE("Actuator map") {
             CHECK(after < 0.15);
             CHECK(static_cast<double>(tank.y) == doctest::Approx(0.2).epsilon(1e-3));
         }
+    }
+
+    TEST_CASE_TEMPLATE("a soft step across the zone leaves the limits the actuator's whole travel", T, float, double) {
+        ActuatorMap law{damp::as<T>(design::actuator_map(kPi, kCurve, kSoft))};
+        auto        lim = law.limits();
+        lim.actuator = {.lower = {static_cast<T>(-1.2)}, .upper = {static_cast<T>(1.2)}};
+        CHECK(law.set_limits(lim));
+        const T end = law.step(T{3}, T{0}); // past the curve
+        CHECK(end <= static_cast<T>(1.2));
+        CHECK(static_cast<double>(law.output_at(end)) == doctest::Approx(30.0).epsilon(1e-3));
+        lim.actuator.upper(0) = static_cast<T>(1.21);
+        CHECK_FALSE(law.set_limits(lim));
     }
 
     TEST_CASE_TEMPLATE("a law that asks past the curve is held at its end, with no limit given", T, float, double) {
@@ -292,9 +315,9 @@ TEST_SUITE("Actuator map") {
 
     TEST_CASE_TEMPLATE("the map goes after a composite, and a prefilter ahead of it", T, float, double) {
         static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 20.0}, kTs);
-        static constexpr auto kForward = design::actuator_map(design::feedforward(20.0, kPi), kCurve, kOverlap, kCoil);
+        static constexpr auto kForward = design::actuator_map(design::feedforward(kPi, 20.0), kCurve, kOverlap, kCoil);
         static constexpr auto kFiltered = design::actuator_map(design::series(kPi, design::lowpass_1st({.cutoff = 100.0}, kTs)), kCurve, kOverlap, kCoil);
-        static constexpr auto kAhead = design::prefilter(kSmooth, kValve);
+        static constexpr auto kAhead = design::prefilter(kValve, kSmooth);
         const auto            settles = [](auto law) {
             static_assert(SisoLaw<decltype(law), T>);
             Tank<T> tank;
