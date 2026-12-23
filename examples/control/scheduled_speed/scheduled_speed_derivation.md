@@ -47,7 +47,7 @@ d = \begin{cases} b & |\omega_0| \le \omega_b \\ 2b & |\omega_0| > \omega_b \end
 
 ## The table
 
-`speed_pi_at(w)` is `design::pid` on `plant_at(w)` at `Ts` with `design::SIMC{.tau_c = tau_c}` and `design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}`:
+`speed_pi_at(w)` is `design::pid` on `plant_at(w)` at `Ts` with `design::SIMC{.tau_c = tau_c}` and `design::ActuatorLimits{.lower = -i_max, .upper = i_max}`:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L + \theta)} = \frac{J}{K_t(\omega_0)(\tau_c + L + \theta)}, \qquad

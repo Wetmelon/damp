@@ -62,7 +62,7 @@ namespace design {
  *     .outputs = {1, 2}, .lower = {-kSpeedMargin, -kLean}, .upper = {kSpeedMargin, kLean}, .softness = {soft, soft}};
  *
  * // hard floor, soft ceiling
- * design::OutputLimits{.outputs = {0}, .lower = {0.0}, .upper = {1.0}, .softness = {.lower = {0.0}}};
+ * design::OutputLimits{.outputs = {0}, .lower = 0.0, .upper = 1.0, .softness = {.lower = {0.0}}};
  * @endcode
  *
  * @note Compare with MATLAB®'s `mpc` `MinECR` and `MaxECR` (equal concern for relaxation), which
@@ -147,7 +147,7 @@ concept TermIndex = damp::convertible_to<I, size_t> && !damp::is_floating_point_
  * @code
  * // A balancing robot, x = [p, v, θ, ω, ξ]: the position, the speed, and the integrator ask for a lean of at most 0.26 rad
  * design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 80.0},
- *                        design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = {-0.26}, .upper = {0.26}});
+ *                        design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26});
  * @endcode
  * The law @f$u = u^* - K z@f$, with @f$z = [x - x^*;\; \xi]@f$, is read as a cascade on the listed state
  * @f$s@f$. The terms in `.outer` make the outer loop. On each input that acts on @f$s@f$

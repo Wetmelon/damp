@@ -28,7 +28,7 @@ constexpr double        kTs = 0.01; // [s] the time between two ticks
 constexpr design::FOPDT motor{.K = 20.0, .L = 0.02, .tau = 0.2};
 
 // A PI by the SIMC rule, its command clamped to the 12 V supply
-static constexpr auto kPi = design::pid(motor, kTs, design::SIMC{}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+static constexpr auto kPi = design::pid(motor, kTs, design::SIMC{}, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
 static constinit Law<kPi, float> pi;
 
 // Call it every kTs, from a timer interrupt, with the speed you want

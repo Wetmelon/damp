@@ -22,7 +22,7 @@ Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $
 ```cpp
 design::state_feedback(plant, Ts, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
                        design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0},
-                       design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}})
+                       design::ActuatorLimits{.lower = -u_max, .upper = u_max})
 ```
 
 The continuous plant and `Ts = 0.01` (100 Hz): the design discretizes the dynamics (ZOH) and the cost (Van Loan), adds an integrator on the position error with weight 80, and solves the DARE at compile time. $`R = 0.1`$ makes the law fast enough to need the clamp: unclamped, it asks 2.8 N per metre of step, so a 1 m step holds the force at 1.2 N for most of the rise. On a step small enough not to saturate it overshoots about 1 % and settles within 2 % in 1.6 s.

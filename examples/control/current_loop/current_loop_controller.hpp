@@ -45,7 +45,7 @@ inline constexpr std::size_t kHorizon = 20; // [periods] 1 ms, half a time const
 /// Per second: the current's error at 1 per A², and the voltage's moves at 10⁻⁸ per (V/s)².
 inline constexpr design::MPCCost kCost{.Qy = 1.0, .Rdu = 1e-8};
 /// The bridge: ±Vbus.
-inline constexpr design::ActuatorLimits kBridge{.lower = {-kVbus}, .upper = {kVbus}};
+inline constexpr design::ActuatorLimits kBridge{.lower = -kVbus, .upper = kVbus};
 /// The model's error (10³ A²/s), a density, and the shunt's variance per reading (σ = 0.1 A).
 inline constexpr design::KalmanNoise kNoise{.Q = 1e3, .R = 0.01};
 /// The back-EMF at the bridge's input, a random walk that may drift 10⁴ V²/s: about 1 V in 0.1 ms.

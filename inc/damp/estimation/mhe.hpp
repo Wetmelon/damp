@@ -85,7 +85,7 @@
  * @code
  * constexpr double kTs = 0.1;
  * // Level estimator that can never report a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -161,7 +161,7 @@ namespace design {
  *
  * @code
  * // A level estimator that never reports a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -380,7 +380,7 @@ constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{},
  * // A tank: its level h [m] falls by 5 %/s through the outlet and rises 0.1 m/s per unit of inflow u
  * constexpr double     kTs = 0.1;
  * constexpr StateSpace kTank{.A = Matrix{{-0.05}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}};
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}}; // the level is never below 0
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0}; // the level is never below 0
  * constexpr auto kRes = design::mhe<8>(kTank, kTs, design::KalmanNoise{.Q = 1e-4, .R = 1e-4}, level);
  * static constinit MHE estimator{kRes.as<float>()}; // a failed design does not compile
  *

@@ -61,7 +61,7 @@ inline constexpr double Ts = 0.01;    // 100 Hz control
 [[nodiscard]] constexpr auto speed_pi_for(const Motor& m) {
     return design::pid(
         design::FOPDT{.K = m.K, .L = m.L, .tau = m.tau}, Ts, design::SIMC{.tau_c = closed_loop_time(m)},
-        design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}
+        design::ActuatorLimits{.lower = -m.v_max, .upper = m.v_max}
     );
 }
 

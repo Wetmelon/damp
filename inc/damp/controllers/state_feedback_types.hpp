@@ -458,7 +458,7 @@ template<size_t N, typename T, typename... Opts>
     static_assert(
         kOuter || !kOneState,
         "StateLimits on design::state_feedback needs .outer, the terms of the gain that ask for the state, as an outer loop does: "
-        "StateLimits{.states = {2}, .outer = {0, 1}, .lower = {-0.26}, .upper = {0.26}}, the plant's states by index, then the integrators."
+        "StateLimits{.states = {2}, .outer = {0, 1}, .lower = -0.26, .upper = 0.26}, the plant's states by index, then the integrators."
     );
     if constexpr (option_count<kind::StateLimits, Opts...> == 1 && kOneState && kOuter) {
         return DemandTerms<N, T>(the<kind::StateLimits>(opts...));

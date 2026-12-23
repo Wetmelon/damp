@@ -47,8 +47,8 @@ inline constexpr auto   kSmooth = design::lowpass<1>({.cutoff = kCutoff}, kTs);
  */
 inline constexpr auto kPressurePi = design::pid(
     kPressure, kTs, design::SIMC{.tau_c = 0.15}, design::MeasurementFilter{kSmooth},
-    design::ActuatorLimits{.lower = {-(100.0 - kOverlap)}, .upper = {100.0 - kOverlap}},
-    design::ActuatorRateLimits{.lower = {-400.0}, .upper = {400.0}}
+    design::ActuatorLimits{.lower = -(100.0 - kOverlap), .upper = 100.0 - kOverlap},
+    design::ActuatorRateLimits{.lower = -400.0, .upper = 400.0}
 );
 
 /// The loop's tick, from the ADC's counts to the valve's command: the sketch and the SIL both call it

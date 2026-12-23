@@ -202,7 +202,7 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
  * constexpr auto       kDob = design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
  * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0});
- * constexpr auto       kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto       kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kDrive, float> drive; // the designs and the limits are constants of the type
  * float u = drive.step(r, y);                // each period: the PID, the observer, the clamp on their sum
@@ -271,7 +271,7 @@ template<typename Inner, typename... Rest>
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{5.0}}, .C = Matrix{{1.0}}}; // 5/(s + 10): 0.5 at DC
  * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 5.0});
- * constexpr auto       kDrive = design::feedforward(kSpeed, 1.0 / 0.5, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto       kDrive = design::feedforward(kSpeed, 1.0 / 0.5, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kDrive, float> drive; // both designs and the limits are constants of the type
  * float u = drive.step(r, y);                // each period: 2·r, the PID, the clamp on their sum

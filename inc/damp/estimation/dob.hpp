@@ -171,7 +171,7 @@ struct [[nodiscard]] InnovationDOBResult {
  * constexpr auto   kDob = design::innovation_dob(
  *     {.bandwidth = 50.0, .leak_time = 2.0},
  *     kTs,
- *     design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ *     design::DisturbanceLimits{.lower = -0.5, .upper = 0.5});
  *
  * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  *
@@ -364,7 +364,7 @@ struct [[nodiscard]] DOBResult {
  *     kPlant,
  *     kTs,
  *     design::DOBSpec{.bandwidth = 200.0},
- *     design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ *     design::DisturbanceLimits{.lower = -3.0, .upper = 3.0});
  *
  * static constinit DOB dob{kDob.as<float>()};
  * // each tick: u = dob.step(y, u_command);
@@ -537,7 +537,7 @@ struct DOBGainSet {
  * constexpr auto kDob = design::innovation_dob(
  *     {.bandwidth = 50.0, .leak_time = 2.0},
  *     kTs,
- *     design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ *     design::DisturbanceLimits{.lower = -5.0, .upper = 5.0});
  *
  * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick, with y_model your model's prediction (d̂ in it) and y the reading, in the command's units:

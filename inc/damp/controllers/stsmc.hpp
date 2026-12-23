@@ -184,7 +184,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, kTs,
- *                                    design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+ *                                    design::ActuatorLimits{.lower = -1.0, .upper = 1.0});
  * static constinit Law<kSt, float> st; // each tick: u = st.step(r, y);
  * @endcode
  *

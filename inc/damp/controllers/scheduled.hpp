@@ -1138,7 +1138,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * @code
  * // A valve whose gain rises with the pressure, and noise of 0.05 bar on the pressure read
  * static constexpr auto kTable = design::schedule({1.0, 2.0, 4.0}, [](double bar) {
- *     return design::mpc<20, 4>(flow_at(bar), kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}, design::TrackedOutputs{});
+ *     return design::mpc<20, 4>(flow_at(bar), kTs, design::MPCCost{}, design::ActuatorLimits{.lower = 0.0, .upper = 1.0}, design::TrackedOutputs{});
  * }, design::SwitchHysteresis{.margin = 0.1});
  * @endcode
  *

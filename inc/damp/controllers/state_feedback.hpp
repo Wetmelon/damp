@@ -501,7 +501,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * constexpr auto kLqr = design::state_feedback(motor, kTs, cost, design::TrackedOutputs{{0}});
  * constexpr auto kLqi = design::state_feedback(
  *     motor, kTs, cost, design::IntegralAction{.Q = 1000.0},
- *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * constexpr auto kLqg = design::state_feedback(
  *     motor, kTs, cost, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6},

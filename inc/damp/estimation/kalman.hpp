@@ -38,7 +38,7 @@
  *     kCartD,
  *     design::KalmanNoise{.Q = kQd, .R = kSigma2},
  *     design::InputDisturbance{.walk = Matrix{{1e-6}}},
- *     design::DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}});
+ *     design::DisturbanceLimits{.lower = -2.0, .upper = 2.0});
  *
  * // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
  * static constinit FixedGainObserver obs{kRes.as<float>()};

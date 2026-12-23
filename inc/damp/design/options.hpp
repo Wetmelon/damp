@@ -366,7 +366,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
-        static_assert(N <= 1, "One OptimumLimits bounds the estimate of the optimum: OptimumLimits{.lower = {lo}, .upper = {hi}}.");
+        static_assert(N <= 1, "One OptimumLimits bounds the estimate of the optimum: OptimumLimits{.lower = lo, .upper = hi}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
         static_assert(N <= 1, "One OutputLimits lists every bounded output: OutputLimits{.outputs = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {

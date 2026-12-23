@@ -136,7 +136,7 @@ struct [[nodiscard]] SMCResult {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs,
- *                                   design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
+ *                                   design::ActuatorLimits{.lower = -2.0, .upper = 2.0});
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
  *

@@ -158,14 +158,14 @@
  *     .C = Matrix{{1.0, 0.0}}, // the output the QP weights and y_ref holds: the position
  *     .Ts = kTs,
  * };
- * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
- * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
+ * constexpr design::ActuatorLimits     limits{.lower = -0.5, .upper = 0.5};
+ * constexpr design::ActuatorRateLimits moves{.lower = -2.0, .upper = 2.0}; // per second
  * // y_ref on every output; left out, a regulator: step(x)
  * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{});
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
  * constexpr auto kCapped = design::mpc<15, 15>(
  *     sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{},
- *     design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
+ *     design::OutputLimits{.outputs = {0}, .upper = 1.02, .softness = {.upper = {0.0}}});
  *
  * // MATLAB®'s plain finite-horizon cost instead, the loop certified:
  * // design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
@@ -298,8 +298,8 @@ namespace design {
  *     .C = Matrix{{1.0, 0.0}},
  *     .Ts = kTs,
  * };
- * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
- * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
+ * constexpr design::ActuatorLimits     limits{.lower = -0.5, .upper = 0.5};
+ * constexpr design::ActuatorRateLimits moves{.lower = -2.0, .upper = 2.0}; // per second
  *
  * // On the measured state: the position held at y_ref, |u| ≤ 0.5 and |u̇| ≤ 2 /s, both hard
  * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{});
@@ -835,7 +835,7 @@ struct ExplicitMPCResult;
  * constexpr double kTs = 0.1; // [s]
  * constexpr auto kRes = design::mpc<15, 5>(
  *     plant, kTs, design::MPCCost{},
- *     design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}},
+ *     design::ActuatorLimits{.lower = -0.5, .upper = 0.5},
  *     design::TrackedOutputs{});
  *
  * static constinit MPC law{kRes.as<float>()};

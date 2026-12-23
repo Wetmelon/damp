@@ -38,7 +38,7 @@ The loop holds each voltage for a period, so on average it reaches the motor $`\
 
 ## SIMC
 
-`speed_pi_for(m)` is `design::pid` on that model at `Ts` with `design::SIMC{.tau_c = closed_loop_time(m)}` and `design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}`, with $`L + \theta`$ in place of $`L`$:
+`speed_pi_for(m)` is `design::pid` on that model at `Ts` with `design::SIMC{.tau_c = closed_loop_time(m)}` and `design::ActuatorLimits{.lower = -m.v_max, .upper = m.v_max}`, with $`L + \theta`$ in place of $`L`$:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L)}, \qquad

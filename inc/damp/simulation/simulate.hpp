@@ -36,7 +36,7 @@
  * constexpr StateSpace heater{.A = Matrix{{-1.0 / 30.0}}, .B = Matrix{{2.0 / 30.0}}, .C = Matrix{{1.0}}};
  * constexpr double     kTs = 0.1; // [s]
  * constexpr auto       kPi =
- *     design::pid(design::Parallel{.Kp = 4.0, .Ki = 0.5}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *     design::pid(design::Parallel{.Kp = 4.0, .Ki = 0.5}, kTs, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  *
  * Law<kPi, float>      law; // the firmware's law, in float
  *

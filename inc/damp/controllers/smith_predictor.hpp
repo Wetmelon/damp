@@ -241,7 +241,7 @@ struct [[nodiscard]] SmithPredictorResult {
  * constexpr double kTs = 0.1;
  * constexpr auto sp = design::smith_predictor(
  *     design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0}, design::SIMC{.tau_c = 2.0},
- *     design::ActuatorLimits{.lower = {0.0}, .upper = {10.0}});
+ *     design::ActuatorLimits{.lower = 0.0, .upper = 10.0});
  *
  * static constinit Law<sp, float> smith; // each tick: u = smith.step(r, y);
  * // A PI you have in place of the SIMC rule

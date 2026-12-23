@@ -22,7 +22,7 @@
  * constexpr auto   kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}}; // 50/(s(s + 5))
  * constexpr auto   kLoop = design::lead_lag(
  *     kMotor, kTs, design::LeadLagSpec{.phase_boost = 45.0, .crossover = 20.0, .dc_gain_boost = 10.0},
- *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kLoop, float> loop; // the lead, then the lag; each tick: u = loop.step(r, y);
  * @endcode
@@ -520,7 +520,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * // A motor's angle from its voltage, 50/(s(s + 5)): −166° at 20 rad/s, and the lead adds 46°
  * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
  * constexpr auto kLead = design::lead(kMotor, kTs, design::LeadSpec{.phase_boost = 45.0, .crossover = 20.0},
- *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *                                     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  * static constinit Law<kLead, float> lead; // each tick: u = lead.step(r, y);
  * // Without the plant, a section of unit gain at ωc: design::lead({.phase_boost = 45.0, .crossover = 20.0}, kTs)
  * @endcode
@@ -689,7 +689,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  * // A first-order plant, 2/(0.5s + 1): ten times its DC gain, crossing at 20 rad/s
  * constexpr auto kPlant = TransferFunction{.num = {2.0}, .den = {0.5, 1.0}};
  * constexpr auto kLag = design::lag(kPlant, kTs, design::LagSpec{.crossover = 20.0, .dc_gain_boost = 10.0},
- *                                   design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+ *                                   design::ActuatorLimits{.lower = -1.0, .upper = 1.0});
  * static constinit Law<kLag, float> lag; // each tick: u = lag.step(r, y);
  * @endcode
  *
@@ -865,7 +865,7 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
  * constexpr auto kLoop = design::lead_lag(
  *     kMotor, kTs, design::LeadLagSpec{.phase_boost = 45.0, .crossover = 20.0, .dc_gain_boost = 10.0},
- *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kLoop, float> loop; // each tick: u = loop.step(r, y);
  * // Without the plant, the lead's gain at ωc is 1:

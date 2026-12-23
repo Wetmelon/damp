@@ -38,7 +38,7 @@ inline constexpr double wo = 40.0;      // [rad/s] ESO (5× wc)
 inline constexpr double b0 = 1.0 / J_nom;
 
 /// The ADRC: state feedback at wc on the observer's estimate, less f̂, the observer at wo, the torque clamped to ±u_max
-inline constexpr auto position_adrc = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}});
+inline constexpr auto position_adrc = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = -u_max, .upper = u_max});
 
 /// Critically-damped PD at wc plus an I pole at wc/8 (load hold), its torque limit and its
 /// integral term clamped to the same ±u_max
@@ -46,7 +46,7 @@ inline constexpr auto position_pid = design::pid(
     TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}},
     Ts,
     design::PolePlacement{.omega_n = wc, .damping_ratio = 1.0, .omega_i = wc / 8.0},
-    design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}},
+    design::ActuatorLimits{.lower = -u_max, .upper = u_max},
     design::IntegralLimits{.lower = -u_max, .upper = u_max}
 );
 

@@ -34,9 +34,9 @@ inline constexpr double w_max = 900.0;  // [rad/s] top speed, three times base s
 inline constexpr double i_max = 20.0;   // [A] the drive's current limit
 
 // the loop
-inline constexpr double Ts = 0.001;            // 1 kHz speed loop
-inline constexpr double L = 0.002;             // [s] the current loop and the speed estimate, as a dead time
-inline constexpr double tau_c = 0.008;         // [s] SIMC's closed-loop time constant, the same at every speed
+inline constexpr double Ts = 0.001;    // 1 kHz speed loop
+inline constexpr double L = 0.002;     // [s] the current loop and the speed estimate, as a dead time
+inline constexpr double tau_c = 0.008; // [s] SIMC's closed-loop time constant, the same at every speed
 
 /** @brief The torque per amp at the speed @p w: Kt0 up to base speed, then Kt0·w_base/|w| as the drive weakens the field. */
 [[nodiscard]] constexpr double torque_constant(double w) {
@@ -58,7 +58,7 @@ inline constexpr double tau_c = 0.008;         // [s] SIMC's closed-loop time co
 /** @brief Skogestad's SIMC PI on the plant at the speed @p w, its current clamped to the drive's limit. */
 [[nodiscard]] constexpr auto speed_pi_at(double w) {
     return design::pid(
-        plant_at(w), Ts, design::SIMC{.tau_c = tau_c}, design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}
+        plant_at(w), Ts, design::SIMC{.tau_c = tau_c}, design::ActuatorLimits{.lower = -i_max, .upper = i_max}
     );
 }
 
