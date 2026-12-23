@@ -95,7 +95,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
         CHECK(moves.upper(1) == max);
     }
 
-    TEST_CASE_TEMPLATE("an LQR moves at most the rate times T_s a tick: its old per-tick clamp, and a redesign's T_s after set_gains", T, float, double) {
+    TEST_CASE_TEMPLATE("an LQR moves at most the rate times T_s a tick: its old per-tick clamp, and a law's at another T_s", T, float, double) {
         constexpr double Ts = 0.01;
         constexpr double per_tick = 0.02;
         const auto       rated_res = design::state_feedback(kCart, Ts, kWeights, per_second(per_tick / Ts)); // 2 a second
@@ -131,22 +131,24 @@ TEST_SUITE("ActuatorRateLimits per second") {
         CHECK(bound > 50);                  // the far start drives the move onto its limit
         CHECK(worst <= T{1024} * eps<T>()); // the same law, to rounding
 
-        //! A redesign at 0.02 s: the same rate, twice the move a tick.
+        //! A design at 0.02 s: the same rate, twice the move a tick. A law that runs at 0.01 s refuses it (#716).
         constexpr double slow = 0.02;
-        REQUIRE(law.set_gains(damp::as<T>(design::state_feedback(kCart, slow, kWeights, per_second(per_tick / Ts)))));
-        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(per_tick / Ts));
-        law.reset();
-        law.update(ColVec<2, T>{T{-100}, T{0}});
-        CHECK(within_ulps(law.control(), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
+        const auto       slow_res = damp::as<T>(design::state_feedback(kCart, slow, kWeights, per_second(per_tick / Ts)));
+        CHECK_FALSE(law.set_gains(slow_res));
+        CHECK(law.sample_time() == static_cast<T>(Ts));
+        LQR slower{slow_res};
+        CHECK(slower.limits().actuator_rate.upper(0) == static_cast<T>(per_tick / Ts));
+        slower.update(ColVec<2, T>{T{-100}, T{0}});
+        CHECK(within_ulps(slower.control(), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
 
-        //! A rate set after the redesign moves over its period, and reads back as it was set.
-        auto lim = law.limits();
+        //! A rate set at run time moves over the law's period, and reads back as it was set.
+        auto lim = slower.limits();
         lim.actuator_rate.upper(0) = static_cast<T>(0.7);
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(0.7));
-        law.reset();
-        law.update(ColVec<2, T>{T{-100}, T{0}});
-        CHECK(within_ulps(law.control(), static_cast<T>(0.7) * static_cast<T>(slow)));
+        REQUIRE(slower.set_limits(lim));
+        CHECK(slower.limits().actuator_rate.upper(0) == static_cast<T>(0.7));
+        slower.reset();
+        slower.update(ColVec<2, T>{T{-100}, T{0}});
+        CHECK(within_ulps(slower.control(), static_cast<T>(0.7) * static_cast<T>(slow)));
     }
 
     TEST_CASE_TEMPLATE("a fixed-rate tick reads the move formed once at T_s: step(r, y) is step(r, y, T_s), which forms it each tick, through a set_limits", T, float, double) {
