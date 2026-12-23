@@ -2443,7 +2443,7 @@ def spec_call(rec: ET.Element, c: Corpus, takers: Takers, designs: dict[str, Des
 def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
     """An option's or a spec's page: what it is, its fields, and every design that takes it, with that design's note."""
     name = rec.findtext("name") or ""
-    header = rec.findtext("loc/defLoc/shortPath") or ""
+    header = public_header(rec.findtext("loc/defLoc/shortPath") or "")
     fields = [f for f in c.members(rec, "variables") if name not in LISTED or brief(f, c)]  # a list's own storage has none
     k = f"<span>Kind <b>design::kind::{esc(kind)}</b></span>" if kind else ""
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
