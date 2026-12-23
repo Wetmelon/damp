@@ -1012,6 +1012,17 @@ TEST_CASE_TEMPLATE("A restart forgets the window's inputs too: its states read t
     }
 }
 
+namespace {
+
+/// One tick with no input, out of line: two estimators in the same state stay so bit for bit, however fast-math orders the
+/// arithmetic, where two inlined copies would round apart and a prior this loose enlarge it.
+template<typename Estimator, typename T>
+[[gnu::noinline]] void tick_at_rest(Estimator& e, const ColVec<1, T>& y) {
+    e.step(y, ColVec<1, T>{T{0}});
+}
+
+} // namespace
+
 TEST_CASE_TEMPLATE("reset(x0, P0) tests P0 on the window it starts, so a restart refuses what a new estimator does, and changes nothing (#494)", T, double, float) {
     //! One reading of two states leaves the other direction to the prior, here below the reading's rounding.
     constexpr bool            kFloat = sizeof(T) == 4;
@@ -1027,17 +1038,17 @@ TEST_CASE_TEMPLATE("reset(x0, P0) tests P0 on the window it starts, so a restart
         MHE untouched{art};
         for (size_t k = 0; k < ticks; ++k) {
             const ColVec<1, T> y{static_cast<T>(0.3 + (0.01 * noise(k)))};
-            est.step(y, ColVec<1, T>{T{0}});
-            untouched.step(y, ColVec<1, T>{T{0}});
+            tick_at_rest(est, y);
+            tick_at_rest(untouched, y);
         }
         CHECK_FALSE(est.reset(guess, P0));
         CHECK(est.state() == untouched.state());
         for (size_t k = 0; k < 10; ++k) {
             const ColVec<1, T> y{static_cast<T>(0.3)};
-            est.step(y, ColVec<1, T>{T{0}});
-            untouched.step(y, ColVec<1, T>{T{0}});
+            tick_at_rest(est, y);
+            tick_at_rest(untouched, y);
             CHECK(est.last_qp_status() == QPStatus::Success);
-            CHECK(within_ulps(est.state(), untouched.state(), T{64}));
+            CHECK(est.state() == untouched.state()); // one function ticks both
         }
     }
 }
