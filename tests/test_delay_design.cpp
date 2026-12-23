@@ -572,7 +572,7 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(late.success);
         auto hand = discretize(mass_spring(), kTs, design::OutputDelay<2>{2.0 * kTs}).value();
         hand.G = Matrix{{1.0, 0.0}, {0.0, 1.0}, {0.0, 0.0}, {0.0, 0.0}};
-        const auto Qd = design::discretize_process_noise(mass_spring().A, mass_spring().G, Qc, kTs);
+        const auto Qd = design::detail::noise_per_step(mass_spring().A, mass_spring().G, Qc, kTs);
         REQUIRE(Qd);
         const auto by_hand = design::kalman(hand, design::KalmanNoise{.Q = *Qd, .R = Rn});
         REQUIRE(by_hand.success);
@@ -585,7 +585,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto frac = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Qc, .R = Rn}, design::OutputDelay<2>{1.4 * kTs});
         REQUIRE(frac.success);
         const double s_in = 0.6 * kTs;
-        const auto   Qs = design::discretize_process_noise(mass_spring().A, mass_spring().G, Qc, s_in);
+        const auto   Qs = design::detail::noise_per_step(mass_spring().A, mass_spring().G, Qc, s_in);
         const auto   E = mat::expm(mass_spring().A * (kTs - s_in));
         REQUIRE(Qs);
         REQUIRE(E);
@@ -600,7 +600,7 @@ TEST_SUITE("Design on the delayed model") {
         const StateSpace both{.A = mass_spring().A, .B = mass_spring().B, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
         const Matrix     Qc{{1e-4, 0.0}, {0.0, 1e-2}};
         const Matrix     Rn{{1e-6, 0.0}, {0.0, 1e-6}};
-        const auto       noise = [&](double t) { return design::discretize_process_noise(both.A, Matrix{{1.0, 0.0}, {0.0, 1.0}}, Qc, t).value(); };
+        const auto       noise = [&](double t) { return design::detail::noise_per_step(both.A, Matrix{{1.0, 0.0}, {0.0, 1.0}}, Qc, t).value(); };
         for (const auto& late : {ColVec{0.3, 0.8}, ColVec{0.8, 0.3}, ColVec{0.4, 0.4}, ColVec{0.4, 0.0}}) { // of a period
             CAPTURE(late(0));
             CAPTURE(late(1));
@@ -753,7 +753,7 @@ TEST_SUITE("Design on the delayed model") {
         Matrix<3, 3> Qc{};
         Qc.block<2, 2>(0, 0) = kHeldNoise.Q;
         Qc(2, 2) = kHeldWalk;
-        const auto Qs = design::discretize_process_noise(offset.A, Matrix<3, 3>::identity(), Qc, 0.6 * kTs);
+        const auto Qs = design::detail::noise_per_step(offset.A, Matrix<3, 3>::identity(), Qc, 0.6 * kTs);
         REQUIRE(Qs);
         CHECK(c.Q(2, 2) == doctest::Approx((*Qs)(0, 0) + (2.0 * (*Qs)(0, 2)) + (*Qs)(2, 2)).epsilon(1e-9));
 

@@ -433,7 +433,7 @@ TEST_CASE("the continuous-plant design's QP is the Van Loan integral of its cont
     const Matrix A_aug{{0.0, 1.0, 0.0}, {-2.0, -0.6, 0.0}, {0.0, 0.0, 0.0}};
     const Matrix B_aug{{0.0}, {1.5}, {0.0}};
     const Matrix E{{1.0, 0.0, -1.0}}; // y − r on [x; r]
-    const auto   period = design::discretize_lqr_cost(StateSpace{.A = A_aug, .B = B_aug, .C = E}, h, design::LQRCost<3, 1>{.Q = E.transpose() * (w.Qy * E)}).cost;
+    const auto   period = design::detail::cost_per_step(A_aug, B_aug, Matrix<3, 3>(E.transpose() * (w.Qy * E)), Matrix<1, 1>{}, h).value();
     const auto   sampled = discretize(kDampedMass, h).value();
     const ColVec x0{0.4, -0.2};
     const double u_prev = 0.3;

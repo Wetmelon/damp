@@ -1738,44 +1738,26 @@ struct [[nodiscard]] LQRResult {
     }
 };
 
-/**
- * @struct LQRCostResult
- * @brief Holds the weights per step of a continuous LQ cost, and the status of the conversion.
- *
- * `design::discretize_lqr_cost` returns it. `cost` is an `LQRCost` in discrete time, for a design
- * on the sampled plant or for `dare()`.
- *
- * @tparam NX Plant states
- * @tparam NU Inputs
- * @tparam T  Scalar type
- */
-template<size_t NX, size_t NU, typename T = double>
-struct [[nodiscard]] LQRCostResult {
-    LQRCost<NX, NU, T> cost{};                              ///< The weights per step, Q, R, and N (zero when refused)
-    bool               success{false};                      ///< status == DesignStatus::ok
-    DesignStatus       status{DesignStatus::not_converged}; ///< ok, or why the conversion was refused
-
-    /** @brief True when the conversion succeeded (success). */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    /** @brief The same result in the scalar @p U. */
-    template<typename U>
-    constexpr LQRCostResult<NX, NU, U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
 namespace detail {
 
 /**
  * @brief The weights per step of the continuous cost (@p Q, @p R, @p N) on ẋ = @p A·x + @p B·u
- *        under a zero-order hold over @p Ts: design::discretize_lqr_cost's integral, on bare
- *        matrices for the designs that sample an augmented model. Empty when @p Ts is not finite
- *        and positive, or the integral overflows or is not finite.
+ *        under a zero-order hold over @p Ts, on the bare matrices of the model a design samples.
+ *        Empty when @p Ts is not finite and positive, or the integral overflows or is not finite.
+ *
+ * The continuous cost and its sampled form are equal for an input held over each period:
+ * @f[
+ *   J = \int_0^\infty \big( x^\top Q x + 2 x^\top N u + u^\top R u \big)\, dt
+ *     = \sum_k \big( x_k^\top Q_d x_k + 2 x_k^\top N_d u_k + u_k^\top R_d u_k \big).
+ * @f]
+ * The continuous weights used as they are on the sampled plant are accurate only to first order in
+ * @f$ T_s @f$. Even with @f$ N = 0 @f$ the sampled cost has a cross term @f$ N_d @f$, as the state
+ * moves under the held input within a period.
  *
  * The held input joins the state as constant states, @f$ \bar A = [A\;B;\,0\;0] @f$ with the
  * weight @f$ \bar Q = [Q\;N;\,N^\top\;R] @f$, and the weights per step are the blocks of
- * @f$ \int_0^{T_s} e^{\bar A^\top \tau} \bar Q e^{\bar A \tau} d\tau @f$ (van_loan_integral).
+ * @f$ \int_0^{T_s} e^{\bar A^\top \tau} \bar Q e^{\bar A \tau} d\tau @f$ (van_loan_integral). MATLAB®'s
+ * `lqrd` discretizes its cost in this way.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr damp::optional<LQRCost<NX, NU, T>> cost_per_step(
@@ -1816,116 +1798,6 @@ template<size_t NX, size_t NU, typename T>
         mat::block<NX, NU>(Qbar_d, 0, NX),
     };
 }
-
-/** @brief design::discretize_lqr_cost's slot after Ts takes an LQRCost alone. A compile error otherwise, bare braces included. */
-template<typename Cost>
-consteval bool lq_cost_spec() {
-    static_assert(
-        is_lq_cost<Cost>,
-        "design::discretize_lqr_cost's cost, after the plant and Ts, names its type: LQRCost{.Q = ..., .R = ...}, the weights of the integral. "
-        "Bare braces name none (is_lq_cost<the argument given>)."
-    );
-    return is_lq_cost<Cost>;
-}
-
-} // namespace detail
-
-/**
- * @brief Converts a continuous plant's LQ cost to the weights per step of its sampled form, at Ts.
- *
- * Converts a continuous LQ cost to the weights per step that give the same cost when the input is
- * held over each period. The result's `cost` is an `LQRCost` in discrete time.
- *
- * The continuous cost and its sampled form are
- * @f[
- *   J = \int_0^\infty \big( x^\top Q x + 2 x^\top N u + u^\top R u \big)\, dt
- *     = \sum_k \big( x_k^\top Q_d x_k + 2 x_k^\top N_d u_k + u_k^\top R_d u_k \big).
- * @f]
- * The conversion is exact for a zero-order hold. The continuous weights used as they are on the
- * discretized plant are accurate only to first order in @f$ T_s @f$. Even with @f$ N = 0 @f$ the
- * sampled cost has a cross term @f$ N_d @f$, because the state moves under the held input within a
- * period.
- *
- * `design::state_feedback` and `design::mpc` do this themselves for a continuous plant. Call it when
- * you need the weights per step on their own, for example for `dare()`.
- *
- * @code
- * constexpr double     kTs = 0.01; // [s]
- * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
- * constexpr auto       kStep = design::discretize_lqr_cost(plant, kTs, design::LQRCost{.Q = diag(1.0, 0.1), .R = 0.5});
- * static_assert(kStep.success); // kStep.cost.Q, .R, and .N, the weights per step
- * @endcode
- *
- * @note Compare with MATLAB®'s `lqrd(A, B, Q, R, Ts)`, which discretizes its cost in this way.
- *
- * @param plant The continuous plant ẋ = A·x + B·u.
- * @param Ts    Sample period [s], finite and positive.
- * @param cost  The continuous cost, an `LQRCost` sized to the plant: `.Q`, `.R`, and `.N` weigh the
- *              integral. Its scalar is converted to the plant's.
- * @return The weights per step and the status, as an @ref LQRCostResult.
- *
- * @par Errors
- * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is not continuous: a
- *   discrete plant's cost is per step already.
- * - `non_finite_model`: an entry of the plant is not finite.
- * - `bad_weights`: an entry of `Q`, `R`, or `N` is not finite. The weights' definiteness is not
- *   checked here: the design that takes them does.
- * - `not_converged`: an unstable mode overflows over the period.
- *
- * @par Algorithm
- * The held input joins the state as constant states, @f$ \bar A = [A\;B;\,0\;0] @f$ with the weight
- * @f$ \bar Q = [Q\;N;\,N^\top\;R] @f$, and the weights per step are the blocks of one integral:
- * @f[
- *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix}
- *     = \int_0^{T_s} e^{\bar A^\top \tau}\, \bar Q\, e^{\bar A \tau}\, d\tau.
- * @f]
- * Van Loan's method reads it off a single matrix exponential,
- * @f[
- *   \exp\!\left( \begin{bmatrix} -\bar A^\top & \bar Q \\ 0 & \bar A \end{bmatrix} T_s \right)
- *     = \begin{bmatrix} M_{11} & M_{12} \\ 0 & M_{22} \end{bmatrix}, \quad
- *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix} = M_{22}^\top M_{12},
- * @f]
- * but that product cancels on a fast stable mode. The integral is computed here from its own series
- * over a fraction of the period, then doubled up to @f$ T_s @f$. The weights are then accurate to
- * working precision even for a model that keeps a fast mode, such as an electrical pole under a slowly
- * sampled outer loop.
- *
- * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978),
- *      IEEE TAC 23(3), https://doi.org/10.1109/TAC.1978.1101743
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled>
-constexpr LQRCostResult<NX, NU, T> discretize_lqr_cost(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Cost& cost) {
-    using Result = LQRCostResult<NX, NU, T>;
-    if constexpr (!detail::lq_cost_spec<Cost>()) {
-        static_cast<void>(plant);
-        static_cast<void>(Ts);
-        return Result{}; // the message says why: nothing further
-    } else if constexpr (!detail::lq_cost_size<NX, NU, Cost::states, Cost::inputs>()) {
-        static_cast<void>(plant);
-        static_cast<void>(Ts);
-        return Result{}; // the message says why: nothing further
-    } else {
-        const LQRCost<NX, NU, T> w = damp::as<T>(cost);
-        // Finiteness first: under -ffast-math a NaN can compare equal to 0, and the compiler may then fold the test.
-        if (!damp::finite_positive(Ts) || !damp::isfinite(plant.Ts) || plant.Ts != T{0}) {
-            return detail::refused<Result>(DesignStatus::invalid_sample_time); // a continuous plant, one period
-        }
-        if (!detail::all_finite(plant.A) || !detail::all_finite(plant.B) || !detail::all_finite(plant.C) || !detail::all_finite(plant.D)
-            || !detail::all_finite(plant.G) || !detail::all_finite(plant.H)) {
-            return detail::refused<Result>(DesignStatus::non_finite_model); // the plant before its weights, as every design
-        }
-        if (!detail::all_finite(w.Q) || !detail::all_finite(w.R) || !detail::all_finite(w.N)) {
-            return detail::refused<Result>(DesignStatus::bad_weights);
-        }
-        const auto per_step = detail::cost_per_step(plant.A, plant.B, w.Q, w.R, Ts, w.N);
-        if (!per_step || !detail::all_finite(per_step->Q) || !detail::all_finite(per_step->R) || !detail::all_finite(per_step->N)) {
-            return detail::refused<Result>(DesignStatus::not_converged); // an unstable mode overflowed over the period
-        }
-        return Result{*per_step, true, DesignStatus::ok};
-    }
-}
-
-namespace detail {
 
 /**
  * @brief Optimal LQR state-feedback gain from a Riccati solution

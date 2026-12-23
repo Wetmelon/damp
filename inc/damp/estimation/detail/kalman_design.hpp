@@ -44,16 +44,35 @@
 namespace damp {
 namespace design {
 
-// the integral of the noise over a period, which kalman.hpp defines
+namespace detail {
+
+/**
+ * @brief The covariance that a process noise of density @p Qc on the inputs of @p G adds to the states of
+ *        ẋ = @p A·x + @p G·w over @p Ts, on the bare matrices of the model a design samples. Empty when
+ *        @p Ts is not finite and positive, or the integral overflows or is not finite.
+ *
+ * @f[
+ *   Q_d = \int_0^{T_s} e^{A\tau} G Q_c G^\top e^{A^\top \tau}\, d\tau
+ * @f]
+ * (van_loan_integral), about @f$ G Q_c G^\top T_s @f$ for a short period. The exact form keeps the
+ * correlation the dynamics build between states within a sample: a double integrator's position picks up
+ * @f$ T_s^3/3 @f$ of the velocity noise. MATLAB®'s `kalmd` does this step inside.
+ *
+ * @see "Optimal State Estimation" (Simon, 2006), §8.1
+ */
 template<size_t NX, size_t NW, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> discretize_process_noise(
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> noise_per_step(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NW, T>& G,
     const Matrix<NW, NW, T>& Qc,
     T                        Ts
-);
-
-namespace detail {
+) {
+    if (!damp::finite_positive(Ts)) {
+        return damp::nullopt; // a negative period integrates to a negative covariance
+    }
+    const Matrix<NX, NX, T> W = G * Qc * G.t();
+    return van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts); // F = Aᵀ
+}
 
 /** @brief The error poles of a filter on @p sys with the innovation gain `M`: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -159,7 +178,7 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
     const damp::array<size_t, NC>&        row,
     size_t                                first
 ) {
-    const auto Q_T = discretize_process_noise(A, G, Qc, Ts);
+    const auto Q_T = noise_per_step(A, G, Qc, Ts);
     if (!Q_T) {
         return damp::nullopt;
     }
@@ -188,7 +207,7 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             EQ[i] = EQ[same];
             continue;
         }
-        const auto held = discretize_process_noise(A, G, Qc, s[i]);
+        const auto held = noise_per_step(A, G, Qc, s[i]);
         const auto E = mat::expm(Matrix<NC, NC, T>(A * (Ts - s[i])));
         if (!held || !E) {
             return damp::nullopt;
@@ -249,7 +268,7 @@ struct FilterModel {
  *        kalman(sys, Ts, noise)): discretize(sys, Ts) or, with @p delay, discretize(sys, Ts,
  *        delay), its delay states after the plant's, and the noise over one period on it.
  *
- * - No delay: the plant's ZOH model and Q_d over the period (discretize_process_noise), G = I.
+ * - No delay: the plant's ZOH model and Q_d over the period (noise_per_step), G = I.
  * - An InputDelay: the process noise acts on the plant, not through the delay: Q_d is the plant's,
  *   the delay states take none, and G = [I; 0]. The delay states hold the inputs applied, which
  *   predict shifts in, so their covariance is zero and the readings do not move them.
@@ -289,7 +308,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         if (!plant_d) {
             return Model{.status = plant_d.status}; // an overflow
         }
-        const auto Qd = discretize_process_noise(sys.A, sys.G, noise.Q, Ts);
+        const auto Qd = noise_per_step(sys.A, sys.G, noise.Q, Ts);
         if (!Qd) {
             return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
@@ -303,7 +322,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         if (m.status != DesignStatus::ok) {
             return Model{.status = m.status};
         }
-        const auto Qd = discretize_process_noise(sys.A, sys.G, noise.Q, Ts);
+        const auto Qd = noise_per_step(sys.A, sys.G, noise.Q, Ts);
         if (!Qd) {
             return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
@@ -522,7 +541,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         mat::block<NW, NW>(Qc, 0, 0) = noise.Q;
         mat::block<ND, ND>(Qc, NW, NW) = walk;
         if constexpr (output_delay_states<Delay> == 0) {
-            const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
+            const auto Qd = noise_per_step(Ac, Gc, Qc, Ts);
             if (!Qd) {
                 return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry: the model and the channels were checked
             }

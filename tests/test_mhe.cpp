@@ -920,7 +920,7 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     REQUIRE(sampled.success);
     const auto d = discretize(plant, Ts);
     REQUIRE(d);
-    const auto Qd = design::discretize_process_noise(plant.A, Matrix<2, 2>::identity(), Qc, Ts);
+    const auto Qd = design::detail::noise_per_step(plant.A, Matrix<2, 2>::identity(), Qc, Ts);
     REQUIRE(Qd);
     const auto discrete = design::mhe<6>(*d, design::KalmanNoise{.Q = *Qd, .R = R}, speed);
     REQUIRE(discrete.success);

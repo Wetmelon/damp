@@ -75,74 +75,6 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Computes the covariance that a continuous process noise adds to a sampled model over one period.
- *
- * Converts a process-noise density on a continuous plant to the covariance per step of its sampled model,
- * by Van Loan's method. `design::kalman`, `design::observer`, and `design::mhe` do this themselves on a
- * continuous plant. Use this function to give a design on a discrete plant its Q.
- *
- * Take the model from `discretize` at the same Ts:
- *
- * @code
- * // A double integrator: x = [position, speed], noise on the acceleration
- * constexpr double     kTs = 0.01;
- * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
- * constexpr Matrix     G{{0.0}, {1.0}};
- * constexpr Matrix     Qc{{0.5}}; // the acceleration's density [(m/s²)²·s]
- * constexpr auto       kPlantD = discretize(plant, kTs);                            // optional: the model
- * constexpr auto       kQd = design::discretize_process_noise(plant.A, G, Qc, kTs); // optional: its Q per step, 2 × 2
- * static_assert(kPlantD.has_value() && kQd.has_value());
- * @endcode
- *
- * The result is a full NX × NX covariance on the states, so the discrete model has G = I.
- *
- * @par Algorithm
- * For @f$ \dot x = A x + G w @f$ with white @f$ w @f$ of intensity (power spectral density)
- * @f$ Q_c @f$, the noise a sampled model accumulates over one period has covariance
- * @f[
- *   Q_d = \int_0^{T_s} e^{A\tau} G Q_c G^\top e^{A^\top \tau}\, d\tau .
- * @f]
- * One matrix exponential gives it exactly (Van Loan, 1978):
- * @f[
- *   \exp\!\left( \begin{bmatrix} -A & G Q_c G^\top \\ 0 & A^\top \end{bmatrix} T_s \right)
- *     = \begin{bmatrix} M_{11} & M_{12} \\ 0 & M_{22} \end{bmatrix}, \quad
- *   Q_d = M_{22}^\top M_{12}.
- * @f]
- * For a short period @f$ Q_d \approx G Q_c G^\top T_s @f$; the exact form keeps the
- * correlation the dynamics build between states within a sample (a double integrator's
- * position picks up @f$ T_s^3/3 @f$ of the velocity noise). It is computed without that
- * exponential, whose product cancels on a fast stable mode: by the integral's own series over a
- * fraction of the period, then doubled up to @f$ T_s @f$.
- *
- * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which does this step inside.
- * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978),
- *      IEEE TAC 23(3), https://doi.org/10.1109/TAC.1978.1101743
- * @see "Optimal State Estimation" (Simon, 2006), §8.1
- * @see design::discretize_lqr_cost, the same construction for an LQR cost integral
- *
- * @param A  State matrix of the continuous plant (NX × NX).
- * @param G  Input matrix of the process noise (NX × NW).
- * @param Qc Density of the process noise on the inputs of G, (units of w)²·s, NW × NW, positive semidefinite.
- * @param Ts Sample period [s], finite and positive.
- * @return The covariance per step (NX × NX, symmetric), or `damp::nullopt` when an entry or the result is not
- *         finite, or when `Ts` is not finite and positive.
- */
-template<size_t NX, size_t NW, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> discretize_process_noise(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NW, T>& G,
-    const Matrix<NW, NW, T>& Qc,
-    T                        Ts
-) {
-    if (!damp::finite_positive(Ts)) {
-        return damp::nullopt; // a negative period integrates to a negative covariance
-    }
-    //! Q_d = ∫₀^Ts e^{Aτ} G Q_c Gᵀ e^{Aᵀτ} dτ: the Van Loan integral with F = Aᵀ
-    const Matrix<NX, NX, T> W = G * Qc * G.t();
-    return detail::van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts);
-}
-
-/**
  * @brief Designs the steady-state Kalman filter on a discrete plant, its gain from the filter DARE
  *        for the process noise Q and the measurement noise R.
  *
@@ -281,7 +213,7 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *        as a variance.
  *
  * This is the continuous-discrete (sampled-data) Kalman design. It discretizes the plant by ZOH at Ts,
- * and the process-noise density over one period by `discretize_process_noise` (Van Loan), then designs
+ * and the process-noise density over one period (Van Loan), then designs
  * the discrete filter as `kalman(sys, noise)` does. The result holds the discrete model and its noise:
  * `sys` is sampled at Ts with G = I, as Q_d is a full NX × NX covariance on the states, `Q` is Q_d, and
  * `R` is `noise.R`. It deploys as any other KalmanResult.

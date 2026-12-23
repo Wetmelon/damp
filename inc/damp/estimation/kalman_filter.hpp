@@ -228,7 +228,7 @@ template<typename M>
  * - `Q` is a density because the plant integrates w between readings. White noise has no value at an
  *   instant, only an integral: over t seconds the integral of w has covariance Q·t. So `Q` is in
  *   (units of w)²·s, the same as per Hz. The design integrates it over one period through the dynamics
- *   (Van Loan, `discretize_process_noise`), so the same `Q` gives the same filter at any rate. Do not
+ *   (Van Loan), so the same `Q` gives the same filter at any rate. Do not
  *   multiply it by Ts. From a one-sided amplitude density N in units/√Hz, Q = N²/2.
  * - `R` is a variance because a reading is one number taken at an instant, after its noise has passed
  *   the sensor's own filter. (White noise sampled at an instant would have an infinite variance.) It is
@@ -287,10 +287,8 @@ template<typename M>
  *   is a full NX × NX covariance, not an NW × NW one on the inputs of G. A double integrator's position
  *   takes Ts³/3 of the velocity's noise, for example. Q·Ts is only the first-order term.
  *
- * To give both per sample, use the discrete form. `discretize(plant, kTs)` for the model and
- * `discretize_process_noise` for `Q` are the two steps the continuous form takes. The continuous form
- * also integrates a delay and a disturbance's walk into the period's noise, which those two steps alone
- * do not.
+ * To give both per sample, use the discrete form, on a model that is per step already. The continuous form
+ * also integrates a delay and a disturbance's walk into the period's noise.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which takes both as densities and passes Rn/Ts
  *       as the reading's variance. matlab::kalmd keeps that convention.

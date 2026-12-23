@@ -81,7 +81,7 @@ double continuous_cost(L& law, const design::LQRCost<2, 1>& w, double q_integral
         ext.B(2, 1) = -1.0; // ξ̇ = −e, e = the position sampled at the period's start
         Q(2, 2) = q_integral;
     }
-    const auto cost = design::discretize_lqr_cost(ext, h, design::LQRCost{.Q = Q, .R = R}).cost;
+    const auto cost = design::detail::cost_per_step(ext.A, ext.B, Q, R, h).value();
     const auto step = discretize(ext, h).value();
 
     ColVec<NE> s{};

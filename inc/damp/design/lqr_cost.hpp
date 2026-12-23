@@ -7,8 +7,7 @@
 
 /**
  * @file lqr_cost.hpp
- * @brief LQRCost, the quadratic cost of an LQ design: design::state_feedback's spec, and the cost
- *        design::discretize_lqr_cost takes and returns
+ * @brief LQRCost, the quadratic cost of an LQ design: design::state_feedback's spec
  */
 
 #include "damp/backend.hpp"
@@ -58,8 +57,7 @@ namespace damp::design {
  * and needs it positive definite. An `R` that is indefinite, or not finite, is refused with
  * `DesignStatus::bad_weights`. The
  * integrators' cost is not here but in `IntegralAction{.Q, …}`, and the command's limits are in
- * `ActuatorLimits`, both among the design's options. `design::discretize_lqr_cost(plant, kTs, cost)`
- * returns the discrete cost of a continuous one, an `LQRCost` in its result's `cost`.
+ * `ActuatorLimits`, both among the design's options.
  */
 template<size_t NX, size_t NU = 1, typename T = double>
 struct LQRCost {

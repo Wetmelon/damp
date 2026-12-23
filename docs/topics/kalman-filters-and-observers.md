@@ -27,4 +27,4 @@ A disturbance observer estimates what pushes the plant, so that the command can 
 | A nominal model of the plant | [`design::dob`](design.dob.html), Ohnishi's disturbance observer, which inverts the model through a Q filter (Pₙ⁻¹Q) |
 | A prediction you form with your own model | [`design::innovation_dob`](design.innovation_dob.html), which integrates that prediction's error |
 
-`design::exact_differentiator` is Levant's sliding-mode differentiator: exact without noise, and within about √(L·ε) of the derivative under noise bounded by ε. `design::kalman` takes, on a continuous plant, Q as a density and R as each reading's variance. `design::discretize_process_noise` turns a density into the covariance per step that a design on a discrete plant takes.
+`design::exact_differentiator` is Levant's sliding-mode differentiator: exact without noise, and within about √(L·ε) of the derivative under noise bounded by ε. `design::kalman` takes, on a continuous plant, Q as a density and R as each reading's variance.
