@@ -309,7 +309,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "spec": [
         ("Classical SISO", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "IntegralLimits", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
         ("State feedback (MIMO)", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
-        ("MPC", ["MPCCost", "MPCBrysonWeights", "ExplicitRange", "AdmmSpec"]),
+        ("MPC", ["MPCCost", "ExplicitRange", "AdmmSpec"]),
         ("Nonlinear", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOSpec", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),

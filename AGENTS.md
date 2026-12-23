@@ -149,7 +149,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A filter on the reading, in the loop | `MeasurementFilter{filter design}` | |
 | The fade after `track` | `Handover` | |
 | Margins a design must have | `Require` | |
-| Weights from tolerances | `BrysonWeights`, on `mpc` too (#702) | `MPCBrysonWeights` |
+| Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights` (whether `IntegralAction::reference_weight` is the same, #701) | |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |

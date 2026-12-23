@@ -115,6 +115,16 @@ constexpr auto   kBryson = design::state_feedback(cart<double>(), kTs, design::B
 } // namespace
 
 TEST_SUITE("BrysonWeights") {
+    TEST_CASE_TEMPLATE("a .u_max left out weighs nothing, as +Inf does and as on design::mpc", T, double, float) {
+        const T    kTsT = static_cast<T>(kTs);
+        const auto design_of = [&](const auto& spec) { return design::state_feedback(cart<T>(), kTsT, spec); };
+        const auto left_out = design_of(design::BrysonWeights{.x_max = {static_cast<T>(0.02), static_cast<T>(0.5)}});
+        const auto infinite = design_of(design::BrysonWeights{.x_max = {static_cast<T>(0.02), static_cast<T>(0.5)}, .u_max = {runtime_inf<T>()}});
+        REQUIRE(left_out.success); // cheap control, which a sampled plant takes, as of an LQRCost without its R
+        CHECK(left_out.K == infinite.K);
+        CHECK(design::state_feedback(cart<T>(), design::BrysonWeights{.x_max = {T{1}, T{1}}}).status == design::DesignStatus::bad_weights); // the gain of a continuous plant divides by R
+    }
+
     TEST_CASE("sizes and scalar deduce from the braces") {
         constexpr auto on_states = design::BrysonWeights{.x_max = {0.02, 0.5}, .u_max = {1.5}};
         constexpr auto on_outputs = design::BrysonWeights{.y_max = {0.02f}, .u_max = {1.5f, 3.0f}};

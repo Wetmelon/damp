@@ -25,7 +25,7 @@
  * one error per misuse.
  *
  * The spec before the options (state_feedback's LQRCost, BrysonWeights, Poles, or Gain, observer's
- * KalmanNoise, ObserverPoles, or ObserverGain, mpc's MPCCost or MPCBrysonWeights, and the lead-lag
+ * KalmanNoise, ObserverPoles, or ObserverGain, mpc's MPCCost or BrysonWeights, and the lead-lag
  * designs', dob's, adrc's, and eso's specs) is recognized by its kind too: each design lists the kinds its spec's
  * slot takes, `using fn_spec = spec_set<Kinds...>;`, and spec_set<Kinds...>::check<Spec>() refuses
  * an argument of no listed kind there with a message naming them. Bare braces name no type, so
@@ -77,8 +77,9 @@ struct InputDelay {};            ///< InputDelay: input transport delay
 struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct MeasurementFilter {};     ///< MeasurementFilter: the filter on the reading, part of the loop
 struct Handover {};              ///< Handover: the fade of a law's command after track()
-struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
-struct MPCCost {};               ///< MPCCost or MPCBrysonWeights: design::mpc's cost, the argument after the plant (and Ts), never an option
+struct GainSpec {};              ///< LQRCost, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
+struct BrysonWeights {};         ///< BrysonWeights: design::state_feedback's or design::mpc's cost from tolerances, in the same place, never an option
 struct ExplicitRange {};         ///< ExplicitRange: design::explicit_mpc's range of the parameter, the argument after the MPC design, never an option
 struct DOBSpec {};               ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
@@ -900,14 +901,20 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::GainSpec>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "LQRCost, BrysonWeights, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: "
+            "LQRCost, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: "
             "design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "MPCCost and MPCBrysonWeights are design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) "
+            "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) "
             "(option_of_kinds<the option given, kind::...> names the kinds this design takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::BrysonWeights>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "BrysonWeights is the cost of design::state_feedback and design::mpc, the argument after the plant and its Ts, never an option: "
+            "design::state_feedback(plant, kTs, BrysonWeights{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DOBSpec>) {
         static_assert(
@@ -1093,8 +1100,7 @@ using ::damp::detail::unlisted_t;
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, and Ru, the tolerances of BrysonWeights and
- * MPCBrysonWeights, the lead-lag specs' phase_boost, crossover,
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, and Ru, the tolerances of BrysonWeights, the lead-lag specs' phase_boost, crossover,
  * dc_gain_boost, and margin_factor, DOBSpec's bandwidth, ESOSpec's bandwidth and b0, ADRCSpec's
  * observer_bandwidth between them, ArmPoseNoise's seven),
  * each a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec,
@@ -1111,9 +1117,9 @@ struct Unspelled {
     AnyField Rdu{};                ///< MPCCost's
     AnyField Ru{};                 ///< MPCCost's
     AnyField x_max{};              ///< BrysonWeights'
-    AnyField y_max{};              ///< BrysonWeights' and MPCBrysonWeights'
-    AnyField u_max{};              ///< BrysonWeights' and MPCBrysonWeights'
-    AnyField du_max{};             ///< MPCBrysonWeights'
+    AnyField y_max{};              ///< BrysonWeights'
+    AnyField u_max{};              ///< BrysonWeights'
+    AnyField du_max{};             ///< BrysonWeights'
     AnyField phase_boost{};        ///< LeadSpec's and LeadLagSpec's
     AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
@@ -1149,14 +1155,14 @@ struct spec_set {
     /** @brief The compile-time check of the argument in the slot. @return It is of a listed kind */
     template<typename Spec>
     static consteval bool check() {
-        if constexpr (damp::is_same_v<spec_set, spec_set<kind::GainSpec>>) {
+        if constexpr (damp::is_same_v<spec_set, spec_set<kind::GainSpec, kind::BrysonWeights>>) {
             static_assert(
                 takes<Spec>,
                 "design::state_feedback's spec, after the plant (and Ts), names its type: LQRCost{.Q = ..., .R = ...} for the LQ gain "
                 "(BrysonWeights{.x_max = {...}, .u_max = {...}} with its weights from tolerances), "
                 "Poles{p, ...} for a gain placed there (JordanPoles{.blocks = {...}} with its structure), or Gain{.K = ...} for a gain given; a filter's "
                 "KalmanNoise, ObserverPoles or ObserverGain goes among the options after it. "
-                "Bare braces name none (option_of_kinds<the argument given, kind::GainSpec>)."
+                "Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>) {
             static_assert(
@@ -1171,12 +1177,12 @@ struct spec_set {
                 "The noise, after the plant (and Ts), names its type: design::kalman(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...), "
                 "design::mhe<NH>(plant, kTs, KalmanNoise{...}, opts...). Bare braces name none (option_of_kinds<the argument given, kind::KalmanNoise>)."
             );
-        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::MPCCost>>) {
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::MPCCost, kind::BrysonWeights>>) {
             static_assert(
                 takes<Spec>,
                 "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults "
-                "(MPCBrysonWeights{.y_max = {...}, .du_max = {...}} with its weights from tolerances). "
-                "Bare braces name none (option_of_kinds<the argument given, kind::MPCCost>)."
+                "(BrysonWeights{.y_max = {...}, .du_max = {...}} with its weights from tolerances). "
+                "Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (
             damp::is_same_v<spec_set, spec_set<kind::LeadSpec>> || damp::is_same_v<spec_set, spec_set<kind::LagSpec>>

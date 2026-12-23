@@ -191,6 +191,7 @@
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
+#include "damp/design/bryson_weights.hpp"            // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/margins.hpp"     // IWYU pragma: export
@@ -230,7 +231,7 @@ namespace design {
  *
  * This form takes a discrete plant, and the cost's weights are per prediction step. The plant and
  * the cost are positional, and the options follow in any order, at most one of each kind. The cost
- * is an `MPCCost`, which names no size, or an `MPCBrysonWeights`, its weights from a tolerance per
+ * is an `MPCCost`, which names no size, or a `BrysonWeights`, its weights from a tolerance per
  * output and input: the design checks it against the plant, and bare braces do not compile. The plant is a `StateSpace`, or a `LinearizationResult`, which carries its operating
  * point. An `OperatingPoint` option names one for a `StateSpace`. On either form, the options say
  * what the law does and how it ticks:
@@ -316,7 +317,7 @@ namespace design {
  * @tparam NP Prediction horizon in steps (NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon in moves (1 ≤ NC ≤ NP, else it does not compile; equal to NP with an InvariantSet)
  * @param sys Discrete plant: a `StateSpace`, or a linearization, which carries its operating point. `C` gives its outputs, with `D = 0` on those the QP weights or bounds.
- * @param cost Cost weights, per prediction step: an `MPCCost` or an `MPCBrysonWeights`.
+ * @param cost Cost weights, per prediction step: an `MPCCost` or a `BrysonWeights`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return An @ref MPCResult with the condensed QP, the filter, the target, and the limits the law starts with. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
  *
@@ -430,7 +431,7 @@ namespace design {
  *   `IntegerInputs` lists an input out of range or twice.
  * - `non_finite_model`: an entry of the plant, of `B_d`, or of `C_d` that is not finite.
  * - `bad_weights`: feedthrough on an output the QP weights or bounds, or that a `CoupledLimits` reads. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
- *   that is not finite, symmetric, and positive semidefinite, a tolerance of an `MPCBrysonWeights` that is neither
+ *   that is not finite, symmetric, and positive semidefinite, a tolerance of a `BrysonWeights` that is neither
  *   finite and positive nor +∞, or a `SlackWeight` that is not finite and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
  *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
  *   `design::kalman` refuses.
@@ -576,7 +577,7 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  * @tparam NC Control horizon in moves (1 ≤ NC ≤ NP, else it does not compile; equal to NP with an InvariantSet)
  * @param plant Continuous plant: a `StateSpace`, or a linearization, which carries its operating point. `C` gives its outputs, with `D = 0` on those the QP weights or bounds.
  * @param Ts Sample period of the law [s], finite and positive.
- * @param cost Continuous-time cost, its weights per second: an `MPCCost` or an `MPCBrysonWeights`, whose `.du_max` is a rate.
+ * @param cost Continuous-time cost, its weights per second: an `MPCCost` or a `BrysonWeights`, whose `.du_max` is a rate.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return An @ref MPCResult at Ts. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
  *

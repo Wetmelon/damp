@@ -168,6 +168,18 @@ TEST_SUITE("Refusals") {
         CHECK(detail::kalman_spec::takes<Noise>);
         CHECK(!detail::kalman_spec::takes<detail::Unspelled>);
         CHECK(!detail::mpc_spec::takes<detail::Unspelled>);
+
+        // one BrysonWeights for both: an LQ gain weighs no move, and an MPC no state (#702)
+        using OnStates = decltype(BrysonWeights{.x_max = {0.1, 0.5}, .u_max = {5.0}});
+        using OnOutputs = decltype(BrysonWeights{.y_max = {0.1, 0.5}, .du_max = {5.0}});
+        using OnInputs = decltype(BrysonWeights{.u_max = {5.0}});
+        CHECK((detail::state_feedback_spec::takes<OnStates> && detail::state_feedback_spec::takes<OnOutputs> && detail::mpc_spec::takes<OnStates> && detail::mpc_spec::takes<OnOutputs>));
+        CHECK((detail::bryson_weighs_states<OnStates> && !detail::bryson_weighs_moves<OnStates>));
+        CHECK((!detail::bryson_weighs_states<OnOutputs> && detail::bryson_weighs_moves<OnOutputs>));
+        CHECK((detail::bryson_weighs_one<OnStates> && detail::bryson_weighs_one<OnOutputs> && !detail::bryson_weighs_one<OnInputs> && !detail::bryson_weighs_one<BrysonWeights<>>));
+        CHECK((detail::bryson_fits_inputs<OnStates, 1> && !detail::bryson_fits_inputs<OnStates, 2> && detail::bryson_fits_inputs<OnOutputs, 1> && !detail::bryson_fits_inputs<OnOutputs, 2>));
+        CHECK(detail::bryson_fits_inputs<decltype(BrysonWeights{.y_max = {0.1}}), 3>); // both left out: no weight on any input
+        CHECK(!detail::bryson_fits_inputs<decltype(BrysonWeights{.y_max = {0.1}, .u_max = {5.0, 1.0}, .du_max = {5.0}}), 2>);
     }
 
     TEST_CASE("Poles list one pole per state and integrator, a Gain is sized to the law's model") {

@@ -185,7 +185,7 @@ Every law in these tables takes an `ActuatorLimits` and an `ActuatorRateLimits`,
 | `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `OutputLimits`, `StateLimits`, `CoupledLimits` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
 | `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | The `MPC`'s, and `DisturbanceLimits` | As the `MPC` |
 
-- Each law sets a limit as the option of its name in the table, and a law without integrators or without a disturbance model has no such limit ([Limits](#limits)).
+- Each law sets a limit as the option of its name in the table, and a law without integrators or without a disturbance model has no such limit ([Limits and anti-windup](#limits-and-anti-windup)).
 - `IntegralLimits` on an LQ law bounds the integrators `ξ` themselves, one entry per integrator, in the error's units times seconds, as `IntegralAction{.limits}` does in the design call.
 - `law.set_limits(design::DemandLimit<1>{})` turns the demand limit off.
 - With several inputs, `IntegralAction::paired_inputs` pairs each integrator with one input, so a clamp holds its own integrator alone and a free channel settles with no error.

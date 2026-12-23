@@ -77,15 +77,7 @@ template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename
     };
 }
 
-/** @brief Whether @p C is an MPCBrysonWeights. */
-template<typename C>
-inline constexpr bool is_mpc_bryson = false;
-
-/** @brief An MPCBrysonWeights is. */
-template<size_t NY, size_t NU, typename T>
-inline constexpr bool is_mpc_bryson<MPCBrysonWeights<NY, NU, T>> = true;
-
-/** @brief The cost an MPCBrysonWeights stands for, in the plant's scalar `T`, and whether every tolerance is valid. */
+/** @brief The cost a BrysonWeights stands for on an MPC, in the plant's scalar `T`, and whether every tolerance is valid. */
 template<size_t NU, size_t NY, typename T>
 struct MPCToleranceCost {
     MPCStageCost<NU, NY, T> cost{};       ///< The stage cost: an invalid tolerance's weight is 0
@@ -97,18 +89,14 @@ struct MPCToleranceCost {
  *        weights in the spec's scalar (tolerance_weights), converted as an MPCCost's are. A list
  *        left out weighs nothing.
  */
-template<typename T, size_t NY, size_t NU, typename U>
-[[nodiscard]] constexpr MPCToleranceCost<NU, NY, T> mpc_tolerance_cost(const MPCBrysonWeights<NY, NU, U>& spec) {
+template<size_t NU, typename T, typename U, size_t SU, size_t NY, size_t SDU>
+[[nodiscard]] constexpr MPCToleranceCost<NU, NY, T> mpc_tolerance_cost(const BrysonWeights<0, SU, U, NY, SDU>& spec) {
     Matrix<NY, NY, U> Qy{};
     Matrix<NU, NU, U> Rdu{};
     Matrix<NU, NU, U> Ru{};
     bool              valid = tolerance_weights(spec.y_max, Qy);
-    if (!end_left_out(spec.du_max[0], kNoTolerance<U>)) {
-        valid = tolerance_weights(spec.du_max, Rdu) && valid;
-    }
-    if (!end_left_out(spec.u_max[0], kNoTolerance<U>)) {
-        valid = tolerance_weights(spec.u_max, Ru) && valid;
-    }
+    valid = tolerance_weights(spec.u_max, Ru) && valid;
+    valid = tolerance_weights(spec.du_max, Rdu) && valid;
     return {.cost = stage_cost_of<NU, NY, T>(MPCCost{.Qy = Qy, .Rdu = Rdu, .Ru = Ru}), .valid = valid};
 }
 
@@ -2433,24 +2421,39 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     }
 }
 
-/** @brief The kinds design::mpc's spec takes: an MPCCost or an MPCBrysonWeights, by its type. */
-using mpc_spec = spec_set<kind::MPCCost>;
+/** @brief The kinds design::mpc's spec takes: an MPCCost or a BrysonWeights, by its type. */
+using mpc_spec = spec_set<kind::MPCCost, kind::BrysonWeights>;
 
-/** @brief MPCBrysonWeights sized to the plant: a tolerance per output and per input. A compile error otherwise, the sizes its template arguments. */
-template<size_t kOutputs, size_t kInputs, size_t kOutputsGiven, size_t kInputsGiven>
+/**
+ * @brief BrysonWeights @p Weights sized to the plant: a tolerance per output and per input, and none on the
+ *        states, which an MPC's cost does not weigh. A compile error otherwise, the sizes its template
+ *        arguments.
+ */
+template<typename Weights, size_t kOutputs, size_t kInputs, size_t kOutputsGiven, size_t kInputsGiven, size_t kMovesGiven>
 consteval bool mpc_bryson_size() {
-    static_assert(kOutputsGiven == kOutputs, "MPCBrysonWeights::y_max lists one tolerance per output of the plant (the comparison: the entries given == the plant's outputs).");
-    static_assert(
-        kInputsGiven == kInputs,
-        "MPCBrysonWeights::u_max and du_max list one tolerance per input of the plant, and at least one of the two is given on a plant of several inputs "
-        "(the comparison: the entries given == the plant's inputs)."
-    );
-    return kOutputsGiven == kOutputs && kInputsGiven == kInputs;
+    if constexpr (!bryson_spelled<Weights>()) {
+        return false; // the message says why
+    } else if constexpr (bryson_weighs_states<Weights>) {
+        static_assert(
+            !bryson_weighs_states<Weights>,
+            "BrysonWeights::x_max weighs the states, which design::state_feedback's cost does and design::mpc's does not: "
+            "give .y_max, a tolerance on each output of the plant, with an output that reads the state to weigh it."
+        );
+        return false;
+    } else {
+        constexpr bool inputs = bryson_fits_inputs<Weights, kInputs>;
+        static_assert(kOutputsGiven == kOutputs, "BrysonWeights::y_max lists one tolerance per output of the plant (the comparison: the entries given == the plant's outputs).");
+        static_assert(
+            inputs,
+            "BrysonWeights::u_max and du_max list one tolerance per input of the plant, each where it is given (the last three template arguments: the outputs, inputs, and moves given)."
+        );
+        return kOutputsGiven == kOutputs && inputs;
+    }
 }
 
 /**
  * @brief design::mpc's two forms, once the cost in its slot is read: an MPCCost whose weights fit
- *        the plant, sized and in its scalar (stage_cost_of), or the one an MPCBrysonWeights stands
+ *        the plant, sized and in its scalar (stage_cost_of), or the one a BrysonWeights stands
  *        for (mpc_tolerance_cost). Anything else there, bare braces included, does not compile
  *        (mpc_spec), nor does a weight or a tolerance list of another size.
  */
@@ -2477,9 +2480,9 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
     if constexpr (!mpc_spec::check<Cost>()) {
         static_cast<void>(cost);
         return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why: the default cost, no second error
-    } else if constexpr (is_mpc_bryson<Cost>) {
-        if constexpr (mpc_bryson_size<NY, NU, Cost::outputs, Cost::inputs>()) {
-            const auto weights = mpc_tolerance_cost<T>(cost);
+    } else if constexpr (is_bryson<Cost>) {
+        if constexpr (mpc_bryson_size<Cost, NY, NU, Cost::outputs, Cost::inputs, Cost::moves>()) {
+            const auto weights = mpc_tolerance_cost<NU, T>(cost);
             auto       out = mpc_with<D, NP, NC>(sys, Ts, with_slack_weight(weights.cost, opts...), point, opts...);
             if (!weights.valid) {
                 out = refused<decltype(out)>(DesignStatus::bad_weights); // a tolerance NaN, −∞, or not positive
