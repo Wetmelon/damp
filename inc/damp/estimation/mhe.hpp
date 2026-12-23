@@ -34,7 +34,7 @@
  * The limits are soft by default, as design::mpc's are: one slack @f$ \varepsilon \ge 0 @f$ relaxes
  * every soft row, @f$ x_i \le x_{\max,i} + V_i \varepsilon @f$ with @f$ V_i @f$ the end's softness
  * (StateLimits::softness), at the cost @f$ \rho_\varepsilon \varepsilon^2 @f$, with
- * @f$ \rho_\varepsilon = 10^5 @f$ (MPCCost::slack_weight's default). A violation v therefore costs
+ * @f$ \rho_\varepsilon = 10^5 @f$ (SlackWeight's default). A violation v therefore costs
  * @f$ \rho_\varepsilon (v / V_i)^2 @f$. The residuals of J are in standard deviations of their noise,
  * so a violation of @f$ V_i / 100 @f$, in the state's units, costs about as much as one reading 3σ off.
  * Such a limit holds against noise but gives way to a run of readings that disagree with it (a sensor
@@ -177,7 +177,7 @@ namespace design {
  * @par Options
  * - `StateLimits`: bounds the listed plant states, never d, at every window state. The bounds are soft
  *   by default; `.softness = {.lower = {0.0}}` makes a lower end hard, and the estimate then never
- *   leaves it. The slack's weight is 10⁵, the default of `MPCCost::slack_weight`, against a window cost
+ *   leaves it. The slack's weight is 10⁵, the default of an MPC's `SlackWeight`, against a window cost
  *   whose residuals are counted in standard deviations of their noise. A violation of V/100 in the
  *   state's units, with V the end's softness, costs about as much as one reading 3σ off. A soft limit
  *   therefore holds against noise, but gives way to a run of readings that disagree with it (a sensor

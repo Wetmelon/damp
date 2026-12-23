@@ -53,8 +53,9 @@ constexpr damp::array<size_t, 4>     kHolds{1, 1, 2, 6};
 constexpr design::HoldSteps          kHoldSteps{1, 1, 2, 6};
 constexpr design::ActuatorLimits     kInput{.lower = {-1.0}, .upper = {1.0}};
 constexpr design::ActuatorRateLimits kRate{.lower = {-6.0}, .upper = {6.0}}; // 0.6 a tick
-constexpr design::MPCCost            kMoves{.Qy = 1.0, .Rdu = 0.02, .slack_weight = 100.0};
-constexpr design::MPCCost            kPulled{.Qy = 1.0, .Rdu = 0.02, .Ru = 0.05, .slack_weight = 100.0};
+constexpr design::MPCCost            kMoves{.Qy = 1.0, .Rdu = 0.02};
+constexpr design::MPCCost            kPulled{.Qy = 1.0, .Rdu = 0.02, .Ru = 0.05};
+constexpr design::SlackWeight        kSlack{100.0};
 
 /// The move that holds the input at period @p k.
 constexpr size_t move_at(size_t k) {
@@ -207,7 +208,7 @@ TEST_SUITE("MPC with held moves") {
         const double Nu = input_per_output();
 
         const auto res = design::mpc<kNP, 4>(
-            kPlant, kMoves, kHoldSteps, kInput, kRate, design::TrackedOutputs{},
+            kPlant, kMoves, kSlack, kHoldSteps, kInput, kRate, design::TrackedOutputs{},
             design::OutputLimits{.outputs = {0}, .upper = {0.35}}, design::TerminalCost{}
         );
         REQUIRE(res.success);
@@ -216,7 +217,7 @@ TEST_SUITE("MPC with held moves") {
 
         // Ru too, on the target's input at each period of a Preview, or on an input target for each move
         const auto pulled_res = design::mpc<kNP, 4>(
-            kPlant, kPulled, kHoldSteps, kInput, kRate, design::TrackedOutputs{},
+            kPlant, kPulled, kSlack, kHoldSteps, kInput, kRate, design::TrackedOutputs{},
             design::OutputLimits{.outputs = {0}, .upper = {0.35}}, design::TerminalCost{}
         );
         REQUIRE(pulled_res.success);
@@ -315,7 +316,7 @@ TEST_SUITE("MPC with held moves") {
         // and the last held for eight, with the reference and so Ru's anchor moving inside that hold
         constexpr double      Ru = 0.4;
         constexpr double      Rdu = 0.02;
-        const design::MPCCost weights{.Qy = 1.0, .Rdu = Rdu, .Ru = Ru}; // outside the template, where clang deduces its fields
+        const design::MPCCost weights{.Qy = 1.0, .Rdu = Rdu, .Ru = Ru};
         const auto            check = [&]<size_t NC>(damp::integral_constant<size_t, NC>) {
             const auto res = design::mpc<kNP, NC>(kPlant, weights, design::TrackedOutputs{}, design::TerminalCost{});
             REQUIRE(res.success);
@@ -394,8 +395,8 @@ TEST_SUITE("MPC with held moves") {
         // an InvariantSet has NC = NP, where each hold is 1
         constexpr design::OutputLimits band{.outputs = {0}, .lower = {-1.0}, .upper = {1.0}};
         const auto                     cart = discretize(kCart, kTs).sys;
-        const auto                     set = design::mpc<4, 4>(cart, design::MPCCost{.Rdu = 0.01}, kInput, band, design::TrackedOutputs{}, design::InvariantSet<64>{}, design::HoldSteps{1, 1, 1, 1});
-        const auto                     set_plain = design::mpc<4, 4>(cart, design::MPCCost{.Rdu = 0.01}, kInput, band, design::TrackedOutputs{}, design::InvariantSet<64>{});
+        const auto                     set = design::mpc<4, 4>(cart, design::MPCCost{.Qy = {}, .Rdu = 0.01}, kInput, band, design::TrackedOutputs{}, design::InvariantSet<64>{}, design::HoldSteps{1, 1, 1, 1});
+        const auto                     set_plain = design::mpc<4, 4>(cart, design::MPCCost{.Qy = {}, .Rdu = 0.01}, kInput, band, design::TrackedOutputs{}, design::InvariantSet<64>{});
         REQUIRE(set.success);
         CHECK(set.mpc.n_terminal == set_plain.mpc.n_terminal);
         CHECK(within_ulps(set.mpc.H, set_plain.mpc.H, 64.0));

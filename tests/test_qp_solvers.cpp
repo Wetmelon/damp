@@ -193,7 +193,7 @@ struct RowsAddress {
 TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE (#494)", T, float, double) {
     //! Soft and hard rows on both, every policy to the same command and estimate.
     const StateSpace<2, 1, 1> plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-    const auto                law = damp::as<T>(design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}, design::QPIterations{20000}));
+    const auto                law = damp::as<T>(design::mpc<10, 4>(plant, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}, design::QPIterations{20000}));
     const auto                window = damp::as<T>(design::mhe<5>(plant, design::KalmanNoise{.Q = Matrix<2, 2>::identity() * 1e-2, .R = 1e-2}, design::StateLimits{.states = {1}, .lower = {-0.1}, .upper = {0.1}}, design::QPIterations{20000}));
     REQUIRE(law.success);
     REQUIRE(window.success);
@@ -312,7 +312,7 @@ TEST_CASE("warm-start solver is constexpr") {
 }
 
 TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
-    design::MPCCost               weights{.Rdu = 0.05};
+    design::MPCCost               weights{.Qy = {}, .Rdu = 0.05};
     design::ActuatorLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
     design::ActuatorRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
 
@@ -553,7 +553,7 @@ TEST_CASE("ADMM starts over from multipliers its scalar cannot resolve (#509)") 
 }
 
 TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
-    design::MPCCost           weights{.Rdu = 0.05};
+    design::MPCCost           weights{.Qy = {}, .Rdu = 0.05};
     design::ActuatorLimits<1> limits{.lower = {-0.5}, .upper = {0.5}};
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, design::QPIterations{20000}, design::TrackedOutputs{});
@@ -684,7 +684,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     // back in one move: the hard boxes admit no move. Both solvers say so, the
     // command holds the input clamped to the box, and the next tick (held input
     // back in range) solves again.
-    design::MPCCost               weights{.Rdu = 0.05};
+    design::MPCCost               weights{.Qy = {}, .Rdu = 0.05};
     design::ActuatorLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
     design::ActuatorRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
 
@@ -752,7 +752,7 @@ TEST_CASE("interior point flags an infeasible constraint set") {
 }
 
 TEST_CASE("interior-point solver policy drives the MPC like the active-set default") {
-    design::MPCCost           weights{.Rdu = 0.05};
+    design::MPCCost           weights{.Qy = {}, .Rdu = 0.05};
     design::ActuatorLimits<1> limits{.lower = {-0.5}, .upper = {0.5}};
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, design::TrackedOutputs{});

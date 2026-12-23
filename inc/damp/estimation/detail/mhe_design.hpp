@@ -48,7 +48,7 @@ using mhe_options = option_set<
     kind::StateLimits, kind::DisturbanceLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance,
     kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate>;
 
-/** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, MPCCost::slack_weight's default. */
+/** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, SlackWeight's default. */
 template<typename T>
 inline constexpr T mhe_slack_weight = static_cast<T>(1.0e5);
 

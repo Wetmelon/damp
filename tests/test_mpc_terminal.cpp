@@ -51,7 +51,7 @@ constexpr StateSpace double_integrator_full{
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -77,7 +77,7 @@ constexpr StateSpace two_axes{
 };
 
 constexpr auto two_axes_weights() {
-    design::MPCCost weights{.Rdu = Matrix<2, 2>::identity() * 0.1};
+    design::MPCCost weights{.Qy = {}, .Rdu = Matrix<2, 2>::identity() * 0.1};
     return weights;
 }
 

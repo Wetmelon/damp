@@ -309,8 +309,8 @@ TEST_SUITE("Handover") {
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
-        const design::MPCCost                light{.Rdu = Matrix{{1e-3}}};
-        const design::MPCCost                heavy{.Rdu = Matrix{{1.0}}};
+        const design::MPCCost                light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
+        const design::MPCCost                heavy{.Qy = {}, .Rdu = Matrix{{1.0}}};
         constexpr design::ActuatorRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
         const auto                           a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
         const auto                           b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
@@ -348,7 +348,7 @@ TEST_SUITE("Handover") {
         constexpr double                        slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
         constexpr design::ActuatorRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
         constexpr design::ActuatorRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
-        design::MPCCost                         light{.Rdu = Matrix{{1e-3}}};
+        design::MPCCost                         light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
         const auto                              lqr = design::state_feedback(plant(), kTs, kWeights, moves);
         const auto                              lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
         const auto                              mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
@@ -413,7 +413,7 @@ TEST_SUITE("Handover") {
         static_assert(!tracks<Every, ColVec<1>, ColVec<2>>);          // it takes r
         static_assert(tracks<Every, ColVec<1>, ColVec<1>, ColVec<2>>);
 
-        design::MPCCost                   light{.Rdu = Matrix{{1e-3}}};
+        design::MPCCost                   light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
         constexpr double                  u = 0.4;
         constexpr double                  w = 0.2;
         const design::MeasuredDisturbance load{.Bd = plant().B};

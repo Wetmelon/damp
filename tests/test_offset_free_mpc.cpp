@@ -67,7 +67,7 @@ constexpr auto offset_free(const Cost& w, const design::ActuatorLimits<1>& c = {
 }
 
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -645,7 +645,7 @@ constexpr auto kHeater = heater_model();
 /// The heater's offset-free design: the power in [0, @p u_max], an input disturbance.
 template<size_t NC>
 auto heater_design(double u_max, bool terminal_weight = true) {
-    design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
+    design::MPCCost w{.Qy = 1.0, .Rdu = 10.0};
     if (terminal_weight) {
     }
     design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {u_max}};
@@ -715,9 +715,9 @@ TEST_SUITE("offset-free MPC error-state estimator") {
     template<typename T>
     struct AbsoluteReplica {
         static constexpr auto law_design(double u_max) {
-            const StateSpace                plant{.A = kHeater.A, .B = kHeater.B, .C = kHeater.C, .Ts = kHeater.Ts};
-            design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-            design::ActuatorLimits<1>       c{.lower = {0.0}, .upper = {u_max}};
+            const StateSpace          plant{.A = kHeater.A, .B = kHeater.B, .C = kHeater.C, .Ts = kHeater.Ts};
+            design::MPCCost           w{.Qy = 1.0, .Rdu = 10.0};
+            design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {u_max}};
             return design::mpc<30, 4>(plant, w, c, design::MeasuredDisturbance{kHeater.B}, design::TrackedOutputs{});
         }
         using Law = decltype(MPC{damp::as<T>(law_design(1.0))});
@@ -869,7 +869,7 @@ TEST_CASE("more outputs than inputs: the listed one held, an equilibrium, so d̂
         .H = Matrix<2, 2>::identity(),
         .Ts = 0.1,
     };
-    design::MPCCost                 w{.Rdu = 0.1};
+    design::MPCCost                 w{.Qy = {}, .Rdu = 0.1};
     const design::KalmanNoise<2, 2> noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-4};
     const auto                      art = design::mpc<20, 5>(plant, w, noise, design::InputDisturbance{.outputs = {0}, .walk = 1e-4});
     REQUIRE(art.success);

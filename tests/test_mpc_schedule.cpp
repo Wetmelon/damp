@@ -107,7 +107,7 @@ constexpr double far_u(double p) { return 24.0 + p; }
 template<typename... Point>
 constexpr auto far_mpc_at(double p, double u_op, const Point&... point) {
     return design::mpc<10, 3>(
-        lag_at(p), design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, // named: clang drops the weights here (#751)
+        lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1},
         design::ActuatorLimits{.lower = {20.0 - u_op}, .upper = {32.0 - u_op}}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3},
         design::InputDisturbance{.walk = 0.1}, point...
     );
@@ -255,7 +255,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         static_assert(same.success && same.designs[1].target.outputs[0] == 1);
 
         // a failed point fails the table with its own status
-        constexpr auto failed = design::schedule({1.0, 2.0}, [](double p) { return design::mpc<6, 2>(axis_at(1.0), kTs, design::MPCCost{.Rdu = 1.5 - p}, kForce); });
+        constexpr auto failed = design::schedule({1.0, 2.0}, [](double p) { return design::mpc<6, 2>(axis_at(1.0), kTs, design::MPCCost{.Qy = {}, .Rdu = 1.5 - p}, kForce); });
         CHECK_FALSE(failed.success);
         CHECK(failed.failed_point == 1);
         CHECK(failed.status != design::DesignStatus::not_schedulable);

@@ -51,7 +51,8 @@ constexpr StateSpace kPlant{
 /// The same kind of plant, continuous.
 constexpr StateSpace kTanks{.A = Matrix{{-1.0, 0.2}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
 
-constexpr design::MPCCost kCost{.Qy = diag(1.0, 1.0), .Rdu = diag(0.02, 0.02), .slack_weight = 100.0};
+constexpr design::MPCCost     kCost{.Qy = diag(1.0, 1.0), .Rdu = diag(0.02, 0.02)};
+constexpr design::SlackWeight kSlack{100.0};
 
 /// What the rows of a dense plan read and hold, hard where a softness is 0.
 template<size_t NG>
@@ -252,35 +253,35 @@ constexpr design::MPCCost       kHeatCost{.Qy = 1.0, .Rdu = diag(0.05, 0.11, 0.0
 TEST_SUITE("MPC with coupled limits") {
     TEST_CASE_TEMPLATE("the command is the dense plan's under limits on inputs, on moves, and on both", T, double, float) {
         const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
-        const auto   unlimited = design::mpc<8, 3>(kPlant, kCost, kBox, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto   unlimited = design::mpc<8, 3>(kPlant, kCost, kSlack, kBox, design::TrackedOutputs{}, design::TerminalCost{});
 
         // inputs alone, at the 3 moves: a budget and a difference
         constexpr design::CoupledLimits kInputs{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .lower = {-0.6, -0.5}, .upper = {0.6, 0.5}};
-        const auto                      inputs = design::mpc<8, 3>(kPlant, kCost, kBox, kInputs, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto                      inputs = design::mpc<8, 3>(kPlant, kCost, kSlack, kBox, kInputs, design::TrackedOutputs{}, design::TerminalCost{});
         static_assert(decltype(inputs)::shape.nclp == 3);
         check_dense<T, 8, 3>(inputs, unlimited, Coupled<2>{.Eu = kInputs.Eu, .lower = {-0.6, -0.5}, .upper = {0.6, 0.5}}, tol);
 
         // moves alone: the sum of two moves
         constexpr design::CoupledLimits kMoves{.Edu = Matrix{{1.0, 1.0}}, .lower = {-2.0}, .upper = {3.0}}; // per second
-        const auto                      moves = design::mpc<8, 3>(kPlant, kCost, kBox, kMoves, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto                      moves = design::mpc<8, 3>(kPlant, kCost, kSlack, kBox, kMoves, design::TrackedOutputs{}, design::TerminalCost{});
         static_assert(decltype(moves)::shape.nclp == 3);
         check_dense<T, 8, 3>(moves, unlimited, Coupled<1>{.Edu = kMoves.Edu, .lower = {-2.0}, .upper = {3.0}}, tol);
 
         // both: the period after the last move has the input without the move, a limit of its own
         constexpr design::CoupledLimits kBoth{.Eu = Matrix{{0.5, 0.2}, {0.0, 1.0}}, .Edu = Matrix{{0.1, 0.0}, {0.0, -0.08}}, .lower = {-0.3, -0.4}, .upper = {0.3, 0.4}};
-        const auto                      both = design::mpc<8, 3>(kPlant, kCost, kBox, kBoth, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto                      both = design::mpc<8, 3>(kPlant, kCost, kSlack, kBox, kBoth, design::TrackedOutputs{}, design::TerminalCost{});
         static_assert(decltype(both)::shape.nclp == 8);
         check_dense<T, 8, 3>(both, unlimited, Coupled<2>{.Eu = kBoth.Eu, .Edu = kBoth.Edu, .lower = {-0.3, -0.4}, .upper = {0.3, 0.4}}, tol);
     }
 
     TEST_CASE_TEMPLATE("the command is the dense plan's under limits with outputs, soft by default and hard beside a row of inputs", T, double, float) {
         const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
-        const auto   unlimited = design::mpc<8, 3>(kPlant, kCost, kBox, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto   unlimited = design::mpc<8, 3>(kPlant, kCost, kSlack, kBox, design::TrackedOutputs{}, design::TerminalCost{});
         const Matrix Eu{{1.0, 0.0}, {1.0, 1.0}, {0.0, 0.0}};
         const Matrix Edu{{0.03, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
         const Matrix Ey{{0.8, -0.5}, {0.0, 0.0}, {1.0, -1.0}};
         const auto   res = design::mpc<8, 3>(
-            kPlant, kCost, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.5, -0.7, -0.4}, .upper = {0.5, 0.7, 0.4}}, design::TrackedOutputs{}, design::TerminalCost{}
+            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.5, -0.7, -0.4}, .upper = {0.5, 0.7, 0.4}}, design::TrackedOutputs{}, design::TerminalCost{}
         );
         static_assert(decltype(res)::shape.nclp == 9);
         CHECK(res.mpc.coupling.softness.upper == ColVec{1.0, 0.0, 1.0}); // a row of inputs alone is hard
@@ -291,7 +292,7 @@ TEST_SUITE("MPC with coupled limits") {
 
         // every row hard, where some of the draws have no plan
         const auto hard = design::mpc<8, 3>(
-            kPlant, kCost, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}, .softness = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}},
+            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}, .softness = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}},
             design::TrackedOutputs{}, design::TerminalCost{}
         );
         check_dense<T, 8, 3>(hard, unlimited, Coupled<3>{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}}, tol);
@@ -305,25 +306,25 @@ TEST_SUITE("MPC with coupled limits") {
             constexpr design::HoldSteps      kHolds{1, 1, 2, 6};
             constexpr design::CoupledLimits  kRows{.Eu = kOne, .lower = {-0.5, -0.3}, .upper = {0.4, 0.6}};
             constexpr design::ActuatorLimits kLimits{.lower = {-0.5, -0.3}, .upper = {0.4, 0.6}};
-            MPC                              a{design::mpc<10, 4>(kTanks, kTs, kCost, kDelay, kHolds, design::TrackedOutputs{}, kRows)};
-            MPC                              b{design::mpc<10, 4>(kTanks, kTs, kCost, kDelay, kHolds, design::TrackedOutputs{}, kLimits)};
+            MPC                              a{design::mpc<10, 4>(kTanks, kTs, kCost, kSlack, kDelay, kHolds, design::TrackedOutputs{}, kRows)};
+            MPC                              b{design::mpc<10, 4>(kTanks, kTs, kCost, kSlack, kDelay, kHolds, design::TrackedOutputs{}, kLimits)};
             check_same_commands(a, b, 1e-8);
         }
         // the moves: per second on every plant, as an ActuatorRateLimits (#717)
         {
             constexpr design::ActuatorRateLimits kRate{.lower = {-2.0, -1.0}, .upper = {3.0, 2.0}};
-            MPC                                  a{design::mpc<10, 4>(kTanks, kTs, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
-            MPC                                  b{design::mpc<10, 4>(kTanks, kTs, kCost, design::TrackedOutputs{}, kRate)};
+            MPC                                  a{design::mpc<10, 4>(kTanks, kTs, kCost, kSlack, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
+            MPC                                  b{design::mpc<10, 4>(kTanks, kTs, kCost, kSlack, design::TrackedOutputs{}, kRate)};
             check_same_commands(a, b, 1e-8);
-            MPC c{design::mpc<10, 4>(kPlant, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
-            MPC d{design::mpc<10, 4>(kPlant, kCost, design::TrackedOutputs{}, kRate)};
+            MPC c{design::mpc<10, 4>(kPlant, kCost, kSlack, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
+            MPC d{design::mpc<10, 4>(kPlant, kCost, kSlack, design::TrackedOutputs{}, kRate)};
             check_same_commands(c, d, 1e-8);
         }
         // the outputs: an OutputLimits, soft by the same slack, at every period of a hold
         {
             constexpr design::OutputLimits kOutputs{.outputs = {0, 1}, .lower = {-0.2, -0.3}, .upper = {0.3, 0.2}};
-            MPC                            a{design::mpc<10, 4>(kPlant, kCost, kBox, design::HoldSteps{1, 1, 2, 6}, design::TrackedOutputs{}, design::CoupledLimits{.Ey = kOne, .lower = {-0.2, -0.3}, .upper = {0.3, 0.2}})};
-            MPC                            b{design::mpc<10, 4>(kPlant, kCost, kBox, design::HoldSteps{1, 1, 2, 6}, design::TrackedOutputs{}, kOutputs)};
+            MPC                            a{design::mpc<10, 4>(kPlant, kCost, kSlack, kBox, design::HoldSteps{1, 1, 2, 6}, design::TrackedOutputs{}, design::CoupledLimits{.Ey = kOne, .lower = {-0.2, -0.3}, .upper = {0.3, 0.2}})};
+            MPC                            b{design::mpc<10, 4>(kPlant, kCost, kSlack, kBox, design::HoldSteps{1, 1, 2, 6}, design::TrackedOutputs{}, kOutputs)};
             check_same_commands(a, b, 1e-7);
         }
     }
@@ -401,7 +402,7 @@ TEST_SUITE("MPC with coupled limits") {
 
     TEST_CASE_TEMPLATE("two actuators share a budget, and one lowered at run time is reached as fast as the rate allows", T, double, float) {
         static constexpr auto kRes = design::mpc<10, 3>(
-            kTanks, kTs, design::MPCCost{.Rdu = diag(0.1, 0.1)}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {0.0, 0.0}, .upper = {4.0, 4.0}},
+            kTanks, kTs, design::MPCCost{.Qy = {}, .Rdu = diag(0.1, 0.1)}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {0.0, 0.0}, .upper = {4.0, 4.0}},
             design::ActuatorRateLimits{.lower = {-2.0, -2.0}, .upper = {2.0, 2.0}}, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .lower = {0.0}, .upper = {5.0}}
         );
         static_assert(kRes.success);
@@ -460,7 +461,7 @@ TEST_SUITE("MPC with coupled limits") {
 
     TEST_CASE_TEMPLATE("a tick without a plan moves the input held onto an octagon that shrank around it", T, double, float) {
         const auto res = design::mpc<10, 3>(
-            kTanks, kTs, design::MPCCost{.Rdu = diag(0.1, 0.1)}, design::TrackedOutputs{}, design::QPIterations{1}, kUnitCircle
+            kTanks, kTs, design::MPCCost{.Qy = {}, .Rdu = diag(0.1, 0.1)}, design::TrackedOutputs{}, design::QPIterations{1}, kUnitCircle
         );
         REQUIRE(res.success);
         for (const double angle : {0.1, 0.39, 0.8, 2.4, 4.0, 5.9}) {
@@ -484,10 +485,10 @@ TEST_SUITE("MPC with coupled limits") {
 
     TEST_CASE_TEMPLATE("a hard row on an output without a plan holds the input, as a hard OutputLimits does", T, double, float) {
         const auto a_res = design::mpc<8, 3>(
-            kPlant, kCost, kBox, design::TrackedOutputs{}, design::CoupledLimits{.Ey = Matrix{{1.0, 0.0}}, .upper = {0.1}, .softness = {.lower = {0.0}, .upper = {0.0}}}
+            kPlant, kCost, kSlack, kBox, design::TrackedOutputs{}, design::CoupledLimits{.Ey = Matrix{{1.0, 0.0}}, .upper = {0.1}, .softness = {.lower = {0.0}, .upper = {0.0}}}
         );
         const auto b_res = design::mpc<8, 3>(
-            kPlant, kCost, kBox, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {0.1}, .softness = {.lower = {0.0}, .upper = {0.0}}}
+            kPlant, kCost, kSlack, kBox, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {0.1}, .softness = {.lower = {0.0}, .upper = {0.0}}}
         );
         REQUIRE(a_res.success);
         REQUIRE(b_res.success);
@@ -551,7 +552,7 @@ TEST_SUITE("MPC with coupled limits") {
 
     TEST_CASE("an explicit MPC holds the coupled limits in its regions") {
         const auto res = design::mpc<6, 1>(
-            kPlant, kCost, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.5, 0.0}}, .Ey = Matrix{{0.0, 0.0}, {0.5, 0.0}}, .lower = {-0.8, -0.5}, .upper = {0.8, 0.5}}
+            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.5, 0.0}}, .Ey = Matrix{{0.0, 0.0}, {0.5, 0.0}}, .lower = {-0.8, -0.5}, .upper = {0.8, 0.5}}
         );
         REQUIRE(res.success);
         const auto ex = design::explicit_mpc<32, 12>(res, design::ExplicitRange{
@@ -585,7 +586,7 @@ TEST_SUITE("MPC with coupled limits") {
 
     TEST_CASE("another solver, and the Law, ::Tunable, and ::Dense of one design, hold the same limits") {
         static constexpr auto kRes = design::mpc<8, 3>(
-            kPlant, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.0, 0.0}}, .Ey = Matrix{{0.0, 0.0}, {1.0, -1.0}}, .lower = {-0.6, -0.3}, .upper = {0.6, 0.3}}
+            kPlant, kCost, kSlack, design::TrackedOutputs{}, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.0, 0.0}}, .Ey = Matrix{{0.0, 0.0}, {1.0, -1.0}}, .lower = {-0.6, -0.3}, .upper = {0.6, 0.3}}
         );
         static_assert(kRes.success);
         Law<kRes, double>          law; // without its u rows: no ActuatorLimits
@@ -606,7 +607,7 @@ TEST_SUITE("MPC with coupled limits") {
         constexpr auto       kOne = design::mpc<6, 2>(kLag, kTs, design::MPCCost{}, kSingle);
         static_assert(kOne.success && kOne.mpc.coupling.Eu(0, 0) == 2.0);
 
-        constexpr auto kRes = design::mpc<6, 2>(kTanks, kTs, kCost, kThree);
+        constexpr auto kRes = design::mpc<6, 2>(kTanks, kTs, kCost, kSlack, kThree);
         static_assert(kRes.success);
         static_assert(kRes.limits.coupled.upper == ColVec{1.0, 2.0, 3.0});
         static_assert(kRes.limits.coupled.lower(0) == -damp::numeric_limits<double>::max());
@@ -619,7 +620,7 @@ TEST_SUITE("MPC with coupled limits") {
     }
 
     TEST_CASE("the design refuses a row that reads nothing, data that is not finite, and an end or a softness out of its domain") {
-        const auto status = [](const auto& limits) { return design::mpc<6, 2>(kTanks, kTs, kCost, limits).status; };
+        const auto status = [](const auto& limits) { return design::mpc<6, 2>(kTanks, kTs, kCost, kSlack, limits).status; };
         using design::DesignStatus;
         const double nan = runtime_nan<double>();
         CHECK(status(design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .upper = {1.0}}) == DesignStatus::ok);
@@ -645,8 +646,8 @@ TEST_SUITE("MPC with coupled limits") {
         constexpr double                 wide = damp::numeric_limits<double>::max();
 
         const auto plant = damp::as<T>(kPlant);
-        const auto status = [&](const auto& box, const auto& limits) { return design::mpc<6, 2>(plant, kCost, box, limits, design::TrackedOutputs{}).status; };
-        const auto about = [&](const auto& limits) { return design::mpc<6, 2>(plant, kCost, kBox, limits, design::TrackedOutputs{}, point); };
+        const auto status = [&](const auto& box, const auto& limits) { return design::mpc<6, 2>(plant, kCost, kSlack, box, limits, design::TrackedOutputs{}).status; };
+        const auto about = [&](const auto& limits) { return design::mpc<6, 2>(plant, kCost, kSlack, kBox, limits, design::TrackedOutputs{}, point); };
         const auto sum_above = [](double lower) { return design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .lower = {lower}}; };
 
         // u₀ + u₁ ≥ 5 with each input within ±1 (#717): every tick's QP would be infeasible
@@ -667,7 +668,7 @@ TEST_SUITE("MPC with coupled limits") {
         CHECK(about(sum_above(2.5)).status == DesignStatus::invalid_parameter);
 
         // set_limits refuses the same, a lowered box or a raised end, and keeps the limits in force
-        const auto res = design::mpc<6, 2>(plant, kCost, kBox, sum_above(1.0), design::TrackedOutputs{});
+        const auto res = design::mpc<6, 2>(plant, kCost, kSlack, kBox, sum_above(1.0), design::TrackedOutputs{});
         const auto at_point = about(sum_above(1.0));
         REQUIRE(res.success);
         REQUIRE(at_point.success);
@@ -692,7 +693,7 @@ TEST_SUITE("MPC with coupled limits") {
         using design::DesignStatus;
         constexpr double wide = damp::numeric_limits<double>::max();
         const auto       plant = damp::as<T>(kPlant);
-        const auto       status = [&](const auto&... opts) { return design::mpc<6, 2>(plant, kCost, design::TrackedOutputs{}, opts...).status; };
+        const auto       status = [&](const auto&... opts) { return design::mpc<6, 2>(plant, kCost, kSlack, design::TrackedOutputs{}, opts...).status; };
 
         // u₀ + u₁ ≥ 1.5 beside u₀ + u₁ ≤ 1 (#732), with the box or without one
         const design::CoupledLimits conflict{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {1.5, -wide}, .upper = {wide, 1.0}};
@@ -730,7 +731,7 @@ TEST_SUITE("MPC with coupled limits") {
         CHECK(status(far, sum(1002.5, 998.6)) == DesignStatus::ok);                // and here 1.95
 
         // set_limits tests each row alone, and the tick then says what the QP says
-        const auto res = design::mpc<6, 2>(plant, kCost, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {-1.0, -wide}, .upper = {wide, 1.0}}, design::TrackedOutputs{});
+        const auto res = design::mpc<6, 2>(plant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {-1.0, -wide}, .upper = {wide, 1.0}}, design::TrackedOutputs{});
         REQUIRE(res.success);
         MPC  law{res};
         auto lim = law.limits();

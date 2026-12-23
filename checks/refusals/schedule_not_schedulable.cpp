@@ -12,6 +12,6 @@ constexpr double top(double p) { return p; }
 #endif
 
 static constexpr auto               kTable = design::schedule({1.0, 2.0}, [](double p) {
-    return design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = p}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {top(p)}});
+    return design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = p}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {top(p)}});
 });
 static constinit Law<kTable, float> law;

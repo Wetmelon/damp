@@ -4,7 +4,7 @@
 // A table of explicit MPCs, whose regions are one design's (controllers/scheduled.hpp, schedule).
 #include "plants.hpp"
 
-constexpr auto mpc_at(double p) { return design::mpc<10, 1>(kCart, kTs, design::MPCCost{.Rdu = p}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}); }
+constexpr auto mpc_at(double p) { return design::mpc<10, 1>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = p}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}); }
 
 inline auto table() {
 #ifdef FIXED

@@ -52,14 +52,12 @@ constexpr design::MPCBrysonWeights kBryson{
     .y_max = {static_cast<T>(0.02), static_cast<T>(0.3)},
     .u_max = {T{6}, static_cast<T>(1.5)},
     .du_max = {T{50}, static_cast<T>(0.7)},
-    .slack_weight = T{3000},
 };
 template<typename T>
 constexpr design::MPCCost kCost{
     .Qy = diag(weight(static_cast<T>(0.02)), weight(static_cast<T>(0.3))),
     .Rdu = diag(weight(T{50}), weight(static_cast<T>(0.7))),
     .Ru = diag(weight(T{6}), weight(static_cast<T>(1.5))),
-    .slack_weight = T{3000},
 };
 
 /** Two designs of one type, good, and with the same bits in every value: the QP, the filter, the target, and the limits. */
@@ -73,10 +71,10 @@ constexpr bool same(const R& a, const R& b) {
 template<typename T>
 constexpr bool every_form_is_the_mpc_cost() {
     constexpr auto kLimits = design::ActuatorLimits<2, T>{.lower = {T{-10}, T{-2}}, .upper = {T{10}, T{2}}};
-    constexpr auto kSoft = design::OutputLimits<1, T>{.outputs = {1}, .lower = {T{-1}}, .upper = {T{1}}}; // reads .slack_weight
+    constexpr auto kSoft = design::OutputLimits<1, T>{.outputs = {1}, .lower = {T{-1}}, .upper = {T{1}}}; // reads the SlackWeight
     constexpr auto kNoise = design::KalmanNoise<2, 2, T>{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<2, 2, T>::identity()};
     static_assert(same(design::mpc<4, 2>(plant<T>(kTs<T>), kBryson<T>), design::mpc<4, 2>(plant<T>(kTs<T>), kCost<T>)));
-    static_assert(same(design::mpc<4, 2>(plant<T>(), kTs<T>, kBryson<T>, kLimits, kSoft), design::mpc<4, 2>(plant<T>(), kTs<T>, kCost<T>, kLimits, kSoft)));
+    static_assert(same(design::mpc<4, 2>(plant<T>(), kTs<T>, kBryson<T>, kLimits, kSoft, design::SlackWeight{T{3000}}), design::mpc<4, 2>(plant<T>(), kTs<T>, kCost<T>, kLimits, kSoft, design::SlackWeight{T{3000}})));
     static_assert(same(
         design::mpc<4, 2>(plant<T>(kTs<T>), kBryson<T>, kNoise, design::TrackedOutputs{}), design::mpc<4, 2>(plant<T>(kTs<T>), kCost<T>, kNoise, design::TrackedOutputs{})
     ));
@@ -90,7 +88,7 @@ static_assert(every_form_is_the_mpc_cost<float>());
 /** The tolerances written as literals inside a template, which clang deduces through the braces' counts. */
 template<typename T>
 constexpr bool deduces_in_a_template() {
-    constexpr design::MPCBrysonWeights spec{.y_max = {T{1}, T{2}}, .du_max = {T{3}}, .slack_weight = 10.0};
+    constexpr design::MPCBrysonWeights spec{.y_max = {T{1}, T{2}}, .du_max = {T{3}}};
     return std::is_same_v<decltype(spec), const design::MPCBrysonWeights<2, 1, T>>;
 }
 static_assert(deduces_in_a_template<double>() && deduces_in_a_template<float>());
@@ -105,7 +103,6 @@ TEST_SUITE("MPCBrysonWeights") {
         static_assert(std::is_same_v<decltype(spec), const design::MPCBrysonWeights<2, 1, float>>);
         static_assert(design::detail::mpc_spec::takes<design::MPCBrysonWeights<>>);
         CHECK(spec.y_max[1] == 0.3f);
-        CHECK(spec.slack_weight == 1.0e5f); // MPCCost's default
     }
 
     TEST_CASE("constexpr design, deployed as a Law") {
@@ -145,7 +142,7 @@ TEST_SUITE("MPCBrysonWeights") {
 
     TEST_CASE_TEMPLATE("a tolerance NaN, −Inf, zero, or negative is refused", T, float, double) {
         const T    ok = T{1};
-        const auto status_of = [](const auto& cost) { return design::mpc<4, 2>(plant<T>(), kTs<T>, cost).status; };
+        const auto status_of = [](const auto& cost, const auto&... opts) { return design::mpc<4, 2>(plant<T>(), kTs<T>, cost, opts...).status; };
         REQUIRE(status_of(design::MPCBrysonWeights{.y_max = {ok, ok}, .u_max = {ok, ok}, .du_max = {ok, ok}}) == design::DesignStatus::ok);
         // the last: 1/x² is not finite
         for (const T x : {runtime_nan<T>(), -runtime_inf<T>(), T{0}, static_cast<T>(-0.1), damp::numeric_limits<T>::min()}) {
@@ -156,6 +153,6 @@ TEST_SUITE("MPCBrysonWeights") {
             CHECK(status_of(design::MPCBrysonWeights{.y_max = {ok, ok}, .u_max = {x, ok}, .du_max = {x, ok}}) == design::DesignStatus::bad_weights); // the first entry is not read as left out
         }
         CHECK(design::mpc<4, 2>(plant<T>(kTs<T>), design::MPCBrysonWeights{.y_max = {ok, runtime_nan<T>()}, .du_max = {ok, ok}}).status == design::DesignStatus::bad_weights);
-        CHECK(status_of(design::MPCBrysonWeights{.y_max = {ok, ok}, .du_max = {ok, ok}, .slack_weight = T{0}}) == design::DesignStatus::bad_weights);
+        CHECK(status_of(design::MPCBrysonWeights{.y_max = {ok, ok}, .du_max = {ok, ok}}, design::SlackWeight{T{0}}) == design::DesignStatus::bad_weights);
     }
 }

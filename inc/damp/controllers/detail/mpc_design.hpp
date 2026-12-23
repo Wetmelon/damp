@@ -63,18 +63,17 @@ template<typename C, size_t NU, size_t NY>
 inline constexpr bool mpc_cost_fits = false;
 
 /** @brief An MPCCost: its weights' types, checked. */
-template<typename TQy, typename TRdu, typename TRu, typename T, size_t NU, size_t NY>
-inline constexpr bool mpc_cost_fits<MPCCost<TQy, TRdu, TRu, T>, NU, NY> = (is_unset<TQy> || SquareWeight<TQy, NY>) && (is_unset<TRdu> || SquareWeight<TRdu, NU>)
-                                                                       && (is_unset<TRu> || SquareWeight<TRu, NU>) && damp::is_arithmetic_v<T>;
+template<typename TQy, typename TRdu, typename TRu, size_t NU, size_t NY>
+inline constexpr bool mpc_cost_fits<MPCCost<TQy, TRdu, TRu>, NU, NY> = (is_unset<TQy> || SquareWeight<TQy, NY>) && (is_unset<TRdu> || SquareWeight<TRdu, NU>)
+                                                                    && (is_unset<TRu> || SquareWeight<TRu, NU>);
 
 /** @brief An MPCCost's weights sized to the plant, in its scalar @p T: Qy and RΔu the identity and Ru zero where left out. */
-template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename TRu, typename U>
-[[nodiscard]] constexpr MPCStageCost<NU, NY, T> stage_cost_of(const MPCCost<TQy, TRdu, TRu, U>& cost) {
+template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename TRu>
+[[nodiscard]] constexpr MPCStageCost<NU, NY, T> stage_cost_of(const MPCCost<TQy, TRdu, TRu>& cost) {
     return MPCStageCost<NU, NY, T>{
         .Qy = square_matrix<NY, T>(cost.Qy, Matrix<NY, NY, T>::identity()),
         .Rdu = square_matrix<NU, T>(cost.Rdu, Matrix<NU, NU, T>::identity()),
         .Ru = square_matrix<NU, T>(cost.Ru, Matrix<NU, NU, T>{}),
-        .slack_weight = static_cast<T>(cost.slack_weight),
     };
 }
 
@@ -110,7 +109,7 @@ template<typename T, size_t NY, size_t NU, typename U>
     if (!end_left_out(spec.u_max[0], kNoTolerance<U>)) {
         valid = tolerance_weights(spec.u_max, Ru) && valid;
     }
-    return {.cost = stage_cost_of<NU, NY, T>(MPCCost{.Qy = Qy, .Rdu = Rdu, .Ru = Ru, .slack_weight = spec.slack_weight}), .valid = valid};
+    return {.cost = stage_cost_of<NU, NY, T>(MPCCost{.Qy = Qy, .Rdu = Rdu, .Ru = Ru}), .valid = valid};
 }
 
 /** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DareCost), InvariantSet or TerminalCost, an InvariantSet's target margin and a TerminalCost's weight. */
@@ -369,6 +368,17 @@ template<size_t NY, typename T, typename... Opts>
         (static_cast<void>(opts), ...);
         return {};
     }
+}
+
+/** @brief The stage cost @p cost at the price of the soft limits that a SlackWeight among @p opts gives. */
+template<size_t NU, size_t NY, typename T, typename... Opts>
+[[nodiscard]] constexpr MPCStageCost<NU, NY, T> with_slack_weight(MPCStageCost<NU, NY, T> cost, const Opts&... opts) {
+    if constexpr (option_count<kind::SlackWeight, Opts...> > 0) {
+        cost.slack_weight = static_cast<T>(the<kind::SlackWeight>(opts...).weight);
+    } else {
+        (static_cast<void>(opts), ...);
+    }
+    return cost;
 }
 
 /** @brief The QP budget among `opts`: QPIterations::budget, or none for the design's default. */
@@ -1988,7 +1998,7 @@ template<typename Result, size_t ND, typename T>
  */
 using mpc_options = option_set<
     kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance,
-    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::CoupledLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations,
+    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::CoupledLimits, kind::DisturbanceLimits, kind::Terminal, kind::SlackWeight, kind::QPIterations,
     kind::IntegerInputs, kind::HoldSteps, kind::DisturbancePreview, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
 
 /** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
@@ -2531,7 +2541,7 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
     } else if constexpr (is_mpc_bryson<Cost>) {
         if constexpr (mpc_bryson_size<NY, NU, Cost::outputs, Cost::inputs>()) {
             const auto weights = mpc_tolerance_cost<T>(cost);
-            auto       out = mpc_with<D, NP, NC>(sys, Ts, weights.cost, point, opts...);
+            auto       out = mpc_with<D, NP, NC>(sys, Ts, with_slack_weight(weights.cost, opts...), point, opts...);
             if (!weights.valid) {
                 out = refused<decltype(out)>(DesignStatus::bad_weights); // a tolerance NaN, −∞, or not positive
             }
@@ -2544,10 +2554,10 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
         static_assert(
             kFits,
             "MPCCost weighs every output and input of the plant: .Qy NY x NY, .Rdu and .Ru NU x NU, each a Matrix, a floating-point scalar for one, or left out "
-            "(Qy and Rdu the identity, Ru zero), and .slack_weight a number."
+            "(Qy and Rdu the identity, Ru zero)."
         );
         if constexpr (kFits) {
-            return refuse_model(mpc_with<D, NP, NC>(sys, Ts, stage_cost_of<NU, NY, T>(cost), point, opts...));
+            return refuse_model(mpc_with<D, NP, NC>(sys, Ts, with_slack_weight(stage_cost_of<NU, NY, T>(cost), opts...), point, opts...));
         } else {
             return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why
         }

@@ -56,7 +56,7 @@ struct Draw {
 auto tracking_design() {
     return design::mpc<10, 2>(
         kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.05},
+        design::MPCCost{.Qy = {}, .Rdu = 0.05},
         design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
         design::ActuatorRateLimits<1>{.lower = {-2.0}, .upper = {2.0}},
         design::TrackedOutputs{}
@@ -74,7 +74,7 @@ constexpr auto kTrackingRange = design::ExplicitRange{
 auto soft_design() {
     return design::mpc<8, 1>(
         kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.1},
+        design::MPCCost{.Qy = {}, .Rdu = 0.1},
         design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}},
         design::OutputLimits<1>{.outputs = {0}, .lower = {-1.2}, .upper = {1.2}},
         design::TrackedOutputs{}
@@ -92,7 +92,7 @@ constexpr auto kSoftRange = design::ExplicitRange{
 auto offset_free_design() {
     return design::mpc<10, 1>(
         kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.05},
+        design::MPCCost{.Qy = {}, .Rdu = 0.05},
         design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
         design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01},
         design::InputDisturbance{.walk = 1.0}
@@ -111,7 +111,7 @@ constexpr auto kOffsetFreeRange = design::ExplicitRange{
 auto point_design() {
     return design::mpc<10, 2>(
         kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.05},
+        design::MPCCost{.Qy = {}, .Rdu = 0.05},
         design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
         design::TrackedOutputs{},
         design::OperatingPoint{.x = ColVec{4.0, 0.0}, .u = ColVec{0.0}, .y = ColVec{4.0}}
@@ -129,7 +129,7 @@ constexpr auto kPointRange = design::ExplicitRange{
 auto delayed_design() {
     constexpr StateSpace continuous{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
     return design::mpc<12, 1>(
-        continuous, kTs, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{}, design::InputDelay<1>{kTs}
+        continuous, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{}, design::InputDelay<1>{kTs}
     );
 }
 
@@ -143,7 +143,7 @@ constexpr auto kDelayedRange = design::ExplicitRange{
 /** @brief Terminal rows of an invariant set, each a limit that may bind. */
 auto terminal_design() {
     return design::mpc<3, 3>(
-        kDoubleIntegrator, design::MPCCost{.Rdu = 0.1}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InvariantSet<64>{}, design::TrackedOutputs{}
+        kDoubleIntegrator, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InvariantSet<64>{}, design::TrackedOutputs{}
     );
 }
 
@@ -384,7 +384,7 @@ TEST_CASE("explicit MPC: soft output limits over a sweep of plants and weights, 
         const StateSpace plant{.A = Matrix{{1.0, ts}, {0.0, pole}}, .B = Matrix{{0.5 * ts * ts}, {ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = ts};
         const auto       res = design::mpc<8, 1>(
             plant,
-            design::MPCCost{.Rdu = rdu},
+            design::MPCCost{.Qy = {}, .Rdu = rdu},
             design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}},
             design::OutputLimits<1>{.outputs = {0}, .lower = {-1.2}, .upper = {1.2}},
             design::TrackedOutputs{}
@@ -447,7 +447,7 @@ void check_soft_design(const SoftDraw& d) {
     const StateSpace plant{.A = Matrix{{1.0, d.ts}, {0.0, d.pole}}, .B = Matrix{{0.5 * d.ts * d.ts}, {d.ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = d.ts};
     const auto       res = design::mpc<NP, NC>(
         plant,
-        design::MPCCost{.Rdu = d.rdu},
+        design::MPCCost{.Qy = {}, .Rdu = d.rdu},
         design::ActuatorLimits<1>{.lower = {-d.u_max}, .upper = {d.u_max}},
         design::OutputLimits<1>{.outputs = {0}, .lower = {-d.y_max}, .upper = {d.y_max}},
         design::TrackedOutputs{}
@@ -523,7 +523,7 @@ TEST_CASE("explicit MPC: soft output limits at a short period, a region past eve
             const StateSpace plant{.A = Matrix{{1.0, ts}, {0.0, 1.0}}, .B = Matrix{{0.5 * ts * ts}, {ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = ts};
             const auto       res = design::mpc<5, 2>(
                 plant,
-                design::MPCCost{.Rdu = 0.05},
+                design::MPCCost{.Qy = {}, .Rdu = 0.05},
                 design::ActuatorLimits<1>{.lower = {-u_max}, .upper = {u_max}},
                 design::OutputLimits<1>{.outputs = {0}, .lower = {-0.85}, .upper = {0.85}},
                 design::TrackedOutputs{}
@@ -764,7 +764,7 @@ TEST_CASE("explicit MPC: about an operating point the range is absolute, and the
 namespace {
 
 // A regulator small enough for its regions to be found at compile time.
-constexpr auto kRegulator = design::mpc<5, 1>(kDoubleIntegrator, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto kRegulator = design::mpc<5, 1>(kDoubleIntegrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}});
 constexpr auto kRegulatorRange = design::ExplicitRange{
     .state = Bounds{.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
     .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
@@ -815,7 +815,7 @@ namespace {
 // The tracking design, its 21 regions found at compile time: within g++'s default budget.
 constexpr auto kTracking = design::mpc<10, 2>(
     kDoubleIntegrator,
-    design::MPCCost{.Rdu = 0.05},
+    design::MPCCost{.Qy = {}, .Rdu = 0.05},
     design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
     design::ActuatorRateLimits<1>{.lower = {-2.0}, .upper = {2.0}},
     design::TrackedOutputs{}

@@ -56,7 +56,7 @@ constexpr StateSpace double_integrator_full{
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -584,9 +584,9 @@ TEST_CASE("as<float>() refuses a Hessian that does not factor in float") {
 
 TEST_CASE("Law<kRes, float> of an MPC whose Hessian does not factor in float is refused at compile time, with a filter and without") {
     //! It compiled, and its law was not valid(): only the design's own success was read (#559).
-    static constexpr auto measured = design::mpc<20, 4>(double_integrator, design::MPCCost{.Rdu = 1e-9}, design::TrackedOutputs{});
+    static constexpr auto measured = design::mpc<20, 4>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 1e-9}, design::TrackedOutputs{});
     static constexpr auto filtered = design::mpc<20, 4>(
-        double_integrator, design::MPCCost{.Rdu = 1e-9}, design::TrackedOutputs{}, design::KalmanNoise{.Q = diag(1e-4, 1e-2), .R = 1e-4}
+        double_integrator, design::MPCCost{.Qy = {}, .Rdu = 1e-9}, design::TrackedOutputs{}, design::KalmanNoise{.Q = diag(1e-4, 1e-2), .R = 1e-4}
     );
     static_assert(measured.success && filtered.success);
     static_assert(damp::detail::converted_status<measured, float>() == design::DesignStatus::singular); // what the Law's static_assert reads
@@ -594,7 +594,7 @@ TEST_CASE("Law<kRes, float> of an MPC whose Hessian does not factor in float is 
     CHECK(Law<measured, double>{}.valid()); // it deploys in its own scalar
     CHECK(Law<filtered, double>{}.valid());
 
-    static constexpr auto fits = design::mpc<20, 4>(double_integrator, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
+    static constexpr auto fits = design::mpc<20, 4>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::TrackedOutputs{});
     static_assert(damp::detail::converted_status<fits, float>() == design::DesignStatus::ok);
     CHECK(Law<fits, float>{}.valid());
 }
@@ -680,7 +680,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
         //! which the law would leave to drift. Both costs refuse the weights (bad_weights).
         CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
-        const design::MPCCost on_u0{.Ru = Matrix{{0.01, 0.0}, {0.0, 0.0}}}; // on u₀ alone: u₁ is still blind at NP = 1
+        const design::MPCCost on_u0{.Qy = {}, .Rdu = {}, .Ru = Matrix{{0.01, 0.0}, {0.0, 0.0}}}; // on u₀ alone: u₁ is still blind at NP = 1
         CHECK(design::mpc<1, 1>(two, on_u0, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::mpc<2, 1>(two, on_u0, design::TrackedOutputs{}, design::TerminalCost{}).success);
         CHECK(design::mpc<1, 1>(two, on_u0, design::TrackedOutputs{}).success); // the terminal cost sees past NP
@@ -700,7 +700,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
             constexpr float  ts = 1e-3F;
             const StateSpace plant{.A = {{1.0F, ts}, {0.0F, 1.0F}}, .B = {{0.5F * ts * ts * unit}, {ts * unit}}, .C = {{1.0F, 0.0F}}, .Ts = ts};
             const auto       model = discretize(plant, ts, design::InputDelay{ts}).value();
-            design::MPCCost  w{.Rdu = 1e-6F, .slack_weight = float{1.0e5}};
+            design::MPCCost  w{.Qy = {}, .Rdu = 1e-6F};
             CHECK(reaches(design::mpc<2, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{})));
             CHECK(design::mpc<1, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
         }
@@ -732,14 +732,14 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
     SUBCASE("an input an Ru weight steers to its target is not blind, while some input sees") {
         //! u₁ reaches y only a step later; at NP = 1 its Ru weight holds it at its target.
         const StateSpace two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}}, .Ts = Ts};
-        design::MPCCost  w{.Ru = Matrix{{0.0, 0.0}, {0.0, 1.0}}};
+        design::MPCCost  w{.Qy = {}, .Rdu = {}, .Ru = Matrix{{0.0, 0.0}, {0.0, 1.0}}};
         const auto       res = design::mpc<1, 1>(two, w, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(res.success);
         MPC steered{res};
         CHECK(steered.set_input_target({0.0, 5.0}));
         CHECK(steered.step(ColVec{1.0}, ColVec<2>{})(1) > 0.0);
 
-        const design::MPCCost only_ru{.Rdu = 0.05, .Ru = 1.0}; // no input reaches the output: refused, Ru or not
+        const design::MPCCost only_ru{.Qy = {}, .Rdu = 0.05, .Ru = 1.0}; // no input reaches the output: refused, Ru or not
         CHECK(design::mpc<1, 1>(delayed, only_ru, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
     }
 
@@ -816,8 +816,8 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
     //! The margin the dependence floor of the active set leaves in single precision: the sine of
     //! a row met through the slack falls as 1/√ρ, 3.9·10⁻⁵ here against a floor of 1.1·10⁻⁵. At
     //! 100 times the default it is on the floor, and past that some ticks end Degenerate.
-    const design::MPCCost weights{.Rdu = 0.01, .slack_weight = 1.0e6};
-    const auto            art = design::mpc<30, 10>(double_integrator, weights, soft_box, soft_moves, soft_y, design::TrackedOutputs{});
+    const design::MPCCost weights{.Qy = {}, .Rdu = 0.01};
+    const auto            art = design::mpc<30, 10>(double_integrator, weights, design::SlackWeight{1e6}, soft_box, soft_moves, soft_y, design::TrackedOutputs{});
     REQUIRE(art.success);
     for (const double x0 : {1.5, 20.0}) {
         CAPTURE(x0);
@@ -971,13 +971,37 @@ TEST_CASE("back_calculate with a feedforward: the command is the law's share, an
     CHECK(total == doctest::Approx(1.0).epsilon(1e-6));
 }
 
+namespace {
+
+/// A constant declared outside the template that reads it.
+constexpr double kMoveWeight = 0.01;
+
+/// One design in a template whose horizon is its parameter, each weight written another way.
+template<size_t NP>
+constexpr bool weights_reach_the_design() {
+    constexpr double local = 10.0;
+    const auto       named = design::mpc<NP, 2>(double_integrator, design::MPCCost<double, double, double>{.Qy = 10.0, .Rdu = 0.01, .Ru = 0.5});
+    const auto       same = [&](const auto& res) { return res.success && res.mpc.H == named.mpc.H && res.mpc.F_x == named.mpc.F_x; };
+    return same(design::mpc<NP, 2>(double_integrator, design::MPCCost{.Qy = 10.0, .Rdu = 0.01, .Ru = 0.5}))
+        && same(design::mpc<NP, 2>(double_integrator, design::MPCCost{.Qy = local, .Rdu = kMoveWeight, .Ru = 0.5}))
+        && same(design::mpc<NP, 2>(double_integrator, design::MPCCost{.Qy = Matrix{{10.0}}, .Rdu = 0.01, .Ru = 0.5}))
+        && design::mpc<NP, 2>(double_integrator, design::MPCCost{}).mpc.H == design::mpc<NP, 2>(double_integrator, design::MPCCost{.Qy = 1.0, .Rdu = 1.0, .Ru = 0.0}).mpc.H;
+}
+
+} // namespace
+
+TEST_CASE("an MPCCost's weights reach the design from inside a template, literals and constants too, and the default is the identity (#751)") {
+    //! clang dropped a weight set to one (llvm/llvm-project#114870), and the design ran on its default.
+    static_assert(weights_reach_the_design<6>());
+}
+
 TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from the fields they set") {
     using design::ActuatorLimits;
     using design::MPCCost;
     using design::OutputLimits;
     //! Each weight's type is its value's, a weight left out Unset: the design sizes the cost from the plant.
     using design::Unset;
-    constexpr MPCCost siso{.Rdu = 1.6};
+    constexpr MPCCost siso{.Qy = {}, .Rdu = 1.6};
     static_assert(damp::is_same_v<decltype(siso), const MPCCost<Unset, double>> && siso.Rdu == 1.6);
     constexpr MPCCost two_outputs{.Qy = diag(20.0, 1.0), .Rdu = 0.1};
     static_assert(damp::is_same_v<decltype(two_outputs), const MPCCost<Matrix<2, 2>, double>>);
@@ -990,7 +1014,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
     static_assert(design::detail::terminal_choice(two_outputs.Qy, design::TerminalCost{}).Qy == two_outputs.Qy);
     static_assert(design::detail::terminal_choice(two_outputs.Qy, design::TerminalCost{.Qy = diag(1.0, 0.0)}).Qy == diag(1.0, 0.0));
     static_assert(design::detail::terminal_choice(two_outputs.Qy).kind == design::detail::MPCTerminal::dare_cost);
-    constexpr MPCCost two_inputs{.Rdu = diag(0.1, 0.2)};
+    constexpr MPCCost two_inputs{.Qy = {}, .Rdu = diag(0.1, 0.2)};
     static_assert(damp::is_same_v<decltype(two_inputs), const MPCCost<Unset, Matrix<2, 2>>>);
 
     constexpr ActuatorLimits limits{.lower = {0.0}, .upper = {40.0}};
@@ -1035,7 +1059,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
 }
 
 TEST_CASE("an MPC takes its reference and input target braced, one value per channel, or as a scalar") {
-    design::MPCCost weights{.Ru = Matrix<1, 1>{0.1}};
+    design::MPCCost weights{.Qy = {}, .Rdu = {}, .Ru = Matrix<1, 1>{0.1}};
     const auto      art = design::mpc<8, 4>(double_integrator_full, weights, design::TrackedOutputs{{0}});
     REQUIRE(art.success);
     const ColVec x{1.0, -0.5};
@@ -1058,7 +1082,7 @@ TEST_CASE("an MPC takes its reference and input target braced, one value per cha
 
     //! Two inputs, both outputs held: the target and the reference braced, one value per channel.
     const StateSpace two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}, {0.0, 1.0}}, .Ts = Ts};
-    design::MPCCost  w2{.Ru = diag(0.1, 0.1)};
+    design::MPCCost  w2{.Qy = {}, .Rdu = {}, .Ru = diag(0.1, 0.1)};
     const auto       art2 = design::mpc<2, 1>(two, w2, design::TrackedOutputs{});
     REQUIRE(art2.success);
     MPC two_inputs{art2};

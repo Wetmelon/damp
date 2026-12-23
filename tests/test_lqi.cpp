@@ -1165,7 +1165,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         CHECK(within_ulps(target.target_y_ref, lqg.target.target_y_ref, 64.0));
         StateSpace strict = kPair;
         strict.D = {};
-        const auto mpc = design::mpc<10, 3>(strict, kTsPair, design::MPCCost{.Rdu = Matrix{{0.1, 0.0}, {0.0, 0.1}}}, kPairNoise, design::TrackedOutputs{{0, 1}}, kPairLoad);
+        const auto mpc = design::mpc<10, 3>(strict, kTsPair, design::MPCCost{.Qy = {}, .Rdu = Matrix{{0.1, 0.0}, {0.0, 0.1}}}, kPairNoise, design::TrackedOutputs{{0, 1}}, kPairLoad);
         const auto alone = design::detail::steady_state_target(strict, kTsPair, design::TrackedOutputs{{0, 1}}, kPairLoad);
         REQUIRE(mpc.success);
         CHECK((mpc.target.target_d - alone.target_d).norm() <= 1e-12);

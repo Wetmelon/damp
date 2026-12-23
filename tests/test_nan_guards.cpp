@@ -1803,7 +1803,7 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("An MPC's set_input_target and a biquad's set_gains refuse a non-finite value and change nothing", T, float, double) {
         constexpr StateSpace plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-        const auto           res = design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.05}, design::TrackedOutputs{});
+        const auto           res = design::mpc<10, 4>(plant, design::MPCCost{.Qy = 1.0, .Rdu = 0.05}, design::TrackedOutputs{});
         REQUIRE(res.success);
         MPC law{damp::as<T>(res)};
         CHECK(law.set_input_target(static_cast<T>(0.25)));
@@ -1829,14 +1829,14 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE_TEMPLATE("set_limits on the LQ laws and the MPC refuses a non-finite limit and changes nothing", T, float, double) {
-        constexpr StateSpace            plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-        const auto                      weights = design::LQRCost<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-        const auto                      noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
-        const auto                      lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
-        const auto                      lqg_dist = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
-        design::MPCCost<double, double> mpc_weights{.Qy = 1.0, .Rdu = 0.05}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-        const auto                      mpc = design::mpc<10, 4>(plant, mpc_weights, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
-        const auto                      mpc_dist = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
+        constexpr StateSpace plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+        const auto           weights = design::LQRCost<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+        const auto           noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
+        const auto           lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
+        const auto           lqg_dist = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
+        design::MPCCost      mpc_weights{.Qy = 1.0, .Rdu = 0.05};
+        const auto           mpc = design::mpc<10, 4>(plant, mpc_weights, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
+        const auto           mpc_dist = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(lqi.success);
         REQUIRE(lqg_dist.success);
         REQUIRE(mpc.success);

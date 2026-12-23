@@ -79,7 +79,7 @@
  * Soft constraints. A single slack @f$ \varepsilon \ge 0 @f$ relaxes
  * the output rows: @f$ y \le y_{max} + V\varepsilon @f$ with per-channel
  * softness coefficients V (`OutputLimits::softness`, default 1)
- * and penalty @f$ \rho_\varepsilon @f$ (`MPCCost::slack_weight`). V = 0 makes
+ * and penalty @f$ \rho_\varepsilon @f$ (`SlackWeight`). V = 0 makes
  * a row hard. Input and rate constraints are always hard (actuator physics), as MATLAB®'s are by
  * default.
  * This is MATLAB®'s equal-concern-for-relaxation scheme: one slack, so an
@@ -376,7 +376,7 @@ namespace design {
  * - `StateLimits`: limits on the listed predicted states over the whole prediction horizon, soft by
  *   default: a lean, a speed, or a temperature the law must keep within bounds without tracking it.
  *   A soft limit gives by its softness times `ε`, in the state's own units. They share the slack of
- *   the output limits and its penalty, `MPCCost::slack_weight`, and `set_limits()` moves them at
+ *   the output limits and its price, a `SlackWeight`, and `set_limits()` moves them at
  *   run time (`MPCLimits::state`). Beside an `InvariantSet`, whose rows do not cover the states,
  *   they do not compile.
  * - `CoupledLimits`: limits on combinations of the inputs, the moves, and the outputs, such as a budget
@@ -432,7 +432,7 @@ namespace design {
  * - `non_finite_model`: an entry of the plant, of `B_d`, or of `C_d` that is not finite.
  * - `bad_weights`: feedthrough on an output the QP weights or bounds, or that a `CoupledLimits` reads. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
  *   that is not finite, symmetric, and positive semidefinite, a tolerance of an `MPCBrysonWeights` that is neither
- *   finite and positive nor +∞, or a `slack_weight` that is not finite and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
+ *   finite and positive nor +∞, or a `SlackWeight` that is not finite and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
  *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
  *   `design::kalman` refuses.
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
