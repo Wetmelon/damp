@@ -562,17 +562,25 @@ public:
     /** @brief Returns true when a design is installed: a shaper without one passes the command through. */
     [[nodiscard]] constexpr bool valid() const { return k_->count > 0; }
 
+    /** @brief Clears the delay line to 0, which suits an incremental stream (a velocity, a delta). */
+    constexpr void reset() { static_cast<void>(reset(T{0})); } // 0 is finite
+
     /**
      * @brief Fills the delay line with a command, so that it passes unchanged from the next sample.
      *
-     * Seed an absolute position stream with the current position; the default 0 suits
-     * an incremental (velocity, delta) stream.
+     * Seed an absolute position stream with the current position.
+     *
+     * @return True when it restarted. False, with nothing changed, for a command that is not finite.
      */
-    constexpr void reset(T command = T{0}) {
+    [[nodiscard]] constexpr bool reset(T command) {
+        if (!damp::isfinite(command)) {
+            return false;
+        }
         for (T& v : buffer_) {
             v = command;
         }
         head_ = 0;
+        return true;
     }
 
 private:

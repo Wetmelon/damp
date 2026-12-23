@@ -91,6 +91,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `Cascade` or a `SwitchedController` of LQ laws about an operating point starts from its u, as one of SISO laws does (#590).
 - `sample_time()` is on every LQ law and on `ESO` (#716, #590).
 - **Breaking:** the setters of an estimator's state, covariance, and start (`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)`) are `[[nodiscard]] bool`, false with nothing changed for a value that is not finite or a covariance that is not one, where most took it or left the filter not `valid()` (#589).
+- **Breaking:** the `reset(x)` of the filters (`Biquad`, `BiquadCascade`, `FirstOrderSection`, `LowPass`, `FirFilter`, `ExactDifferentiator`, `SOGIFLL`), of `InputShaper`, `SlewLimiter`, `PhaseUnwrapper`, and `JerkLimitedAxis` is `[[nodiscard]] bool` too, false with nothing changed for a value that is not finite (#707).
 - **Breaking:** the `RecursiveEstimator` and `ResetsEstimate` concepts ask for that bool, and `RecursiveEstimator` for `reset(x0)` too: a filter of your own returns whether it restarted (#589).
 - `innovation()` on `KalmanFilter` and `FixedGainObserver` gives the innovation of a reading its gate rejects, as `nis()` does, where it kept the last one taken (#590).
 - `abs()` of an αβ, dq, or pq pair, a SOGI's and a Goertzel's amplitude, `decode_sincos`, and an MPC's active set take their lengths without `hypot`'s division, about a quarter of its instructions on a Cortex-M4F: their squares can't overflow (#690).

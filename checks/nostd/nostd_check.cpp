@@ -96,7 +96,7 @@ bool path_lands(auto& move) {
 
 /** Whether the cam, the online axis and the shaper each give what they are asked for. */
 bool others_run() {
-    shaper.reset(1.0F);
+    static_cast<void>(shaper.reset(1.0F));
     for (int i = 0; i < 1000; ++i) {
         (void)axis.step(0.5F);
     }

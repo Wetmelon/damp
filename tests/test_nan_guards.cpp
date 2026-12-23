@@ -1899,4 +1899,26 @@ TEST_SUITE("NaN guards") {
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));
         CHECK(law.last_qp_status() == QPStatus::Success);
     }
+
+    TEST_CASE_TEMPLATE("a reset to a value that is not finite is refused, and what it would restart is as it was", T, float, double) {
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            CAPTURE(bad);
+            ExactDifferentiator diff{design::exact_differentiator({.second_derivative = T{10}}, static_cast<T>(0.01))};
+            REQUIRE(diff.reset(T{2}, T{3}));
+            CHECK_FALSE(diff.reset(bad));
+            CHECK_FALSE(diff.reset(T{1}, bad));
+            CHECK(diff.value() == T{2});
+            CHECK(diff.derivative() == T{3});
+
+            SlewLimiter<T> slew{T{1}};
+            REQUIRE(slew.reset(T{2}));
+            CHECK_FALSE(slew.reset(bad));
+            CHECK(slew.value() == T{2});
+
+            PhaseUnwrapper<T> phase{};
+            REQUIRE(phase.reset(SplitReal<T>{T{2}}));
+            CHECK_FALSE(phase.reset(SplitReal<T>{0, bad}));
+            CHECK(phase.position().value() == T{2});
+        }
+    }
 }

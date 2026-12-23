@@ -80,8 +80,17 @@ public:
     /** @brief Returns the position, in periods. */
     [[nodiscard]] constexpr SplitReal<T> position() const { return pos_; }
 
-    /** @brief Sets the position to `start`, or to 0 when it is left out. */
-    constexpr void reset(SplitReal<T> start = {}) { pos_ = start; }
+    /** @brief Sets the position to 0. */
+    constexpr void reset() { pos_ = {}; }
+
+    /** @brief Sets the position to `start`: false, with nothing changed, for one that is not finite. */
+    [[nodiscard]] constexpr bool reset(SplitReal<T> start) {
+        if (!damp::isfinite(start.frac)) {
+            return false;
+        }
+        pos_ = start;
+        return true;
+    }
 
 private:
     SplitReal<T> pos_{};

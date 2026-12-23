@@ -159,10 +159,10 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Limits | `limits()` and `set_limits(…)`, false and nothing changed when refused; the design's options and a getter per kind (#701) | a limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
-| The last command | `last_command()` (#590) | MPC's `applied()` (#707) |
+| The last command | `last_command()` (#590) | `applied()` |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
-| An estimator's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
+| An estimator's or a filter's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
@@ -210,7 +210,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 - A law or an estimator about a point is absolute at every boundary:
   - in: readings, inputs, references, a planned trajectory, `reset(x0)`, and `set_state(x)`;
-  - out: the command, `applied()`, `state()`, `step()`'s return and every estimate;
+  - out: the command, `last_command()`, `state()`, `step()`'s return and every estimate;
   - limits: in the design's options, `limits()`, and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
 - `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
   - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, y_ref in y's units, output limits);

@@ -684,12 +684,20 @@ public:
         write_ = 0;
     }
 
-    /** @brief Fills the delay line with @p x, so that the filter starts at rest on it: a step(x) gives @p x times the sum of the taps, with no transient. */
-    constexpr void reset(T x) {
+    /**
+     * @brief Fills the delay line with @p x, so that the filter starts at rest on it: a step(x) gives @p x times the sum of the taps, with no transient.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
         for (T& held : x_) {
             held = x;
         }
         write_ = 0;
+        return true;
     }
 
     /** @brief Returns the number of taps in force. */
