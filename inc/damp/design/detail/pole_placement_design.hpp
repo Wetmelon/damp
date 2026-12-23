@@ -100,12 +100,6 @@ template<size_t N, typename T>
     return true;
 }
 
-/** @brief The time domain of a loop of sample time @p Ts: continuous at 0. */
-template<typename T>
-[[nodiscard]] constexpr TimeDomain domain_of(T Ts) {
-    return (Ts > T{0}) ? TimeDomain::discrete : TimeDomain::continuous;
-}
-
 /** @brief How far λ is inside the stability region of @p domain: 1 − |λ| discrete, −Re λ continuous. */
 template<typename T>
 [[nodiscard]] constexpr T stability_margin(damp::complex<T> lam, TimeDomain domain) {

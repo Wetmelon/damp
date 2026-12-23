@@ -81,7 +81,7 @@ namespace damp {
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 lyap(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q) {
-    return detail::bartels_stewart(A, Q, false);
+    return detail::bartels_stewart(A, Q, detail::TimeDomain::continuous);
 }
 
 /**
@@ -110,7 +110,7 @@ lyap(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q) {
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 dlyap(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q) {
-    return detail::bartels_stewart(A, Q, true);
+    return detail::bartels_stewart(A, Q, detail::TimeDomain::discrete);
 }
 
 /**
@@ -134,7 +134,7 @@ dlyap(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q) {
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 lyapunov_cholesky(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
-    return detail::lyapunov_cholesky_impl(A, B, false);
+    return detail::lyapunov_cholesky_impl(A, B, detail::TimeDomain::continuous);
 }
 
 /**
@@ -153,7 +153,7 @@ lyapunov_cholesky(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 discrete_lyapunov_cholesky(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
-    return detail::lyapunov_cholesky_impl(A, B, true);
+    return detail::lyapunov_cholesky_impl(A, B, detail::TimeDomain::discrete);
 }
 
 } // namespace damp

@@ -23,6 +23,24 @@ namespace damp {
 
 namespace detail {
 
+/** @brief The time domain of a model or an equation, which sets its stability boundary: the imaginary axis, or the unit circle. */
+enum class TimeDomain : uint8_t {
+    continuous, ///< ẋ = A x: stable where every Re λ < 0
+    discrete,   ///< xₖ₊₁ = A xₖ: stable where every |λ| < 1
+};
+
+/** @brief The time domain of a loop of sample time @p Ts: continuous at 0. */
+template<typename T>
+[[nodiscard]] constexpr TimeDomain domain_of(T Ts) {
+    return (Ts > T{0}) ? TimeDomain::discrete : TimeDomain::continuous;
+}
+
+/** @brief The sides of a matrix that a change of the states' coordinates multiplies. */
+enum class SchurSides : uint8_t {
+    left, ///< An input matrix's, B ← D⁻¹B
+    both, ///< A quadratic form's, Q ← D⁻¹QD⁻¹
+};
+
 /** @brief Complex Schur form of a balanced A: A = D·U·S·Uᴴ·D⁻¹ with D = diag(2^e) (mat::detail::real_schur). The units of D⁻¹AD are the balanced units. */
 template<size_t N, typename T>
 struct ComplexSchur {
@@ -103,7 +121,7 @@ template<size_t N, typename T>
     return out;
 }
 
-/** @brief A right-hand side in balanced units: 2^shift·D⁻¹·M, and ·D⁻¹ on the right of a square one, its largest entry near 1. */
+/** @brief A right-hand side in balanced units: 2^shift·D⁻¹·M, and ·D⁻¹ on the right with SchurSides::both, its largest entry near 1. */
 template<size_t N, size_t M, typename T>
 struct BalancedRhs {
     Matrix<N, M, T> value{};  ///< The scaled entries
@@ -111,8 +129,8 @@ struct BalancedRhs {
 };
 
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr BalancedRhs<N, M, T> balanced_rhs(const damp::array<int, N>& e, const Matrix<N, M, T>& X, bool both) {
-    const auto exponent = [&](size_t i, size_t j) { return both ? -e[i] - e[j] : -e[i]; };
+[[nodiscard]] constexpr BalancedRhs<N, M, T> balanced_rhs(const damp::array<int, N>& e, const Matrix<N, M, T>& X, SchurSides sides) {
+    const auto exponent = [&](size_t i, size_t j) { return sides == SchurSides::both ? -e[i] - e[j] : -e[i]; };
     int        top = 0;
     bool       any = false;
     for (size_t i = 0; i < N; ++i) {
@@ -133,9 +151,9 @@ template<size_t N, size_t M, typename T>
     return out;
 }
 
-/** @brief Uᴴ·M, and ·U on the right when @p both: a real matrix in balanced units into the Schur coordinates. */
+/** @brief Uᴴ·M, and ·U on the right with SchurSides::both: a real matrix in balanced units into the Schur coordinates. */
 template<size_t N, size_t M, typename T>
-constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, M, T>& X, bool both) {
+constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, M, T>& X, SchurSides sides) {
     using C = damp::complex<T>;
     Matrix<N, M, C> out{};
     for (size_t i = 0; i < N; ++i) {
@@ -147,7 +165,7 @@ constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur
             out(i, j) = acc;
         }
     }
-    if (both) {
+    if (sides == SchurSides::both) {
         if constexpr (N == M) {
             Matrix<N, M, C> right{};
             for (size_t i = 0; i < N; ++i) {
@@ -176,8 +194,9 @@ constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, damp::complex<T>>>
-schur_lyapunov(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Cm, bool discrete) {
+schur_lyapunov(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Cm, TimeDomain domain) {
     using C = damp::complex<T>;
+    const bool      discrete = domain == TimeDomain::discrete;
     const T         floor = static_cast<T>(64 * N) * eps<T>();
     const T         tol = discrete ? floor * ((cs.smax * cs.smax) + T{1}) : floor * cs.smax;
     Matrix<N, N, C> Y{};
@@ -266,7 +285,8 @@ struct LyapunovResidual {
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr LyapunovResidual<N, T>
-lyapunov_residual(const Matrix<N, N, T>& A, const Matrix<N, N, T>& X, const Matrix<N, N, T>& Q, bool discrete) {
+lyapunov_residual(const Matrix<N, N, T>& A, const Matrix<N, N, T>& X, const Matrix<N, N, T>& Q, TimeDomain domain) {
+    const bool             discrete = domain == TimeDomain::discrete;
     LyapunovResidual<N, T> out{};
     damp::array<T, N>      root{}; // √|Xᵢᵢ|
     for (size_t i = 0; i < N; ++i) {
@@ -298,8 +318,8 @@ lyapunov_residual(const Matrix<N, N, T>& A, const Matrix<N, N, T>& X, const Matr
 
 /** @brief One solve on the Schur form for the right-hand side @p R, all in balanced units. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> schur_solve(const ComplexSchur<N, T>& cs, const Matrix<N, N, T>& R, bool discrete) {
-    const auto Y = schur_lyapunov(cs, to_schur_coordinates(cs, R, true), discrete);
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> schur_solve(const ComplexSchur<N, T>& cs, const Matrix<N, N, T>& R, TimeDomain domain) {
+    const auto Y = schur_lyapunov(cs, to_schur_coordinates(cs, R, SchurSides::both), domain);
     if (!Y) {
         return damp::nullopt;
     }
@@ -318,18 +338,18 @@ template<size_t N, typename T>
  * @see "Iterative Refinement Implies Numerical Stability for Gaussian Elimination" (Skeel, 1980), Math. Comp. 35(151)
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> bartels_stewart(const Matrix<N, N, T>& A, const Matrix<N, N, T>& Q, bool discrete) {
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> bartels_stewart(const Matrix<N, N, T>& A, const Matrix<N, N, T>& Q, TimeDomain domain) {
     const auto cs = complex_schur(A);
     if (!cs.ok) {
         return damp::nullopt;
     }
     const Matrix<N, N, T>  Ab = mat::detail::balanced(A, cs.e);
-    const auto             rhs = balanced_rhs(cs.e, Q, true);
+    const auto             rhs = balanced_rhs(cs.e, Q, SchurSides::both);
     const bool             symmetric = mat::detail::is_hermitian_within(Q, T{0});
     Matrix<N, N, T>        X{};
     LyapunovResidual<N, T> left{.R = rhs.value, .small = false};
     for (int solves = 0; solves < 4 && !left.small; ++solves) {
-        const auto dX = schur_solve(cs, left.R, discrete);
+        const auto dX = schur_solve(cs, left.R, domain);
         if (!dX) {
             return damp::nullopt;
         }
@@ -346,7 +366,7 @@ template<size_t N, typename T>
                 }
             }
         }
-        left = lyapunov_residual(Ab, X, rhs.value, discrete);
+        left = lyapunov_residual(Ab, X, rhs.value, domain);
     }
     if (!left.small) {
         return damp::nullopt;
@@ -380,8 +400,9 @@ template<size_t N, typename T>
  */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, damp::complex<T>>>
-hammarling(const ComplexSchur<N, T>& cs, Matrix<N, M, damp::complex<T>> Bw, bool discrete) {
+hammarling(const ComplexSchur<N, T>& cs, Matrix<N, M, damp::complex<T>> Bw, TimeDomain domain) {
     using C = damp::complex<T>;
+    const bool      discrete = domain == TimeDomain::discrete;
     Matrix<N, N, C> R{};
     for (size_t kk = N; kk-- > 0;) {
         const C lam = cs.S(kk, kk);
@@ -525,14 +546,14 @@ template<size_t N, size_t M, typename T>
     const Matrix<N, N, T>&    Ab,
     const Matrix<N, N, T>&    R,
     const Matrix<N, M, T>&    B,
-    bool                      discrete
+    TimeDomain                domain
 ) {
     const Matrix<N, N, T> X = R.transpose() * R;
-    const auto            left = lyapunov_residual(Ab, X, Matrix<N, N, T>(B * B.transpose()), discrete);
+    const auto            left = lyapunov_residual(Ab, X, Matrix<N, N, T>(B * B.transpose()), domain);
     if (left.small) {
         return true;
     }
-    const auto dX = schur_solve(cs, left.R, discrete);
+    const auto dX = schur_solve(cs, left.R, domain);
     if (!dX) {
         return false;
     }
@@ -548,18 +569,18 @@ template<size_t N, size_t M, typename T>
 }
 
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> lyapunov_cholesky_impl(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B, bool discrete) {
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> lyapunov_cholesky_impl(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B, TimeDomain domain) {
     const auto cs = complex_schur(A);
     if (!cs.ok) {
         return damp::nullopt;
     }
-    const auto rhs = balanced_rhs(cs.e, B, false);
-    const auto Rt = hammarling(cs, to_schur_coordinates(cs, rhs.value, false), discrete);
+    const auto rhs = balanced_rhs(cs.e, B, SchurSides::left);
+    const auto Rt = hammarling(cs, to_schur_coordinates(cs, rhs.value, SchurSides::left), domain);
     if (!Rt) {
         return damp::nullopt;
     }
     Matrix<N, N, T> R = real_cholesky_factor(cs, *Rt);
-    if (!factor_certified(cs, mat::detail::balanced(A, cs.e), R, rhs.value, discrete)) {
+    if (!factor_certified(cs, mat::detail::balanced(A, cs.e), R, rhs.value, domain)) {
         return damp::nullopt;
     }
     for (size_t i = 0; i < N; ++i) {

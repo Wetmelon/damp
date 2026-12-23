@@ -39,6 +39,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/lyapunov_design.hpp"
 #include "damp/design/lyapunov.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -49,12 +50,6 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp::detail {
-
-/** @brief The time domain of a model or an equation, which sets its stability boundary: the imaginary axis, or the unit circle. */
-enum class TimeDomain : uint8_t {
-    continuous, ///< ẋ = A x: stable where every Re λ < 0
-    discrete,   ///< xₖ₊₁ = A xₖ: stable where every |λ| < 1
-};
 
 /** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
 template<size_t NX, typename T>
@@ -78,6 +73,7 @@ template<TimeDomain D, size_t NX, typename T>
 namespace damp::design::detail {
 
 using ::damp::detail::balanced_norm;
+using ::damp::detail::domain_of;
 using ::damp::detail::on_boundary_band;
 using ::damp::detail::TimeDomain;
 
@@ -156,6 +152,7 @@ observability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noe
 
 namespace detail {
 
+using ::damp::detail::domain_of;
 using ::damp::detail::TimeDomain; // the stability tests take the time domain the designs do
 
 /**
@@ -165,7 +162,8 @@ using ::damp::detail::TimeDomain; // the stability tests take the time domain th
  */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
-gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool discrete) {
+gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, TimeDomain domain) {
+    const bool discrete = domain == TimeDomain::discrete;
     const auto eig = mat::compute_eigenvalues(A);
     if (!eig.success) {
         return damp::nullopt;
@@ -516,14 +514,19 @@ template<size_t NX, size_t NU, typename T>
     return mat::rank(test_mat, damp::sqrt(eps<T>())) < NX;
 }
 
+/** @brief The modes uncontrollable_mode looks for, by where they are from the stability boundary. */
+enum class Modes : uint8_t {
+    unstable,    ///< On it or past it, which a stabilizable pair has none of
+    on_boundary, ///< On it
+};
 
 /**
  * @brief True when (A, B) has an uncontrollable eigenvalue at or beyond the stability boundary,
- *        or, with @p boundary_only, one on the boundary.
+ *        or, with Modes::on_boundary, one on the boundary.
  *
  * The boundary bands are relative, so the verdict does not depend on the states' units or the
  * time unit: |λ| ≥ 1 − √ε (@p D discrete), Re λ ≥ −√ε·‖A‖ (continuous, A balanced); with
- * @p boundary_only also |λ| ≤ 1 + √ε, or Re λ ≤ √ε·‖A‖. An eigenvalue on the boundary (an
+ * Modes::on_boundary also |λ| ≤ 1 + √ε, or Re λ ≤ √ε·‖A‖. An eigenvalue on the boundary (an
  * integrator, a random-walk disturbance) is computed only to roundoff on either side, and a
  * defective one to O(√ε) (a 2×2 Jordan block), so it is tested whichever side it lands on. A
  * row with no coupling and no input, eᵣᵀA = aᵣᵣ·eᵣᵀ and eᵣᵀB = 0, makes aᵣᵣ an uncontrollable
@@ -535,7 +538,7 @@ template<size_t NX, size_t NU, typename T>
  * @see "Controllability and observability conditions of linear autonomous systems" (Hautus, 1969)
  */
 template<TimeDomain D, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool uncontrollable_unstable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, bool boundary_only) {
+[[nodiscard]] constexpr bool uncontrollable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, Modes modes) {
     constexpr bool kDiscrete = D == TimeDomain::discrete;
     const auto     eigen = mat::compute_eigenvalues(A); // balanced internally
     if (!eigen.success) {
@@ -545,9 +548,9 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
     const T    slack = damp::sqrt(eps<T>());
     const T    band = kDiscrete ? slack : slack * bal.A.norm();
     //! The band is closed: a continuous A = 0 has band = 0 and its eigenvalue exactly on the axis.
-    const auto skipped = [band, boundary_only](const damp::complex<T>& lambda) {
+    const auto skipped = [band, modes](const damp::complex<T>& lambda) {
         const T dist = kDiscrete ? (lambda.abs() - T{1}) : lambda.real(); // signed distance past the boundary
-        return dist < -band || (boundary_only && dist > band);
+        return dist < -band || (modes == Modes::on_boundary && dist > band);
     };
     for (size_t r = 0; r < NX; ++r) {
         bool isolated = true;
@@ -605,7 +608,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
-    return detail::gramian_lyapunov(sys.A, Matrix<NX, NX, T>{sys.B * sys.B.transpose()}, sys.is_discrete());
+    return detail::gramian_lyapunov(sys.A, Matrix<NX, NX, T>{sys.B * sys.B.transpose()}, detail::domain_of(sys.Ts));
 }
 
 /**
@@ -631,7 +634,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
-    return detail::gramian_lyapunov(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NX, T>{sys.C.transpose() * sys.C}, sys.is_discrete());
+    return detail::gramian_lyapunov(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NX, T>{sys.C.transpose() * sys.C}, detail::domain_of(sys.Ts));
 }
 
 /**
@@ -729,8 +732,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
-    return sys.is_discrete() ? !detail::uncontrollable_unstable_mode<detail::TimeDomain::discrete>(sys.A, sys.B, false)
-                             : !detail::uncontrollable_unstable_mode<detail::TimeDomain::continuous>(sys.A, sys.B, false);
+    return sys.is_discrete() ? !detail::uncontrollable_mode<detail::TimeDomain::discrete>(sys.A, sys.B, detail::Modes::unstable)
+                             : !detail::uncontrollable_mode<detail::TimeDomain::continuous>(sys.A, sys.B, detail::Modes::unstable);
 }
 
 /**

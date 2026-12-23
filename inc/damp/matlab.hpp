@@ -480,7 +480,7 @@ constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& s
  * @brief MATLAB® interface function c2d to discretize a continuous-time state-space system
  *
  * @param sys               Continuous-time state-space model (Ts should be 0)
- * @param sampling_time     Desired sampling period for discrete system
+ * @param Ts                Desired sampling period for discrete system
  * @param method            Discretization method (ZOH or Tustin)
  * @param prewarp_frequency [rad/s] Tustin pre-warp frequency (c2dOptions 'PrewarpFrequency'); 0 for none
  *
@@ -489,11 +489,11 @@ constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& s
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        sampling_time,
+    T                                        Ts,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
     T                                        prewarp_frequency = T{0}
 ) {
-    return discretize(sys, sampling_time, method, prewarp_frequency);
+    return discretize(sys, Ts, method, prewarp_frequency);
 }
 
 /**
@@ -505,14 +505,14 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
 template<size_t Nnum, size_t Nden, typename T = double>
 constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
     const TransferFunction<Nnum, Nden, T>& tf_sys,
-    T                                      sampling_time,
+    T                                      Ts,
     DiscretizationMethod                   method = DiscretizationMethod::ZOH
 ) {
     const auto ss = tf_sys.to_state_space();
     if (!ss) {
         return ::damp::detail::refused<DiscretizationResult<Nden - 1, 1, 1, T>>(design::DesignStatus::singular);
     }
-    return discretize(*ss, sampling_time, method);
+    return discretize(*ss, Ts, method);
 }
 
 /**
@@ -522,9 +522,9 @@ constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    std::type_identity_t<T>                  sampling_time
+    std::type_identity_t<T>                  Ts
 ) {
-    return resample(sys, sampling_time);
+    return resample(sys, Ts);
 }
 
 /**
@@ -990,17 +990,17 @@ template<size_t NI, size_t NY, typename T>
     return list;
 }
 
-/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
+/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain of a plant in @p domain (lqgreg takes the filter's Ts). */
 template<LqShape S, typename T>
     requires(S == LqShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
-constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, bool discrete) {
+constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, ::damp::detail::TimeDomain domain) {
     return design::LQRResult<S.nx, S.nu, T>{
         .K = res.K,
         .S = res.S,
         .e = res.e,
         .success = res.success,
         .status = res.status,
-        .discrete = discrete,
+        .discrete = domain == ::damp::detail::TimeDomain::discrete,
         .limits = res.limits
     };
 }
@@ -1114,7 +1114,7 @@ constexpr design::LQRResult<NX, NU, T> lqr(
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, design::LQRCost{Q, R, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, design::LQRCost{Q, R, N}), ::damp::detail::TimeDomain::continuous);
 }
 
 /**
@@ -1135,7 +1135,7 @@ constexpr design::LQRResult<NX, NU, T> dlqr(
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     // a carrier Ts, as dlqe's: the DARE does not read it
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), true);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), ::damp::detail::TimeDomain::discrete);
 }
 
 /**
@@ -1239,7 +1239,7 @@ constexpr design::LQRResult<NX, NU, T> lqry(
     const Matrix<NY, NY, T>& Qy,
     const Matrix<NU, NU, T>& R
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), ::damp::detail::TimeDomain::continuous);
 }
 
 /**

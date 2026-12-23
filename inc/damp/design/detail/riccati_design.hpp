@@ -837,7 +837,7 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
     //! its pole only O(√ε) inside, at times outside the band: the open loop's is tested too.
     const auto              cost = cost_pair(A, B, Q, R, N);
     const Matrix<NX, NX, T> cost_At = cost.A.transpose();
-    if (stability::detail::uncontrollable_unstable_mode<D>(cost_At, cost.Q, true)) {
+    if (stability::detail::uncontrollable_mode<D>(cost_At, cost.Q, stability::detail::Modes::on_boundary)) {
         return false;
     }
     if (kDiscrete && !mat::cholesky(R).has_value()) {
@@ -1095,11 +1095,11 @@ constexpr design::DesignStatus riccati_failure(
     const Matrix<NX, NU, T>& N,
     design::DesignStatus     otherwise
 ) {
-    if (stability::detail::uncontrollable_unstable_mode<D>(A, B, false)) {
+    if (stability::detail::uncontrollable_mode<D>(A, B, stability::detail::Modes::unstable)) {
         return design::DesignStatus::not_stabilizable;
     }
     const auto cost = cost_pair(A, B, Q, R, N);
-    if (stability::detail::uncontrollable_unstable_mode<D>(Matrix<NX, NX, T>(cost.A.transpose()), cost.Q, true)) {
+    if (stability::detail::uncontrollable_mode<D>(Matrix<NX, NX, T>(cost.A.transpose()), cost.Q, stability::detail::Modes::on_boundary)) {
         return design::DesignStatus::bad_weights; // a boundary mode the cost does not see
     }
     return otherwise;
@@ -1247,7 +1247,7 @@ constexpr RiccatiSolution<NX, T> solve_dare(
     //! 1/ε_float ≈ 10⁷). With Q = 0 and an unstable A it stays at the fixed point X = 0. QZ has
     //! neither trouble, so Auto asks it whenever SDA's answer does not certify on a stabilizable
     //! pair (an unstabilizable one has no answer).
-    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<TimeDomain::discrete>(A, B, false)) {
+    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_mode<TimeDomain::discrete>(A, B, stability::detail::Modes::unstable)) {
         out.status = certify(dare_qz(A, B, Q, R, N));
         if (out.status != DesignStatus::ok && certify(dare_unweighted_state(A, B, Q, R, N)) == DesignStatus::ok) {
             out.status = DesignStatus::ok;
