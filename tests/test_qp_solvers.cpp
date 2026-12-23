@@ -222,7 +222,7 @@ TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE 
     agree(ActiveSetSolver{}, exact);
     agree(InteriorPointSolver{}, loose);
     agree(AdmmSolver{}, loose);
-    agree(AdmmSolver{AdmmSettings<T>{.rho = T{0.5}}}, loose);
+    agree(AdmmSolver{AdmmSpec<T>{.rho = T{0.5}}}, loose);
 
     MPC          controller{law, RowsAddress{}};
     const ColVec x{T{-0.5}, T{0}};
@@ -408,11 +408,11 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
     const QuadprogExample qp;
     for (const double rho : {1e-5, 0.1, 1e5}) {
         CAPTURE(rho);
-        CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSettings<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
+        CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSpec<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
     }
-    const AdmmSettings<double> fixed{.rho = 1e5, .adapt_rho = false}; // kept as given
+    const AdmmSpec<double> fixed{.rho = 1e5, .adapt_rho = false}; // kept as given
     CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::MaxIterations);
-    const AdmmSettings<double> never{.adapt_every = 0}; // a count of 0 is refused, as every count option's
+    const AdmmSpec<double> never{.adapt_every = 0}; // a count of 0 is refused, as every count option's
     CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{never}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::Refused);
 }
 
@@ -655,7 +655,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     // A certificate is only tested after the convergence test fails, so on a
     // feasible problem it changes nothing: a loose tolerance takes the same iterations to the same x, to rounding.
-    AdmmSettings<double> loose{};
+    AdmmSpec<double> loose{};
     loose.eps_infeasible = 1.0e-2;
 
     const QuadprogExample qp;
@@ -1014,13 +1014,13 @@ TEST_CASE_TEMPLATE("ADMM refuses a setting out of its range (#515)", T, float, d
     const ColVec<1, T>    f{T{-1}};
     const Matrix<1, 1, T> A{{T{1}}};
     const ColVec<1, T>    b{T{2}};
-    const auto            solve = [&](const AdmmSettings<T>& settings) { return design::solve_qp_admm(H, f, A, b, 4000, settings); };
+    const auto            solve = [&](const AdmmSpec<T>& settings) { return design::solve_qp_admm(H, f, A, b, 4000, settings); };
     REQUIRE(solve({}).success);
     for (const T alpha : {static_cast<T>(0.5), static_cast<T>(1.9)}) {
         CHECK(solve({.alpha = alpha}).success);
     }
     //! With α = 3 this QP ran off to x = −3e60 and ended as MaxIterations.
-    for (const AdmmSettings<T>& bad : {AdmmSettings<T>{.alpha = T{3}}, AdmmSettings<T>{.alpha = T{2}}, AdmmSettings<T>{.alpha = T{0}}, AdmmSettings<T>{.rho = T{0}}, AdmmSettings<T>{.rho = T{-1}}, AdmmSettings<T>{.sigma = T{-1}}, AdmmSettings<T>{.eps_abs = T{-1}}, AdmmSettings<T>{.eps_rel = T{-1}}, AdmmSettings<T>{.eps_infeasible = T{-1}}}) {
+    for (const AdmmSpec<T>& bad : {AdmmSpec<T>{.alpha = T{3}}, AdmmSpec<T>{.alpha = T{2}}, AdmmSpec<T>{.alpha = T{0}}, AdmmSpec<T>{.rho = T{0}}, AdmmSpec<T>{.rho = T{-1}}, AdmmSpec<T>{.sigma = T{-1}}, AdmmSpec<T>{.eps_abs = T{-1}}, AdmmSpec<T>{.eps_rel = T{-1}}, AdmmSpec<T>{.eps_infeasible = T{-1}}}) {
         const auto res = solve(bad);
         CHECK(res.status == QPStatus::Refused);
         CHECK_FALSE(res.success);
@@ -1145,7 +1145,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
 
         // A tolerance reaches a comparison too: a NaN one could pass ADMM's convergence test on the
         // first iterate, or read every MIQP relaxation as integral.
-        AdmmSettings<T> settings{};
+        AdmmSpec<T> settings{};
         settings.eps_abs = bad;
         CHECK(refused(design::solve_qp_admm(H, f, A, b, 4000, settings)));
         CHECK(refused(design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, false}, 32, bad)));

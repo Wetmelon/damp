@@ -1210,21 +1210,21 @@ TEST_SUITE("NaN guards") {
                 tracker.update(SplitReal<T>{static_cast<T>(2 * k)}, Ts);
             }
             REQUIRE(tracker.last_status() == UpdateStatus::ok);
-            const T w = tracker.speed();
+            const T w = tracker.velocity();
             const T position = tracker.position().value();
             tracker.predict(bad); // a NaN used to stay in the estimate, the next update reporting ok
             CHECK(tracker.last_status() == UpdateStatus::refused);
             CHECK(bits_of(tracker.position().value()) == bits_of(position));
             tracker.update(SplitReal<T>{T{400}}, bad);
             CHECK(tracker.last_status() == UpdateStatus::refused);
-            CHECK(bits_of(tracker.speed()) == bits_of(w));
+            CHECK(bits_of(tracker.velocity()) == bits_of(w));
             tracker.update(SplitReal<T>{T{400}}, T{0}); // the reading is the position; over no time it corrects nothing
             CHECK(tracker.last_status() == UpdateStatus::ok);
             CHECK(tracker.position().value() == T{400});
-            CHECK(bits_of(tracker.speed()) == bits_of(w));
+            CHECK(bits_of(tracker.velocity()) == bits_of(w));
             tracker.predict(Ts);
             tracker.update(SplitReal<T>{T{402}}, Ts);
-            CHECK(damp::isfinite(tracker.speed()));
+            CHECK(damp::isfinite(tracker.velocity()));
 
             ErrorStateKalmanFilter<2, T> eskf{{}};
             const auto                   doubling = [](T) { return Matrix<2, 2, T>::identity() * T{2}; };
@@ -1320,7 +1320,7 @@ TEST_SUITE("NaN guards") {
             }
         }
         // κ = NaN makes λ = α²(n + κ) − n NaN: the weights fall back to the plain unscented transform.
-        UnscentedParams<T> p{};
+        UnscentedSpec<T> p{};
         p.kappa = runtime_nan<T>();
         struct Still {
             ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return x; }
@@ -1686,7 +1686,7 @@ TEST_SUITE("NaN guards") {
             ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
         for (int which = 0; which < 2; ++which) {
-            UnscentedParams<T> p{};
+            UnscentedSpec<T> p{};
             (which == 0 ? p.alpha : p.beta) = runtime_nan<T>();
             UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
             ukf.predict({});

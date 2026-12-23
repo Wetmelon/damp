@@ -10,8 +10,8 @@
  * @brief Machine-agnostic dq current regulator, its current-loop design, and related closed-form helpers.
  *
  * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is a
- * design::pid design, current_loop_pi's internal-model gains Kp = ω_c·L, Kᵢ = ω_c·R or any rule
- * on 1/(L s + R).
+ * design::pid design, current_loop_pi's internal-model gains on 1/(L s + R) held over Ts, or any rule
+ * on it.
  * Frame transforms and modulation belong to the machine adapter. Plant torque /
  * capability maps live in kit headers (spm.hpp; the IPM one is not yet public), not here.
  */
@@ -34,7 +34,9 @@ namespace damp::motor {
  * They tend to the formula ODrive tunes its current loop with, Kp = ω_c·L and Kᵢ = ω_c·R, at a small
  * ω_c·Ts. The PI's zero cancels the plant's pole, so the closed loop from the reference, with b = 1, is
  * one pole at −ω_c whatever ω_c is against R/L: the gains of design::pid(plant, Ts, Poles{−ω_c, −R/L}).
- * The wait for the PWM's register load, one Ts more, is not in it: keep ω_c well below 1/Ts. The
+ * The wait for the PWM's register load, one Ts more, is not in it: at ω_c·Ts = 0.5 it leaves the loop 56° of
+ * phase margin, and at 0.75 44°. Give it to a design that counts it,
+ * design::pid(plant, Ts, LoopShape{.crossover, .phase_margin}, InputDelay{Ts}), for a faster loop. The
  * cancelled pole stays in the response to a voltage disturbance, which decays at R/L; a law that
  * places it with the pair is design::pid(plant, Ts, PolePlacement{.omega, .zeta}).
  *

@@ -310,7 +310,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "spec": [
         ("Classical SISO", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCGains", "RepetitiveSpec"]),
         ("State feedback (MIMO)", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
-        ("MPC", ["MPCCost", "MPCBrysonWeights", "ExplicitRange", "AdmmSettings"]),
+        ("MPC", ["MPCCost", "MPCBrysonWeights", "ExplicitRange", "AdmmSpec"]),
         ("Nonlinear", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOGains", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
@@ -353,7 +353,8 @@ TOPIC_ORDER = {
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
-# The topics, with their options and specs, that llms-full.txt leaves out for its size, the opt-in ones and the test signals; llms.txt links their pages.
+# What llms-full.txt holds: the docs, and the pages of the core's main designs, options, and specs. The packs outside control.hpp and the
+# test signals stay out, whatever room there is, and llms.txt links their pages.
 LEFT_OUT = {"Trajectories", "Robot kinematics", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
@@ -1534,9 +1535,9 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     index = re.sub(r"\{(" + "|".join(parts) + r")\}", lambda m: parts[m.group(1)], head)
     (BUILD / "llms.txt").write_text(index, encoding="utf-8", newline="\n")
     full = index.split("\n## Docs\n")[0].strip() + "\n\n---\n\n" + pages
-    (BUILD / "llms-full.txt").write_text(full, encoding="utf-8", newline="\n")
-    if len(full) > 500_000:  # about 125,000 tokens: past that, an assistant can't take it whole
-        warn(f"llms-full.txt is {len(full) // 1000} KB: leave more of the pages out of it")
+    size = (BUILD / "llms-full.txt").write_bytes(full.encode())
+    if size > 600_000:  # about 150,000 tokens, which an assistant with a context of 200,000 still takes whole
+        warn(f"llms-full.txt is {size // 1000} KB, past its 600: a page kind or a section has grown for every design, or belongs with LEFT_OUT")
 
 
 def check_links() -> None:

@@ -192,7 +192,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), 1e-4);
         }
         CHECK(tracker.position().value() * two_pi == doctest::Approx(theta).epsilon(1e-3));
-        CHECK(std::abs(tracker.speed()) < 0.1);
+        CHECK(std::abs(tracker.velocity()) < 0.1);
     }
 
     TEST_CASE("tracks a constant-speed ramp: speed and multi-turn position") {
@@ -206,7 +206,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.predict(dt);
             tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), dt);
         }
-        CHECK(tracker.speed() * two_pi == doctest::Approx(w).epsilon(0.02));
+        CHECK(tracker.velocity() * two_pi == doctest::Approx(w).epsilon(0.02));
         CHECK(tracker.position().value() == doctest::Approx(theta / two_pi).epsilon(0.02));
     }
 
@@ -225,7 +225,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.predict(dt);
             tracker.update(combine_quadrature(q, s.frac), dt);
         }
-        CHECK(tracker.speed() == doctest::Approx(periods_per_s).epsilon(1e-3));
+        CHECK(tracker.velocity() == doctest::Approx(periods_per_s).epsilon(1e-3));
         CHECK(std::abs(tracker.position() - SplitReal<double>(p)) < 1e-3);
     }
 

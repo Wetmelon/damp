@@ -32,7 +32,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `.q_bandwidth` of `design::DOBSpec` | `.bandwidth` |
 | `.natural_frequency` of `design::EncoderTrackerSpec` | `.bandwidth` |
 | `.natural_frequency` of `design::PLLSpec` | `.omega_n` |
-| `tracker.omega()` on an `EncoderTracker` | `tracker.speed()`, in counts/s as before |
+| `tracker.omega()` on an `EncoderTracker` | `tracker.velocity()`, in counts/s as before |
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |
 | `limits().operating_point` on an `ExtremumSeekingController`, `ESCLimits::operating_point` | `limits().optimum` |
@@ -44,4 +44,5 @@ These names changed and nothing else did: the units and the values are the same,
 | `frequency_hz()` on a `SteppedSine`, `.frequency_hz` of `ResonantMode` | `frequency()`, `.frequency` |
 | `.gain_crossover_hz` and `.phase_crossover_hz` of `FrfMargins` | `.gain_crossover_frequency` and `.phase_crossover_frequency`, in Hz. The `.gain_crossover` and `.phase_crossover` of `design::LoopMargins` are in rad/s |
 | `EncoderGateConfig`, `ErrorStateKalmanFilterConfig` | `EncoderGateSpec`, `ErrorStateKalmanFilterSpec` |
+| `UnscentedParams`, `AdmmSettings`, `kinematics::IkSettings` | `UnscentedSpec`, `AdmmSpec`, `kinematics::IkSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |

@@ -175,7 +175,7 @@ TEST_SUITE("NaN/Inf policy") {
     }
 
     TEST_CASE("UKF with alpha = 0 falls back to the plain unscented transform") {
-        UnscentedParams<float> p{};
+        UnscentedSpec<float> p{};
         p.alpha = 0.0f;
         struct Still {
             ColVec<2, float> operator()(const ColVec<2, float>& /*x*/, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{}; }

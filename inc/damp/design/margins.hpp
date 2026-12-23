@@ -950,10 +950,10 @@ margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLa
             stable = holds_what_it_reads<HiddenModes::at_rest, NR, TimeDomain::continuous>(sys.A, sys.B, S, law);
         }
     } else if (!siso_law_result<R> && !fed) {
-        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(sys.A, sys.B, S, law);
+        stable = holds_what_it_reads<HiddenModes::at_rest, NR, TimeDomain::discrete>(sys.A, sys.B, S, law);
     } else { // a SISO law's own certificate (held_command_certificate), so its design and its margins share one
         const auto held = held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = S, .D = F, .Ts = law.Ts});
-        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(held.A, held.B, held.C, all_states(res, loop_block));
+        stable = holds_what_it_reads<HiddenModes::at_rest, NR, TimeDomain::discrete>(held.A, held.B, held.C, all_states(res, loop_block));
     }
     if (!stable) {
         return refused<Out>(DesignStatus::not_stabilizable);

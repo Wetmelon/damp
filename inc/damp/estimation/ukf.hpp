@@ -60,7 +60,7 @@ namespace damp {
  * states and @f$\lambda = \alpha^2 (n + \kappa) - n@f$.
  */
 template<typename T = float>
-struct UnscentedParams {
+struct UnscentedSpec {
     /**
      * @brief Spread α of the sigma points, 0.5 by default in float and 10⁻³ in double. In float 10⁻³ would
      * leave n + λ near 10⁻⁶·n, and lose the points' differences to rounding.
@@ -129,7 +129,7 @@ struct UnscentedParams {
  * takes one on a discrete plant, and `process_noise_covariance()` returns it.
  *
  * @par Sigma points
- * The constructor's last argument, an `UnscentedParams`, sets where the points lie and how they are weighted.
+ * The constructor's last argument, an `UnscentedSpec`, sets where the points lie and how they are weighted.
  * `alpha` is their spread about the estimate, 0.5 by default in float and 10⁻³ in double. Such a small spread
  * loses its differences to rounding in float. `beta` is 2 by default, which suits a Gaussian, and `kappa`, a
  * second spread, is 0. If one of them is not finite, or α²·(NX + κ) is not positive, the points lie at √NX times
@@ -281,7 +281,7 @@ private:
     Matrix<NX, NX, T>        Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
     Matrix<NX, NX, T>        Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
     T                        Ts_{};                          ///< Sample time [s]
-    UnscentedParams<T>       p_{};                           ///< Unscented transform tuning
+    UnscentedSpec<T>         p_{};                           ///< Unscented transform tuning
     ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
     UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
@@ -319,12 +319,12 @@ public:
      * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
      */
     constexpr UnscentedKalmanFilter(
-        const Model&              model,
-        T                         Ts,
-        const Noise&              noise,
-        const ColVec<NX, T>&      x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
-        const UnscentedParams<T>& unscented = UnscentedParams<T>{}
+        const Model&             model,
+        T                        Ts,
+        const Noise&             noise,
+        const ColVec<NX, T>&     x0 = ColVec<NX, T>{},
+        const Matrix<NX, NX, T>& P0 = Matrix<NX, NX, T>::identity(),
+        const UnscentedSpec<T>&  unscented = UnscentedSpec<T>{}
     )
         requires(!discrete)
         : model_(model),
@@ -354,11 +354,11 @@ public:
      * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
      */
     constexpr UnscentedKalmanFilter(
-        const Model&              model,
-        const Noise&              noise,
-        const ColVec<NX, T>&      x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
-        const UnscentedParams<T>& unscented = UnscentedParams<T>{}
+        const Model&             model,
+        const Noise&             noise,
+        const ColVec<NX, T>&     x0 = ColVec<NX, T>{},
+        const Matrix<NX, NX, T>& P0 = Matrix<NX, NX, T>::identity(),
+        const UnscentedSpec<T>&  unscented = UnscentedSpec<T>{}
     )
         requires discrete
         : model_(model),
@@ -642,7 +642,7 @@ public:
     /** @brief Returns the model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ). */
     [[nodiscard]] constexpr const Model& model() const { return model_; }
     /** @brief Returns the spread and the weights of the sigma points, as given. */
-    [[nodiscard]] constexpr const UnscentedParams<T>& params() const { return p_; }
+    [[nodiscard]] constexpr const UnscentedSpec<T>& params() const { return p_; }
     /** @brief Returns the sample time that `predict` integrates over [s], or 0 when the one given was not finite and positive. */
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
 
@@ -926,7 +926,7 @@ UnscentedKalmanFilter(
     const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
+    const damp::type_identity_t<UnscentedSpec<typename detail::model_shape<Model>::scalar>>&
 ) -> UnscentedKalmanFilter<Model>;
 
 /** @brief Refuses a process noise that is not NX × NX in the model's scalar: deduced, for the constructor to say so. */
@@ -972,7 +972,7 @@ UnscentedKalmanFilter(
     const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
+    const damp::type_identity_t<UnscentedSpec<typename detail::model_shape<Model>::scalar>>&
 ) -> UnscentedKalmanFilter<Model>;
 
 } // namespace damp

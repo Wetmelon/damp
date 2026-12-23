@@ -1617,7 +1617,7 @@ TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on 
                 CHECK_FALSE(t.reset(SplitReal<T>{nan}, T{0}));
                 CHECK_FALSE(t.reset(SplitReal<T>{T{1}}, inf));
             };
-            check_refusals(tracker, refuse, tick, [&](const auto& a, const auto& b) { return close(ColVec{a.position().value(), a.speed()}, ColVec{b.position().value(), b.speed()}); });
+            check_refusals(tracker, refuse, tick, [&](const auto& a, const auto& b) { return close(ColVec{a.position().value(), a.velocity()}, ColVec{b.position().value(), b.velocity()}); });
         };
         check(Law<kTracker, T>{});
         check(typename Law<kTracker, T>::Tunable{});

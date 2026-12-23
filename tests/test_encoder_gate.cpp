@@ -77,7 +77,7 @@ TEST_SUITE("Encoder gate") {
             CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
             CHECK(l.tracker.position() == truth(l.k - 1));
         }
-        CHECK(l.tracker.speed() == doctest::Approx(speed).epsilon(1e-3));
+        CHECK(l.tracker.velocity() == doctest::Approx(speed).epsilon(1e-3));
         CHECK(l.gate.interval() == doctest::Approx(dt));
     }
 
@@ -87,7 +87,7 @@ TEST_SUITE("Encoder gate") {
         CHECK(l.feed(truth(l.k), /*valid=*/false) == EncoderVerdict::Invalid);
         CHECK(l.feed(SplitReal<double>{0, not_a_number}) == EncoderVerdict::Invalid);
         CHECK(l.feed(SplitReal<double>{0, infinite}) == EncoderVerdict::Invalid);
-        CHECK((l.tracker.position() - before) == doctest::Approx(l.tracker.speed() * 3.0 * dt)); // only extrapolated
+        CHECK((l.tracker.position() - before) == doctest::Approx(l.tracker.velocity() * 3.0 * dt)); // only extrapolated
         // The next good reading is accepted against a prediction three frames out.
         CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
         CHECK(l.gate.interval() == doctest::Approx(4 * dt));
@@ -103,7 +103,7 @@ TEST_SUITE("Encoder gate") {
             CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
             CHECK(l.tracker.position() == truth(l.k - 1));
         }
-        CHECK(l.tracker.speed() == doctest::Approx(speed).epsilon(1e-2)); // speed undisturbed
+        CHECK(l.tracker.velocity() == doctest::Approx(speed).epsilon(1e-2)); // speed undisturbed
     }
 
     TEST_CASE("glitches that do not agree with each other never resync") {
@@ -128,14 +128,14 @@ TEST_SUITE("Encoder gate") {
 
     TEST_CASE("a persistent jump resyncs after resync_count readings, keeping the speed") {
         Locked       l;
-        const double w = l.tracker.speed();
+        const double w = l.tracker.velocity();
         const double offset = 5000.0; // the encoder was re-zeroed / slipped
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Jump);
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Jump);
         const SplitReal<double> confirmed = truth(l.k) + offset;
         CHECK(l.feed(confirmed) == EncoderVerdict::Resync);
         CHECK(l.tracker.position() == confirmed);
-        CHECK(l.tracker.speed() == w);
+        CHECK(l.tracker.velocity() == w);
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Accepted);
     }
 

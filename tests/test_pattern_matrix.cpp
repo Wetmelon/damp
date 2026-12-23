@@ -25,7 +25,6 @@
 #include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
-#include "ulps.hpp"
 
 using namespace damp;
 
@@ -48,6 +47,9 @@ Matrix<N, N> spd(double seed) {
     Matrix<N, N> s = a * a.transpose();
     for (size_t i = 0; i < N; ++i) {
         s(i, i) += 1.0;
+        for (size_t j = 0; j < i; ++j) {
+            s(i, j) = s(j, i); // A·Aᵀ's two triangles differ in a last bit where multiply-adds fuse
+        }
     }
     return s;
 }
@@ -92,7 +94,7 @@ void check_sandwich(double seed) {
     CHECK(gap(out, dense) <= 1e-12 * (1.0 + dense.norm()));
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
-            CHECK(damp::test::within_ulps(out(i, j), out(j, i), 4.0)); // one value written to both, which a compiler may still form twice, one fused and one not
+            CHECK(out(i, j) == out(j, i)); // one value written to both
         }
     }
     Matrix<N, N> in_place = S;

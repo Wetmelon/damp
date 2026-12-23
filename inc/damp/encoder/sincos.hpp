@@ -104,7 +104,7 @@ struct SinCosSample {
  *     const auto pos = combine_quadrature(timer_count, s.frac);     // the absolute position, in periods
  *     tracker.predict(static_cast<float>(kTs));
  *     tracker.update(pos, static_cast<float>(kTs));
- *     return tracker.speed();
+ *     return tracker.velocity();
  * }
  * @endcode
  *

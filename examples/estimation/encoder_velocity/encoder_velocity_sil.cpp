@@ -126,7 +126,7 @@ bool run_scenario(const Scenario& s) {
         const double fd = static_cast<double>(fd_counts) / cpr;
         const double lp = static_cast<double>(lpf.step(fd_counts)) / cpr;
         const double lv = static_cast<double>(levant.step(static_cast<float>(count))) / cpr;
-        const double tv = static_cast<double>(tracker.speed()) / cpr;
+        const double tv = static_cast<double>(tracker.velocity()) / cpr;
         count_prev = count;
 
         if (k % stride == 0 || (t >= reversal_window.start && t <= reversal_window.end)) {

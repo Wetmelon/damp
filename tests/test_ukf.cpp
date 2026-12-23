@@ -273,7 +273,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         const Matrix<2, 2>                        Qc = Matrix<2, 2>::diagonal({1e-3, 0.2});
         const Matrix                              P0{{0.5, 0.1}, {0.1, 0.2}};
         const ColVec                              x0{0.3, -0.2};
-        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.Q = Qc}, x0, P0, UnscentedParams<double>{.alpha = 1.0}};
+        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.Q = Qc}, x0, P0, UnscentedSpec<double>{.alpha = 1.0}};
         ExtendedKalmanFilter<Oscillator, double>  ekf{osc, Ts, {.Q = Qc}, x0, P0};
         for (int k = 0; k < 5; ++k) {
             const ColVec u{0.7 * k};
@@ -361,7 +361,7 @@ struct CovarianceFormUkf {
     T                       w{};
     bool                    failed{false};
 
-    CovarianceFormUkf(const Model& model, T ts, const Matrix<N, N, T>& Qc, const ColVec<N, T>& x0, const Matrix<N, N, T>& P0, const UnscentedParams<T>& p)
+    CovarianceFormUkf(const Model& model, T ts, const Matrix<N, N, T>& Qc, const ColVec<N, T>& x0, const Matrix<N, N, T>& P0, const UnscentedSpec<T>& p)
         : f(model), Ts(ts), half_q(Qc * (ts * T{0.5})), x(x0), P(P0) {
         const T n = static_cast<T>(N);
         lambda = (p.alpha * p.alpha * (n + p.kappa)) - n;
@@ -453,7 +453,7 @@ struct Gaps {
  * filter's own rounded inputs.
  */
 template<typename T>
-Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
+Gaps run_against_covariance_form(const UnscentedSpec<T>& params) {
     const T                                           Ts = static_cast<T>(0.01);
     const Matrix<2, 2, T>                             Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});
     const ColVec<2, T>                                x0{static_cast<T>(0.4), T{0}};
@@ -462,7 +462,7 @@ Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
     UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.Q = Qc}, x0, P0, params};
     CovarianceFormUkf<DampedPendulum<double>, double> oracle{
         DampedPendulum<double>{}, static_cast<double>(Ts), damp::as<double>(Qc), damp::as<double>(x0), damp::as<double>(P0),
-        UnscentedParams<double>{static_cast<double>(params.alpha), static_cast<double>(params.beta), static_cast<double>(params.kappa)}
+        UnscentedSpec<double>{static_cast<double>(params.alpha), static_cast<double>(params.beta), static_cast<double>(params.kappa)}
     };
     Gaps   gaps{};
     double theta = 0.9;
@@ -509,7 +509,7 @@ struct Tracking {
 };
 
 template<typename T>
-Tracking track_pendulum(const UnscentedParams<T>& params, double theta0 = 0.4) {
+Tracking track_pendulum(const UnscentedSpec<T>& params, double theta0 = 0.4) {
     const Matrix<2, 2, T>                       Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});
     const Matrix<2, 2, T>                       P0{{static_cast<T>(0.2), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.3)}};
     const ColVec<2, T>                          x0{static_cast<T>(theta0), T{0}};
@@ -549,8 +549,8 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
     TEST_CASE_TEMPLATE("the factor's filter is the covariance form's, on a nonlinear pendulum read through sin θ, a range and a bearing", T, float, double) {
         //! The oracle runs in double: the gaps are the filter's rounding in T carried through a
         //! nonlinear run, at α = 0.5 (W₀ᶜ = −0.25, the float default) and at α = 1 (W₀ᶜ = 2).
-        const auto   at_half = run_against_covariance_form<T>(UnscentedParams<T>{.alpha = static_cast<T>(0.5)});
-        const auto   at_one = run_against_covariance_form<T>(UnscentedParams<T>{.alpha = T{1}});
+        const auto   at_half = run_against_covariance_form<T>(UnscentedSpec<T>{.alpha = static_cast<T>(0.5)});
+        const auto   at_one = run_against_covariance_form<T>(UnscentedSpec<T>{.alpha = T{1}});
         const double tol = 1e4 * static_cast<double>(eps<T>()); // measured: under 3·10² eps in float, 4.4·10² in double
         CHECK(at_half.x <= tol);
         CHECK(at_half.P <= tol);
@@ -563,13 +563,13 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         //! long-double covariance form the factor's filter is within 3·10⁻⁹ of P on this run, with
         //! -ffast-math or without; a double covariance form was within 2·10⁻⁹ in one build and 10⁻⁴
         //! in another, so it bounds the gap here and is no tighter oracle.
-        const auto at_default = run_against_covariance_form<double>(UnscentedParams<double>{});
+        const auto at_default = run_against_covariance_form<double>(UnscentedSpec<double>{});
         CHECK(at_default.x <= 1e-3);
         CHECK(at_default.P <= 1e-3);
     }
 
     TEST_CASE("κ < 0 and β < α²: both centre weights negative, the centre's term taken out by a downdate, the same filter") {
-        const auto gaps = run_against_covariance_form<double>(UnscentedParams<double>{.alpha = 1.0, .beta = 0.0, .kappa = -1.0});
+        const auto gaps = run_against_covariance_form<double>(UnscentedSpec<double>{.alpha = 1.0, .beta = 0.0, .kappa = -1.0});
         CHECK(gaps.x <= 1e-12);
         CHECK(gaps.P <= 1e-12);
     }
@@ -584,7 +584,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         //! against 8·10⁻⁴ at the float default α = 0.5, where the covariance form is sound.
         int failures = 0;
         for (const double theta0 : {0.0, 0.4, 1.0, 2.0, -1.5}) {
-            const auto tight = track_pendulum<float>(UnscentedParams<float>{.alpha = 1e-3F}, theta0);
+            const auto tight = track_pendulum<float>(UnscentedSpec<float>{.alpha = 1e-3F}, theta0);
             CAPTURE(theta0);
             failures += tight.covariance_form_failed ? 1 : 0;
             CHECK(tight.valid);
@@ -594,7 +594,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
             }
         }
         CHECK(failures >= 1);
-        const auto at_default = track_pendulum<float>(UnscentedParams<float>{});
+        const auto at_default = track_pendulum<float>(UnscentedSpec<float>{});
         CHECK_FALSE(at_default.covariance_form_failed);
         CHECK(at_default.refused == 0);
         CHECK(at_default.rms <= 2e-3);

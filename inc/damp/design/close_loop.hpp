@@ -435,7 +435,7 @@ constexpr auto closed_inner_loop(
     if (!mat::all_of(fed_through, zero) || !mat::all_of(Matrix<NM, NU, T>(y_measured * sys.D), zero)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    if (!holds_what_it_reads<HiddenModes::left_to_outer, NR>(sys.A, sys.B, S, law)) {
+    if (!holds_what_it_reads<HiddenModes::left_to_outer, NR, TimeDomain::discrete>(sys.A, sys.B, S, law)) {
         return refused<Result>(DesignStatus::not_stabilizable);
     }
 
