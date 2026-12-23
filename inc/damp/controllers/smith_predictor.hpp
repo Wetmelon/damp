@@ -265,7 +265,7 @@ struct [[nodiscard]] SmithPredictorResult {
  *   them, and the primary's memory holds against that clamp. Both models run on the clamped command.
  * - `ActuatorRateLimits`: the primary's. The primary holds against that clamp, and both models run
  *   on the clamped command.
- * - `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on `design::pid` with
+ * - `IntegralLimits`, `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on `design::pid` with
  *   `SIMC`, `Parallel`, or `Standard`.
  * - `MeasurementFilter`: the filter on the reading, ahead of `step(r, y)`. The predictor compares the
  *   reading with its delayed model, so that model takes the filter as `design::pid`'s rules do, a dead

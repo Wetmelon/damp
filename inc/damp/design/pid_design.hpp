@@ -24,8 +24,8 @@
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
  * rule does not: ActuatorLimits{.lower, .upper} (the command), ActuatorRateLimits{.lower, .upper} (its
- * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c}, AntiWindup{.tracking_time,
- * .limits}, the loop's delay, InputDelay<N>{θ}, and the filter on the reading,
+ * rate, per second), IntegralLimits{.lower, .upper} (the I term), DerivativeFilter{.Tf}, SetpointWeights{.b, .c},
+ * AntiWindup{.tracking_time}, the loop's delay, InputDelay<N>{θ}, and the filter on the reading,
  * MeasurementFilter{kLpf}. A rule that cannot use a model, an option twice or of another design, and
  * a rule among the options do not compile.
  *
@@ -58,7 +58,8 @@
 #include "damp/design/measurement_filter.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
-#include "damp/design/poles.hpp" // IWYU pragma: export
+#include "damp/design/poles.hpp"            // IWYU pragma: export
+#include "damp/design/setpoint_weights.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/math/complex.hpp"
@@ -271,26 +272,6 @@ struct DerivativeFilter {
     T Tf{};                                     ///< Filter time constant T_f [s], ≥ 0; 0 (default) leaves the derivative unfiltered
 };
 
-/**
- * @struct SetpointWeights
- * @brief Weights the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) + I + K_d·d/dt(c·r − y).
- *
- * The weights shape the response to the reference and leave the feedback loop as it is, except with
- * `LoopShape` on a plant, which raises the crossover for them. `b = 0` is an I-P (no proportional
- * kick), and `c = 0` a PI-D (no derivative kick). When you give this option, both weights replace the
- * rule's, and one you leave out is 1. A weight that is not finite is refused with
- * `DesignStatus::invalid_parameter`.
- *
- * @see "Advanced PID Control" (Åström & Hägglund, 2006), §4.4 (setpoint weighting)
- * @tparam T Scalar type (converted to the design's scalar type)
- */
-template<typename T = double>
-struct SetpointWeights {
-    using option_kind = kind::SetpointWeights; ///< Design option kind
-    T                        b{T{1}};          ///< Proportional term's weight on r; 1 (default) acts on r − y, and 0 is an I-P
-    damp::type_identity_t<T> c{T{1}};          ///< Derivative term's weight on r; 1 (default) acts on r − y, and 0 puts the derivative on the measurement alone
-};
-
 namespace detail {
 
 /**
@@ -299,8 +280,8 @@ namespace detail {
  *        its own message.
  */
 using pid_options = option_set<
-    kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint,
-    kind::Handover, kind::Require>;
+    kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::MeasurementFilter,
+    kind::OperatingPoint, kind::Handover, kind::Require>;
 
 /** @brief Whether design::pid's options @p Opts take a Handover: its result and its law hold the fade. */
 template<typename... Opts>
@@ -378,7 +359,7 @@ constexpr PIDResult<T, Parts | part_if(has_point<Point>, Holds::point)> pid_abou
 /** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
-    PIDLimits<T> limits{};        ///< ActuatorLimits, ActuatorRateLimits, and AntiWindup::limits
+    PIDLimits<T> limits{};        ///< ActuatorLimits, ActuatorRateLimits, and IntegralLimits
     T            Tf{T{0}};        ///< DerivativeFilter::Tf
     bool         filtered{false}; ///< A DerivativeFilter is given
     T            b{T{1}};         ///< SetpointWeights::b
@@ -400,6 +381,8 @@ template<typename T, typename... Opts>
     PIDOptions<T> o{};
     o.limits.actuator = siso_actuator_limits_of<T>(opts...);           // unbounded without one
     o.limits.actuator_rate = siso_actuator_rate_limits_of<T>(opts...); // unbounded without one
+    o.limits.integral = siso_integral_limits_of<T>(opts...);           // unbounded without one
+    o.tracking_time = tracking_time_of<T>(opts...);                    // 0 without an AntiWindup
     if constexpr (option_count<kind::DerivativeFilter, Opts...> > 0) {
         o.Tf = static_cast<T>(the<kind::DerivativeFilter>(opts...).Tf);
         o.filtered = true;
@@ -410,9 +393,6 @@ template<typename T, typename... Opts>
         o.c = static_cast<T>(w.c);
         o.weighted = true;
     }
-    const AntiWindup<T> aw = anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
-    o.tracking_time = aw.tracking_time;
-    o.limits.integral = aw.limits;
     if constexpr (pid_handover<Opts...>) {
         o.fade_time = static_cast<T>(the<kind::Handover>(opts...).fade_time); // finite_positive in T too: a double that underflows a float is refused
     }
@@ -1101,8 +1081,10 @@ template<PlantModel P, typename Design, typename... Opts>
  *   you give, or 1 if you leave it out. On a plant, `LoopShape` raises the crossover so that the
  *   reference response keeps the bandwidth of the 1-DOF design. On an `Ultimate` the weights do not
  *   move the crossover.
+ * - `IntegralLimits`: clamps the integral term I, in u's units. On a design about an operating point it
+ *   bounds I alone, without `u_op`. A P and a PD have no such term and hold no limits.
  * - `AntiWindup`: acts on the integral term I. Its tracking time is `PIDGains::tracking_time`, which
- *   `set_gains()` retunes, and its `.limits` clamp I (`integral_limits()` of the law). On a design about an operating point they are absolute, the bounds of u_op + I, as the command's are.
+ *   `set_gains()` retunes.
  * - `InputDelay`: the loop's delay θ in seconds, the design's alone: the law holds no delay states
  *   and costs nothing more. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`. `LoopShape` fits and
  *   certifies the loop on the plant sampled with the delay. Give what comes on top of the hold, which
@@ -1118,7 +1100,7 @@ template<PlantModel P, typename Design, typename... Opts>
  *   gains you have refuse it at compile time.
  * - `OperatingPoint`: on a `StateSpace` plant, the point its deviation model is about; a
  *   linearization carries its own. The law reads the point's u and y, the loop's, and none of its x:
- *   `step(r, y)` takes r and y in y's units and returns u in u's, the limits are absolute, and the
+ *   `step(r, y)` takes r and y in y's units and returns u in u's, the command's limits are absolute, and the
  *   terms read `r − y_op` and `y − y_op`. At the point the command is `u_op`, so a P or a PD holds
  *   the plant there, and a PI or a PID starts from it with its integral at 0. Setpoint weights act
  *   on the deviation, `b·(r − y_op) − (y − y_op)`. An `FOPDT`, an `Ultimate`, or a

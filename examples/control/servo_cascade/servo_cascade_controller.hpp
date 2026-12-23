@@ -70,7 +70,7 @@ inline constexpr auto current_loop = design::close_loop(motor, current, design::
  * The cost is Bryson's rule: 0.1 rad of angle error weighs as much as the whole current. The
  * Kalman filter estimates the model's five states from the encoder, with the load torque's noise
  * on the speed and the encoder's quantization as the reading's. The integrator holds the angle
- * under a constant load. With reference_weight 0 the integrator alone takes the angle to y_ref, as
+ * under a constant load. With a setpoint weight of 0 the integrator alone takes the angle to y_ref, as
  * MATLAB®'s lqi, so a step does not overshoot. The current reference is clamped to ±i_max, and the
  * integrator holds against the clamp.
  */
@@ -78,7 +78,8 @@ inline constexpr auto position = design::state_feedback(
     current_loop,
     design::BrysonWeights{.y_max = {0.1}, .u_max = {i_max}},
     design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 0.0, 0.0), .R = kEncoderStep * kEncoderStep / 12.0},
-    design::IntegralAction{.integral_max = 0.002, .reference_weight = 0.0},
+    design::IntegralAction{.integral_max = 0.002},
+    design::SetpointWeights{.b = 0.0},
     design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}
 );
 

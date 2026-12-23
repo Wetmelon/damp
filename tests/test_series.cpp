@@ -61,7 +61,7 @@ constexpr auto kHalf = section_of(0.05, 0.0, -0.9);              // a gain of 0.
 constexpr auto kPi = design::pid(design::Parallel{.Kp = 3.0, .Ki = 4.0}, kTs);
 constexpr auto kPiTracking = design::pid(design::Parallel{.Kp = 3.0, .Ki = 4.0}, kTs, design::AntiWindup{.tracking_time = 0.3});
 constexpr auto kLqi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0});
-constexpr auto kLqiFast = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0, .tracking_time = kTs});
+constexpr auto kLqiFast = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0}, design::AntiWindup{.tracking_time = kTs});
 constexpr auto kLqgi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 2.0});
 constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::TrackedOutputs{});
 

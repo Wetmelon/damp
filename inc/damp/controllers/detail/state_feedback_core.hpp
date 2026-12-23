@@ -100,7 +100,7 @@ struct HeldGains {
     static constexpr bool    constant = false;               ///< The matrices are members
     static constexpr Checked checked = Checked::at_run_time; ///< The design is checked at run time: valid() reports it
     static constexpr bool    actuator_limited = true;        ///< The box on u is held, unbounded by default
-    static constexpr bool    integral_limited = true;        ///< The box on the integrators is held, unbounded by default
+    static constexpr bool    integral_limited = true;        ///< The range of the integrators' share of u is held, unbounded by default
     static constexpr bool    disturbance_limited = true;     ///< The box on d̂ is held, unbounded by default
     static constexpr bool    feedforward = true;             ///< The reference's feedforward beside the integrators is held, at a reference weight of 0 too: set_gains(res) may install another
 
@@ -177,7 +177,7 @@ struct HeldGains {
     using ActuatorBox = HeldValue<Bounds<N, T>>; ///< The box on u, which set_limits moves
 
     template<size_t N, typename T>
-    using IntegralBox = HeldValue<Bounds<N, T>>; ///< The box on the integrators
+    using IntegralBox = HeldValue<Bounds<N, T>>; ///< The range of the integrators' share of u
 
     template<size_t N, typename T>
     using DisturbanceBox = HeldValue<Bounds<N, T>>; ///< The box on d̂
@@ -225,7 +225,7 @@ struct LawPoint {
  * | steady-state target for y_ref, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NM | 0 |
- * | limits on the command and on the integrators | `set_limits`: ActuatorLimits, IntegralLimits | unbounded |
+ * | limits on the command and on the integrators' share of it | `set_limits`: ActuatorLimits, IntegralLimits | unbounded |
  * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then `set_limits`: ActuatorRateLimits | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | `set_limits`: DisturbanceLimits | unbounded |
@@ -253,7 +253,7 @@ struct LawPoint {
  * regulates to the point. The limits are absolute too: those on u and the integrators'
  * anti-windup are the absolute command's, unchanged, and a DemandLimit's ends are values of x_s,
  * which the law holds less x_op on that state, formed where the limit or the point is set
- * (detail::demand_box_about); d̂ is a difference and has no point. A `constexpr` design's Law
+ * (detail::demand_box_about); IntegralLimits are on the integrators' share, beside u_op; d̂ is a difference and has no point. A `constexpr` design's Law
  * holds the point, the target's offset and that box as constants of the type, an entry at 0 no
  * code, and a law without a point has none: no storage and no work.
  *
@@ -275,8 +275,8 @@ struct LawPoint {
  * at most actuator_rate from u. The integrators are preloaded through (∂u/∂ξ)⁺, the map
  * back-calculation moves them by, so that the command before the clamps is u: exactly with at
  * least as many integrators as inputs, the least-squares ξ (the command nearest u, Euclidean in
- * u's units) with fewer, then clamped into the integrators' limits, which leaves the command short
- * of u by what that clamp took. They compare the applied u with u itself at the next predict, so
+ * u's units) with fewer, then their share held in its IntegralLimits, which leaves the command short
+ * of u by what that took. They compare the applied u with u itself at the next predict, so
  * they neither hold nor unwind on the gap between the law's command and u. A u outside the input
  * limits is one the law cannot emit: the preload is toward u clamped into them, the input the first
  * command hands over from, while the filter, the delay states and the move limit take the u the
@@ -316,7 +316,7 @@ struct LawPoint {
  * - with integral action, on the tracked outputs its design lists (NI ≤ NR, the others in
  *   feedforward alone or under a disturbance model): the target's steady state for y_ref, the
  *   integrated entries scaled by the design's reference weight
- *   (IntegralAction::reference_weight, folded into the target's map), adds to (x*, u*) in
+ *   (SetpointWeights::b, folded into the target's map), adds to (x*, u*) in
  *   feedforward, outside the loop, and xi integrates y_ref − Ci·y, xi += Ts·(y_ref − Ci·y) per tick (xi ≈ ∫e dt),
  *   y = C·x + D·u the output over the period, u the input applied over it (the design's model):
  *   control holds the part it knows, y_ref − Ci·C·x (from the measured state, or from the
@@ -326,7 +326,7 @@ struct LawPoint {
  *   input: none of the step's push on an input past its limit by more than that push, so the
  *   command rests on the limit, and all of it on an input no clamp cut), or
  *   with a @ref tracking_time advances it and pulls it toward the value that asks for the input
- *   applied (back-calculation), and clamps xi into the integrators' limits;
+ *   applied (back-calculation), and holds the integrators' share of the command, −K_ξ·ξ, in the IntegralLimits;
  * - with a measured disturbance (NM > 0): the target is the steady state under it too, x_t and
  *   u_t moving with d (under [d̂; d] with a disturbance model, which then estimates only what d
  *   does not account for); a regulator takes the steady state under d that holds every output at 0. The control and step that take d record it, and a filter's next
@@ -479,8 +479,8 @@ struct StateFeedbackCore {
     /** @brief The box on d̂, where the store bounds it: its slot, a member or a constant of the type. */
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited), typename Store::template DisturbanceBox<ND, T>, detail::LqSlot::disturbance_lim>;
 
-    /** @brief The box on the integrators, where the store bounds them: its slot, a member or a constant of the type. */
-    using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited), typename Store::template IntegralBox<NI, T>, detail::LqSlot::integral_lim>;
+    /** @brief The range of the integrators' share of u, where the store bounds it: its slot, a member or a constant of the type. */
+    using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited), typename Store::template IntegralBox<NU, T>, detail::LqSlot::integral_lim>;
 
     /** @brief The box on u, where the store bounds it: its slot, a member or a constant of the type. */
     using ActuatorLim = detail::maybe<Store::actuator_limited, typename Store::template ActuatorBox<NU, T>, detail::LqSlot::actuator_limit>;
@@ -560,7 +560,7 @@ private:
     [[no_unique_address]] Period         period_{};          ///< [s] The design's Ts, where no part holds it (0 on a law built from a gain alone)
     [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and on its move at the period (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
-    [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
+    [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators' share of the command, ∂u/∂ξ·ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
     [[no_unique_address]] Demand         demand_{};          ///< A limit on what the outer terms ask of a state, what it takes of K, and its box about the point (default off)
 
@@ -830,11 +830,11 @@ public:
         return detail::limit_option<design::ActuatorRateLimits<NDU, T>>(limits());
     }
 
-    /** @brief The limits on the integrators ξ in force, an entry per integrator, in the error's units times seconds: the design's, or the last ones set_limits took. */
-    [[nodiscard]] constexpr design::IntegralLimits<NI, T> integral_limits() const
+    /** @brief The limits in force on the integrators' share of the command, −K_ξ·ξ, an entry per input in u's units: the design's, or the last ones set_limits took. About an operating point they are without u_op. */
+    [[nodiscard]] constexpr design::IntegralLimits<NU, T> integral_limits() const
         requires(NI > 0)
     {
-        return detail::limit_option<design::IntegralLimits<NI, T>>(limits());
+        return detail::limit_option<design::IntegralLimits<NU, T>>(limits());
     }
 
     /** @brief The limits on the disturbance estimate d̂ in force, in d's units: the design's, or the last ones set_limits took. */
@@ -862,10 +862,9 @@ public:
      * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
      * It takes the options of the design call, one or more, in any order: ActuatorLimits,
-     * ActuatorRateLimits, DisturbanceLimits, a DemandLimit (a DemandLimits, with as many caps, on a
-     * design that nested some), and IntegralLimits, the box on the integrators ξ that the design call
-     * takes as IntegralAction::limits. The next control clamps into the new limits on the command, on its
-     * rate, and on the demand, the next predict ξ, and the next update d̂. An end left out is unbounded, and
+     * ActuatorRateLimits, IntegralLimits, DisturbanceLimits, and a DemandLimit (a DemandLimits, with as
+     * many caps, on a design that nested some). The next control clamps into the new limits on the command,
+     * on its rate, and on the demand, the next predict the integrators' share, and the next update d̂. An end left out is unbounded, and
      * a DemandLimit without a state and without ends, `design::DemandLimit<1>{}`, turns that limit off. To
      * move one end, change it on what the getter returns: `auto lim = law.actuator_limits(); lim.upper[0] = 0.8F;`.
      *
@@ -984,7 +983,7 @@ public:
 
     /**
      * @brief [s] The integrators' back-calculation tracking time in force (NI > 0): the design's
-     *        IntegralAction::tracking_time, or the last redesign's set_gains(res). 0: conditional
+     *        AntiWindup::tracking_time, or the last redesign's set_gains(res). 0: conditional
      *        integration; up to Ts: the whole excess each tick.
      */
     [[nodiscard]] constexpr T tracking_time() const
@@ -1003,7 +1002,7 @@ public:
      * and with integrators paired with inputs their map on the same pairing. The integrators, the filter's estimate, the limits and the
      * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
      * One share is K's: on integrators on some of the tracked outputs with a reference weight other
-     * than 1, the target leaves them what the designed gain's supply (design::IntegralAction), and
+     * than 1, the target leaves them what the designed gain's supply (design::SetpointWeights), and
      * a K that drives the inputs in another proportion needs the redesign's set_gains(result).
      *
      * On a law K is all of (no filter, integrators, target, move limit or handover fade: an LQR,
@@ -1048,7 +1047,7 @@ public:
      * For a plant re-identified or a noise retuned at run time: the result of design::state_feedback
      * with the same options (the same kind and sizes). It installs K, the integrated outputs Ci and
      * their feedthrough Ci·D, the back-calculation map, the integrator step (the design's Ts), the
-     * integrators' tracking time (IntegralAction::tracking_time), the target's maps, the handover's
+     * integrators' tracking time (AntiWindup::tracking_time), the target's maps, the handover's
      * fade factor, and the filter's model and gain (FixedGainObserver::set_gains). The limits
      * (set_limits) and the law's memory (the integrators, the filter's estimate, the
      * input record) stay. A law that was not valid() has neither: it starts as one built from
@@ -1648,7 +1647,7 @@ private:
             static_cast<void>(law());
             if constexpr (NI > 0) {
                 if (valid_) {
-                    integral.preload(from, held_integral()); // least squares with NI < NU, short of u where the limit binds
+                    integral.preload(K, from, held_integral()); // least squares with NI < NU, short of u where the limit binds
                     applied_ = before;
                     static_cast<void>(law()); // the error, the command before the clamps and the command at that ξ
                 }
@@ -1730,10 +1729,10 @@ private:
         }
     }
 
-    /** @brief The box on the integrators as limits() reports it: its slot's, unbounded where none is held, empty without integrators. */
-    [[nodiscard]] constexpr Bounds<NI, T> held_integral() const {
+    /** @brief The range of the integrators' share of u as limits() reports it: its slot's, unbounded where none is held, empty without integrators. */
+    [[nodiscard]] constexpr auto held_integral() const {
         if constexpr (NI == 0 || !Store::integral_limited) {
-            return Bounds<NI, T>{};
+            return Bounds<(NI > 0 ? NU : 0), T>{};
         } else {
             return integral_lim_.value();
         }

@@ -160,8 +160,8 @@ TEST_SUITE("BrysonWeights") {
         );
         const auto bryson_f = design::BrysonWeights{.x_max = {0.02f, 0.5f}, .u_max = {1.5f}};
         check_same(
-            design::state_feedback(cart<float>(), 0.01f, bryson_f, design::IntegralAction{.integral_max = 0.004f, .tracking_time = 0.5f}),
-            design::state_feedback(cart<float>(), 0.01f, bryson_f, design::IntegralAction{.Q = weight(0.004f), .tracking_time = 0.5f})
+            design::state_feedback(cart<float>(), 0.01f, bryson_f, design::IntegralAction{.integral_max = 0.004f}, design::AntiWindup{.tracking_time = 0.5f}),
+            design::state_feedback(cart<float>(), 0.01f, bryson_f, design::IntegralAction{.Q = weight(0.004f)}, design::AntiWindup{.tracking_time = 0.5f})
         );
         // a ColVec of tolerances, on the outputs listed
         const auto two = cart_two_outputs<double>();

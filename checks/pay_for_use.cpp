@@ -31,7 +31,7 @@ constexpr auto pid_of(const auto&... opts) {
 constexpr auto kPidBare = pid_of();
 constexpr auto kPidInput = pid_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto kPidRate = pid_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
-constexpr auto kPidIntegral = pid_of(AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
+constexpr auto kPidIntegral = pid_of(IntegralLimits{.lower = -0.5, .upper = 0.5});
 constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
 constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
 constexpr auto kPidHandover = pid_of(Handover{.fade_time = 0.1});
@@ -46,7 +46,7 @@ constexpr auto pr_of(const auto&... opts) {
 constexpr auto kPrBare = pr_of();
 constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kPrRate = pr_of(ActuatorRateLimits{.lower = {-2e4}, .upper = {2e4}});
-constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
+constexpr auto kPrResonant = pr_of(IntegralLimits{.lower = -1.0, .upper = 1.0});
 constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 constexpr auto kPrPoint = pr_of(kLoopPoint);
 
@@ -117,10 +117,10 @@ constexpr auto kLqrDemand = lqr_of(DemandLimit{.state = 1, .outer = {0}, .lower 
 constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
 
-constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0, .reference_weight = 0.0}); // the integrators alone
-constexpr auto kLqiFeedforward = lqr_of(IntegralAction{.Q = 80.0});                   // y_ref's feedforward beside them
-constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower = -1.0, .upper = 1.0}, .reference_weight = 0.0});
-constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0, .reference_weight = 0.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // and y_ref at the point
+constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0}, SetpointWeights{.b = 0.0}); // the integrators alone
+constexpr auto kLqiFeedforward = lqr_of(IntegralAction{.Q = 80.0});                     // y_ref's feedforward beside them
+constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0}, IntegralLimits{.lower = -1.0, .upper = 1.0}, SetpointWeights{.b = 0.0});
+constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0}, SetpointWeights{.b = 0.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // and y_ref at the point
 
 constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);

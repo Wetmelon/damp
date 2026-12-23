@@ -204,6 +204,22 @@ TEST_SUITE("Gain scheduling") {
         CHECK(law.schedule() == T{3});
     }
 
+    TEST_CASE_TEMPLATE("A scheduled LQI's IntegralLimits hold the share of the command at every point of the table (#701)", T, double, float) {
+        static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) {
+            return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, design::IntegralAction<double>{.Q = 2.0}, design::IntegralLimits{.lower = -0.3, .upper = 0.25});
+        });
+        static_assert(kTable.success);
+        Law<kTable, T> law;
+        for (int k = 0; k < 400; ++k) { // an error that winds ξ up, as the gain on it moves
+            REQUIRE(law.set_schedule(static_cast<T>(0.5) + (static_cast<T>(0.5) * damp::sin(static_cast<T>(0.05) * static_cast<T>(k)))));
+            static_cast<void>(law.step((k < 200) ? T{5} : T{-5}, T{0}));
+            const T share = -law.gains()(0, 1) * law.integral.xi(0);
+            CHECK(share <= static_cast<T>(0.25) + (T{8} * eps<T>()));
+            CHECK(share >= static_cast<T>(-0.3) - (T{8} * eps<T>()));
+        }
+        CHECK(-law.gains()(0, 1) * law.integral.xi(0) == doctest::Approx(-0.3).epsilon(1e-5));
+    }
+
     TEST_CASE_TEMPLATE("A scheduled LQI's integrators keep their share of the command across a blend", T, double, float) {
         Law<kLqiTable, T> law;
         // run to rest under an input disturbance, so the integrators carry it

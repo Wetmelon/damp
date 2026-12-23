@@ -44,7 +44,9 @@
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/anti_windup.hpp"     // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -52,6 +54,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/pole_placement.hpp"
+#include "damp/design/setpoint_weights.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"
@@ -67,16 +70,13 @@ namespace detail {
  * @brief @p action on the outputs @p track lists (a TrackedOutputs, or Absent): itself where it
  *        lists its own or @p track none
  */
-template<typename TQ, typename TI, size_t NL, typename TE, size_t NP, typename Track>
-[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>& action, const Track& track) {
+template<typename TQ, size_t NL, typename TE, size_t NP, typename Track>
+[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, NL, TE, NP>& action, const Track& track) {
     constexpr size_t NZ = outputs_listed<Track>;
     if constexpr (NL == 0 && NZ > 0) {
-        ::damp::design::IntegralAction<TQ, TI, NZ, TE, NP> out{};
+        ::damp::design::IntegralAction<TQ, NZ, TE, NP> out{};
         out.Q = action.Q;
         out.integral_max = action.integral_max;
-        out.limits = action.limits;
-        out.tracking_time = action.tracking_time;
-        out.reference_weight = action.reference_weight;
         for (size_t i = 0; i < NZ; ++i) {
             out.outputs[i] = track.outputs[i];
         }
@@ -92,17 +92,27 @@ template<typename TQ, typename TI, size_t NL, typename TE, size_t NP, typename T
     }
 }
 
+/** @brief The options of @p Opts on integrators, IntegralLimits, AntiWindup, and SetpointWeights, have an IntegralAction beside them to act on, or there are none. */
+template<typename... Opts>
+inline constexpr bool integral_options_apply = option_count<kind::IntegralAction, Opts...> > 0
+                                            || (option_count<kind::IntegralLimits, Opts...> + option_count<kind::AntiWindup, Opts...> + option_count<kind::SetpointWeights, Opts...>) == 0;
+
 /**
  * @brief The compile-time check of the counts of an IntegralAction among @p Opts on a plant of @p NY
  *        outputs: a .Q, square, one integrator per output it lists, or per tracked one where it
  *        lists none
- * @return They fit, or there is no IntegralAction
+ * @return They fit, or there is no IntegralAction and no option on its integrators (integral_options_apply)
  */
 template<size_t NY, typename... Opts>
 consteval bool check_integrated() {
     using Action = option_t<kind::IntegralAction, Absent, Opts...>;
     if constexpr (damp::is_same_v<Action, Absent>) {
-        return true;
+        static_assert(
+            integral_options_apply<Opts...>,
+            "IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators, and an LQ law has none without an IntegralAction: "
+            "give IntegralAction{.Q = ...} beside them. An ActuatorLimits bounds the whole command."
+        );
+        return integral_options_apply<Opts...>;
     } else {
         constexpr size_t NI = Action::NI;
         constexpr size_t NL = Action::listed;
@@ -124,7 +134,7 @@ consteval bool check_integrated() {
             "IntegralAction::Q is the cost on the integrators: IntegralAction{.Q = ...}, a scalar for one, an NI x NI Matrix for more, "
             "or IntegralAction{.integral_max = ...}, the largest acceptable integral of each error, a scalar for one, a ColVec for more. "
             "Given one inside a template? There clang deduces nothing from a .Q set to a literal or a constant (llvm/llvm-project#114870): "
-            "declare the option outside the template and pass it in, or name the type, IntegralAction<double>{.Q = ...} or IntegralAction<design::Unset, double, 0, double>{.integral_max = ...}."
+            "declare the option outside the template and pass it in, or name the type, IntegralAction<double>{.Q = ...} or IntegralAction<design::Unset, 0, double>{.integral_max = ...}."
         );
         static_assert(
             square,
@@ -154,9 +164,9 @@ consteval bool check_integrated() {
  *        cost, tracking time, and the inputs it pairs them with; nullopt for an output out of range
  *        or listed twice. Its counts are check_integrated's.
  */
-template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE, size_t NP>
-[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>& action) {
-    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>::NI;
+template<size_t NY, typename T, typename TQ, size_t NL, typename TE, size_t NP>
+[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, NL, TE, NP>& action) {
+    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, NL, TE, NP>::NI;
     damp::array<size_t, NI> outputs{};
     for (size_t i = 0; i < NI; ++i) {
         if constexpr (NL == 0) {
@@ -172,8 +182,6 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE
     Integrators<NI, NY, T> integ{
         .Ci = *Ci,
         .Q = integral_weight<NI, T>(action.Q, action.integral_max),
-        .tracking_time = static_cast<T>(action.tracking_time),
-        .reference_weight = static_cast<T>(action.reference_weight),
     };
     if constexpr (NP > 0) {
         for (size_t i = 0; i < NI; ++i) {
@@ -194,6 +202,9 @@ using state_feedback_options = option_set<
     kind::InputDelay,
     kind::OutputDelay,
     kind::IntegralAction,
+    kind::IntegralLimits,
+    kind::AntiWindup,
+    kind::SetpointWeights,
     kind::Disturbance,
     kind::TrackedOutputs,
     kind::MeasuredDisturbance,
@@ -295,11 +306,22 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     };
     if constexpr (option_count<kind::IntegralAction, Opts...> > 0) {
         const auto action = integrating(the<kind::IntegralAction>(opts...), track);
-        limits.integral = damp::as<T>(action.limits);
-        const auto integ = integrators_of<NY, T>(action);
-        auto       out = design(integ ? *integ : Integrators<NI, NY, T>{}, tracked_of(opts...));
+        limits.integral = integral_limits_of<NU, T>(opts...);
+        auto integ = integrators_of<NY, T>(action);
+        bool weighted = true; // a derivative's weight is a PID's: an LQ law has no derivative of y_ref to weight
+        if (integ) {
+            integ->tracking_time = tracking_time_of<T>(opts...);
+            if constexpr (option_count<kind::SetpointWeights, Opts...> > 0) {
+                const auto w = the<kind::SetpointWeights>(opts...);
+                integ->reference_weight = static_cast<T>(w.b);
+                weighted = damp::isfinite(w.c) && w.c == decltype(w.c){1};
+            }
+        }
+        auto out = design(integ ? *integ : Integrators<NI, NY, T>{}, tracked_of(opts...));
         if (!integ) {
             out = refused<decltype(out)>(DesignStatus::bad_index_lists); // an integrated output out of range or listed twice
+        } else if (!weighted) {
+            out = refused<decltype(out)>(DesignStatus::invalid_parameter);
         }
         return out;
     } else {
@@ -558,11 +580,19 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   tracked outputs, or every one when left out. Without a `TrackedOutputs` or a disturbance model,
  *   its list is itself the tracked outputs, with `y_ref` in that order (every output when left
  *   out). A tracked output that it leaves out gets no integrator, and settles at `y_ref` at any
- *   `.reference_weight` when there is no load. It carries the integrators' cost `.Q` (a matrix with a
- *   row and a column per integrator, or a scalar for one), their limits, and their tracking time, so the `LQRCost` is the same with or
+ *   weight of `SetpointWeights` when there is no load. It carries the integrators' cost `.Q` (a matrix with a
+ *   row and a column per integrator, or a scalar for one), so the `LQRCost` is the same with or
  *   without it. With `Poles` or a `Gain`, `.Q` is not read: it only sizes the integrators. The
  *   guide says when to use it in place of a `TrackedOutputs` alone (docs/guide.md, "LQR with
  *   TrackedOutputs, or LQI").
+ * - `IntegralLimits`: limits the integrators' share of the command, `−K_ξ·ξ`, one range per input, beside
+ *   an `IntegralAction`. The gain is the same without it. With fewer integrators than inputs a share can
+ *   stay past its range.
+ * - `AntiWindup`: sets the tracking time the integrators unwind over after a clamp, beside an
+ *   `IntegralAction`. Without it they hold against the clamp by conditional integration.
+ * - `SetpointWeights`: `.b` is the share of `y_ref`'s steady-state feedforward in the command, beside an
+ *   `IntegralAction`. The integrators supply the rest. A `.c` other than 1 is refused, since the law has no
+ *   derivative of `y_ref`.
  * - `TrackedOutputs`: holds the listed outputs at `y_ref` through the model's steady-state target
  *   (`x* = Nₓ·y_ref`, `u* = Nᵤ·y_ref`), ticked as `step(y_ref, x)`. More tracked outputs than
  *   inputs do not compile, since no steady state holds them all. An `IntegralAction` or a
@@ -645,8 +675,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * - `invalid_parameter`: an entry of `Poles`, `ObserverPoles`, a `Gain`, or an `ObserverGain` that
  *   is not finite. `JordanPoles` or `ObserverJordanPoles` whose blocks do not add up to the poles
  *   placed, whose `.objective_weight` is outside `[0, 1]`, or whose weight is below 1 with the
- *   objective `Separated`, which has no search to weight. A limit that is not a box. A
- *   `Handover::fade_time` that is not finite and positive. An operating point or an
+ *   objective `Separated`, which has no search to weight. A limit that is not a box. An
+ *   `AntiWindup::tracking_time` that is negative or not finite. A `SetpointWeights` with a `.b` that is not
+ *   finite or a `.c` other than 1. A `Handover::fade_time` that is not finite and positive. An operating point or an
  *   `InitialEstimate` with an entry that is not finite.
  * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without
  *   `Ts`.

@@ -1521,7 +1521,7 @@ namespace {
 
 inline constexpr auto kLqrSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 inline constexpr auto kLqgAbout = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::TrackedOutputs{}, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.5}});
-inline constexpr auto kLqiSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .limits = {.lower = {-2.0}, .upper = {2.0}}}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqiSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::IntegralLimits{.lower = -2.0, .upper = 2.0}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 inline constexpr auto kLqgDistBoxed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
 inline constexpr auto kKalmanBoxed = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
 

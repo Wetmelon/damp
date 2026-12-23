@@ -137,8 +137,8 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint, kind::Handover, kind::Require>);
-static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover, kind::OperatingPoint>);
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint, kind::Handover, kind::Require>);
+static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::AntiWindup, kind::Harmonics, kind::Handover, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>); // lead, lag, lead_lag: an InputDelay on a continuous plant, a MeasurementFilter and a Require on a plant
 static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                                                                                       // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
@@ -158,9 +158,9 @@ static_assert(takes_exactly<
               kind::Handover,
               kind::InitialEstimate,
               kind::OperatingPoint,
-              kind::Require>);                                                                                                                                                                                                                // design::state_feedback's on its chain, but the filter, the disturbance model, and the target, which it sets itself; a Require on the form with a plant alone, checked on the plant
-static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OptimumLimits>);                                                                                                                                                 // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
-static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>); // its primary's design::pid's, the InputDelay positional; a MeasurementFilter and a Require its own
+              kind::Require>);                                                                                                                                                                                                                                      // design::state_feedback's on its chain, but the filter, the disturbance model, and the target, which it sets itself; a Require on the form with a plant alone, checked on the plant
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OptimumLimits>);                                                                                                                                                                       // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>); // its primary's design::pid's, the InputDelay positional; a MeasurementFilter and a Require its own
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC
@@ -179,6 +179,9 @@ static_assert(takes_exactly<
               kind::ObserverGain,
               kind::ActuatorLimits,
               kind::ActuatorRateLimits,
+              kind::IntegralLimits,
+              kind::AntiWindup,
+              kind::SetpointWeights,
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
@@ -200,6 +203,9 @@ static_assert(takes_exactly<
               kind::ObserverGain,
               kind::ActuatorLimits,
               kind::ActuatorRateLimits,
+              kind::IntegralLimits,
+              kind::AntiWindup,
+              kind::SetpointWeights,
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,

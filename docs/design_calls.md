@@ -102,6 +102,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorCurve` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `DeadZone` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `IntegralLimits` | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
 | `OptimumLimits` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
 | `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
@@ -130,6 +131,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | --- | --- | --- |
 | `ActuatorLimits` | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ |
+| `IntegralLimits` | ✓ |  |
 | `DisturbanceLimits` | ✓ | ✓ |
 | `DemandLimit` or `DemandLimits` | ✓ |  |
 | `IntegralAction` | ✓ |  |
@@ -151,6 +153,8 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DisturbancePreview` |  | ✓ |
 | `SlackWeight` |  | ✓ |
 | `QPIterations` |  | ✓ |
+| `SetpointWeights` | ✓ |  |
+| `AntiWindup` | ✓ |  |
 | `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 | `Require` | ✓ | ✓ |

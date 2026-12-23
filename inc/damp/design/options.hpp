@@ -62,7 +62,7 @@ struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control comm
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
 struct ActuatorCurve {};         ///< ActuatorCurve: what an actuator gives at each of its commands
 struct DeadZone {};              ///< DeadZone: the commands around 0 at which an actuator does nothing
-struct IntegralLimits {};        ///< IntegralLimits: bounds on a law's integral term, in the command's units
+struct IntegralLimits {};        ///< IntegralLimits: bounds on the integral's share of the command
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
 struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
@@ -99,8 +99,8 @@ struct SlackWeight {};           ///< SlackWeight: the price of an MPC's soft li
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
-struct SetpointWeights {};       ///< SetpointWeights: a PID's setpoint weights
-struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the limits on its memory
+struct SetpointWeights {};       ///< SetpointWeights: the weights on the setpoint beside a PID's integral or an LQ law's integrators
+struct AntiWindup {};            ///< AntiWindup: the tracking time a law's integral unwinds over after a clamp
 struct Harmonics {};             ///< Harmonics: a PR law's resonances at harmonics of its fundamental
 struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's robustness filter on its internal model
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
@@ -183,7 +183,7 @@ InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
  * @brief Stands for the type of a field left out, in an option or a cost whose template parameters are its fields' types.
  *
  * Deduction gives it, so a call that leaves `.Q` out, `IntegralAction{.integral_max = 0.004}`, never writes it.
- * A type that is named in full does: `IntegralAction<Unset, double, 0, double>`, and
+ * A type that is named in full does: `IntegralAction<Unset, 0, double>`, and
  * `MPCCost<Unset, double>` for the default `.Qy`.
  *
  * Bare braces in a field whose type is its value's, and an `MPCCost`'s weight given after one left out,
@@ -363,7 +363,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::ActuatorRateLimits>) {
         static_assert(N <= 1, "One ActuatorRateLimits bounds every input's move: ActuatorRateLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegralLimits>) {
-        static_assert(N <= 1, "One IntegralLimits bounds every input's integral term: IntegralLimits{.lower = {...}, .upper = {...}}.");
+        static_assert(N <= 1, "One IntegralLimits bounds the integral's share of every input: IntegralLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
@@ -407,7 +407,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::SetpointWeights>) {
         static_assert(N <= 1, "One SetpointWeights carries both weights: SetpointWeights{.b = ..., .c = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::AntiWindup>) {
-        static_assert(N <= 1, "One AntiWindup carries the tracking time and the clamp on the law's memory: AntiWindup{.tracking_time = ..., .limits = {...}}.");
+        static_assert(N <= 1, "One AntiWindup sets the tracking time: AntiWindup{.tracking_time = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Harmonics>) {
         static_assert(N <= 1, "One Harmonics lists every resonance: Harmonics{{1, 5, 7}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::ParameterLimits>) {
@@ -772,22 +772,29 @@ consteval bool refuse_known_option() {
             "StateLimits and QPIterations are options of design::mpc and mhe, the designs that solve a QP, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter> || damp::is_same_v<K, kind::SetpointWeights>) {
+    } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "DerivativeFilter and SetpointWeights are options of design::pid and smith_predictor, not of this design "
+            "DerivativeFilter is an option of design::pid and smith_predictor, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::SetpointWeights>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "SetpointWeights is an option of design::pid, smith_predictor, and state_feedback with an IntegralAction, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, a PR, an LQI, and an LQGI, not of this call: a design call takes that box as AntiWindup{.limits = {...}}, "
-            "and an LQ design's as IntegralAction{.limits = {...}} (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "IntegralLimits bounds the integral's share of the command: an option of design::pid, smith_predictor, pr, and state_feedback with an IntegralAction, and of their laws' set_limits, not of this call "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::AntiWindup>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "AntiWindup is an option of design::pid, smith_predictor, and pr, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "AntiWindup is an option of design::pid, smith_predictor, pr, and state_feedback with an IntegralAction, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::RobustnessFilter>) {
         static_assert(

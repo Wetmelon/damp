@@ -356,15 +356,15 @@ using ::damp::detail::runtime_estimator_t;
 
 /**
  * @brief Integral action as a design reads it: integrators on y_ref − Ci·y, Ci an NI × NY matrix, with
- *        their cost and tracking time. design::IntegralAction{…} makes one from the outputs it
- *        lists. NI = 0: none.
+ *        their cost, and what an AntiWindup and a SetpointWeights beside them say. design::IntegralAction{…}
+ *        makes one from the outputs it lists. NI = 0: none.
  */
 template<size_t NI, size_t NY, typename T>
 struct Integrators {
     Matrix<NI, NY, T>       Ci{};                ///< The integrated outputs: e = y_ref − Ci·y
     Matrix<NI, NI, T>       Q{};                 ///< The cost on ξ ≈ ∫e dt (positive definite)
-    T                       tracking_time{};     ///< [s] Back-calculation tracking time (0: conditional integration)
-    T                       reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators
+    T                       tracking_time{};     ///< [s] Back-calculation tracking time (AntiWindup; 0: conditional integration)
+    T                       reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators (SetpointWeights::b)
     damp::array<size_t, NI> paired_inputs{};     ///< The input paired with each integrator (where paired)
     bool                    paired{false};       ///< IntegralAction::paired_inputs was given
 };
@@ -459,8 +459,7 @@ template<typename Terms, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Adds an integrator on each tracked output's error, with its own cost, limits, and
- *        anti-windup.
+ * @brief Adds an integrator on each tracked output's error, with its own cost.
  *
  * Makes the law an LQI, or an LQGI with a filter. An integrator on each tracked output takes out a
  * constant load or model error, which a `TrackedOutputs` alone leaves as an offset (docs/guide.md,
@@ -475,13 +474,15 @@ template<typename Terms, typename... Opts>
  *     .B = Matrix{{0.0}, {1.0}},
  *     .C = Matrix{{1.0, 0.0}},
  * };
- * // An integrator on the position: its cost, its limits [m·s], and back-calculation over 50 ms
+ * // An integrator on the position, at most 0.6 N of the command its own, with back-calculation over 50 ms
  * static constexpr auto kRes = design::state_feedback(
  *     plant,
  *     kTs,
  *     design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
- *     design::IntegralAction{.Q = 80.0, .limits = {.lower = {-0.5}, .upper = {0.5}}, .tracking_time = 0.05},
- *     design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
+ *     design::IntegralAction{.Q = 80.0},
+ *     design::IntegralLimits{.lower = -0.6, .upper = 0.6},
+ *     design::AntiWindup{.tracking_time = 0.05},
+ *     design::ActuatorLimits{.lower = -1.2, .upper = 1.2}
  * );
  * static constinit Law<kRes, float> law; // each tick: u = law.step(y_ref, x);
  * @endcode
@@ -523,34 +524,11 @@ template<typename Terms, typename... Opts>
  *
  * @par Limits and anti-windup
  * The integrators hold against the `ActuatorLimits` and the `ActuatorRateLimits` with no call to
- * `back_calculate()` (docs/guide.md, "Limits and anti-windup"). `.limits` bounds `ξ` itself, in the
- * units of @f$ \int e\,dt @f$ (the error's units times seconds). Integrator `i` moves input `j` by
- * `−integral_gain()(j, i)·ξᵢ`. Limits that are not a box (an end that is not finite, or a lower end
- * above its upper one) are refused with `DesignStatus::invalid_parameter`. At run time
- * `set_limits()` moves them, given as `IntegralLimits`. It refuses limits that are not a box
- * by returning `false`, with nothing changed.
- *
- * `.tracking_time` picks what the integrators do when a clamp cuts the command, as
- * `PIDGains::tracking_time` does. At 0, the default, it is conditional integration: the integrators
- * take only the part of their step that leaves each command at its clamp. Above 0 it is
- * back-calculation: the integrators take their whole step, and are pulled toward the value that
- * would have asked for the input applied.
- *
- * Which to use depends on what the integrators carry. Back-calculation recovers from a long clamp
- * without the overshoot of conditional integration: on a cart-pole with its force limited, a step
- * that overshot by 55% with conditional integration settles without overshoot at a tracking time of
- * `Ts` to 0.2 s. But back-calculation also unwinds what the integrators carry against a constant
- * load, and they integrate it back once the clamp lets go, which takes seconds with slow
- * integrators. It takes back each excursion of noise that reaches the clamp too, from that side
- * only: an LQI at 96% of its limit, with noise on its reading, settles with an offset about 13
- * times that of conditional integration. Conditional integration keeps what the integrators carry,
- * so it is the default, as it is on a PID.
- *
- * The tracking time is a member of the result. The runtime reads it with `law.tracking_time()` and
- * takes a new one from the redesign that `set_gains(res)` installs. A negative or non-finite one is
- * refused: the design returns `DesignStatus::invalid_parameter`, and `set_gains()` returns `false`
- * with nothing changed. A gain whose @f$ (\partial u / \partial \xi)^{+} @f$ cannot be formed (its
- * SVD does not converge) is refused with `DesignStatus::not_converged`, whatever the tracking time.
+ * `back_calculate()` (docs/guide.md, "Limits and anti-windup"). Beside this option, `IntegralLimits`
+ * bounds the integrators' share of the command, @f$-K_\xi\,\xi@f$ per input, and `AntiWindup` picks
+ * back-calculation in place of the conditional integration that is the default. A gain whose
+ * @f$ (\partial u / \partial \xi)^{+} @f$ cannot be formed (its SVD does not converge) is refused with
+ * `DesignStatus::not_converged`, whichever anti-windup it has.
  *
  * @par Pairing inputs
  * `.paired_inputs` pairs each integrator with one input, by zero-based index, each input at most
@@ -563,22 +541,10 @@ template<typename Terms, typename... Opts>
  * integrator through the pseudo-inverse (see Algorithm). An input out of range or listed twice, or
  * one its integrator does not move, is refused with `DesignStatus::bad_index_lists`.
  *
- * @par Reference weight
- * The law also tracks `y_ref` in feedforward: `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the
- * steady state that holds the integrated outputs at `.reference_weight` times `y_ref`. The
- * integrators then carry the loads and what the model misses, not the reference. The feedforward is
- * outside the loop, so the poles, the margins, and the rejection of a load are the same at any
- * weight, and the outputs settle at `y_ref` at any weight. A step in `y_ref` steps the command at
- * once by the weight times the feedforward gain. A weight below 1 softens that step and leaves the
- * rest to the integrators, and 0 is MATLAB®'s `lqi`: the weight is a PID's setpoint weight `b`. The weight is folded into the target's map, so
- * it adds no multiplication to the tick, and an exact 0 in a `constexpr` design costs its `Law` no
- * code and no RAM. A weight that is not finite is refused with `DesignStatus::invalid_parameter`.
- *
- * Beside a `TrackedOutputs` with an output in feedforward alone, a `.reference_weight` below 1
- * leaves out only the part of the feedforward that the integrators can supply, so that output also
- * settles at `y_ref` at any weight. That part depends on the designed gain. With a weight other
- * than 1, retune such a law with a redesign, `set_gains(res)`, since `set_gains(K)` alone leaves an
- * offset on that output.
+ * @par Reference
+ * The law also tracks `y_ref` in feedforward, so the integrators carry the loads and what the model
+ * misses, not the reference. A `SetpointWeights{.b}` beside this option sets how much of that
+ * feedforward the command has. At `b = 0` the law is MATLAB®'s `lqi`.
  *
  * @par Inside a template, with Clang
  * Inside a template, Clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
@@ -588,8 +554,8 @@ template<typename Terms, typename... Opts>
  * `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. A `.Q` that
  * depends on the template's arguments deduces where it is. Without a list, naming the type of `.Q`
  * works too: `IntegralAction<double>{.Q = 80.0}`, and with `.integral_max` in its place,
- * `IntegralAction<Unset, double, 0, double>{.integral_max = 0.004}`: `.Q` left out, the scalar of the
- * limits, no list of outputs, and the type of `.integral_max`. Other options deduced from their fields have the
+ * `IntegralAction<Unset, 0, double>{.integral_max = 0.004}`: `.Q` left out, no list of outputs, and
+ * the type of `.integral_max`. Other options deduced from their fields have the
  * same limitation (docs/known_limitations.md).
  *
  * @par Algorithm
@@ -634,12 +600,11 @@ template<typename Terms, typename... Opts>
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
  * @tparam TQ Type of Q: a floating-point scalar for one integrator, an NI × NI Matrix, or Unset where integral_max is given
- * @tparam T  Scalar type for limits and tracking_time
  * @tparam NL Number of outputs listed in .outputs (NI, or 0 to integrate every tracked output)
  * @tparam TE Type of integral_max: a floating-point scalar for one integrator, a ColVec of NI, or Unset where Q is given
  * @tparam NP Number of inputs listed in .paired_inputs (NI, or 0 for no pairing)
  */
-template<typename TQ = Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = Unset, size_t NP = 0>
+template<typename TQ = Unset, size_t NL = 0, typename TE = Unset, size_t NP = 0>
 struct IntegralAction {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
@@ -649,13 +614,6 @@ struct IntegralAction {
     TQ Q{};            ///< Cost weight on the integral state ξ ≈ ∫(y_ref − y) dt, positive definite: a scalar for one integrator, a square Matrix for more
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], weighted Q = diag(1/integral_max²): a scalar for one, a ColVec for more
 
-    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    /** @brief Per-integrator bounds on ξ in units of ∫e dt (default: unbounded). */
-    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};
-
-    damp::type_identity_t<T> tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T> reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone
-
     // Arrays, so bare braces give NL and NP; last, as a CustomDisturbance's, so the other fields sit
     // where the specializations without them have them.
     size_t outputs[NL]{};       ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator (left out: every tracked output, in order)
@@ -663,8 +621,8 @@ struct IntegralAction {
 };
 
 /** @brief Integral action on every tracked output, in order, one integrator each, paired with inputs. */
-template<typename TQ, typename T, typename TE, size_t NP>
-struct IntegralAction<TQ, T, 0, TE, NP> {
+template<typename TQ, typename TE, size_t NP>
+struct IntegralAction<TQ, 0, TE, NP> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
     static constexpr size_t listed = 0;                            ///< Number of outputs listed in .outputs (0 = all tracked outputs)
@@ -673,19 +631,12 @@ struct IntegralAction<TQ, T, 0, TE, NP> {
     TQ Q{};            ///< Cost weight on the integral state ξ ≈ ∫(y_ref − y) dt, positive definite: a scalar for one integrator, a square Matrix for more
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], weighted Q = diag(1/integral_max²): a scalar for one, a ColVec for more
 
-    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    /** @brief Per-integrator bounds on ξ in units of ∫e dt (default: unbounded). */
-    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};
-
-    damp::type_identity_t<T> tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T> reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone
-
     size_t paired_inputs[NP]{}; ///< Zero-based index of the input paired with each integrator, each input at most once (left out: no pairing)
 };
 
 /** @brief Integral action on the outputs it lists, with no pairing. */
-template<typename TQ, typename T, size_t NL, typename TE>
-struct IntegralAction<TQ, T, NL, TE, 0> {
+template<typename TQ, size_t NL, typename TE>
+struct IntegralAction<TQ, NL, TE, 0> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
     static constexpr size_t listed = NL;                           ///< Number of outputs listed in .outputs (0 = all tracked outputs)
@@ -694,19 +645,12 @@ struct IntegralAction<TQ, T, NL, TE, 0> {
     TQ Q{};            ///< Cost weight on the integral state ξ ≈ ∫(y_ref − y) dt, positive definite: a scalar for one integrator, a square Matrix for more
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], weighted Q = diag(1/integral_max²): a scalar for one, a ColVec for more
 
-    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    /** @brief Per-integrator bounds on ξ in units of ∫e dt (default: unbounded). */
-    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};
-
-    damp::type_identity_t<T> tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T> reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone
-
     size_t outputs[NL]{}; ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator (left out: every tracked output, in order)
 };
 
 /** @brief Integral action on every tracked output, in order, one integrator each: no list and no pairing. */
-template<typename TQ, typename T, typename TE>
-struct IntegralAction<TQ, T, 0, TE, 0> {
+template<typename TQ, typename TE>
+struct IntegralAction<TQ, 0, TE, 0> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
     static constexpr size_t listed = 0;                            ///< Number of outputs listed in .outputs (0 = all tracked outputs)
@@ -714,15 +658,7 @@ struct IntegralAction<TQ, T, 0, TE, 0> {
 
     TQ Q{};            ///< Cost weight on the integral state ξ ≈ ∫(y_ref − y) dt, positive definite: a scalar for one integrator, a square Matrix for more
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], weighted Q = diag(1/integral_max²): a scalar for one, a ColVec for more
-
-    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    /** @brief Per-integrator bounds on ξ in units of ∫e dt (default: unbounded). */
-    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};
-
-    damp::type_identity_t<T> tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T> reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone
 };
-
 
 /**
  * @brief The integral action of a design: the integrated outputs, their maps of the state and the
@@ -846,7 +782,7 @@ public:
     [[no_unique_address]] Observer     observer{};           ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
     [[no_unique_address]] Integral     integral{};           ///< Integral-action matrices (Ci, Ci·C, Ci·D, step, anti-windup maps), with an IntegralAction
     [[no_unique_address]] Target       target{};             ///< Steady-state target maps from y_ref and d to [x_t; u_t], with tracked outputs or a MeasuredDisturbance (absolute around an operating point)
-    [[no_unique_address]] TrackingTime tracking_time{};      ///< Back-calculation tracking time of the integrators [s], from IntegralAction::tracking_time (with an IntegralAction; default 0)
+    [[no_unique_address]] TrackingTime tracking_time{};      ///< Back-calculation tracking time of the integrators [s], from AntiWindup::tracking_time (with an IntegralAction; default 0)
     [[no_unique_address]] FadeTime     fade_time{};          ///< Handover fade time constant [s] from Handover::fade_time (when Handover is provided)
     [[no_unique_address]] Point        operating_point{};    ///< Operating point (x, u, y) of a design about one (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
     [[no_unique_address]] PointMap     reference_map{};      ///< Map from y to y_ref's outputs (the target's, or the integrated ones on a measured state): y_ref at the point, on a law with y_ref

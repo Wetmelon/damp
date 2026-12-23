@@ -923,11 +923,11 @@ template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     const damp::optional<damp::array<size_t, NI>>& outputs,
     const Filter&... filter
 ) {
-    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = mat::block<NI, NI>(Q_aug, NX, NX), .reference_weight = T{0}}; // MATLAB's lqi: the integrators alone
+    design::IntegralAction<Matrix<NI, NI, T>, NI> action{.Q = mat::block<NI, NI>(Q_aug, NX, NX)};
     for (size_t i = 0; i < NI; ++i) {
         action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, which the design refuses
     }
-    auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = mat::block<NX, NX>(Q_aug, 0, 0), .R = R}, action, filter...);
+    auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = mat::block<NX, NX>(Q_aug, 0, 0), .R = R}, action, design::SetpointWeights<T>{.b = T{0}}, filter...); // MATLAB's lqi: the integrators alone
     if (outputs && !integral_weight_splits<NX, NI>(Q_aug)) {
         res = ::damp::detail::refused<decltype(res)>(design::DesignStatus::bad_weights);
     }
@@ -1263,10 +1263,10 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
  * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
  * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_index_lists). The integrators
- * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
- * IntegralAction{.Q} without limits: a law with them is that call.
+ * are unbounded and hold against a clamp by conditional integration, as with design::state_feedback's
+ * IntegralAction alone: for an IntegralLimits or an AntiWindup, make that call.
  *
- * @note Calls design::state_feedback(sys, design::LQRCost{.Q, .R}, IntegralAction{.Q, .outputs}). Compare with
+ * @note Calls design::state_feedback(sys, design::LQRCost{.Q, .R}, IntegralAction{.Q, .outputs}, SetpointWeights{.b = 0}). Compare with
  *       MATLAB®'s lqi(sys, Q, R).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>

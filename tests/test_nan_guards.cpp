@@ -862,10 +862,10 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::SetpointWeights<T>{.b = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::SetpointWeights<T>{.c = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.tracking_time = bad}) == DesignStatus::invalid_parameter);
-            CHECK(opt(design::AntiWindup<T>{.limits = {.lower = bad, .upper = T{1}}}) == DesignStatus::invalid_parameter);
+            CHECK(opt(design::IntegralLimits{.lower = bad, .upper = T{1}}) == DesignStatus::invalid_parameter);
             const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .frequency = T{50}};
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::IntegralLimits{.lower = T{-1}, .upper = bad}).status == DesignStatus::invalid_parameter);
             CHECK(opt(design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
             CHECK(design::pid(lag, ts, design::LoopShape<T>{.crossover = bad}).status == DesignStatus::invalid_parameter);

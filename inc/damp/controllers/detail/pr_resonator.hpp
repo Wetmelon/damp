@@ -24,7 +24,7 @@ namespace detail {
 
 /** @brief Which of the PR controller's optional members an Off stands in for (Off, maybe). */
 enum class PrSlot : uint8_t {
-    pr_resonant_limit, ///< PRController's resonant limits (a design without AntiWindup::limits)
+    pr_resonant_limit, ///< PRController's resonant limits (a design without IntegralLimits)
     pr_tracking,       ///< PRGainSet's tracking time (a law designed with T_t = 0)
     pr_fade,           ///< PRGainSet's handover fade (a design without a Handover)
     pr_fade_decay,     ///< HandoverFade's own factor (the PR's is in its gain set)
@@ -311,7 +311,7 @@ enum class PRParts : uint8_t {
 
     /**
      * @brief A limit on the resonant terms' sum, which the law holds: the runtime's; a `constexpr`
-     *        design's Law's only where its AntiWindup::limits bounds something
+     *        design's Law's only where its IntegralLimits bounds something
      */
     resonant_limit = 1U << 1,
 

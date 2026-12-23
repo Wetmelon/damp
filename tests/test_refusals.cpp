@@ -126,7 +126,8 @@ TEST_SUITE("Refusals") {
 
         // An LQ law's: two inputs, an integrator, two nested caps, and no move limit or disturbance.
         using Nested = damp::detail::StateFeedbackLimits<damp::LqShape{.nx = 3, .nu = 2, .ni = 1, .nc = 2}, float>;
-        CHECK(damp::detail::limits_fit<Nested, ActuatorLimits<2>, IntegralLimits<1>, DemandLimits<2, 3>>);
+        CHECK(damp::detail::limits_fit<Nested, ActuatorLimits<2>, IntegralLimits<2>, DemandLimits<2, 3>>);
+        CHECK(!damp::detail::limits_fit<Nested, IntegralLimits<1>>); // a range per input, not per integrator
         CHECK(!damp::detail::limits_fit<Nested, Limits>);
         CHECK(!damp::detail::limits_fit<Nested, DemandLimit<2>>); // one cap for two
         CHECK(!damp::detail::limits_fit<Nested, Rate>);
@@ -205,6 +206,19 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::filter_spec_sized<O1, 2, 1, 1, 2>);
         CHECK(!detail::filter_spec_sized<O3, 2, 1, 1, 2>);
         CHECK(detail::filter_spec_sized<O3, 2, 1, 1, 2, Disturbance>); // the disturbance state's pole
+    }
+
+    TEST_CASE("the options on an LQ law's integrators need an IntegralAction beside them") {
+        using Range = IntegralLimits<1>;
+        using Unwind = AntiWindup<double>;
+        using Weights = SetpointWeights<double>;
+        CHECK(detail::integral_options_apply<>);
+        CHECK(detail::integral_options_apply<ActuatorLimits<1>, Tracked>);
+        CHECK(!detail::integral_options_apply<Range>);
+        CHECK(!detail::integral_options_apply<Unwind, Tracked>);
+        CHECK(!detail::integral_options_apply<Weights, Disturbance>); // a disturbance model is no integrator of the law's
+        CHECK(detail::integral_options_apply<Range, Unwind, Weights, Integral>);
+        CHECK(detail::integral_options_apply<IntegralFirst, Unwind>);
     }
 
     TEST_CASE("a target holds at most one output per input, and the offset-free shares fit it") {

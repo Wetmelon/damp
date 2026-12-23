@@ -162,8 +162,8 @@ namespace damp {
  * @par Limits
  * The command is clamped into the `ActuatorLimits`, and its move into the `ActuatorRateLimits`. A
  * `DemandLimit` bounds what the outer terms ask of one state, and `DemandLimits` nests several caps
- * on it. The integrators are clamped into
- * `IntegralAction::limits`, and d̂ into the `DisturbanceLimits`. A limit the design leaves out is
+ * on it. The integrators' share of the command, `−K_ξ·ξ`, is held in the `IntegralLimits`, and d̂ is
+ * clamped into the `DisturbanceLimits`. A limit the design leaves out is
  * unbounded. `set_limits()` changes them at run time and takes the design's own options, one or more, and
  * a getter per kind returns the option in force (docs/guide.md, "Limits and anti-windup"):
  *
@@ -171,7 +171,7 @@ namespace damp {
  * | --- | --- | --- | --- |
  * | `ActuatorLimits` | `actuator_limits()` | the command u, per input | any design |
  * | `ActuatorRateLimits` | `actuator_rate_limits()` | the command's rate, per input, in u's units per second | an `ActuatorRateLimits` |
- * | `IntegralLimits` | `integral_limits()` | the integrators ξ, per integrator, in the error's units times seconds, as `IntegralAction::limits` does | integrators |
+ * | `IntegralLimits` | `integral_limits()` | the integrators' share of u, `−K_ξ·ξ`, per input, without u_op | integrators |
  * | `DemandLimit`, or `DemandLimits` with as many caps as the design's | `demand_limit()` | what the outer terms ask of one state; `DemandLimit<1>{}` turns it off | any design but `design::adrc`'s |
  * | `DisturbanceLimits` | `disturbance_limits()` | the disturbance estimate d̂, in d's units | a disturbance model |
  *
@@ -243,7 +243,7 @@ namespace damp {
  * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
  * | `integral` | the integrators, their state in `integral.xi` | Integrators |
  * | `estimator` | the `FixedGainObserver` that estimates the state | An estimator |
- * | `target` | the steady-state target: `target.equilibrium(y_ref)` is the state and the input it holds | Tracked outputs or a `MeasuredDisturbance`, except on a `constexpr` design's `Law` whose `.reference_weight` is 0 |
+ * | `target` | the steady-state target: `target.equilibrium(y_ref)` is the state and the input it holds | Tracked outputs or a `MeasuredDisturbance`, except on a `constexpr` design's `Law` whose `SetpointWeights::b` is 0 |
  *
  * @note Compare with MATLAB®'s `lqr`, `lqrd`, `lqi`, `lqg`, and `lqgtrack`.
  * @note Compare with Drake's `LinearQuadraticRegulator(system, context, Q, R)`, u = u₀ − K(x − x₀)

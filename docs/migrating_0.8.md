@@ -2,12 +2,13 @@
 
 Version 0.8 is not released yet. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.6, start with [migrating_0.7.md](migrating_0.7.md).
 
-Check these first. The unit changed with the name, so a value carried over compiles and **means another frequency or another phase**:
+Check these first. The unit changed with the name, so a value carried over compiles and **means another frequency, another phase, or another limit**:
 
 - `.phase_boost` of `design::LeadSpec` and `LeadLagSpec`, `.demodulation_phase` of `design::ESCSpec`, and `.phase` of `design::Tone` and `SteppedSineSpec` are in degrees, where `.phase_max`, `.demod_phase`, and `.phase_rad` were in radians: multiply the old value by 180/π. Braces without the names, as in `LeadSpec{0.8, 20.0}`, compile with no change at all;
 - `.phase` of `FrfPoint` reads in degrees, where `.phase_rad` was in radians;
 - `.frequency` of `design::PRSpec`, `design::PRGains`, and `design::RepetitiveSpec` is in Hz, where `.w0` was in rad/s: divide the old value by 2π;
-- `set_frequency(f)` on a `PRController` and a `RepetitiveController` takes Hz under the name it had, so an old call in rad/s still compiles. Give it a PLL's `frequency()` as it is, without the 2π.
+- `set_frequency(f)` on a `PRController` and a `RepetitiveController` takes Hz under the name it had, so an old call in rad/s still compiles. Give it a PLL's `frequency()` as it is, without the 2π;
+- the limits on an LQI's or an LQGI's integrators are in `u`'s units, where they were on `ξ ≈ ∫e·dt`: multiply the old value by the magnitude of the integrator's gain. On a PID about an operating point they no longer count `u_op`.
 
 ## A frequency is in Hz
 
@@ -85,7 +86,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `auto l = pid.limits(); l.actuator = {.lower = {-1.0f}, .upper = {1.0f}}; pid.set_limits(l);`, and on a `PRController`, a lead-lag, an SMC, an STSMC, an ESC, a relay test, a `SwitchedController`, a `Cascade`, a `SmithPredictor`, an LQ law, and an `ADRC` | `pid.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f});` |
 | `l.actuator_rate = …` | `set_limits(design::ActuatorRateLimits{…})` |
 | `l.integral = …` on a PID, `l.resonant = …` on a PR | `set_limits(design::IntegralLimits{…})` |
-| `l.integral = …` on an LQI or an LQGI | `set_limits(design::IntegralLimits{…})`, one entry per integrator, on `ξ` as before |
+| **Unit:** `l.integral = …` on an LQI or an LQGI | `set_limits(design::IntegralLimits{…})`, in `u`'s units, one entry per input ([below](#an-integrals-options-are-the-same-on-every-law)) |
 | `l.demand = design::DemandLimit{…}`, `l.demand = {}` | `set_limits(design::DemandLimit{…})`, and `set_limits(design::DemandLimit<1>{})` turns it off |
 | `l.optimum = …`, `l.disturbance = …` on a DOB, an LQG, a `FixedGainObserver`, a `KalmanFilter`, an MPC, and an `MHE`, `l.parameters = …` on an RLS | `set_limits(design::OptimumLimits{…})`, `set_limits(design::DisturbanceLimits{…})`, `set_limits(design::ParameterLimits{…})` |
 | `law.limits().actuator.upper(0)` | `law.actuator_limits().upper[0]`, and `actuator_rate_limits()`, `integral_limits()`, `optimum_limits()`, `disturbance_limits()`, `demand_limit()`, and `parameter_limits()` |
@@ -93,6 +94,19 @@ These names changed and nothing else did: the units and the values are the same,
 | `pll.limits()`, and on a `SOGIFLL` | `pll.frequency_limits()` |
 | `foc.set_limits(d, q)` with a `PIDLimits` for each axis | `foc.set_limits(design::ActuatorLimits{…}, design::ActuatorLimits{…})`, one option for each axis a call |
 | `set_limits` returns false for a limit that a `::Tunable`'s design left out | It does not compile. Give the limit in the design, or use `::Dense`, which on an MPC and an MHE takes those on `u` and `d̂` |
+
+## An integral's options are the same on every law
+
+`IntegralLimits`, `AntiWindup`, and `SetpointWeights` are options of `design::pid` and of `design::state_feedback` beside an `IntegralAction`, and the first two of `design::pr`. `IntegralLimits` bounds the integral's own share of the command, in `u`'s units, one range per input.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `design::AntiWindup{.tracking_time = 0.05, .limits = {.lower = {-0.6}, .upper = {0.6}}}` on a PID, a PR, and a Smith predictor | `design::IntegralLimits{.lower = -0.6, .upper = 0.6}, design::AntiWindup{.tracking_time = 0.05}` |
+| **Value:** those limits on a PID about an operating point, which bounded `u_op + I` | They bound `I` alone: take `u_op` off each end |
+| **Unit:** `design::IntegralAction{.Q = 80.0, .limits = {.lower = {-0.5}, .upper = {0.5}}}`, on `ξ`, per integrator | `design::IntegralAction{.Q = 80.0}, design::IntegralLimits{.lower = -s, .upper = s}`, on `−K_ξ·ξ`, per input. With one integrator and one input, `s` is `0.5` times the magnitude of `res.integral_gain()(0, 0)` |
+| `design::IntegralAction{.Q = 80.0, .tracking_time = 0.05}` | `design::IntegralAction{.Q = 80.0}, design::AntiWindup{.tracking_time = 0.05}` |
+| `design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}` | `design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0}` |
+| `IntegralAction<double, double, 1>`, `IntegralAction<design::Unset, double, 0, double>` | `IntegralAction<double, 1>`, `IntegralAction<design::Unset, 0, double>`: the scalar of the limits is gone |
 
 ## Identification has a folder of its own
 

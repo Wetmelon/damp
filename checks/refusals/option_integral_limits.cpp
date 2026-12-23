@@ -1,15 +1,12 @@
-// expect-error: IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, a PR, an LQI, and an LQGI
+// expect-error: IntegralLimits bounds the integral's share of the command: an option of design::pid
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// IntegralLimits given to a design call, which takes that range in its AntiWindup until stage 4 of #701.
-#include "damp/control.hpp"
+// IntegralLimits given to an MPC, which has no integrators: a disturbance model takes the offset out.
+#include "plants.hpp"
 
-using namespace damp;
-
-constexpr double kTs = 0.01;
+inline constexpr design::MPCCost kMpcCost{.Qy = 10.0, .Rdu = 0.1};
 #ifdef FIXED
-constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, design::AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
+constexpr auto kMpc = design::mpc<10, 3>(kCart, kTs, kMpcCost, design::ActuatorLimits{.lower = -1.0, .upper = 1.0});
 #else
-constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, design::IntegralLimits{.lower = -1.0, .upper = 1.0});
+constexpr auto kMpc = design::mpc<10, 3>(kCart, kTs, kMpcCost, design::IntegralLimits{.lower = -1.0, .upper = 1.0});
 #endif
-static_assert(kSpeed.success);

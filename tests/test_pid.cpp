@@ -47,7 +47,8 @@ constexpr design::PIDResult<T> deployed(const design::PIDGains<T>& g, damp::type
         Ts,
         design::DerivativeFilter<T>{.Tf = g.Tf},
         design::SetpointWeights<T>{.b = g.b, .c = g.c},
-        design::AntiWindup<T>{.tracking_time = g.tracking_time, .limits = lim.integral},
+        design::IntegralLimits<1, T>{.lower = {lim.integral.lower(0)}, .upper = {lim.integral.upper(0)}},
+        design::AntiWindup<T>{.tracking_time = g.tracking_time},
         design::ActuatorLimits<1, T>{.lower = {lim.actuator.lower(0)}, .upper = {lim.actuator.upper(0)}}
     );
 }
@@ -813,7 +814,7 @@ inline constexpr auto kFailed = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, 
 // A PID with an unfiltered derivative, b = c = 1 and T_t = 0, its output limited: the asm prototype's.
 inline constexpr auto kUnfiltered = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 // An I-PD (b = c = 0) with a filter and a tracking time.
-inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4, .limits = {.lower = -2.0, .upper = 2.0}}, design::ActuatorLimits{.lower = {-1.5}, .upper = {1.5}});
+inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::IntegralLimits{.lower = -2.0, .upper = 2.0}, design::AntiWindup{.tracking_time = 0.4}, design::ActuatorLimits{.lower = {-1.5}, .upper = {1.5}});
 // An I law: K_p = 0.
 inline constexpr auto kIonly = design::pid(design::Parallel{.Kp = 0.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 const auto            kAtStart = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, 0.01); // initialized at start-up

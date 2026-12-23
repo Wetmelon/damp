@@ -345,7 +345,7 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
- *        measured d; the rest (a filter spec and its InitialEstimate, the limits, DemandLimit,
+ *        measured d; the rest (a filter spec and its InitialEstimate, the limits, an AntiWindup, DemandLimit,
  *        Handover, an MPC's terminal option, QP budget, integer inputs, held moves, and DisturbancePreview, a Require)
  *        leave it as it is and are ignored.
  */
@@ -353,6 +353,9 @@ using steady_state_target_kinds = option_set<
     kind::InputDelay,
     kind::OutputDelay,
     kind::IntegralAction,
+    kind::IntegralLimits,
+    kind::AntiWindup,
+    kind::SetpointWeights,
     kind::Disturbance,
     kind::TrackedOutputs,
     kind::MeasuredDisturbance,
@@ -778,7 +781,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   nor a TrackedOutputs the target is a regulator's: the steady state that holds every output at
  *   0 under d.
  * - `IntegralAction`: its list of outputs is the target's, as a TrackedOutputs', where neither a
- *   TrackedOutputs nor a disturbance model is beside it. Its reference_weight is the law's, read with
+ *   TrackedOutputs nor a disturbance model is beside it. A `SetpointWeights` beside it is the law's, read with
  *   its gain (integrators_share): the target here is the whole steady state.
  * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DareCost`,
  *   `InvariantSet`, `TerminalCost`, `QPIterations`, `IntegerInputs`, `HoldSteps`,

@@ -55,11 +55,11 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  *
  * The integrators ξ accumulate `y_ref − Ci·y` on the last reading. The law is
  * `u = u* − K·[x̂ − x*; ξ]`, where `(x*, u*)` is the steady state for `y_ref` at the design's
- * `IntegralAction::reference_weight`. `predict()` advances ξ and the estimator. A planned
+ * `SetpointWeights::b`, 1 without one. `predict()` advances ξ and the estimator. A planned
  * trajectory goes after `y_ref`: `step(y_ref, x_ref, u_ref, y)`.
  *
  * `predict()` moves the estimator on the clamped command, and holds the integrators against the
- * clamps on the command and on its move. ξ stays inside `IntegralAction::limits`. Call
+ * clamps on the command and on its move, and their share of the command in the design's `IntegralLimits`. Call
  * `back_calculate(u_sat)` before it where a stage after the law clamps.
  *
  * With a `MeasuredDisturbance`, each form takes d before the measurement. The law feeds d forward

@@ -18,6 +18,7 @@
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -280,7 +281,7 @@ template<size_t NXE, size_t NU, size_t NY, typename T, size_t NW, size_t NV, siz
 
 /**
  * @brief @p target with the share 1 − @p weight of the integrated references' feedforward left to the
- *        integrators (IntegralAction::reference_weight), @p integrated the entry of y_ref
+ *        integrators (SetpointWeights::b), @p integrated the entry of y_ref
  *        each integrator reads: folded into target_y_ref, so the tick runs no product for it
  *
  * With every tracked output integrated the feedforward is the weight times the whole one. With some of

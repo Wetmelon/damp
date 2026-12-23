@@ -47,7 +47,7 @@ inline constexpr auto position_pid = design::pid(
     Ts,
     design::PolePlacement{.omega_n = wc, .damping_ratio = 1.0, .omega_i = wc / 8.0},
     design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}},
-    design::AntiWindup{.limits = {.lower = -u_max, .upper = u_max}}
+    design::IntegralLimits{.lower = -u_max, .upper = u_max}
 );
 
 } // namespace damp::examples_adrc

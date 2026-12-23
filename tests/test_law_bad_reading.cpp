@@ -46,7 +46,7 @@ constexpr design::MeasuredDisturbance kPush{.Bd = Matrix{{0.0}, {1.0}}};
 constexpr design::ActuatorLimits      kInput{.lower = {-kMax}, .upper = {kMax}};
 constexpr design::ActuatorRateLimits  kRate{.lower = {-600.0}, .upper = {600.0}}; // per second
 constexpr design::IntegralAction      kIntegral{.Q = 400.0};
-constexpr design::IntegralAction      kTracking{.Q = 400.0, .tracking_time = 0.1};
+constexpr design::AntiWindup          kTracking{.tracking_time = 0.1};
 constexpr design::InputDelay<2>       kLate{2 * kTs};
 constexpr design::OperatingPoint      kFar{.x = {4096.0, 0.0}, .u = {3.0}, .y = {4096.0}};
 constexpr design::TrackedOutputs<0>   kTracked{};
@@ -182,7 +182,7 @@ constexpr StateSpace kFedPlant{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Mat
 
 constexpr auto kLqgiFed = design::state_feedback(kFedPlant, 0.1, design::LQRCost{.Q = 1.0, .R = 1.0}, design::KalmanNoise{.Q = 1.0, .R = 0.01}, design::IntegralAction{.Q = 10.0}, kInput);
 constexpr auto kLqgi = design::state_feedback(kPlant, kTs, kCost, kNoise, kIntegral, kInput);
-constexpr auto kLqgiTracking = design::state_feedback(kPlant, kTs, kCost, kNoise, kTracking, kInput, kRate);
+constexpr auto kLqgiTracking = design::state_feedback(kPlant, kTs, kCost, kNoise, kIntegral, kTracking, kInput, kRate);
 constexpr auto kLqgiFar = design::state_feedback(kPlant, kTs, kCost, kNoise, kIntegral, kInput, kFar);
 constexpr auto kLqgiLate = design::state_feedback(kPlant, kTs, kCost, kNoise, kIntegral, kInput, kLate);
 constexpr auto kLqg = design::state_feedback(kPlant, kTs, kCost, kNoise, kTracked, kInput);

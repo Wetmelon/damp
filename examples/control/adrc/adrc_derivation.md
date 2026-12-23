@@ -121,7 +121,7 @@ filter pole at $`-10\omega_c`$.
 - $`T_f`$ — the filter on the D term, set by the $`-10\omega_c`$ pole
 
 The same call takes the torque limit and the integral clamp as options
-(`ActuatorLimits`, `AntiWindup{.limits}`): the law clamps its own torque and
+(`ActuatorLimits`, `IntegralLimits`): the law clamps its own torque and
 holds its integral against the clamp, and the tick is `law.step(r, y)`,
 on `Law<position_pid, float>` in the SIL.
 
