@@ -795,7 +795,7 @@ public:
     DesignStatus                      status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure encountered (gain, limits, observer, or target)
     T                                 Ts{0};                               ///< Sample period [s]: 0 for continuous-time analysis (e in s-plane), > 0 for discrete-time
 
-    [[no_unique_address]] Observer     observer{};           ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
+    [[no_unique_address]] Observer     estimator{};          ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
     [[no_unique_address]] Integral     integral{};           ///< Integral-action matrices (Ci, Ci·C, Ci·D, step, anti-windup maps), with an IntegralAction
     [[no_unique_address]] Target       target{};             ///< Steady-state target maps from y_ref and d to [x_t; u_t], with tracked outputs or a MeasuredDisturbance (absolute around an operating point)
     [[no_unique_address]] TrackingTime tracking_time{};      ///< Back-calculation tracking time of the integrators [s], from AntiWindup::tracking_time (with an IntegralAction; default 0)
@@ -915,9 +915,9 @@ public:
         } else if constexpr (!kEstimated) {
             return integral_ss();
         } else if constexpr (NI == 0) {
-            const auto sys = detail::commanded_model<NU>(observer.sys);
+            const auto sys = detail::commanded_model<NU>(estimator.sys);
             return detail::estimator_law<NY>(
-                detail::current_estimator(sys.A, sys.B, sys.C, sys.D, observer.M, Ts),
+                detail::current_estimator(sys.A, sys.B, sys.C, sys.D, estimator.M, Ts),
                 Matrix<NU, NXE + ND, T>(-filter_gain()),
                 reference_gain(),
                 Matrix<NU, 0, T>{}
@@ -1000,8 +1000,8 @@ private:
     [[nodiscard]] constexpr StateSpace<NXE + ND + NI + NU, kReferences + NY, NU, T> integral_estimator_ss() const {
         constexpr size_t        NF = NXE + ND;
         constexpr size_t        NS = NF + NI + NU;
-        const auto              sys = detail::commanded_model<NU>(observer.sys);
-        const auto&             M = observer.M;
+        const auto              sys = detail::commanded_model<NU>(estimator.sys);
+        const auto&             M = estimator.M;
         const auto              Kx = filter_gain();
         const Matrix<NU, NI, T> Ki = mat::block<NU, NI>(K, 0, NXL);
         const auto              ImMC = Matrix<NF, NF, T>::identity() - (M * sys.C);

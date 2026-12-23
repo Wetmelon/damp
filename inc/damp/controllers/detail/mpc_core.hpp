@@ -719,7 +719,7 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer> && !Slots::constant)
     constexpr explicit MPCCore(const ResultWith<Observer>& result, const Solver& policy = Solver{})
-        : estimator(make_estimator(result.observer)),
+        : estimator(make_estimator(result.estimator)),
           point_(point_of(result)),
           art_(artifacts_of(result, point_)),
           move_(move_of(art(), art_.limits())),
@@ -738,7 +738,7 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer> && Slots::constant)
     constexpr explicit MPCCore(const ResultWith<Observer>& result, const Solver& /*policy*/ = Solver{})
-        : estimator(make_estimator(result.observer)) {
+        : estimator(make_estimator(result.estimator)) {
         take_disturbance_limits(result.limits.disturbance);
         start_memory();
     }
@@ -1748,9 +1748,9 @@ private:
                 // matrices are constant by construction, so its cache contract holds.
                 const auto qp = [&] {
                     if constexpr (kInteger) {
-                        return qp_.value().solve(search_, art().H, f, art().A_con, b, art().max_qp_iterations);
+                        return qp_.value().solve(search_, art().H, f, art().A_con, b, art().max_iterations);
                     } else {
-                        return qp_.solve(art().H, f, art().A_con, b, art().max_qp_iterations);
+                        return qp_.solve(art().H, f, art().A_con, b, art().max_iterations);
                     }
                 }();
                 last_qp_status_ = qp.status;

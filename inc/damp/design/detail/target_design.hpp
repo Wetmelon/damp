@@ -559,7 +559,7 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
 }
 
 /**
- * @brief The target @p res about the operating point @p point: the same maps, carrying the offset
+ * @brief The target @p result about the operating point @p point: the same maps, carrying the offset
  *        that makes it absolute (target_offset), y_ref in y's units through @p map, the outputs it
  *        holds, and with a disturbance y_ref at the point, @p map·y_op, for its anchor.
  *        steady_state_target's and design::state_feedback's, on the target's model with
@@ -567,16 +567,16 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
 constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target_at_point(
-    const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
+    const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& result,
     const Matrix<NZ, NY, T>&                           map,
     const OperatingPoint<NX, NU, NY, T>&               point
 ) {
-    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{res.target_d, res.target_y_ref, res.success, res.status};
-    out.offset = target_offset<NID>(res.target_y_ref, map, point);
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{result.target_d, result.target_y_ref, result.success, result.status};
+    out.offset = target_offset<NID>(result.target_y_ref, map, point);
     if constexpr (NZ > 0 && ND > 0) {
         out.reference = ColVec<NZ, T>(map * point.y);
     }
-    out.outputs = res.outputs;
+    out.outputs = result.outputs;
     return out;
 }
 
@@ -690,14 +690,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief The target @p res about the point @p plant carries or an OperatingPoint among @p opts
+ * @brief The target @p result about the point @p plant carries or an OperatingPoint among @p opts
  *        gives (point_of): its offset, the point on the target's model less target_y_ref·y_op on the
  *        outputs it holds at y_ref, so y_ref is in y's units (target_at_point); refused with a failed
  *        linearization's status, and with invalid_parameter for a point that is not finite. Itself
  *        without a point.
  */
 template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T>
-[[nodiscard]] constexpr auto target_about(const P& plant, const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res, const Opts&... opts) {
+[[nodiscard]] constexpr auto target_about(const P& plant, const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& result, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
@@ -709,7 +709,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
                 return Matrix<0, plant_outputs<P>, T>{}; // a regulator's target: the point itself
             }
         }();
-        const Out out = target_at_point<input_delay_states<decltype(delays_of(opts...))>>(res, map, point);
+        const Out out = target_at_point<input_delay_states<decltype(delays_of(opts...))>>(result, map, point);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
             return refused<Out>(model);
         }
@@ -717,7 +717,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
     } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<SteadyStateTargetResult<NXE, NU, ND, NZ, T>>(model);
     } else {
-        return res;
+        return result;
     }
 }
 

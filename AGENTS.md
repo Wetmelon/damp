@@ -164,6 +164,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Margins a design must have | `Require` | |
 | Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights`: a PID's `.b` and `.c`, and on an LQ law with integrators `.b`, the share of y_ref's feedforward | `IntegralAction::reference_weight` |
+| The iterations a tick may take | `QPIterations{.max_iterations}`, the result's `max_iterations`, and `last_iterations()` for the last tick's | `.budget`, `max_qp_iterations` |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |
@@ -177,6 +178,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The last command | `last_command()` (#590) | `applied()` |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
+| A law's filter | `.estimator`, in the design's result and on the law | a result's `.observer` |
+| A design's result as an argument | `result` | `design`, which hides the namespace, and `res` |
 | An estimator's or a filter's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |

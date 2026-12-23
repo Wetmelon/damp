@@ -117,24 +117,24 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief The design @p res about @p point, the loop's u_op and y_op where it is one, refused with
- *        invalid_parameter for an entry that is not finite; @p res as it is about NoPoint
+ * @brief The design @p result about @p point, the loop's u_op and y_op where it is one, refused with
+ *        invalid_parameter for an entry that is not finite; @p result as it is about NoPoint
  */
 template<typename T, Holds Parts, typename Point>
     requires(!has(Parts, Holds::point))
-constexpr PIDResult<T, Parts | part_if(has_point<Point>, Holds::point)> pid_about(const PIDResult<T, Parts>& res, const Point& point) {
+constexpr PIDResult<T, Parts | part_if(has_point<Point>, Holds::point)> pid_about(const PIDResult<T, Parts>& result, const Point& point) {
     if constexpr (!has_point<Point>) {
         static_cast<void>(point);
-        return res;
+        return result;
     } else {
         using Result = PIDResult<T, Parts | Holds::point>;
-        if (res.success && !point_finite(point)) {
+        if (result.success && !point_finite(point)) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
-        Result out{.gains = res.gains, .limits = res.limits, .Ts = res.Ts, .success = res.success, .status = res.status};
+        Result out{.gains = result.gains, .limits = result.limits, .Ts = result.Ts, .success = result.success, .status = result.status};
         out.operating_point = OperatingPoint<0, 1, 1, T>{.x = {}, .u = damp::as<T>(point.u), .y = damp::as<T>(point.y)};
         if constexpr (Result::kHandover) {
-            out.fade_time = res.fade_time;
+            out.fade_time = result.fade_time;
         }
         return out;
     }

@@ -305,7 +305,7 @@ struct [[nodiscard]] ExplicitMPCResult {
  * limits: practical for θ of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits. A
  * `HoldSteps` on the design spreads those few moves over a long horizon.
  *
- * @param res   The MPC design (design::mpc's result) it solves, on a held reference.
+ * @param result   The MPC design (design::mpc's result) it solves, on a held reference.
  * @param range The range of θ to cover (ExplicitRange), sized on the design.
  * @tparam NR_max The regions the law has room for.
  * @tparam NF_max The facets per region the law has room for.
@@ -343,7 +343,7 @@ struct [[nodiscard]] ExplicitMPCResult {
  * @note Compare with MATLAB®'s `generateExplicitMPC(mpcobj, range)`.
  */
 template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename Target, typename Range>
-[[nodiscard]] constexpr auto explicit_mpc(const MPCResult<Art, Observer, Target>& res, const Range& range) {
+[[nodiscard]] constexpr auto explicit_mpc(const MPCResult<Art, Observer, Target>& result, const Range& range) {
     using R = MPCResult<Art, Observer, Target>;
     using Z = detail::ExplicitSizes<R>;
     using T = R::T;
@@ -355,7 +355,7 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
         "An explicit MPC's regions hold the QP's continuous minimizer: a design with IntegerInputs runs online, MPC law{res}."
     );
     constexpr bool kSized = detail::explicit_range_sized<Range, R>;
-    Out            out{.mpc = res};
+    Out            out{.mpc = result};
     if constexpr (detail::explicit_mpc_spec::takes<Range>) {
         static_assert(
             kSized,
@@ -365,11 +365,11 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
         );
     }
     if constexpr (kSized && detail::explicit_without_integer_inputs<R>) {
-        if (!res.success) {
-            out.status = res.status;
+        if (!result.success) {
+            out.status = result.status;
             return out;
         }
-        const auto        box = detail::explicit_box(res, range);
+        const auto        box = detail::explicit_box(result, range);
         ColVec<Z::NTH, T> mid{};
         ColVec<Z::NTH, T> half{};
         for (size_t i = 0; i < Z::NTH; ++i) {
@@ -387,7 +387,7 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
         if constexpr (Z::NS > 0) {
             kept[Z::NU] = Art::NMOVES; // the slack
         }
-        const auto part = detail::explore_regions<NR_max, NF_max, Z::NL>(detail::explicit_qp(res, mid, half), kept);
+        const auto part = detail::explore_regions<NR_max, NF_max, Z::NL>(detail::explicit_qp(result, mid, half), kept);
         out.status = part.status;
         out.success = part.status == DesignStatus::ok;
         if (!out.success) {
@@ -452,7 +452,7 @@ inline constexpr auto explicit_table = explicit_fitted_t<Res, T>::fitted(damp::a
 template<typename Mpc, typename Regions>
 struct law_family<design::ExplicitMPCResult<Mpc, Regions>> {
     using Art = damp::remove_cvref_t<decltype(damp::declval<const Mpc&>().mpc)>;
-    using Observer = damp::remove_cvref_t<decltype(damp::declval<const Mpc&>().observer)>;
+    using Observer = damp::remove_cvref_t<decltype(damp::declval<const Mpc&>().estimator)>;
 
     template<const auto& Res, typename T>
     using dense = MPC<Art::shape, T, runtime_estimator_t<Observer, T>, typename Regions::template as_t<T>>; ///< The design's table, with its room

@@ -256,11 +256,11 @@ public:
         : ExactDifferentiator(damp::as<T>(result)) {}
 
     /** @brief Constructs the differentiator from its design. A failed one does not compile when constant-evaluated. */
-    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status)) {
+    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status)) {
         if constexpr (kHeld) {
-            const auto set = detail::differentiator_set<Store::Set::checked>(design.gains, design.Ts);
-            valid_ = detail::design_runs(design.success, design.status, set.has_value()); // not one whose bound or period is 0 in this scalar
+            const auto set = detail::differentiator_set<Store::Set::checked>(result.gains, result.Ts);
+            valid_ = detail::design_runs(result.success, result.status, set.has_value()); // not one whose bound or period is 0 in this scalar
             if (set) {
                 k_.set = *set;
             }

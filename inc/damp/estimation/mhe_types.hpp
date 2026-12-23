@@ -248,7 +248,7 @@ constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, con
 
 /** @brief The block of the first state of a full window, Mₐ + Π₀, of the design @p art: from the parts a RecursiveArrival's tick adds, or from its factor. */
 template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
-[[nodiscard]] constexpr Matrix<N, N, T> mhe_first_block(const Result& art) {
+constexpr Matrix<N, N, T> mhe_first_block(const Result& art) {
     if constexpr (Result::shape.recursive_arrival()) {
         return art.M_a + art.window.first[0];
     } else {
@@ -481,7 +481,7 @@ struct [[nodiscard]] MHEResult {
     T                          scale_slack{1}; ///< Slack variable scaling factor (physical ε = scale_slack × QP slack)
 
     // the solve, and the outcome
-    size_t       max_qp_iterations{};                 ///< Per-tick QP iteration budget
+    size_t       max_iterations{};                    ///< Per-tick QP iteration budget
     bool         success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -540,7 +540,7 @@ struct [[nodiscard]] MHEResult {
             .softness = damp::as<U>(softness),
             .scale_state = ColVec<NXW, U>{damp::as<U>(scale_state)},
             .scale_slack = static_cast<U>(scale_slack),
-            .max_qp_iterations = max_qp_iterations,
+            .max_iterations = max_iterations,
             .success = success,
             .status = status,
             .reading_lag = reading_lag,
@@ -602,7 +602,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
             .softness = res.softness,
             .scale_state = res.scale_state,
             .scale_slack = res.scale_slack,
-            .max_qp_iterations = res.max_qp_iterations,
+            .max_iterations = res.max_iterations,
             .success = res.success && !bounded,
             .status = (res.success && bounded) ? design::DesignStatus::invalid_parameter : res.status,
             .reading_lag = res.reading_lag,

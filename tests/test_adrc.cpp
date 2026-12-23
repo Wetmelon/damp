@@ -97,8 +97,8 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         REQUIRE(first.success);
         CHECK(first.K(0, 0) == doctest::Approx(m / (b0 * Ts)).epsilon(1e-12));
         const auto eso1 = design::eso<1>({.bandwidth = wo, .b0 = b0}, Ts);
-        CHECK(first.observer.M(0, 0) == doctest::Approx(eso1.L(0)).epsilon(1e-12));
-        CHECK(first.observer.M(1, 0) * b0 == doctest::Approx(eso1.L(1)).epsilon(1e-12)); // d = f / b0
+        CHECK(first.estimator.M(0, 0) == doctest::Approx(eso1.L(0)).epsilon(1e-12));
+        CHECK(first.estimator.M(1, 0) * b0 == doctest::Approx(eso1.L(1)).epsilon(1e-12)); // d = f / b0
 
         const auto second = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
         REQUIRE(second.success);
@@ -109,9 +109,9 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         }
         const auto eso2 = design::eso<2>({.bandwidth = wo, .b0 = b0}, Ts);
         for (size_t i = 0; i < 2; ++i) {
-            CHECK(second.observer.M(i, 0) == doctest::Approx(eso2.L(i)).epsilon(1e-9));
+            CHECK(second.estimator.M(i, 0) == doctest::Approx(eso2.L(i)).epsilon(1e-9));
         }
-        CHECK(second.observer.M(2, 0) * b0 == doctest::Approx(eso2.L(2)).epsilon(1e-9));
+        CHECK(second.estimator.M(2, 0) * b0 == doctest::Approx(eso2.L(2)).epsilon(1e-9));
         //! At a small wc·Ts the gain tends to the continuous law's [wc², 2·wc] / b0.
         CHECK(second.K(0, 0) == doctest::Approx(wc * wc / b0).epsilon(1e-2));
         CHECK(second.K(0, 1) == doctest::Approx(2.0 * wc / b0).epsilon(1e-2));
@@ -356,7 +356,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         REQUIRE(adrc.success);
         REQUIRE(lqg.success);
         CHECK(adrc.K == lqg.K);
-        CHECK(adrc.observer.M == lqg.observer.M);
+        CHECK(adrc.estimator.M == lqg.estimator.M);
         static_assert(std::remove_cvref_t<decltype(adrc)>::kEstimated && std::remove_cvref_t<decltype(adrc)>::ND == 1);
         ADRC law{adrc};
         LQG  same{lqg};
@@ -381,7 +381,7 @@ TEST_SUITE("ADRC on a plant") {
         REQUIRE(res.success);
         const auto same = design::adrc<2>(design::ADRCSpec<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{400}}, Ts);
         CHECK(res.K(0, 1) == doctest::Approx(same.K(0, 1)).epsilon(1e-5));
-        CHECK(res.observer.M(2, 0) == doctest::Approx(same.observer.M(2, 0)).epsilon(1e-5));
+        CHECK(res.estimator.M(2, 0) == doctest::Approx(same.estimator.M(2, 0)).epsilon(1e-5));
         //! The result records what it was designed from: the bandwidths given, and the plant's b0 for the one left at 0.
         CHECK(res.adrc_spec.bandwidth == T{10});
         CHECK(res.adrc_spec.observer_bandwidth == T{50});

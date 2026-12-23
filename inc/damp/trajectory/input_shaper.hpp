@@ -517,14 +517,14 @@ public:
      * Under constant evaluation a failed design, or one whose longest delay exceeds
      * MaxDelay, does not compile; at run time either leaves the shaper a pass-through.
      */
-    constexpr explicit InputShaper(const design::InputShaperResult<T>& design) {
+    constexpr explicit InputShaper(const design::InputShaperResult<T>& result) {
         if constexpr (kHeld) {
-            if (detail::design_runs(design.success, design.status)) {
+            if (detail::design_runs(result.success, result.status)) {
                 // invalid_parameter: the buffer cannot hold the longest delay, raise MaxDelay
-                (void)detail::design_runs(set_gains(design), ::damp::design::DesignStatus::invalid_parameter);
+                (void)detail::design_runs(set_gains(result), ::damp::design::DesignStatus::invalid_parameter);
             }
         } else {
-            (void)detail::design_runs(design.success, design.status);
+            (void)detail::design_runs(result.success, result.status);
         }
     }
 
@@ -533,10 +533,10 @@ public:
      *
      * Refused (false, nothing changed) for a failed design or one whose longest delay exceeds MaxDelay.
      */
-    [[nodiscard]] constexpr bool set_gains(const design::InputShaperResult<T>& design)
+    [[nodiscard]] constexpr bool set_gains(const design::InputShaperResult<T>& result)
         requires kHeld
     {
-        const auto set = detail::shaper_set(design, MaxDelay);
+        const auto set = detail::shaper_set(result, MaxDelay);
         if (!set) {
             return false;
         }

@@ -602,7 +602,7 @@ public:
                 }
             }
             if constexpr (kEstimated) {
-                estimator = Est(result.observer);
+                estimator = Est(result.estimator);
                 valid_ = valid_ && estimator.valid(); // a filter its design's matrices leave invalid (an entry not finite) leaves the law so too
             }
             if constexpr (NI > 0 && !Store::constant) {
@@ -1056,7 +1056,7 @@ public:
             return redesign == detail::Redesign::started;
         }
         if constexpr (kEstimated) {
-            if (!estimator.set_gains(result.observer)) {
+            if (!estimator.set_gains(result.estimator)) {
                 return false; // all or none: nothing of the law's is installed yet
             }
         }

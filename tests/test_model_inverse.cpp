@@ -680,7 +680,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             CHECK(p.x(0) == doctest::Approx(0.25f));
             CHECK(damp::abs(p.u(0)) <= 1e-6f);
         }
-        CHECK(max_abs(Matrix<3, 1>(damp::as<double>(inv.zero_dynamics_state))) == 0.0);
+        OutputInverse<3, 1, 30, float> fresh{res};
+        CHECK(inv.step(held).x == fresh.step(held).x); // to the bit: their state is still 0
     }
 
     TEST_CASE("Law<kRes, float>::Tunable runs an output inverse") {

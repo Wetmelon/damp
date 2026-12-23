@@ -1055,7 +1055,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
     //! The terminal set's room is named, as its facet count is known only once the set is computed.
     static_assert(damp::is_same_v<decltype(design::InvariantSet<64>{.target_margin = 0.1}), design::InvariantSet<64, double>> && design::InvariantSet<64>{}.target_margin == 0.05);
     static_assert(design::detail::terminal_rows<design::InvariantSet<64>> == 64 && design::detail::terminal_rows<design::DareCost> == 0);
-    static_assert(design::QPIterations{40}.budget == 40);
+    static_assert(design::QPIterations{40}.max_iterations == 40);
 }
 
 TEST_CASE("an MPC takes its reference and input target braced, one value per channel, or as a scalar") {

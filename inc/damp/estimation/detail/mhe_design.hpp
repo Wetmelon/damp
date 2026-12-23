@@ -80,7 +80,7 @@ template<typename T, typename... Opts>
 /** @brief The QP budget among `opts`: QPIterations::budget, else ten times the window QP's variables and the sides of its rows. */
 template<typename Result, typename... Opts>
 [[nodiscard]] constexpr size_t mhe_budget_of(const Opts&... opts) {
-    return option<kind::QPIterations>(QPIterations{10 * (Result::NZ1 + (2 * (Result::NIB + Result::NDB)) + Result::NS)}, opts...).budget;
+    return option<kind::QPIterations>(QPIterations{10 * (Result::NZ1 + (2 * (Result::NIB + Result::NDB)) + Result::NS)}, opts...).max_iterations;
 }
 
 /** @brief The listed states are the plant's, each once (bad_index_lists), inside a box (invalid_parameter), and their softness finite and ≥ 0 (bad_weights); else ok. */
@@ -533,7 +533,7 @@ constexpr MHEResult<S, T> mhe_on_model(
     art.limits.disturbance = disturbance;
     art.states = set.states;
     art.softness = set.softness;
-    art.max_qp_iterations = budget;
+    art.max_iterations = budget;
 
     if (!damp::finite_positive(model.Ts)) {
         return set_status(art, DesignStatus::invalid_sample_time); // a discrete plant here; a continuous one takes mhe(plant, Ts, …)
@@ -548,7 +548,7 @@ constexpr MHEResult<S, T> mhe_on_model(
     if (!disturbance.valid()) {
         return set_status(art, DesignStatus::invalid_parameter); // an end NaN or ±Inf, or a lower end above its upper one
     }
-    if (art.max_qp_iterations == 0) {
+    if (art.max_iterations == 0) {
         return set_status(art, DesignStatus::invalid_parameter); // QPIterations{0}: not one active-set step, as design::mpc
     }
     if (!feedthrough_free || !mat::all_of(model.D, [](T v) { return v == T{0}; })) {

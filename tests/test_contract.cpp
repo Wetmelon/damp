@@ -1338,9 +1338,9 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
-        CHECK(lqgi.estimator.gains()(0, 0) == doctest::Approx(heavier.observer.M(0, 0)));
+        CHECK(lqgi.estimator.gains()(0, 0) == doctest::Approx(heavier.estimator.M(0, 0)));
         auto unfit = heavier;
-        unfit.observer.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
+        unfit.estimator.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
         CHECK(!lqgi.set_gains(unfit));
         CHECK(lqgi.estimator.gains()(2, 0) == 0.0);
         auto failed = heavier;
@@ -1390,7 +1390,7 @@ TEST_SUITE("Runtime contract") {
         // An MPC's filter retunes through its estimator, within the same zeros.
         Law<kMpcDistSpring, float>::Tunable mpc;
         CHECK(mpc.estimator.set_gains(mpc.estimator.gains() * 0.5F));
-        auto   unfit_filter = kMpcDistSpring.observer;
+        auto   unfit_filter = kMpcDistSpring.estimator;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
         for (size_t i = 0; i < 16; ++i) {
             zero = (zero == 16 && unfit_filter.sys.A(i / 4, i % 4) == 0.0) ? i : zero;
@@ -1398,7 +1398,7 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(zero < 16);
         unfit_filter.sys.A(zero / 4, zero % 4) = 0.5;
         CHECK(!mpc.estimator.set_gains(unfit_filter));
-        CHECK(mpc.estimator.set_gains(kMpcDistSpring.observer));
+        CHECK(mpc.estimator.set_gains(kMpcDistSpring.estimator));
     }
 }
 
@@ -1612,8 +1612,8 @@ constexpr R at_twice_the_period(R res) {
     } else {
         res.sys.Ts *= 2.0;
     }
-    if constexpr (requires { res.observer.sys.Ts; }) {
-        res.observer.sys.Ts *= 2.0;
+    if constexpr (requires { res.estimator.sys.Ts; }) {
+        res.estimator.sys.Ts *= 2.0;
     }
     return res;
 }

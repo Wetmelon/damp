@@ -46,10 +46,10 @@ TEST_SUITE("LQG with a disturbance model") {
         constexpr auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
         static_assert(result.success);
         static_assert(result.status == design::DesignStatus::ok);
-        static_assert(result.Ts == 0.1 && result.observer.sys.Ts == 0.1); // the plant's, both halves
+        static_assert(result.Ts == 0.1 && result.estimator.sys.Ts == 0.1); // the plant's, both halves
         CHECK(result.success);
         CHECK(result.K(0, 0) != 0.0);
-        CHECK(result.observer.M(0, 0) != 0.0);
+        CHECK(result.estimator.M(0, 0) != 0.0);
         CHECK(result.as<float>().status == design::DesignStatus::ok);
 
         //! A velocity held at r: [A−I, B; C, D] is singular (the first column is zero), so there is no unique target.
@@ -273,15 +273,15 @@ TEST_CASE("an LQG, an LQGI and an LQG with a disturbance model read a plant with
     constexpr auto by_full = design::state_feedback(full, lq, noise_d, design::InputDisturbance{.walk = 1.0});
     static_assert(by_bare.success);
     CHECK(by_bare.K == by_full.K);
-    CHECK(by_bare.observer.M == by_full.observer.M);
+    CHECK(by_bare.estimator.M == by_full.estimator.M);
 
     constexpr auto lqg_bare = design::state_feedback(bare, lq, noise);
     constexpr auto lqg_full = design::state_feedback(full, lq, noise);
     constexpr auto lqgi_bare = design::state_feedback(bare, lq, noise, integral);
     constexpr auto lqgi_full = design::state_feedback(full, lq, noise, integral);
     static_assert(lqg_bare.success && lqgi_bare.success);
-    CHECK(lqg_bare.observer.M == lqg_full.observer.M);
-    CHECK(lqgi_bare.observer.M == lqgi_full.observer.M);
+    CHECK(lqg_bare.estimator.M == lqg_full.estimator.M);
+    CHECK(lqgi_bare.estimator.M == lqgi_full.estimator.M);
 
     //! From the continuous plant with a delay, the noise braced at the call.
     constexpr StateSpace plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};

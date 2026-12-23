@@ -178,6 +178,15 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | `damp/estimation/friction_identification.hpp` | `damp/identification/friction.hpp` |
 | `damp/estimation/sqrt_covariance.hpp`, for `UpdateStatus` or `InnovationGate` | `damp/estimation/update_status.hpp`, `damp/estimation/innovation_gate.hpp`. The rest was internal, and is in `detail/` |
 
+## A law's filter is `estimator` in its design too
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `res.observer`, the filter's design in the result of `design::state_feedback` or `design::mpc` | `res.estimator`, as on the law, `law.estimator` |
+| `QPIterations{.budget = 40}` | `QPIterations{.max_iterations = 40}`; `QPIterations{40}` stays |
+| `max_qp_iterations` in an MPC's or an MHE's result | `max_iterations` |
+| `ff.B_pinv`, `inverse.x_hold`, and the other maps of a `StateFeedforward` or an `OutputInverse` | the design's result has them. The runtimes' members are private, as on every other: `set_gains(res)` installs a design, which it checks |
+
 ## A function that takes a `PatternMatrix` takes its type
 
 `PatternMatrix<kF, T>` is spelled as it was, and is now an alias, so a function template can no longer deduce the pattern `kF` from it.

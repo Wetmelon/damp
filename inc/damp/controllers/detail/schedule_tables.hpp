@@ -537,7 +537,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
             g.target_d = damp::as<T>(d.target.target_d);
         }
         if constexpr (kFilter) {
-            g.filter = FilterSchedule::template gains_of<T>(d.observer);
+            g.filter = FilterSchedule::template gains_of<T>(d.estimator);
         }
         if constexpr (Design::kPoint) {
             g.point = damp::as<T>(d.operating_point);
@@ -569,7 +569,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
             same = same && a.fade_time == b.fade_time;
         }
         if constexpr (kFilter) {
-            same = same && FilterSchedule::same_rest(a.observer, b.observer);
+            same = same && FilterSchedule::same_rest(a.estimator, b.estimator);
         }
         return same;
     }
@@ -590,9 +590,9 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (kFilter) {
             damp::array<Observer, NP> filters{};
             for (size_t p = 0; p < NP; ++p) {
-                filters[p] = designs[p].observer;
+                filters[p] = designs[p].estimator;
             }
-            e.observer = FilterSchedule::envelope(filters);
+            e.estimator = FilterSchedule::envelope(filters);
         }
         return e;
     }
@@ -745,7 +745,7 @@ struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
             same = same && same_list(a.mpc.integer_inputs, b.mpc.integer_inputs);
         }
         if constexpr (Design::kEstimated) {
-            same = same && FilterSchedule::same_rest(a.observer, b.observer);
+            same = same && FilterSchedule::same_rest(a.estimator, b.estimator);
         }
         return same;
     }
@@ -757,9 +757,9 @@ struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
         if constexpr (Design::kEstimated) {
             damp::array<Observer, NP> filters{};
             for (size_t p = 0; p < NP; ++p) {
-                filters[p] = designs[p].observer;
+                filters[p] = designs[p].estimator;
             }
-            e.observer = FilterSchedule::envelope(filters);
+            e.estimator = FilterSchedule::envelope(filters);
         }
         return e;
     }
@@ -770,11 +770,11 @@ struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
         const auto qp = Access::regime(Live(design_for<Live, T>(d)));
         using QpRegime = damp::remove_cvref_t<decltype(qp)>;
         if constexpr (kDisturbances > 0) {
-            const auto filter = FilterSchedule::template gains_of<T>(d.observer);
+            const auto filter = FilterSchedule::template gains_of<T>(d.estimator);
             const auto refit = motion_inverse<kDisturbances>(filter.model);
             return MpcRegime<QpRegime, damp::remove_cvref_t<decltype(filter)>, damp::remove_cvref_t<decltype(refit)>>{qp, filter, refit};
         } else if constexpr (Design::kEstimated) {
-            return MpcRegime<QpRegime, typename FilterSchedule::template gains_t<T>, NoRefit>{qp, FilterSchedule::template gains_of<T>(d.observer), {}};
+            return MpcRegime<QpRegime, typename FilterSchedule::template gains_t<T>, NoRefit>{qp, FilterSchedule::template gains_of<T>(d.estimator), {}};
         } else {
             return MpcRegime<QpRegime, NoFilterSchedule, NoRefit>{qp, {}, {}};
         }
@@ -860,13 +860,13 @@ struct RegimeTable {
 template<typename D, typename T>
 using design_in = damp::remove_cvref_t<decltype(damp::as<T>(damp::declval<const D&>()))>;
 
-/** @brief The table @p res as a GainTable in @p T. */
+/** @brief The table @p result as a GainTable in @p T. */
 template<typename T, typename D, size_t NP, typename U>
-[[nodiscard]] constexpr GainTable<design_in<D, T>, NP, T> gain_table_of(const design::ScheduleResult<D, NP, U>& res) {
+[[nodiscard]] constexpr GainTable<design_in<D, T>, NP, T> gain_table_of(const design::ScheduleResult<D, NP, U>& result) {
     GainTable<design_in<D, T>, NP, T> t{};
     for (size_t i = 0; i < NP; ++i) {
-        t.points(i) = static_cast<T>(res.points(i));
-        t.gains[i] = schedule_family<design_in<D, T>>::template gains_of<T>(damp::as<T>(res.designs[i]));
+        t.points(i) = static_cast<T>(result.points(i));
+        t.gains[i] = schedule_family<design_in<D, T>>::template gains_of<T>(damp::as<T>(result.designs[i]));
     }
     for (size_t i = 0; i + 1 < NP; ++i) {
         const T span = t.points(i + 1) - t.points(i);
@@ -875,25 +875,25 @@ template<typename T, typename D, size_t NP, typename U>
     return t;
 }
 
-/** @brief The table @p res in @p T for the live law @p Live: its regimes where the law runs one design at a time, else its gains (gain_table_of). */
+/** @brief The table @p result in @p T for the live law @p Live: its regimes where the law runs one design at a time, else its gains (gain_table_of). */
 template<typename Live, typename T, typename D, size_t NP, typename U>
-[[nodiscard]] constexpr auto schedule_table_of(const design::ScheduleResult<D, NP, U>& res) {
+[[nodiscard]] constexpr auto schedule_table_of(const design::ScheduleResult<D, NP, U>& result) {
     using Design = design_in<D, T>;
     if constexpr (selected_design<Design>) {
         using Family = schedule_family<Design>;
-        using Regime = decltype(Family::template regime_of<Live>(damp::as<T>(res.designs[0])));
+        using Regime = decltype(Family::template regime_of<Live>(damp::as<T>(result.designs[0])));
         RegimeTable<Design, Regime, NP, T> t{};
         for (size_t i = 0; i < NP; ++i) {
-            t.points(i) = static_cast<T>(res.points(i));
-            t.regimes[i] = Family::template regime_of<Live>(damp::as<T>(res.designs[i]));
+            t.points(i) = static_cast<T>(result.points(i));
+            t.regimes[i] = Family::template regime_of<Live>(damp::as<T>(result.designs[i]));
         }
         for (size_t i = 0; i + 1 < NP; ++i) {
             t.boundary(i) = t.points(i) + (T{0.5} * (t.points(i + 1) - t.points(i)));
         }
-        t.hysteresis = static_cast<T>(res.hysteresis);
+        t.hysteresis = static_cast<T>(result.hysteresis);
         return t;
     } else {
-        return gain_table_of<T>(res);
+        return gain_table_of<T>(result);
     }
 }
 
@@ -902,21 +902,21 @@ template<typename Live, typename D, size_t NP, typename T>
 using schedule_table_t = decltype(schedule_table_of<Live, T>(damp::declval<const design::ScheduleResult<design_in<D, T>, NP, T>&>()));
 
 /**
- * @brief Whether the table @p res runs in @p T: its own status, `invalid_parameter` where two of its
+ * @brief Whether the table @p result runs in @p T: its own status, `invalid_parameter` where two of its
  *        points collide in T (or one is not finite there), whose segment would have no span, or the
  *        status of a design that T refuses, an MPC's whose Hessian does not factor there
  */
 template<typename T, typename D, size_t NP, typename U>
-constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& res) {
-    if (!res.success) {
-        return res.status;
+constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& result) {
+    if (!result.success) {
+        return result.status;
     }
-    if (grid_failure<T>(res.points, res.hysteresis) < NP) {
+    if (grid_failure<T>(result.points, result.hysteresis) < NP) {
         return design::DesignStatus::invalid_parameter;
     }
     if constexpr (selected_design<D>) {
         for (size_t i = 0; i < NP; ++i) {
-            const auto design = damp::as<T>(res.designs[i]);
+            const auto design = damp::as<T>(result.designs[i]);
             if (!design.success) {
                 return design.status;
             }

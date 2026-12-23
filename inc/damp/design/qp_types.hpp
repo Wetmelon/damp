@@ -241,13 +241,13 @@ namespace design {
  * With an `IntegerInputs`, an iteration is one relaxation of the branch and bound, a whole QP. A search
  * that runs out of them applies the best integer plan it found. A relaxation of a QP with `n` variables
  * (the moves, and the slack of soft limits) and `m` rows changes the active set at most `10·(3n + 2m)`
- * times, so the tick's worst case is `budget` times that.
+ * times, so the tick's worst case is `max_iterations` times that.
  *
  * A budget of 0 is refused with `DesignStatus::invalid_parameter`.
  */
 struct QPIterations {
     using option_kind = kind::QPIterations; ///< Design option kind
-    size_t budget{0};                       ///< Maximum QP solver iterations per tick (≥ 1; default 0 is refused)
+    size_t max_iterations{0};               ///< Maximum QP solver iterations per tick (≥ 1; default 0 is refused)
 };
 
 /**

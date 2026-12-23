@@ -312,8 +312,8 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, with every signal at rest at 0. */
     template<typename U>
-    constexpr StateVariableFilter(const design::StateVariableFilterResult<U>& design) { // NOLINT(google-explicit-constructor): assign-from-design
-        static_cast<void>(detail::design_runs(design.success, design.status, set_gains(design)));
+    constexpr StateVariableFilter(const design::StateVariableFilterResult<U>& result) { // NOLINT(google-explicit-constructor): assign-from-design
+        static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result)));
     }
 
     /** @brief Returns the design in force, which is a failed one on a filter that is not valid(). */

@@ -316,19 +316,19 @@ public:
         : EncoderTracker(damp::as<T>(result)) {}
 
     /** @brief Constructs the tracker from its design, at the design's InitialEstimate. */
-    constexpr EncoderTracker(const design::EncoderTrackerResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : meas_(design.x0(0)),
+    constexpr EncoderTracker(const design::EncoderTrackerResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : meas_(result.x0(0)),
           est_(meas_),
-          velocity_(design.x0(1)),
-          valid_(detail::design_runs(design.success, design.status, detail::tracker_gain_set(design.gains.bandwidth, design.Ts, design.interpolate_position).has_value())) {
+          velocity_(result.x0(1)),
+          valid_(detail::design_runs(result.success, result.status, detail::tracker_gain_set(result.gains.bandwidth, result.Ts, result.interpolate_position).has_value())) {
         if constexpr (kHeld) {
             k_.set = {
-                .bandwidth = design.gains.bandwidth,
-                .kp = design.kp,
-                .ki = design.ki,
-                .Ts = design.Ts,
-                .interpolate = design.interpolate_position,
-                .x0 = design.x0
+                .bandwidth = result.gains.bandwidth,
+                .kp = result.kp,
+                .ki = result.ki,
+                .Ts = result.Ts,
+                .interpolate = result.interpolate_position,
+                .x0 = result.x0
             };
         }
     }

@@ -442,7 +442,7 @@ TEST_CASE("float conversion keeps terminal rows and the float tick stays in budg
     for (size_t k = 0; k < 40; ++k) {
         const auto u = controller.step(r, x);
         CHECK(controller.last_qp_status() == QPStatus::Success);
-        CHECK(controller.last_iterations() <= art_f.mpc.max_qp_iterations);
+        CHECK(controller.last_iterations() <= art_f.mpc.max_iterations);
         x = ColVec<2, float>{
             x(0) + (0.1F * x(1)) + (0.005F * u),
             x(1) + (0.1F * u),

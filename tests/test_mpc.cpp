@@ -137,7 +137,7 @@ TEST_CASE("constrained MPC tracks a step within u and du limits") {
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
         CHECK(controller.last_qp_status() == QPStatus::Success);
-        CHECK(controller.last_iterations() <= art.mpc.max_qp_iterations);
+        CHECK(controller.last_iterations() <= art.mpc.max_iterations);
 
         // Hard limits hold at every tick.
         CHECK(u <= 0.5 + 1e-9);
@@ -181,7 +181,7 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     static_assert(std::remove_cvref_t<decltype(a)>::NIX == 0); // the u rows' state term, −u_prev, is the runtime's
     CHECK(a.A_con.A(4, 0) == 1.0);
     CHECK(a.A_con.A(5, 0) == 1.0);
-    CHECK(a.max_qp_iterations == 200); // ten times 4 moves and the two ends of 8 rows
+    CHECK(a.max_iterations == 200); // ten times 4 moves and the two ends of 8 rows
     //! The commands at ticks 0, 1, 2, 5, 10, 20 and 39 of a step, then the state at the end.
     const auto run = [](const auto& res) {
         MPC                    law{res};
@@ -558,10 +558,10 @@ TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NMOVES 
     const auto left_out = design::mpc<10, 4>(double_integrator, move_weight(0.05), design::TrackedOutputs{});
     REQUIRE(set.success);
     REQUIRE(left_out.success);
-    CHECK(set.mpc.max_qp_iterations == 40);
-    CHECK(left_out.mpc.max_qp_iterations == 10 * (4 + 8));                                                                                                                // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_qp_iterations == 10 * (4 + 16));    // with the Δu rows
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_qp_iterations == 340);         // with the output rows
+    CHECK(set.mpc.max_iterations == 40);
+    CHECK(left_out.mpc.max_iterations == 10 * (4 + 8));                                                                                                                   // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_iterations == 10 * (4 + 16));       // with the Δu rows
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_iterations == 340);            // with the output rows
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::QPIterations{0}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter); // not one active-set step
 
     //! The runtime solves within it: a budget of one leaves a constrained tick MaxIterations.
@@ -838,7 +838,7 @@ TEST_CASE("mpc rejects invalid plants") {
 TEST_CASE("mpc is constexpr") {
     constexpr auto art = design::mpc<3, 3>(double_integrator, design::MPCCost{}, design::TrackedOutputs{});
     static_assert(art.success);
-    static_assert(art.mpc.max_qp_iterations > 0);
+    static_assert(art.mpc.max_iterations > 0);
 }
 
 namespace {

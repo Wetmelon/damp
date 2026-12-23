@@ -49,7 +49,7 @@ int main() {
     auto feedback_path = *select(kLqgi.to_state_space(), 0, 1); // y → u
     feedback_path.C = -feedback_path.C;
     feedback_path.D = -feedback_path.D;
-    const auto loop = series(kLqgi.observer.sys, feedback_path);
+    const auto loop = series(kLqgi.estimator.sys, feedback_path);
     if (!loop) {
         fmt::print("FAIL: the plant and the law do not close a loop\n");
         return 1;

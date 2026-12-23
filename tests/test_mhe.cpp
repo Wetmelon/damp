@@ -369,7 +369,7 @@ TEST_CASE("MHE on a tight QP budget still returns an estimate inside the box") {
     };
     const auto art = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel, design::QPIterations{2});
     REQUIRE(art.success);
-    CHECK(art.max_qp_iterations == 2);
+    CHECK(art.max_iterations == 2);
     MHE estimator{art};
 
     double lowest = 1.0;
@@ -387,20 +387,20 @@ TEST_CASE("MHE takes its QP budget as QPIterations, in any order with the limits
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
     const auto                                  plain = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3});
     REQUIRE(plain.success);
-    CHECK(plain.max_qp_iterations == 10 * 9); // 10·(NZ1 + NI): 9 window states, no rows
+    CHECK(plain.max_iterations == 10 * 9); // 10·(NZ1 + NI): 9 window states, no rows
     const auto bounded = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel);
     REQUIRE(bounded.success);
-    CHECK(bounded.max_qp_iterations == 10 * (10 + 19)); // the 9 window states and ε; 18 box rows and ε ≥ 0
+    CHECK(bounded.max_iterations == 10 * (10 + 19)); // the 9 window states and ε; 18 box rows and ε ≥ 0
 
     //! The same window QP, its budget the option's.
     const auto budget = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{20});
     REQUIRE(budget.success);
-    CHECK(budget.max_qp_iterations == 20);
+    CHECK(budget.max_iterations == 20);
     CHECK(within_ulps(budget.hessian(), plain.hessian(), 64.0)); // two instantiations of one design: to rounding
-    static_assert(design::mhe<3>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{7}).max_qp_iterations == 7);
+    static_assert(design::mhe<3>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{7}).max_iterations == 7);
     const auto either = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{20}, kHardLevel);
     REQUIRE(either.success);
-    CHECK(either.max_qp_iterations == 20);
+    CHECK(either.max_iterations == 20);
     CHECK(within_ulps(either.hessian(), bounded.hessian(), 64.0));
     CHECK(either.b_bound.lower == bounded.b_bound.lower);
     CHECK(either.b_bound.upper == bounded.b_bound.upper);

@@ -326,7 +326,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      plain = design::kalman(kPlantD, n);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
         REQUIRE(plain.success);
-        CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = kQ, .R = kR}, n).observer.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = kQ, .R = kR}, n).estimator.M, 64.0)); // two instantiations of one design: to rounding
 
         //! a whole sample on the discrete plant: x⁺ = A x + B v(k−1)
         check_delay_states_known<2>(discretize(kPlantD, kTs, design::InputDelay{kTs}).value(), kPlantD, n);
@@ -345,8 +345,8 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
-        CHECK(gap(filt.sys.A, old.observer.sys.A) == 0.0);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
+        CHECK(gap(filt.sys.A, old.estimator.sys.A) == 0.0);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
     }
@@ -366,7 +366,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<ObserverShape{.nx = 4, .nu = 1, .ny = 1, .nw = 3, .nd = 1}, double>>); // [x; v(k−1); d]
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
         CHECK(std::abs(filt.M(2, 0)) < 1e-12 * filt.M.norm());                   // a command already sent: no gain on the delay state
@@ -382,7 +382,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto tg_c = design::detail::steady_state_target(part, design::InputDisturbance{});
         REQUIRE(filt_c.success);
         REQUIRE(tg_c.success);
-        CHECK(gap(filt_c.M, old_c.observer.M) < 1e-12);
+        CHECK(gap(filt_c.M, old_c.estimator.M) < 1e-12);
         CHECK(gap(tg_c.target_d, old_c.target.target_d) < 1e-12);
         CHECK(gap(tg_c.target_y_ref, old_c.target.target_y_ref) < 1e-12);
         CHECK(gap(tg_c.target_y_ref, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);
@@ -457,7 +457,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      tg = design::detail::steady_state_target(sys, dm);
         REQUIRE(filt.success);
         REQUIRE(tg.success);
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
 
@@ -675,7 +675,7 @@ template<LqShape S, ObserverShape SK>
     requires(S == LqShape{.nx = S.nx, .nu = SK.nu, .ny = SK.ny, .nz = S.nz, .nd = SK.nd} && SK == ObserverShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny, .nw = SK.nw, .nv = SK.nv, .nd = SK.nd})
 auto textbook_law(const design::StateFeedbackResult<S, double, design::KalmanResult<SK, double>>& art) {
     static_assert(SK.nx == S.nx + SK.nd, "The filter's model is the law's, then the disturbance.");
-    return TextbookLaw<SK.nx, SK.nu, SK.ny, SK.nw, SK.nv, SK.nd, S.nz>{art.observer, art.target, art.K};
+    return TextbookLaw<SK.nx, SK.nu, SK.ny, SK.nw, SK.nv, SK.nd, S.nz>{art.estimator, art.target, art.K};
 }
 
 /// The worst gap over a run, relative to the largest value seen.

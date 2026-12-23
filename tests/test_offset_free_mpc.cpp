@@ -333,7 +333,7 @@ TEST_CASE("offset-free mpc is constexpr") {
     constexpr auto art = offset_free<3, 3>(design::MPCCost{});
     static_assert(art.success);
     static_assert(art.status == design::DesignStatus::ok);
-    static_assert(art.observer.sys.Ts == Ts); // the plant's, not an invented sample time
+    static_assert(art.estimator.sys.Ts == Ts); // the plant's, not an invented sample time
 }
 
 TEST_CASE("a continuous plant is refused by the discrete form; continuous plant + Ts designs at Ts") {
@@ -351,7 +351,7 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     const auto                                  sampled = design::mpc<10, 4>(di, 0.1, design::MPCCost{}, kUnitNoise, design::InputDisturbance{.walk = 1.0});
     CHECK(sampled.success);
     CHECK(sampled.status == design::DesignStatus::ok);
-    CHECK(sampled.observer.sys.Ts == 0.1);
+    CHECK(sampled.estimator.sys.Ts == 0.1);
     StateSpace<2, 1, 1, double, 2, 1> discrete{};
     discrete.A = discretize(di, 0.1)->A;
     discrete.B = discretize(di, 0.1)->B;
@@ -599,7 +599,7 @@ TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = 
     REQUIRE(by_model.success);
     CHECK(within_ulps(by_spec.mpc.H, by_model.mpc.H, 64.0)); // two instantiations of one design: to rounding
     CHECK(within_ulps(by_spec.mpc.F_x, by_model.mpc.F_x, 64.0));
-    CHECK(within_ulps(by_spec.observer.M, by_model.observer.M, 64.0));
+    CHECK(within_ulps(by_spec.estimator.M, by_model.estimator.M, 64.0));
 }
 
 TEST_CASE("offset-free MPC rejects an undetectable or unsupported general disturbance model") {
@@ -727,7 +727,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         ColVec<1, T>                                                   u_prev{};
         template<typename Art>
         AbsoluteReplica(const Art& a, double u_max)
-            : mpc(damp::as<T>(law_design(u_max))), kf(a.observer) {}
+            : mpc(damp::as<T>(law_design(u_max))), kf(a.estimator) {}
         T tick(T r, T y) {
             kf.predict(u_prev);
             kf.update(ColVec<1, T>{y}, u_prev);
@@ -916,7 +916,7 @@ TEST_CASE("an MPC with a disturbance model reads a plant with no noise inputs as
     const auto by_bare = design::mpc<10, 3>(bare, w, kUnitNoise, design::InputDisturbance{.walk = 1.0});
     const auto by_full = offset_free<10, 3>(w);
     REQUIRE(by_bare.success);
-    CHECK((by_bare.observer.M - by_full.observer.M).norm() <= 1e-12 * by_full.observer.M.norm());
+    CHECK((by_bare.estimator.M - by_full.estimator.M).norm() <= 1e-12 * by_full.estimator.M.norm());
     CHECK((by_bare.mpc.H - by_full.mpc.H).norm() <= 1e-12 * by_full.mpc.H.norm());
 
     //! From the continuous plant, the noise braced at the call.

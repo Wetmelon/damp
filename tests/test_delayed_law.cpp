@@ -393,11 +393,11 @@ TEST_SUITE("Delayed laws with a filter") {
         REQUIRE(res.success);
         CHECK(within_ulps(res.K, lqr.K, 64.0)); // two instantiations of one design: to rounding
         const auto model = delayed_model();
-        CHECK(within_ulps(res.observer.sys.A, model.A, 64.0));
-        CHECK(within_ulps(res.observer.sys.B, model.B, 64.0));
+        CHECK(within_ulps(res.estimator.sys.A, model.A, 64.0));
+        CHECK(within_ulps(res.estimator.sys.B, model.B, 64.0));
         for (size_t i = 2; i < 4; ++i) { // the delay states hold the inputs applied: no error, no reading moves them
-            CHECK(damp::abs(res.observer.P(i, i)) <= 1e-10 * res.observer.P.norm());
-            CHECK(damp::abs(res.observer.M(i, 0)) <= 1e-10 * res.observer.M.norm());
+            CHECK(damp::abs(res.estimator.P(i, i)) <= 1e-10 * res.estimator.P.norm());
+            CHECK(damp::abs(res.estimator.M(i, 0)) <= 1e-10 * res.estimator.M.norm());
         }
 
         // With no delay the plant's block is the filter without one: the noise is the plant's.
@@ -686,7 +686,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     static_assert(design::detail::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d == design::detail::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d);
     constexpr auto ab = design::state_feedback(plant(), kTs, lq, noise, design::InputDisturbance{.walk = 1e-2}, late);
     constexpr auto ba = design::state_feedback(plant(), kTs, lq, noise, late, design::InputDisturbance{.walk = 1e-2});
-    static_assert(ab.success && ab.K == ba.K && ab.observer.M == ba.observer.M);
+    static_assert(ab.success && ab.K == ba.K && ab.estimator.M == ba.estimator.M);
 
     //! One result type, whatever the options: the regulator's has no integrators and no filter.
     static_assert(decltype(design::state_feedback(plant(), kTs, lq))::NK == 2 && decltype(design::state_feedback(plant(), kTs, lq, late))::NK == 4); // K on x, then on x and its 2 delay states
@@ -701,6 +701,6 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     constexpr auto                   bounded = design::mpc<6, 6>(sysd, weights, limits, cap, slow, design::DareCost{}, design::QPIterations{30}, design::TrackedOutputs{});
     constexpr auto                   reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DareCost{}, slow, cap, design::TrackedOutputs{});
     static_assert(std::is_same_v<decltype(bounded), decltype(reordered)> && bounded.success && reordered.mpc.H == bounded.mpc.H && reordered.mpc.A_con.A == bounded.mpc.A_con.A && reordered.mpc.A_con.lower_offset == bounded.mpc.A_con.lower_offset && reordered.mpc.b_bound.lower == bounded.mpc.b_bound.lower && reordered.mpc.b_bound.upper == bounded.mpc.b_bound.upper);
-    static_assert(reordered.mpc.max_qp_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == 6 + 6 + 6);
+    static_assert(reordered.mpc.max_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == 6 + 6 + 6);
     static_assert(design::mpc<4, 2>(sysd, design::MPCCost{}, design::TrackedOutputs{}).success && design::mpc<4, 2>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{}).success); // on a discrete plant, and on the plant at Ts
 }

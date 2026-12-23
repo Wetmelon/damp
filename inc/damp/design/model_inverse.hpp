@@ -684,16 +684,16 @@ struct StateFeedforward {
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
+private:
     // ---- members ------------------------------------------------------------------------
 
     // The differences from the point are formed before a map multiplies them (detail::formed), so no
     // term is rounded at the point's size but the input returned.
 
-    [[no_unique_address]] Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
-    [[no_unique_address]] Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
-    [[no_unique_address]] Point         point{};  ///< The operating point x* and u* are absolute about (a design that took one)
+    [[no_unique_address]] Store::B_pinv B_pinv_{}; ///< B⁺: u* per unit state step
+    [[no_unique_address]] Store::drift  drift_{};  ///< B⁺(A − I): u* per unit state
+    [[no_unique_address]] Point         point_{};  ///< The operating point x* and u* are absolute about (a design that took one)
 
-private:
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law. */
     [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false};
 
@@ -749,9 +749,9 @@ public:
      *         absolute about an operating point
      */
     [[nodiscard]] constexpr Command control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
-        ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * about_point(x_ref)));
+        ColVec<NU, T> u((B_pinv_ * ColVec<NX, T>(x_ref_next - x_ref)) - (drift_ * about_point(x_ref)));
         if constexpr (Store::point) {
-            u = detail::plus_column(detail::formed(u), point.u); // the deviation's input, then u_op: u* absolute, rounded once
+            u = detail::plus_column(detail::formed(u), point_.u); // the deviation's input, then u_op: u* absolute, rounded once
         }
         if constexpr (NU == 1) {
             return u(0);
@@ -797,7 +797,7 @@ public:
         requires(Store::point)
     {
         constexpr detail::InversePlant plant = Store::about;
-        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point_.x))), detail::dense_of(point_.u), {}};
     }
 
     /**
@@ -826,8 +826,8 @@ public:
         if (!valid_ || !detail::point_finite(design::OperatingPoint<NX, NU, 0, T>{on_model.x, on_model.u, {}})) { // y is not read
             return false;
         }
-        point.x = on_model.x;
-        point.u = on_model.u;
+        point_.x = on_model.x;
+        point_.u = on_model.u;
         return true;
     }
 
@@ -849,11 +849,11 @@ private:
     constexpr void install(const design::StateFeedforwardResult<NX, NU, U, OP>& result)
         requires(!Store::constant)
     {
-        B_pinv = typename Store::B_pinv(damp::as<T>(result.B_pinv));
-        drift = typename Store::drift(damp::as<T>(result.drift));
+        B_pinv_ = typename Store::B_pinv(damp::as<T>(result.B_pinv));
+        drift_ = typename Store::drift(damp::as<T>(result.drift));
         if constexpr (Store::point) {
-            point.x = damp::as<T>(result.operating_point.x);
-            point.u = damp::as<T>(result.operating_point.u);
+            point_.x = damp::as<T>(result.operating_point.x);
+            point_.u = damp::as<T>(result.operating_point.u);
         }
     }
 
@@ -862,7 +862,7 @@ private:
     /** @brief @p x_ref about the operating point: less x_op, formed before B⁺(A − I) multiplies it (detail::formed); @p x_ref itself (no copy) without a point. */
     [[nodiscard]] constexpr decltype(auto) about_point(const ColVec<NX, T>& x_ref) const {
         if constexpr (Store::point) {
-            return detail::formed(detail::minus_column(x_ref, point.x));
+            return detail::formed(detail::minus_column(x_ref, point_.x));
         } else {
             return (x_ref);
         }
@@ -961,19 +961,19 @@ struct OutputInverse {
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
+private:
     // ---- members ------------------------------------------------------------------------
 
-    [[no_unique_address]] Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
-    [[no_unique_address]] Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
-    [[no_unique_address]] Store::x_preview     x_preview{};           ///< x* per unit preview step
-    [[no_unique_address]] Store::u_preview     u_preview{};           ///< u* per unit preview step
-    [[no_unique_address]] Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
-    [[no_unique_address]] Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
-    [[no_unique_address]] Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
-    [[no_unique_address]] Point                point{};               ///< The operating point y*, x*, and u* are absolute about (a design that took one)
-    ColVec<NX, T>                              zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
+    [[no_unique_address]] Store::x_hold        x_hold_{};              ///< x* per unit y*ₖ
+    [[no_unique_address]] Store::u_hold        u_hold_{};              ///< u* per unit y*ₖ
+    [[no_unique_address]] Store::x_preview     x_preview_{};           ///< x* per unit preview step
+    [[no_unique_address]] Store::u_preview     u_preview_{};           ///< u* per unit preview step
+    [[no_unique_address]] Store::zero_dynamics zero_dynamics_{};       ///< The stable zero dynamics
+    [[no_unique_address]] Store::zero_preview  zero_preview_{};        ///< Their input per unit preview step
+    [[no_unique_address]] Store::u_zero        u_zero_{};              ///< u* per unit zero-dynamics state
+    [[no_unique_address]] Point                point_{};               ///< The operating point y*, x*, and u* are absolute about (a design that took one)
+    ColVec<NX, T>                              zero_dynamics_state_{}; ///< The stable zero dynamics' state (0 at rest)
 
-private:
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law. */
     [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false};
 
@@ -1037,21 +1037,21 @@ public:
         TargetPoint<NX, NU, T> p{};
         if constexpr (Store::point) {
             // the reference now less the controlled outputs' y_op, formed before the maps multiply it
-            const ColVec<NU, T> now = detail::formed(detail::minus_column(y_ref[0], point.y));
-            p.x = ColVec<NX, T>((x_hold * now) + (x_preview * steps) + zero_dynamics_state);
-            p.u = ColVec<NU, T>((u_hold * now) + (u_preview * steps) + (u_zero * zero_dynamics_state));
-            p.x = detail::plus_column(detail::formed(p.x), point.x); // the deviation's trajectory, then the point: x* and u* absolute, rounded once
-            p.u = detail::plus_column(detail::formed(p.u), point.u);
+            const ColVec<NU, T> now = detail::formed(detail::minus_column(y_ref[0], point_.y));
+            p.x = ColVec<NX, T>((x_hold_ * now) + (x_preview_ * steps) + zero_dynamics_state_);
+            p.u = ColVec<NU, T>((u_hold_ * now) + (u_preview_ * steps) + (u_zero_ * zero_dynamics_state_));
+            p.x = detail::plus_column(detail::formed(p.x), point_.x); // the deviation's trajectory, then the point: x* and u* absolute, rounded once
+            p.u = detail::plus_column(detail::formed(p.u), point_.u);
         } else {
-            p.x = ColVec<NX, T>((x_hold * y_ref[0]) + (x_preview * steps) + zero_dynamics_state);
-            p.u = ColVec<NU, T>((u_hold * y_ref[0]) + (u_preview * steps) + (u_zero * zero_dynamics_state));
+            p.x = ColVec<NX, T>((x_hold_ * y_ref[0]) + (x_preview_ * steps) + zero_dynamics_state_);
+            p.u = ColVec<NU, T>((u_hold_ * y_ref[0]) + (u_preview_ * steps) + (u_zero_ * zero_dynamics_state_));
         }
-        zero_dynamics_state = ColVec<NX, T>((zero_dynamics * zero_dynamics_state) + (zero_preview * steps));
+        zero_dynamics_state_ = ColVec<NX, T>((zero_dynamics_ * zero_dynamics_state_) + (zero_preview_ * steps));
         return p;
     }
 
     /** @brief Returns the zero dynamics to rest. */
-    constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
+    constexpr void reset() { zero_dynamics_state_ = ColVec<NX, T>{}; }
 
     // ---- gains --------------------------------------------------------------------------
 
@@ -1091,7 +1091,7 @@ public:
         requires(Store::point)
     {
         constexpr detail::InversePlant plant = Store::about;
-        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point_.x))), detail::dense_of(point_.u), {}};
     }
 
     /**
@@ -1122,10 +1122,10 @@ public:
         if (!valid_ || !detail::point_finite(on_model)) {
             return false;
         }
-        point.x = on_model.x;
-        point.u = on_model.u;
+        point_.x = on_model.x;
+        point_.u = on_model.u;
         for (size_t i = 0; i < NU; ++i) {
-            point.y(i) = on_model.y(point.tracked_outputs[i]); // the controlled outputs' y_op
+            point_.y(i) = on_model.y(point_.tracked_outputs[i]); // the controlled outputs' y_op
         }
         return true;
     }
@@ -1152,18 +1152,18 @@ private:
     constexpr void install(const design::OutputInverseResult<NX, NU, NP, U, OP>& result)
         requires(!Store::constant)
     {
-        x_hold = typename Store::x_hold(damp::as<T>(result.x_hold));
-        u_hold = typename Store::u_hold(damp::as<T>(result.u_hold));
-        x_preview = typename Store::x_preview(damp::as<T>(result.x_preview));
-        u_preview = typename Store::u_preview(damp::as<T>(result.u_preview));
-        zero_dynamics = typename Store::zero_dynamics(damp::as<T>(result.zero_dynamics));
-        zero_preview = typename Store::zero_preview(damp::as<T>(result.zero_preview));
-        u_zero = typename Store::u_zero(damp::as<T>(result.u_zero));
+        x_hold_ = typename Store::x_hold(damp::as<T>(result.x_hold));
+        u_hold_ = typename Store::u_hold(damp::as<T>(result.u_hold));
+        x_preview_ = typename Store::x_preview(damp::as<T>(result.x_preview));
+        u_preview_ = typename Store::u_preview(damp::as<T>(result.u_preview));
+        zero_dynamics_ = typename Store::zero_dynamics(damp::as<T>(result.zero_dynamics));
+        zero_preview_ = typename Store::zero_preview(damp::as<T>(result.zero_preview));
+        u_zero_ = typename Store::u_zero(damp::as<T>(result.u_zero));
         if constexpr (Store::point) {
-            point.x = damp::as<T>(result.operating_point.x);
-            point.u = damp::as<T>(result.operating_point.u);
-            point.y = damp::as<T>(result.operating_point.y);
-            point.tracked_outputs = result.tracked_outputs;
+            point_.x = damp::as<T>(result.operating_point.x);
+            point_.u = damp::as<T>(result.operating_point.u);
+            point_.y = damp::as<T>(result.operating_point.y);
+            point_.tracked_outputs = result.tracked_outputs;
         }
     }
 };

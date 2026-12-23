@@ -229,7 +229,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         const auto given = design::state_feedback(kCart, kTs, design::Gain{.K = lqg.K}, kNoise, design::TrackedOutputs{{0}}, kLimits);
         REQUIRE(given.success);
         static_assert(same_type<decltype(given), decltype(lqg)>);
-        CHECK(within_ulps(given.observer.M, lqg.observer.M, 64.0)); // two instantiations of one filter design: to rounding
+        CHECK(within_ulps(given.estimator.M, lqg.estimator.M, 64.0)); // two instantiations of one filter design: to rounding
         CHECK(within_ulps(given.target.target_y_ref, lqg.target.target_y_ref, 64.0));
         LQG a{lqg};
         LQG b{given};
@@ -298,7 +298,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         REQUIRE(late_given.success);
         static_assert(same_type<decltype(late_given), decltype(late)>);
         static_assert(decltype(late_given.K)::cols() == 2);
-        CHECK(within_ulps(late_given.observer.M, late.observer.M, 64.0)); // two instantiations of one filter design: to rounding
+        CHECK(within_ulps(late_given.estimator.M, late.estimator.M, 64.0)); // two instantiations of one filter design: to rounding
     }
 
     TEST_CASE("the gain is checked on the law's model: an unstable loop is refused with not_stabilizable, a non-finite K with invalid_parameter") {

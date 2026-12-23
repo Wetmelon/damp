@@ -643,7 +643,7 @@ TEST_SUITE("NaN guards") {
             auto gain = good;
             gain.K(0, 0) = bad;
             auto observer = good;
-            observer.observer.M(1, 0) = bad;
+            observer.estimator.M(1, 0) = bad;
             for (const auto& broken : {gain, observer}) {
                 ADRC c{broken};
                 CHECK_FALSE(c.valid());

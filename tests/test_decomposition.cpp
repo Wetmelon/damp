@@ -1415,7 +1415,7 @@ TEST_SUITE("cholesky kernels agree") {
         CHECK(agree(*L_run, *L_constant));
         // Indefinite past the zeros, and a NaN after them: refused by both.
         auto indefinite = handed_over(banded);
-        indefinite(3, 3) = T{R{0.01}};
+        indefinite(3, 3) = T{static_cast<R>(0.01)};
         CHECK(factors_agree<Reciprocals::kept>(indefinite, false));
         for (const size_t c : {size_t{1}, size_t{2}}) {
             auto bad = handed_over(banded);

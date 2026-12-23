@@ -120,8 +120,8 @@ public:
     constexpr FiveBar() = default;
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
-    constexpr explicit FiveBar(const design::FiveBarResult<T>& design)
-        : g_(design.geometry), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
+    constexpr explicit FiveBar(const design::FiveBarResult<T>& result)
+        : g_(result.geometry), valid_(detail::design_runs(result.success, result.status, result.geometry.valid())) {}
 
     /** @brief Returns true when the linkage was built from a successful design. Checked once, at construction. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }

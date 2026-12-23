@@ -1503,8 +1503,8 @@ TEST_SUITE("Operating point designs") {
 
         // The same law composed by hand from the design's filter and target: anchor(estimator, r) takes r absolute,
         // and u = u_a − K·(the stored deviation) is the hand composition's on deviations, its u_a plus u_op.
-        FixedGainObserver               about{kLqgDistGeared.observer.as<float>()};
-        FixedGainObserver               plain{kLqgDistGearedHand.observer.as<float>()};
+        FixedGainObserver               about{kLqgDistGeared.estimator.as<float>()};
+        FixedGainObserver               plain{kLqgDistGearedHand.estimator.as<float>()};
         const detail::SteadyStateTarget tg_about{kLqgDistGeared.target.as<float>()};
         const detail::SteadyStateTarget tg_plain{kLqgDistGearedHand.target.as<float>()};
         const auto                      K = kLqgDistGeared.K.as<float>();

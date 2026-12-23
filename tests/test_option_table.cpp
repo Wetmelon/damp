@@ -466,7 +466,7 @@ TEST_SUITE("Design options") {
         CHECK(within_ulps(kf.M, kalman(kPlantC, kTs, noise_f).M, 64.0));
         CHECK(within_ulps(kf.M, observer(kPlantC, kTs, noise_f).M, 64.0));
         CHECK(within_ulps(mhe<4>(kPlant, noise).hessian(), mhe<4>(kPlant, noise_f).hessian(), 64.0));
-        CHECK(within_ulps(state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5}, noise_f).observer.M, kf.M, 64.0));
+        CHECK(within_ulps(state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5}, noise_f).estimator.M, kf.M, 64.0));
         const auto placed_filter = observer(kPlant, ObserverPoles{0.25, 0.5});
         REQUIRE(placed_filter.success);
         CHECK(within_ulps(placed_filter.M, observer(kPlant, ObserverPoles{0.25f, 0.5f}).M, 64.0));

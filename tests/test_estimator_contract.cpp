@@ -896,16 +896,16 @@ void check_point_moves(E& e) {
 /** @brief Spoils one entry of a design: its filter's gain, or its point. */
 template<typename R>
 auto& gain_entry(R& res) {
-    if constexpr (requires { res.observer; }) {
-        return res.observer.M(0, 0);
+    if constexpr (requires { res.estimator; }) {
+        return res.estimator.M(0, 0);
     } else {
         return res.M(0, 0);
     }
 }
 template<typename R>
 auto& point_entry(R& res) {
-    if constexpr (requires { res.observer; }) {
-        return res.observer.operating_point.x(0);
+    if constexpr (requires { res.estimator; }) {
+        return res.estimator.operating_point.x(0);
     } else {
         return res.operating_point.x(0);
     }

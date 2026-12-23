@@ -488,32 +488,32 @@ public:
      * Non-explicit so design-is-deploy copy-init works. A failed design does not compile where
      * the filter is constant-evaluated; at run time the filter is not valid().
      *
-     * @param design design::serial_arm_pose
+     * @param result design::serial_arm_pose
      * @param q0     Initial joint values
      */
     template<typename U>
     constexpr SerialArmPoseFilter( // NOLINT(google-explicit-constructor): assign-from-design
-        const design::SerialArmPoseResult<N, U, kParts>& design, const Joints& q0 = {}
+        const design::SerialArmPoseResult<N, U, kParts>& result, const Joints& q0 = {}
     )
-        : arm_(design::serial_arm(damp::as<T>(design.chain))),
+        : arm_(design::serial_arm(damp::as<T>(result.chain))),
           q_(q0),
-          P_(diag(damp::as<T>(design.P0))),
-          Qc_(damp::as<T>(design.Q)),
-          R_joint_(damp::as<T>(design.R_joint)),
-          R_position_(static_cast<T>(design.R_position)),
+          P_(diag(damp::as<T>(result.P0))),
+          Qc_(damp::as<T>(result.Q)),
+          R_joint_(damp::as<T>(result.R_joint)),
+          R_position_(static_cast<T>(result.R_position)),
           q0_(q0),
-          P0_(damp::as<T>(design.P0)),
-          design_valid_(detail::design_runs(design.success, design.status) && arm_.valid() && detail::all_finite(Qc_)),
+          P0_(damp::as<T>(result.P0)),
+          design_valid_(detail::design_runs(result.success, result.status) && arm_.valid() && detail::all_finite(Qc_)),
           start_valid_(detail::all_finite(q0) && detail::runnable_covariance(P_)) {
         if constexpr (kAttitude) {
-            attitude_ = {.filter = ESKFOrientationFilter<T, 3>(design.attitude.filter), .frame = design.attitude.frame, .nav = design.attitude.nav};
+            attitude_ = {.filter = ESKFOrientationFilter<T, 3>(result.attitude.filter), .frame = result.attitude.frame, .nav = result.attitude.nav};
             for (size_t i = 0; i < 6; ++i) {
-                attitude_.P0[i] = static_cast<T>(design.attitude.filter.P0(i, i));
+                attitude_.P0[i] = static_cast<T>(result.attitude.filter.P0(i, i));
             }
-            design_valid_ = attitude_.filter.set_accel_gate(static_cast<T>(design.attitude.accel_gate)) && attitude_.frame <= N && design_valid_;
+            design_valid_ = attitude_.filter.set_accel_gate(static_cast<T>(result.attitude.accel_gate)) && attitude_.frame <= N && design_valid_;
         }
         if constexpr (kMounts) {
-            design_valid_ = set_mounts(detail::member_as<U, T>(design.mounts)) && design_valid_;
+            design_valid_ = set_mounts(detail::member_as<U, T>(result.mounts)) && design_valid_;
         }
         for (size_t j = 0; j < N; ++j) {
             const auto [s, c] = damp::sincos(arm_.chain().joints[j].alpha);

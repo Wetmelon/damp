@@ -517,11 +517,11 @@ public:
         : RLS(damp::as<T>(result)) {}
 
     /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and the error names its status. */
-    constexpr RLS(const design::RLSResult<NP, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : state_{.theta = design.theta0, .covariance = prior_root(design.gains.p0)},
-          valid_(detail::design_runs(design.success, design.status, detail::rls_tuning_valid(design.gains, design.Ts, NP))) {
+    constexpr RLS(const design::RLSResult<NP, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : state_{.theta = result.theta0, .covariance = prior_root(result.gains.p0)},
+          valid_(detail::design_runs(result.success, result.status, detail::rls_tuning_valid(result.gains, result.Ts, NP))) {
         if constexpr (kHeld) {
-            k_.set = detail::rls_gain_set<Store::Set::parts, Store::Set::checked>(design);
+            k_.set = detail::rls_gain_set<Store::Set::parts, Store::Set::checked>(result);
         }
     }
 
