@@ -62,7 +62,7 @@ struct [[nodiscard]] CartesianMoveResult {
 
     /** @brief Converts the move to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr CartesianMoveResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
+    constexpr CartesianMoveResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -166,7 +166,7 @@ constexpr void add_limit_use(
  * @see "Introduction to Robotics" (Craig, 2005), §7.4–7.5, Cartesian-space paths and their joint rates
  */
 template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename T>
-[[nodiscard]] constexpr CartesianMoveResult<NJoints, NGrid, T> cartesian_move(
+constexpr CartesianMoveResult<NJoints, NGrid, T> cartesian_move(
     const PathFn& path, const IkFn& ik, T length, const trajectory::TrajectoryLimits<T>& path_limits,
     const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& joint_limits
 ) {

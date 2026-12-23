@@ -36,7 +36,7 @@ On the sampled model $`x_{k+1} = A x_k + B u_k`$, the input that moves it from t
 
 ```cpp
 design::state_feedback(axis, Ts, design::LQRCost{.Q = diag(1e5, 10.0), .R = 0.01},
-                       design::ActuatorLimits{.lower = {-F_max}, .upper = {F_max}})
+                       design::ActuatorLimits{.lower = -F_max, .upper = F_max})
 ```
 
 A regulator's `step(x_ref, u_ref, x)` runs $`u = u_{\mathrm{ref}} - K(x - x_{\mathrm{ref}})`$, clamped to the drive's force. With $`u_{\mathrm{ref}} = u^\star`$ the feedback sees only the error the feedforward left. With $`u_{\mathrm{ref}} = 0`$ it has to make the whole force from the error.

@@ -100,7 +100,7 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kSmooth = design::lowpass_2nd({.cutoff = 5.0}, kTs);
- * constexpr auto   kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto   kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  * constexpr auto   kLoop = design::prefilter(kSpeed, kSmooth);
  *
  * static constinit Law<kLoop, float> loop; // both designs are constants of the type

@@ -48,7 +48,7 @@ inline constexpr auto   kPll = design::pll({.frequency = kGridHz, .omega_n = kPl
 // the command is held to ±100 V, its integral with it; the grid's voltage, fed forward, is the rest.
 inline constexpr double kWc = 2.0 * numbers::pi_v<double> * 300.0; // [rad/s]
 inline constexpr double kPiLimit = 100.0;                          // [V]
-inline constexpr auto   kCurrentPi = design::pid(TransferFunction{.num = {1.0}, .den = {kL, kR}}, kTs, design::Poles{-kWc, -kR / kL}, design::ActuatorLimits{.lower = {-kPiLimit}, .upper = {kPiLimit}});
+inline constexpr auto   kCurrentPi = design::pid(TransferFunction{.num = {1.0}, .den = {kL, kR}}, kTs, design::Poles{-kWc, -kR / kL}, design::ActuatorLimits{.lower = -kPiLimit, .upper = kPiLimit});
 
 /**
  * @brief The converter's tick in float, as the firmware deploys it: the PLL on the grid's voltages, the

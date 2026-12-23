@@ -115,7 +115,7 @@ struct [[nodiscard]] StewartResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr StewartResult<U> as() const {
+    constexpr StewartResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -192,7 +192,7 @@ public:
      * three are `(R·pᵢ) × ûᵢ`. Used by @ref forward and for singularity checks.
      * Zero for a platform that is not valid().
      */
-    [[nodiscard]] constexpr Matrix<kStewartLegs, kStewartLegs, T> jacobian(const Pose<T>& pose) const {
+    constexpr Matrix<kStewartLegs, kStewartLegs, T> jacobian(const Pose<T>& pose) const {
         if (!valid_) {
             return {};
         }
@@ -216,7 +216,7 @@ public:
      *         iterations ran out or the Jacobian was singular, with the best pose found.
      *         `invalid`: not valid(), or an input is not finite.
      */
-    [[nodiscard]] constexpr Solution<Pose<T>, T> forward(const damp::array<T, kStewartLegs>& lengths, const Pose<T>& guess, size_t iters = 30, T tolerance = T{0}) const {
+    constexpr Solution<Pose<T>, T> forward(const damp::array<T, kStewartLegs>& lengths, const Pose<T>& guess, size_t iters = 30, T tolerance = T{0}) const {
         Solution<Pose<T>, T> out{.values = guess};
         if (!valid_ || !detail::pose_finite(guess) || !detail::all_finite(lengths) || !damp::finite_non_negative(tolerance)) {
             return out;
@@ -274,7 +274,7 @@ private:
     }
 
     /** @brief The actuator Jacobian on @p legs; a leg of no length has no direction, and a row of 0. */
-    [[nodiscard]] static constexpr Matrix<kStewartLegs, kStewartLegs, T> jacobian_of(const Legs& legs) {
+    static constexpr Matrix<kStewartLegs, kStewartLegs, T> jacobian_of(const Legs& legs) {
         Matrix<kStewartLegs, kStewartLegs, T> J{};
         for (size_t i = 0; i < kStewartLegs; ++i) {
             if (!damp::finite_positive(legs.length[i])) {
@@ -339,7 +339,7 @@ namespace damp::design {
  * |det J| above 64·ε times the product of its row norms (Hadamard's bound).
  */
 template<typename T = double>
-[[nodiscard]] constexpr StewartResult<T> stewart(const kinematics::StewartGeometry<T>& geometry) {
+constexpr StewartResult<T> stewart(const kinematics::StewartGeometry<T>& geometry) {
     StewartResult<T> cfg{};
     cfg.geometry = geometry;
     if (!geometry.valid()) {
@@ -409,7 +409,7 @@ template<typename T = double>
  * - `singular`: half-angles that add up to 60°.
  */
 template<typename T>
-[[nodiscard]] constexpr StewartResult<T> stewart_symmetric(const kinematics::SymmetricStewartGeometry<T>& g) {
+constexpr StewartResult<T> stewart_symmetric(const kinematics::SymmetricStewartGeometry<T>& g) {
     if (!damp::finite_positive(g.base_radius) || !damp::finite_positive(g.platform_radius)
         || !damp::isfinite(g.base_half_angle) || !damp::isfinite(g.platform_half_angle)) {
         return detail::refused<StewartResult<T>>(DesignStatus::invalid_parameter);

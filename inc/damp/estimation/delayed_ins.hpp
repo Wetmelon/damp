@@ -577,7 +577,7 @@ private:
 
     // ---- the readings -------------------------------------------------------------------
 
-    [[nodiscard]] static constexpr ColVec<4, T> entries(const Vec3<T>& v) { return {v[0], v[1], v[2], T{0}}; }
+    static constexpr ColVec<4, T> entries(const Vec3<T>& v) { return {v[0], v[1], v[2], T{0}}; }
 
     /** @brief A heading's variance as a 3×3 covariance. */
     [[nodiscard]] static constexpr Covariance variance(const Matrix<1, 1, T>& R_psi) {

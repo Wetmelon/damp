@@ -188,7 +188,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename H>
 
 /** @brief The innovation of a reading, y less ŷ: the Measurement's residual(y, y_hat) when it has one (ResidualMeasurement), else y − ŷ. */
 template<size_t NY, typename T, typename H>
-[[nodiscard]] constexpr ColVec<NY, T> measurement_residual(const H& h, const ColVec<NY, T>& y, const ColVec<NY, T>& y_hat) {
+constexpr ColVec<NY, T> measurement_residual(const H& h, const ColVec<NY, T>& y, const ColVec<NY, T>& y_hat) {
     if constexpr (ResidualMeasurement<H, NY, T>) {
         return h.residual(y, y_hat);
     } else {
@@ -261,7 +261,7 @@ struct DiscreteModel {
     T Ts{};    ///< The period of one step [s], > 0
 
     /** @brief Returns the state one step on, f(x, u). */
-    [[nodiscard]] constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const { return model(x, u); }
+    constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const { return model(x, u); }
 
     /** @brief Returns the model's own Jacobians of the step, A = ∂f/∂x and B = ∂f/∂u. */
     [[nodiscard]] constexpr DynamicsJacobian<NX, NU, T> jacobian(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const

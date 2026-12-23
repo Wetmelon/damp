@@ -610,14 +610,14 @@ TEST_SUITE("Design on the delayed model") {
             for (size_t i = 0; i < 2; ++i) {
                 const double si = (late(i) > 0.0) ? (1.0 - late(i)) * kTs : 0.0; // read at the sample: no new noise
                 for (size_t c = 0; c < 2; ++c) {
-                    const double with_state = (si > 0.0) ? Matrix<2, 2>(mat::expm(both.A * (kTs - si)).value() * noise(si))(c, i) : 0.0;
+                    const double with_state = (si > 0.0) ? (mat::expm(both.A * (kTs - si)).value() * noise(si))(c, i) : 0.0;
                     CHECK(std::abs(kf.Q(c, 2 + i) - with_state) <= tol);
                     CHECK(kf.Q(2 + i, c) == kf.Q(c, 2 + i));
                 }
                 for (size_t j = 0; j < 2; ++j) {
                     const double sj = (late(j) > 0.0) ? (1.0 - late(j)) * kTs : 0.0;
                     const double m = std::min(si, sj);
-                    const double shared = (m > 0.0) ? Matrix<2, 2>(mat::expm(both.A * (si - m)).value() * noise(m) * mat::expm(both.A * (sj - m)).value().t())(i, j) : 0.0;
+                    const double shared = (m > 0.0) ? (mat::expm(both.A * (si - m)).value() * noise(m) * mat::expm(both.A * (sj - m)).value().t())(i, j) : 0.0;
                     CHECK(std::abs(kf.Q(2 + i, 2 + j) - shared) <= tol);
                 }
             }

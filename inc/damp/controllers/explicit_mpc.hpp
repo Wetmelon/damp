@@ -136,7 +136,7 @@ struct PiecewiseAffineLaw {
     }
 
     /** @brief The law at @p theta: the map of the region it lies in, or of the nearest one. */
-    [[nodiscard]] constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
+    constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
         PiecewiseAffineResult<NL, T> out{};
         if (regions == 0 || !mat::all_of(theta, [](T v) { return damp::isfinite(v); })) {
             out.status = (regions == 0) ? QPStatus::Refused : QPStatus::NonFinite;
@@ -587,7 +587,7 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
  *
  * @code
  * constexpr double kTs = 0.01; // [s]
- * const auto res = design::mpc<10, 2>(plant, kTs, MPCCost{.Qy = 1.0, .Rdu = 0.1}, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+ * const auto res = design::mpc<10, 2>(plant, kTs, MPCCost{.Qy = 1.0, .Rdu = 0.1}, ActuatorLimits{.lower = -1.0, .upper = 1.0});
  * const auto ex = design::explicit_mpc<32, 12>(res, ExplicitRange{
  *     .state = {.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
  *     .input = {.lower = ColVec{-1.0}, .upper = ColVec{1.0}},

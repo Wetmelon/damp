@@ -42,7 +42,7 @@ inline constexpr double kHysteresis = 0.02; // the band around the setpoint the 
 inline constexpr design::OperatingPoint kPoint{.x = {}, .u = {kBias}, .y = {kSetpoint}};
 
 /** @brief The heater's range [%] */
-inline constexpr design::ActuatorLimits kHeater{.lower = {0.0}, .upper = {100.0}};
+inline constexpr design::ActuatorLimits kHeater{.lower = 0.0, .upper = 100.0};
 
 /** @brief The datasheet's process, as a relay test on it reads: 2/(3s + 1)³ °C per % */
 inline constexpr design::Ultimate kDatasheet{.Ku = 4.0, .Tu = 10.88, .K = 2.0};

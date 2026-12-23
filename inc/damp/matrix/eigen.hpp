@@ -1183,7 +1183,7 @@ struct RealSchur {
 
 /** @brief D·M, D = diag(2^e), exact: a balanced Schur form's coordinates M = Z to the matrix's, or with −e the way there. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr Matrix<N, M, T> scaled_rows(const Matrix<N, M, T>& X, const damp::array<int, N>& e) {
+constexpr Matrix<N, M, T> scaled_rows(const Matrix<N, M, T>& X, const damp::array<int, N>& e) {
     Matrix<N, M, T> out{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < M; ++j) {

@@ -53,7 +53,7 @@ inline constexpr auto motor = StateSpace{
 inline constexpr auto winding = StateSpace{.A = Matrix{{-R / L}}, .B = Matrix{{1.0 / L}}, .C = Matrix{{1.0}}};
 
 /** @brief The current PI: its poles placed at 3000 rad/s on the winding, the voltage clamped to the supply */
-inline constexpr auto current = design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}});
+inline constexpr auto current = design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = -v_max, .upper = v_max});
 
 /**
  * @brief The current loop closed on the whole motor: from the current reference to the angle, at the position loop's period
@@ -80,7 +80,7 @@ inline constexpr auto position = design::state_feedback(
     design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 0.0, 0.0), .R = kEncoderStep * kEncoderStep / 12.0},
     design::IntegralAction{.integral_max = 0.002},
     design::SetpointWeights{.b = 0.0},
-    design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}
+    design::ActuatorLimits{.lower = -i_max, .upper = i_max}
 );
 
 } // namespace damp::examples_servo_cascade

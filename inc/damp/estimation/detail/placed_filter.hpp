@@ -288,7 +288,7 @@ template<size_t NX, size_t NVS>
  *        among them, nilpotent of order @p N, and A_vc their rows on the core, zero but on d's columns
  */
 template<size_t NX, size_t NVS, size_t NC, size_t N, size_t NK, typename T>
-[[nodiscard]] constexpr Matrix<NVS, NC, T> input_shift_gain(const Matrix<NK, NK, T>& A) {
+constexpr Matrix<NVS, NC, T> input_shift_gain(const Matrix<NK, NK, T>& A) {
     Matrix<NVS, NC, T> Gv{};
     if constexpr (NVS > 0) {
         Matrix<NVS, NVS, T> S{};
@@ -315,7 +315,7 @@ template<size_t NX, size_t NVS, size_t NC, size_t N, size_t NK, typename T>
  *        in through v = v' + G_v·c: X_c = X_cc + X_cv·G_v, the core's A or C (placed_filter_design)
  */
 template<size_t NR, size_t NX, size_t NVS, size_t NC, size_t NXR, size_t NK, typename T, typename Row>
-[[nodiscard]] constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NVS, NC, T>& Gv, Row row) {
+constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NVS, NC, T>& Gv, Row row) {
     Matrix<NR, NC, T> out{};
     for (size_t r = 0; r < NR; ++r) {
         for (size_t c = 0; c < NC; ++c) {

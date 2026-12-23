@@ -371,7 +371,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
 
 /** @brief norm_hinf of a stable continuous model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-[[nodiscard]] constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
     using Cplx = damp::complex<T>;
     damp::array<T, NX> seeds{};
     for (size_t i = 0; i < NX; ++i) {
@@ -388,7 +388,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        bilinear map to the continuous model with the same values on the boundary
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-[[nodiscard]] constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
     using Cplx = damp::complex<T>;
     //! Bilinear map to the continuous equivalent, by solves with A + I.
     const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();

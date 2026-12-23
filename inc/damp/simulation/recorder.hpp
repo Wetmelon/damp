@@ -30,7 +30,7 @@
  * // A tank's level under a PI every 0.1 s, its error recorded from inside the tick
  * constexpr double kTs = 0.1; // [s]
  * constexpr auto kPi =
- *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  *
  * PIController<double> pi{kPi};
  * // inflow less outflow

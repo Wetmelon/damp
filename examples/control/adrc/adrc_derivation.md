@@ -80,7 +80,7 @@ fair part.
 
 ### ADRC (what you would flash)
 
-`design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}})`
+`design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = -u_max, .upper = u_max})`
 designs a state-feedback law on the chain $`\ddot\theta = b_0 (u + d)`$, sampled at the loop period: the gain places both poles of the sampled loop at $`e^{-\omega_c T_s}`$, and the observer (the ESO) both its poles and its estimate of the leftover's at $`e^{-\omega_o T_s}`$:
 
 - $`K = [k_1, k_2]`$ — state feedback on the *estimated* angle and

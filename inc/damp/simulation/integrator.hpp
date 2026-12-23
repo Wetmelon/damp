@@ -937,7 +937,7 @@ struct DP45 {
      * @note Compare with MATLAB®'s ntrp45() and SciPy's RK45 dense output, which use the same extension.
      * @see "Some practical Runge-Kutta formulas" (Shampine, 1986), Math. Comp. 46(173), §5
      */
-    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 7>& step, T theta) {
+    static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 7>& step, T theta) {
         // b_i(θ) = θ (p1 + θ (p2 + θ (p3 + θ p4))); b_2 = 0 for every θ.
         const auto weight = [theta](double p1, double p2, double p3, double p4) {
             return theta * (static_cast<T>(p1) + theta * (static_cast<T>(p2) + theta * (static_cast<T>(p3) + theta * static_cast<T>(p4))));
@@ -1116,7 +1116,7 @@ struct RK23 {
      * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.6
      * @see "A 3(2) pair of Runge-Kutta formulas" (Bogacki & Shampine, 1989)
      */
-    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 4>& step, T theta) {
+    static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 4>& step, T theta) {
         const ColVec<NX, T> delta = step.result.x - x;
         const T             s1 = theta - T{1};
         return x + theta * delta + (theta * s1) * ((T{1} - T{2} * theta) * delta + (s1 * h) * step.k[0] + (theta * h) * step.k[3]);

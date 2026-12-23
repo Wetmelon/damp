@@ -88,7 +88,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *        C, D, G, or H, bad_weights for one of Q or R, else ok.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DesignStatus filter_model_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
+constexpr DesignStatus filter_model_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
     if (!finite_model(sys)) {
         return DesignStatus::non_finite_model;
     }
@@ -631,7 +631,7 @@ using observer_options = option_set<
  *        count, does not compile), refused with invalid_parameter for a box that is not one
  */
 template<typename... Opts, ObserverShape S, typename T, typename Spec>
-[[nodiscard]] constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T, Spec> res, const Opts&... opts) {
+constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T, Spec> res, const Opts&... opts) {
     const Bounds<S.nd, T> box = disturbance_limits_of<S.nd, T>(option<kind::DisturbanceLimits>(Unset{}, opts...));
     if (res.success && !box.valid()) {
         return refused<ObserverResult<S, T, Spec>>(DesignStatus::invalid_parameter);

@@ -903,7 +903,7 @@ private:
 
     /** @brief Returns the state at @p t inside a step of h from (t_a, x_a): an FSAL pair's dense output, or a shorter step to it. */
     template<typename F, typename Step>
-    [[nodiscard]] ColVec<NX, T> state_inside(const F& f, const ColVec<NX, T>& x_a, T t_a, const Step& step, T h, T t) const {
+    ColVec<NX, T> state_inside(const F& f, const ColVec<NX, T>& x_a, T t_a, const Step& step, T h, T t) const {
         if constexpr (fsal) {
             return IntegratorType::dense_output(x_a, h, step, damp::min((t - t_a) / h, T{1}));
         } else {

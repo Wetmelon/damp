@@ -77,7 +77,7 @@ struct [[nodiscard]] ToppResult {
 
     /** @brief Converts the move to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr ToppResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
+    constexpr ToppResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -290,7 +290,7 @@ struct ToppCells {
  * @see "Time-Optimal Control of Robotic Manipulators Along Specified Paths" (Bobrow, Dubowsky & Gibson, 1985)
  */
 template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename T>
-[[nodiscard]] constexpr ToppResult<NJoints, NGrid, T> topp(
+constexpr ToppResult<NJoints, NGrid, T> topp(
     const PathFn& path, const IkFn& ik, T length, const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& joint_limits,
     const PathSpeeds<damp::type_identity_t<T>>& speeds = {}
 ) {

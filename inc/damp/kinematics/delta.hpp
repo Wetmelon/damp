@@ -99,7 +99,7 @@ struct [[nodiscard]] RotaryDeltaResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr RotaryDeltaResult<U> as() const {
+    constexpr RotaryDeltaResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -171,7 +171,7 @@ public:
      * @return The position. `out_of_reach`: the forearms do not meet, or meet in more than two
      *         points. `invalid`: not valid(), or an angle is not finite. The limits are not read.
      */
-    [[nodiscard]] constexpr Solution<Vec3<T>, T> forward(const damp::array<T, 3>& angles) const {
+    constexpr Solution<Vec3<T>, T> forward(const damp::array<T, 3>& angles) const {
         if (!valid_ || !detail::all_finite(angles)) {
             return {};
         }
@@ -281,7 +281,7 @@ struct [[nodiscard]] LinearDeltaResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr LinearDeltaResult<U> as() const {
+    constexpr LinearDeltaResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -342,7 +342,7 @@ public:
      * @return The position. `out_of_reach`: the rods do not meet. `invalid`: not valid(), or a height
      *         is not finite. The limits are not read.
      */
-    [[nodiscard]] constexpr Solution<Vec3<T>, T> forward(const damp::array<T, 3>& heights) const {
+    constexpr Solution<Vec3<T>, T> forward(const damp::array<T, 3>& heights) const {
         if (!valid_ || !detail::all_finite(heights)) {
             return {};
         }
@@ -363,7 +363,7 @@ private:
     [[nodiscard]] constexpr Vec2<T> tower(size_t i) const { return detail::delta_arm<T>(i) * -radius_; }
 
     // Intersect three equal-radius spheres; pick the lower-z solution.
-    [[nodiscard]] static constexpr Solution<Vec3<T>, T> trilaterate(const Vec3<T>& s0, const Vec3<T>& s1, const Vec3<T>& s2, T L) {
+    static constexpr Solution<Vec3<T>, T> trilaterate(const Vec3<T>& s0, const Vec3<T>& s1, const Vec3<T>& s2, T L) {
         // Pairwise subtraction -> two planes: P·(sj-s0) = (|sj|²-|s0|²)/2.
         const T dx1 = s1[0] - s0[0];
         const T dy1 = s1[1] - s0[1];
@@ -436,7 +436,7 @@ namespace damp::design {
  *   arms so short that no point is in reach of all three.
  */
 template<typename T>
-[[nodiscard]] constexpr RotaryDeltaResult<T> rotary_delta(const kinematics::RotaryDeltaGeometry<T>& geometry) {
+constexpr RotaryDeltaResult<T> rotary_delta(const kinematics::RotaryDeltaGeometry<T>& geometry) {
     RotaryDeltaResult<T> result{};
     result.geometry = geometry;
     // The platform's center is in reach of three arms 120° apart only where the axis is.
@@ -463,7 +463,7 @@ template<typename T>
  *   or rods so short that no point is in reach of all three.
  */
 template<typename T>
-[[nodiscard]] constexpr LinearDeltaResult<T> linear_delta(const kinematics::LinearDeltaGeometry<T>& geometry) {
+constexpr LinearDeltaResult<T> linear_delta(const kinematics::LinearDeltaGeometry<T>& geometry) {
     LinearDeltaResult<T> result{};
     result.geometry = geometry;
     const T    radius = damp::abs(geometry.base_radius - geometry.effector_radius);

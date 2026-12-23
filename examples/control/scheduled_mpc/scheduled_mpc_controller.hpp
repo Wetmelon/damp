@@ -55,8 +55,8 @@ struct Tank {
     return design::mpc<20, 4>(
         design::linearize(Tank{}, rest_at(h)), Ts,
         design::MPCCost{.Qy = 1.0, .Rdu = 400.0},
-        design::ActuatorLimits{.lower = {0.0}, .upper = {inflow_max}},
-        design::ActuatorRateLimits{.lower = {-inflow_slew}, .upper = {inflow_slew}},
+        design::ActuatorLimits{.lower = 0.0, .upper = inflow_max},
+        design::ActuatorRateLimits{.lower = -inflow_slew, .upper = inflow_slew},
         design::KalmanNoise{.Q = 1e-6, .R = 1e-6},
         design::InputDisturbance{.walk = 1e-3}
     );

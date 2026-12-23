@@ -893,7 +893,7 @@ public:
      * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
      *        then commands from the filter's prediction, and its integrators hold for that tick
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const
+    constexpr UpdateStatus last_status() const
         requires kEstimated
     {
         return estimator.last_status();
@@ -2042,7 +2042,7 @@ private:
      * round the feedthrough at y_ref's resolution every tick: 2.4e-4 at y_ref = 4096 in float.
      */
     template<typename X>
-    [[nodiscard]] constexpr ColVec<NI, T> integral_error(const X& x, const ColVec<NR, T>& y_ref) const {
+    constexpr ColVec<NI, T> integral_error(const X& x, const ColVec<NR, T>& y_ref) const {
         if constexpr (NI == 0) {
             static_cast<void>(x);
             static_cast<void>(y_ref);

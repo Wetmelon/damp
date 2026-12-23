@@ -244,7 +244,7 @@ consteval void check_esc_options() {
     if constexpr (option_count<kind::OptimumLimits, Opts...> > 0) {
         static_assert(
             option_t<kind::OptimumLimits, void, Opts...>::inputs == 1,
-            "An extremum-seeking law has one input: OptimumLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+            "An extremum-seeking law has one input: OptimumLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
     }
 }
@@ -285,7 +285,7 @@ consteval void check_esc_options() {
  * constexpr double kDither = 2.0 * numbers::pi_v<double> / 100; // a 100 s period, well past the plant's settling
  * constexpr auto   kSeek = design::esc({.dither_amplitude = 0.3, .dither_omega = kDither, .gain = 0.005,
  *                                      .type = ExtremumType::Minimize, .u_init = 13.0},
- *                                     kTs, design::ActuatorLimits{.lower = {10.0}, .upper = {18.0}});
+ *                                     kTs, design::ActuatorLimits{.lower = 10.0, .upper = 18.0});
  * static constinit Law<kSeek, float> seek; // each tick, J read: u = seek.step(J);
  * @endcode
  *
@@ -401,7 +401,7 @@ constexpr auto esc(const ESCSpec<T>& spec, const Opts&... opts) {
  * constexpr double kTs = 1e-4; // [s]
  * constexpr auto   kMppt = design::esc_mppt(
  *     {.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
- *     design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
+ *     design::ActuatorLimits{.lower = 0.2, .upper = 0.8});
  *
  * static constinit Law<kMppt, float> mppt; // each tick, P the power measured: duty = mppt.step(P);
  * @endcode

@@ -32,7 +32,7 @@
  * @code
  * constexpr double kTs = 0.5;
  * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
+ *                                    design::ActuatorLimits{.lower = 0.0, .upper = 100.0});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
  *
@@ -722,7 +722,7 @@ template<typename T>
  * @return ok; filter_status's; or bad_filter for a filter that no dead time stands for
  */
 template<typename T, typename Filter>
-[[nodiscard]] constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
+constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
     if constexpr (!damp::is_same_v<Filter, NoFilter>) {
         const auto model = reading_filter(filter.filter);
         if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {
@@ -1060,7 +1060,7 @@ template<PlantModel P, typename Design, typename... Opts>
  * // A heater: 2.5 °C per % of power, a 4 s dead time, and a 30 s lag, the power clamped to 0–100 %.
  * // design::AMIGO{} in place of SIMC gives a robust PI with no number to choose.
  * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
+ *                                    design::ActuatorLimits{.lower = 0.0, .upper = 100.0});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
  *
@@ -1447,7 +1447,7 @@ pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Ru
  * constexpr auto kSpeed = design::pid(
  *     design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, kTs,
  *     design::DerivativeFilter{.Tf = 1e-3},
- *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  * static constinit Law<kSpeed, float> speed;
  * @endcode
  *

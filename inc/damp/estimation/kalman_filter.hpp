@@ -751,10 +751,10 @@ struct HeldKalman {
             bool              absolute{false}; ///< x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (else the point's, which moves with it)
 
             /** @brief The estimate a filter holds at construction: 0, until a constructor sets it. */
-            [[nodiscard]] static constexpr ColVec<NX, T> estimate() { return {}; }
+            static constexpr ColVec<NX, T> estimate() { return {}; }
 
             /** @brief The factor a filter holds at construction: zeros, until a constructor sets it. */
-            [[nodiscard]] static constexpr Matrix<NX, NX, T> factor() { return {}; }
+            static constexpr Matrix<NX, NX, T> factor() { return {}; }
 
             /** @brief Holds the start a constructor just set, for reset(). */
             constexpr void hold(const ColVec<NX, T>& x, const Matrix<NX, NX, T>& factor, bool factored) { *this = Start{x, factor, factored}; }

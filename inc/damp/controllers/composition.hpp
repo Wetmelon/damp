@@ -437,7 +437,7 @@ enum class SwitchMode : uint8_t {
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr design::ActuatorLimits kHeater{.lower = {0.0}, .upper = {100.0}};
+ * constexpr design::ActuatorLimits kHeater{.lower = 0.0, .upper = 100.0};
  * static constexpr auto kNormal = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, kTs, kHeater);
  * static constexpr auto kTest = design::pid(design::Parallel{.Kp = 1.0}, kTs, kHeater);           // a P law for a test
  * static constexpr auto kBackup = design::pid(design::Parallel{.Kp = 0.5, .Ki = 0.05}, kTs, kHeater); // slow and safe

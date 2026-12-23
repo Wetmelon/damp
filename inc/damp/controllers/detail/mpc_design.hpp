@@ -209,7 +209,7 @@ template<size_t NP, size_t NC, size_t NU, size_t NY, typename T, typename... Opt
  *        row of zeros, bad_weights for a softness that is not finite and ≥ 0, else ok
  */
 template<size_t NCL, size_t NCLP, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr DesignStatus coupling_status(const MPCCoupling<NCL, NCLP, NU, NY, T>& c) {
+constexpr DesignStatus coupling_status(const MPCCoupling<NCL, NCLP, NU, NY, T>& c) {
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(c.Eu, finite) || !mat::all_of(c.Edu, finite) || !mat::all_of(c.Ey, finite)) {
         return DesignStatus::invalid_parameter;
@@ -369,7 +369,7 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU, s
  *        is not one, else ok.
  */
 template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, size_t NDU, size_t NCL>
-[[nodiscard]] constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c) {
+constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c) {
     if (!indices_valid<NX>(c.x_states) || !indices_valid<NY>(c.y_outputs)) {
         return DesignStatus::bad_index_lists;
     }
@@ -1083,7 +1083,7 @@ constexpr DesignStatus mpc_unconstrained_loop(
  *        are not the horizon's (holds_cover_horizon), or a QP budget of no iteration
  */
 template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DesignStatus mpc_data_status(
+constexpr DesignStatus mpc_data_status(
     const StateSpace<NX, S.nu, S.ny, T, NW, NV>&                 sys,
     const MPCStageCost<S.nu, S.ny, T>&                           cost,
     const Matrix<S.ny, S.ny, T>&                                 Qy_last,
@@ -2166,7 +2166,7 @@ template<size_t NID, typename Filter, typename Point>
 
 /** @brief The last N columns of the target's map @p target, of its measured disturbances or its references, on the law's model of NXL states: a late reading's delay states left out. */
 template<size_t NXL, size_t NU, size_t N, size_t NXT, size_t NC, typename T>
-[[nodiscard]] constexpr Matrix<NXL + NU, N, T> steady_state_on_law(const Matrix<NXT, NC, T>& target) {
+constexpr Matrix<NXL + NU, N, T> steady_state_on_law(const Matrix<NXT, NC, T>& target) {
     Matrix<NXL + NU, N, T> out{};
     mat::block<NXL, N>(out, 0, 0) = mat::block<NXL, N>(target, 0, NC - N);
     mat::block<NU, N>(out, NXL, 0) = mat::block<NU, N>(target, NXT - NU, NC - N);
@@ -2175,7 +2175,7 @@ template<size_t NXL, size_t NU, size_t N, size_t NXT, size_t NC, typename T>
 
 /** @brief The target per unit of the reference on each output, on the law's model: @p target_y_ref on the outputs it holds, which @p held (held_map_of) picks, 0 on the others. */
 template<size_t NXL, size_t NU, size_t NXT, size_t NREF, size_t NY, typename T>
-[[nodiscard]] constexpr Matrix<NXL + NU, NY, T> steady_state_of_outputs(const Matrix<NXT, NREF, T>& target_y_ref, const Matrix<NREF, NY, T>& held) {
+constexpr Matrix<NXL + NU, NY, T> steady_state_of_outputs(const Matrix<NXT, NREF, T>& target_y_ref, const Matrix<NREF, NY, T>& held) {
     if constexpr (NREF > 0) {
         return steady_state_on_law<NXL, NU, NREF>(target_y_ref) * held;
     } else {

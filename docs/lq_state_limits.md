@@ -60,7 +60,7 @@ entry by entry over the inputs. A regulator holds $`x_s^*`$ at 0, and the clamp 
 The state is $`x = [p,\ \dot p,\ \theta,\ \dot\theta]`$, with an integrator ξ on the position error, and the gain one row $`K = [k_p,\ k_v,\ k_\theta,\ k_\omega,\ k_\xi]`$. Take the lean θ as s, and position, speed, and ξ as the outer terms, listed by index (the plant states 0 to 3, then the integrator, 4), a `StateLimits` among the design's options:
 
 ```cpp
-design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = {-0.26}, .upper = {0.26}}
+design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}
 ```
 
 ```mermaid
@@ -79,8 +79,8 @@ A balancing robot often lets the position, the speed, and the integral ask for a
 ```cpp
 constexpr double kShare = kThetaGain * 0.14; // kThetaGain: |K(0, 2)| of the design without this option, which has the same gain
 design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 200.0},
-                       design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = {-0.26}, .upper = {0.26}},
-                       design::IntegralLimits{.lower = {-kShare}, .upper = {kShare}});
+                       design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26},
+                       design::IntegralLimits{.lower = -kShare, .upper = kShare});
 ```
 
 The limits do not enter the Riccati equation, so the gain is the same with and without them.

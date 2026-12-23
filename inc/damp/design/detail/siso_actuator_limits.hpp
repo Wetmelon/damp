@@ -13,8 +13,8 @@
  *        and each box in the design's scalar
  *
  * Every SISO law's design (design::pid, pr, the lead-lag designs, smc, stsmc, adrc and esc) takes
- * `ActuatorLimits{.lower = {lo}, .upper = {hi}}` among its trailing options, and all but esc
- * `ActuatorRateLimits{.lower = {lo}, .upper = {hi}}`, with the options of its own its option_set
+ * `ActuatorLimits{.lower = lo, .upper = hi}` among its trailing options, and all but esc
+ * `ActuatorRateLimits{.lower = lo, .upper = hi}`, with the options of its own its option_set
  * lists (pid_options, pr_options, …), and check_siso_options checks a call against that list:
  * the same message for a limit on more than one input in each.
  */
@@ -46,7 +46,7 @@ consteval void check_siso_options() {
     static_assert(
         !kPoint,
         "An extremum-seeking law finds its operating point itself, so it takes none to work about: "
-        "ESCSpec's u_init is where it starts, and OptimumLimits{.lower = {lo}, .upper = {hi}} its range."
+        "ESCSpec's u_init is where it starts, and OptimumLimits{.lower = lo, .upper = hi} its range."
     );
     if constexpr (!kIntegral && !kPoint) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();

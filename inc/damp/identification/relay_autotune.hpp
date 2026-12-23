@@ -304,7 +304,7 @@ template<typename T, typename... Opts>
  * // The loop rests at y = 1.0 on a command of 0.25: the relay steps 0.2 above and below that
  * constexpr design::OperatingPoint kPoint{.x = {}, .u = {0.25}, .y = {1.0}};
  * constexpr auto kTest = design::relay_test(
- *     {.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *     {.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  *
  * static constinit RelayAutotuner tuner{kTest.as<float>()}; // RelayAutotuner<float>
  *

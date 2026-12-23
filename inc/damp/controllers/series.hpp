@@ -103,7 +103,7 @@ using series_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * constexpr double kTs = 1e-3;
  * constexpr auto   kNotch = design::notch({.center = 80.0, .Q = 1.0}, kTs);
  * constexpr auto   kSpeed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs);
- * constexpr auto   kDrive = design::series(kSpeed, kNotch, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto   kDrive = design::series(kSpeed, kNotch, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kDrive, float> drive; // both designs and the limits are constants of the type
  * float u = drive.step(r, y);                // each period: the PID, the notch, the clamp

@@ -414,7 +414,7 @@ template<size_t NH, typename... Opts>
  * constexpr double kTs = 1e-4;
  * // 50 Hz grid current controller at 10 kHz, clamped to the bus, unwinding over 2 ms
  * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, kTs,
- *                                      design::ActuatorLimits{.lower = {-400.0}, .upper = {400.0}},
+ *                                      design::ActuatorLimits{.lower = -400.0, .upper = 400.0},
  *                                      design::AntiWindup{.tracking_time = 2e-3});
  * static constinit Law<kCurrent, float> current; // each tick: v = current.step(i_ref, i_meas);
  * // Fundamental plus 5th and 7th line harmonics, Kᵢ/h at h·ω₀

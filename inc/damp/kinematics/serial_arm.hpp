@@ -201,7 +201,7 @@ struct [[nodiscard]] SerialArmResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr SerialArmResult<N, U> as() const {
+    constexpr SerialArmResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -301,7 +301,7 @@ public:
      * it is `[ z_j ; 0 ]` (pure translation along the axis), with `z_j` the joint
      * axis and `o_j` the frame origin of `{j}` (both in base coords).
      */
-    [[nodiscard]] constexpr Matrix<6, N, T> jacobian(const damp::array<T, N>& q) const {
+    constexpr Matrix<6, N, T> jacobian(const damp::array<T, N>& q) const {
         return jacobian_from_frames(frames(q));
     }
 
@@ -471,7 +471,7 @@ private:
         return p;
     }
 
-    [[nodiscard]] constexpr Matrix<6, N, T> jacobian_from_frames(const Frames& f) const {
+    constexpr Matrix<6, N, T> jacobian_from_frames(const Frames& f) const {
         Matrix<6, N, T> J{};
         const Vec3<T>   on = static_cast<const Vec3<T>&>(f[N].translation);
         const Vec3<T>   zhat{T{0}, T{0}, T{1}};
@@ -496,7 +496,7 @@ private:
     }
 
     /** @brief The Jacobian an inverse's step solves on: 0 in the rows not @p controlled and in a locked joint's column. */
-    [[nodiscard]] constexpr Matrix<6, N, T> step_jacobian(const Frames& f, const damp::array<bool, 6>& controlled) const {
+    constexpr Matrix<6, N, T> step_jacobian(const Frames& f, const damp::array<bool, 6>& controlled) const {
         Matrix<6, N, T> J = jacobian_from_frames(f);
         for (size_t j = 0; j < N; ++j) {
             const bool moves = chain_.joints[j].upper > chain_.joints[j].lower;
@@ -508,7 +508,7 @@ private:
     }
 
     /** @brief The task error `[Δp ; rotvec(R_target·R_currentᵀ)]` (base frame), 0 in the rows not @p controlled. */
-    [[nodiscard]] static constexpr ColVec<6, T> task_error(const Pose<T>& target, const Pose<T>& current, const damp::array<bool, 6>& controlled) {
+    static constexpr ColVec<6, T> task_error(const Pose<T>& target, const Pose<T>& current, const damp::array<bool, 6>& controlled) {
         const Vec3<T> dp = static_cast<const Vec3<T>&>(target.translation) - static_cast<const Vec3<T>&>(current.translation);
         const Vec3<T> w = (target.orientation * current.orientation.conjugate()).log();
         ColVec<6, T>  e{};
@@ -697,7 +697,7 @@ namespace damp::design {
  * - `invalid_parameter`: a parameter that is not finite, or a joint's lower limit above its upper one.
  */
 template<size_t N, typename T = double>
-[[nodiscard]] constexpr SerialArmResult<N, T> serial_arm(const kinematics::DhChain<N, T>& chain) {
+constexpr SerialArmResult<N, T> serial_arm(const kinematics::DhChain<N, T>& chain) {
     SerialArmResult<N, T> result{};
     result.chain = chain;
     return detail::set_status(result, chain.valid() ? DesignStatus::ok : DesignStatus::invalid_parameter);
@@ -718,7 +718,7 @@ template<size_t N, typename T = double>
  * - `invalid_parameter`: an upper arm or a forearm that is not positive, or a value that is not finite.
  */
 template<typename T>
-[[nodiscard]] constexpr SerialArmResult<6, T> arm_spherical_wrist(const kinematics::SphericalWristGeometry<T>& g) {
+constexpr SerialArmResult<6, T> arm_spherical_wrist(const kinematics::SphericalWristGeometry<T>& g) {
     if (!damp::finite_positive(g.upper_arm) || !damp::finite_positive(g.forearm)) {
         return detail::refused<SerialArmResult<6, T>>(DesignStatus::invalid_parameter);
     }

@@ -282,7 +282,7 @@ template<size_t N, typename P, typename T, typename Spec, typename... Opts>
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, kTs,
- *                                       design::ActuatorLimits{.lower = {-2.5}, .upper = {2.5}});
+ *                                       design::ActuatorLimits{.lower = -2.5, .upper = 2.5});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *
@@ -386,7 +386,7 @@ constexpr auto adrc(const ADRCSpec<T>& spec, const Opts&... opts) {
  * constexpr double kTs = 1e-3;
  * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
  * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0},
- *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *                                     design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *

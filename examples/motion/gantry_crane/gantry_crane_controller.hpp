@@ -30,8 +30,8 @@ inline constexpr double kTs = 0.1;        // [s]
 inline constexpr double kSpeedMax = 1.0;  // [m/s], the drive's speed
 inline constexpr double kAccelMax = 0.5;  // [m/s²], and its ramp
 
-inline constexpr design::ActuatorLimits     kSpeed{.lower = {-kSpeedMax}, .upper = {kSpeedMax}};
-inline constexpr design::ActuatorRateLimits kRamp{.lower = {-kAccelMax}, .upper = {kAccelMax}};
+inline constexpr design::ActuatorLimits     kSpeed{.lower = -kSpeedMax, .upper = kSpeedMax};
+inline constexpr design::ActuatorRateLimits kRamp{.lower = -kAccelMax, .upper = kAccelMax};
 
 /**
  * @brief The crane at a cable length [m]

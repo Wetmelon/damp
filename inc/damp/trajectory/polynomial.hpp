@@ -66,7 +66,7 @@ struct [[nodiscard]] PolyTrajectoryResult {
 
     /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
     template<typename U>
-    [[nodiscard]] constexpr PolyTrajectoryResult<Order, damp::remove_const_t<U>> as() const {
+    constexpr PolyTrajectoryResult<Order, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -75,7 +75,7 @@ namespace detail {
 
 /** @brief A refused polynomial move that holds its start position @p p0. */
 template<size_t Order, typename T>
-[[nodiscard]] constexpr PolyTrajectoryResult<Order, T> failed_poly(T p0, DesignStatus status) {
+constexpr PolyTrajectoryResult<Order, T> failed_poly(T p0, DesignStatus status) {
     PolyTrajectoryResult<Order, T> p{};
     p.coeffs[0] = p0;
     p.end_position = p0;
@@ -100,7 +100,7 @@ template<size_t Order, typename T>
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4
  */
 template<size_t Order, typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
+constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
     const trajectory::Jet<(Order + 1) / 2, T>& bc_start,
     const trajectory::Jet<(Order + 1) / 2, T>& bc_end,
     T                                          duration
@@ -181,7 +181,7 @@ template<size_t Order, typename T = double>
  * @param duration Length of the move [s], > 0
  */
 template<size_t Order, typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
+constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
     const MoveEnd<T>& bc_start,
     const MoveEnd<T>& bc_end,
     T                 duration
@@ -214,7 +214,7 @@ template<size_t Order, typename T = double>
  * - `invalid_parameter`: a height that is not finite.
  */
 template<size_t Order, typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_rise(T h = T{1}) {
+constexpr PolyTrajectoryResult<Order, T> poly_rise(T h = T{1}) {
     constexpr size_t      D = (Order + 1) / 2;
     trajectory::Jet<D, T> start{};
     trajectory::Jet<D, T> end{};

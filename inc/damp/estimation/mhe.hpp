@@ -85,7 +85,7 @@
  * @code
  * constexpr double kTs = 0.1;
  * // Level estimator that can never report a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -161,7 +161,7 @@ namespace design {
  *
  * @code
  * // A level estimator that never reports a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -380,7 +380,7 @@ constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{},
  * // A tank: its level h [m] falls by 5 %/s through the outlet and rises 0.1 m/s per unit of inflow u
  * constexpr double     kTs = 0.1;
  * constexpr StateSpace kTank{.A = Matrix{{-0.05}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}};
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}}; // the level is never below 0
+ * constexpr design::StateLimits level{.states = {0}, .lower = 0.0}; // the level is never below 0
  * constexpr auto kRes = design::mhe<8>(kTank, kTs, design::KalmanNoise{.Q = 1e-4, .R = 1e-4}, level);
  * static constinit MHE estimator{kRes.as<float>()}; // a failed design does not compile
  *
@@ -1442,7 +1442,7 @@ private:
      * @brief The state the estimator starts from and reset() returns to: the design's InitialEstimate, absolute,
      *        which set_operating_point leaves where it is; else 0, or the point about one, wherever it is now.
      */
-    [[nodiscard]] constexpr ColVec<NXK, T> start_estimate() const {
+    constexpr ColVec<NXK, T> start_estimate() const {
         if constexpr (kPoint) {
             return art.start_absolute ? art.initial_estimate : point_.x;
         } else {
@@ -1458,7 +1458,7 @@ private:
      * that is not finite. Before the first sample it is the seed's: P₀, taken over the same period, or P∞, which
      * is a prediction's already.
      */
-    [[nodiscard]] constexpr Matrix<NXW, NXW, T> estimate_factor() const {
+    constexpr Matrix<NXW, NXW, T> estimate_factor() const {
         Matrix<NXW, NXW, T> S = S_;
         ColVec<NXW, T>      none{}; // the covariance alone: no estimate moves
         for (size_t k = empty_; k <= NH; ++k) {

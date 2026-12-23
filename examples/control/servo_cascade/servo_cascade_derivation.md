@@ -20,7 +20,7 @@ $`R = 0.5\,\Omega`$, $`L = 0.5\,\mathrm{mH}`$ (an electrical pole at 1000 rad/s)
 ## Inner loop: current PI at 10 kHz
 
 ```cpp
-design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}})
+design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = -v_max, .upper = v_max})
 ```
 
 The PI is designed on the winding alone, $`L\,\dot i = -R\,i + v`$, its poles placed at 3000 rad/s. The back-EMF it leaves out is a slow disturbance to it. It is not left out of the cascade: `close_loop` closes the PI on the whole motor.
@@ -40,7 +40,7 @@ design::state_feedback(current_loop,
                        design::BrysonWeights{.y_max = {0.1}, .u_max = {i_max}},
                        design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 0.0, 0.0), .R = kEncoderStep * kEncoderStep / 12.0},
                        design::IntegralAction{.integral_max = 0.002}, design::SetpointWeights{.b = 0.0},
-                       design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}})
+                       design::ActuatorLimits{.lower = -i_max, .upper = i_max})
 ```
 
 The model is already discrete at 1 ms, so the call takes no `Ts`.

@@ -483,7 +483,7 @@ IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
  * static constexpr auto kRes = design::mpc<30, 5>(
  *     cart, kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.01},
  *     design::HoldSteps{1, 2, 4, 8, 15},
- *     design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}},
+ *     design::ActuatorLimits{.lower = -1.0, .upper = 1.0},
  *     design::TrackedOutputs{});
  * static constinit Law<kRes, float> law;
  * @endcode
@@ -546,7 +546,7 @@ HoldSteps(size_t (&&)[NH]) -> HoldSteps<NH>;
  *     car, kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.01},
  *     design::MeasuredDisturbance{.Bd = -9.81}, // d = the grade
  *     design::DisturbancePreview{},
- *     design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}},
+ *     design::ActuatorLimits{.lower = -1.0, .upper = 1.0},
  *     design::TrackedOutputs{});
  *
  * static constinit Law<kRes, float> law;
@@ -740,7 +740,7 @@ struct MPCCoupling {
     ColVec<NCL, T>     scale{};    ///< Each row's scale factor in the QP
 
     /** @brief The rows at the input @p u and the output @p y, at rest: what a limit about an operating point is less. */
-    [[nodiscard]] constexpr ColVec<NCL, T> at(const ColVec<NU, T>& u, const ColVec<NY, T>& y) const { return ColVec<NCL, T>((Eu * u) + (Ey * y)); }
+    constexpr ColVec<NCL, T> at(const ColVec<NU, T>& u, const ColVec<NY, T>& y) const { return ColVec<NCL, T>((Eu * u) + (Ey * y)); }
 
     /** @brief The rows in another scalar. */
     template<typename U>

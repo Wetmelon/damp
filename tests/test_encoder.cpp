@@ -79,7 +79,7 @@ TEST_SUITE("Quadrature encoder & speed") {
 
     TEST_CASE("the first sample counts nothing, whatever the levels of a shaft at rest (#516)") {
         for (const QuadMode mode : {QuadMode::X1, QuadMode::X2, QuadMode::X4}) {
-            for (const damp::pair<bool, bool> rest : {damp::pair{false, false}, damp::pair{false, true}, damp::pair{true, false}, damp::pair{true, true}}) {
+            for (const auto& rest : {damp::pair{false, false}, damp::pair{false, true}, damp::pair{true, false}, damp::pair{true, true}}) {
                 QuadratureDecoder d{mode};
                 for (int again = 0; again < 2; ++again) {
                     for (int k = 0; k < 3; ++k) {

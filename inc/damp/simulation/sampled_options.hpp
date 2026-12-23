@@ -36,7 +36,7 @@ namespace damp::design {
  * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
  * constexpr double kTs = 0.1; // [s]
  * constexpr auto kPi =
- *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  *
  * bool simulate() {
  *     PIController<double> pi{kPi};
@@ -70,7 +70,7 @@ struct LogStride {
  * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
  * constexpr double kTs = 0.1; // [s]
  * constexpr auto kPi =
- *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  *
  * bool simulate() {
  *     PIController<double> pi{kPi};

@@ -138,7 +138,7 @@ struct [[nodiscard]] ScheduleResult {
      *        its `as<U>()` refuses it, as an MPC's whose Hessian does not factor in U
      */
     template<typename U>
-    [[nodiscard]] constexpr ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> as() const {
+    constexpr ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> as() const {
         ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> out{};
         out.points = damp::as<U>(points);
         for (size_t i = 0; i < NP; ++i) {
@@ -827,7 +827,7 @@ struct MpcRegime {
  * estimate where it is, where the scalar T loses that rank.
  */
 template<size_t ND, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX - ND + NY, T> motion_inverse(const StateSpace<NX, NU, NY, T>& m) {
+constexpr Matrix<NX, NX - ND + NY, T> motion_inverse(const StateSpace<NX, NU, NY, T>& m) {
     constexpr size_t        NXE = NX - ND;
     Matrix<NXE + NY, NX, T> motion{};
     mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
@@ -1040,7 +1040,7 @@ using schedule_table_t = decltype(schedule_table_of<Live, T>(damp::declval<const
  *        status of a design that T refuses, an MPC's whose Hessian does not factor there
  */
 template<typename T, typename D, size_t NP, typename U>
-[[nodiscard]] constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& res) {
+constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& res) {
     if (!res.success) {
         return res.status;
     }
@@ -1138,7 +1138,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * @code
  * // A valve whose gain rises with the pressure, and noise of 0.05 bar on the pressure read
  * static constexpr auto kTable = design::schedule({1.0, 2.0, 4.0}, [](double bar) {
- *     return design::mpc<20, 4>(flow_at(bar), kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}, design::TrackedOutputs{});
+ *     return design::mpc<20, 4>(flow_at(bar), kTs, design::MPCCost{}, design::ActuatorLimits{.lower = 0.0, .upper = 1.0}, design::TrackedOutputs{});
  * }, design::SwitchHysteresis{.margin = 0.1});
  * @endcode
  *

@@ -384,7 +384,7 @@ write_pwm(u);                   // one input: a number
 
 **PID:** call `design::pid(model, Ts, rule, opts...)` → `PIDController`. The model is an `FOPDT`, a relay test's `Ultimate`, or a continuous plant, and the rule is `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles{…}`. A discrete plant has its own period, so its call leaves out `Ts`: `design::pid(plant, rule, opts...)`, with `LoopShape`, or `Poles{…}` on a plant of one state. For gains you have, call `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`.
 
-The limits are an option of the call, `design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code. Only when a stage after the law clamps the command do you call `back_calculate()`. The actuator limits are all the anti-windup a PID needs: the integral holds against them, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, you can change gains and limits at run time, between ticks ([Who owns a law](guide.md#who-owns-a-law)). Read them, change them, and set them: `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
+The limits are an option of the call, `design::ActuatorLimits{.lower = -12.0, .upper = 12.0}`, not extra ISR code. Only when a stage after the law clamps the command do you call `back_calculate()`. The actuator limits are all the anti-windup a PID needs: the integral holds against them, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, you can change gains and limits at run time, between ticks ([Who owns a law](guide.md#who-owns-a-law)). Read them, change them, and set them: `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
 
 ## Coming from Python Control / SciPy
 

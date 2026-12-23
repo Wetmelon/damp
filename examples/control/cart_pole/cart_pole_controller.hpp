@@ -96,7 +96,7 @@ inline constexpr auto lqg = design::state_feedback(
     design::LQRCost{.Q = Q, .R = R},
     design::KalmanNoise{.Q = process_noise, .R = encoder_noise},
     design::TrackedOutputs{.outputs = {0}},
-    design::ActuatorLimits{.lower = {-force_max}, .upper = {force_max}}
+    design::ActuatorLimits{.lower = -force_max, .upper = force_max}
 );
 
 } // namespace damp::examples_cart_pole

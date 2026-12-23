@@ -286,7 +286,7 @@ template<typename T, typename... Opts>
  * constexpr auto   kValve = design::actuator_map(kFlow,
  *                                                design::ActuatorCurve{.command = {-1.0, -0.5, 0.0, 0.5, 1.0}, .output = {-30.0, -10.0, 0.0, 10.0, 30.0}},
  *                                                design::DeadZone{.lower = -0.2, .upper = 0.2},
- *                                                design::ActuatorLimits{.lower = {-1.1}, .upper = {1.1}}); // the coil's current [A]
+ *                                                design::ActuatorLimits{.lower = -1.1, .upper = 1.1}); // the coil's current [A]
  *
  * static constinit Law<kValve, float> valve; // the law, the curve, and the limits are constants of the type
  * float amps = valve.step(r, y);             // each period: the PID, the inverse, the clamp
