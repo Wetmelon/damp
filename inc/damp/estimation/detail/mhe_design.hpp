@@ -469,10 +469,12 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 
     mhe_rows(art);
 
-    // chol(H) too, which the window's own factor implies in exact arithmetic but not to its rounding: of random
+    // The first state's block too, M_a + Π₀, which the tick factors for a full window (MHE::refactor): its last pivot
+    // can be lost to rounding where every other block and H keep theirs, and no full window would then solve.
+    // And chol(H), which the window's own factor implies in exact arithmetic but not to its rounding: of random
     // float windows far out of scale, a quarter of those that its factor takes and chol(H) refuses gave an estimate
     // more than 1 % off the window's exact answer, against 3 % of those that both take (#660).
-    if (!form_window_factor(art) || !mat::cholesky(art.hessian())) {
+    if (!form_window_factor(art) || !mhe_factor_holds(art) || !mat::cholesky(art.hessian())) {
         return set_status(art, DesignStatus::singular);
     }
     return set_status(art, DesignStatus::ok);

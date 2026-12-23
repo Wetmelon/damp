@@ -566,6 +566,52 @@ TEST_CASE("MHE refuses a float deployment whose arrival weight does not factor i
     CHECK(MHE{art.as<double>()}.valid());
 }
 
+namespace {
+
+/** @brief Whether the QP of @p res solves on each update with a full window, of 40. */
+template<typename Result>
+bool full_windows_solve(const Result& res) {
+    using T = Result::scalar;
+    MHE  est{res};
+    bool solved = true;
+    for (size_t k = 0; k < 40; ++k) {
+        est.update(ColVec<1, T>{damp::sin(static_cast<T>(0.3) * static_cast<T>(k))});
+        solved = solved && (k < Result::shape.nh || est.last_qp_status() == QPStatus::Success);
+        est.predict(ColVec<1, T>{T{0}});
+    }
+    return solved;
+}
+
+} // namespace
+
+TEST_CASE("MHE refuses a float design whose full window does not factor on the tick") {
+    //! Its first state's block, the arrival's weight and what the readings say, loses its last pivot to float's
+    //! rounding, where the window's other blocks and its Hessian keep theirs. The design succeeded, valid() was
+    //! true, and no full window solved.
+    static constexpr StateSpace<2, 1, 1, float, 1, 1> plant{
+        .A = {{-2.68F, 2.21F}, {0.722F, 0.668F}},
+        .B = {{0.0F}, {1.0F}},
+        .C = {{0.552F, -0.322F}},
+        .G = {{0.105F}, {11.8F}}
+    };
+    constexpr float                         Ts = 0.028F;
+    constexpr design::KalmanNoise           noise{.Q = 4.04F, .R = 3.25F};
+    constexpr design::OutputDelay<1, float> late{0.4F * Ts};
+
+    static constexpr auto refused = design::mhe<5>(plant, Ts, noise, late);
+    static_assert(refused.status == design::DesignStatus::singular);
+    CHECK_FALSE(MHE{refused}.valid());
+
+    //! At run time the rounding depends on the build: refused, or an estimator whose windows solve.
+    const auto here = design::mhe<5>(plant, Ts, noise, late);
+    CHECK((!here.success || full_windows_solve(here)));
+
+    //! In double it runs.
+    const auto fine = design::mhe<5>(damp::as<double>(plant), 0.028, design::KalmanNoise{.Q = 4.04, .R = 3.25}, design::OutputDelay<1>{0.0112});
+    REQUIRE(fine.success);
+    CHECK(full_windows_solve(fine));
+}
+
 TEST_CASE("MHE with a delay state it estimates deploys in float: an InputDisturbance on a delayed input") {
     static constexpr auto art = design::mhe<3>(
         StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}, 0.01,

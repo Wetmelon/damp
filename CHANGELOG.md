@@ -190,6 +190,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), and the design hard rows that each meet it and not together (#732), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
 - A `KalmanFilter` copied with its type deduced, `KalmanFilter b = a;`, keeps the scalar of the filter it copies, where a `double` one became a `float` filter.
 - An `InputDisturbance` beside an `OutputDelay` alone left out of the filter's noise what the load's walk does to the plant within a period. The gain hardly moves with an ordinary encoder, and by up to 21 % with a far more precise sensor.
+- `design::mhe` refuses (`singular`) a design whose full window its estimator could not solve, mostly in `float` with a late reading. It reported success and `valid()`, and the estimator then refused every reading once its window was full.
 
 ## [0.7.0] — 2026-12-21
 
