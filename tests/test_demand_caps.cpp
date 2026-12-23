@@ -189,6 +189,7 @@ void check_far(About& law, Hand& hand, const ColVec<4, float>& x_op, int ticks) 
     int                         capped = 0;
     const float                 u_op = static_cast<float>(kFar.u(0));
     const float                 y_op = static_cast<float>(kFar.y(0));
+    const float                 largest_term = static_cast<float>(damp::abs(kHandNested.K(0, 0) * 30.0)); // K(0)*dx(0): 492, of which the command is what is left
     for (int k = 0; k < ticks; ++k) {
         const float            wave = damp::sin(0.013f * static_cast<float>(k));
         const ColVec<4, float> dx{30.0f * wave, 3.0f * damp::cos(0.021f * static_cast<float>(k)), 0.01f * wave, 0.02f * wave};
@@ -201,7 +202,7 @@ void check_far(About& law, Hand& hand, const ColVec<4, float>& x_op, int ticks) 
         const float r = handed_over(y_op + 0.5f);
         const float u = law.step(r, x);
         const float u_hand = hand.step(handed_over(r - y_op), dx_hand) + u_op;
-        CHECK(within_ulps(u, u_hand, 64.0f, 4.0f));
+        CHECK(within_ulps(u, u_hand, 4.0f, largest_term));
         capped += (damp::abs(u_hand - u_op - free.step(handed_over(r - y_op), dx_hand)) > 1e-3f) ? 1 : 0;
     }
     CHECK(capped > ticks / 10);
