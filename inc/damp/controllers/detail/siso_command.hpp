@@ -15,6 +15,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/design/detail/limit_options.hpp"
+#include "damp/design/options.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -56,7 +58,7 @@ namespace detail {
  * The runtime holds both limits and checks its design at run time, the default. A `constexpr`
  * design's Law<kRes, T> and its ::Tunable take it from the design (siso_shape_of): a limit the
  * design leaves out (an ActuatorLimits or ActuatorRateLimits that bounds nothing, or none) is no code and
- * no RAM, and set_limits refuses to add it (false, nothing changed). Their design is checked where
+ * no RAM, and set_limits of it does not compile (limits_held). Their design is checked where
  * the Law is declared, so valid() is true with no flag and no branch (Validity).
  */
 struct SisoShape {
@@ -145,14 +147,6 @@ template<typename T, typename L>
     }
 }
 
-/** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say (detail::Access). */
-template<typename L>
-inline constexpr bool holds_actuator_limit_v = Access::holds_actuator_limit<L>;
-
-/** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say (detail::Access). */
-template<typename L>
-inline constexpr bool holds_move_limit_v = Access::holds_move_limit<L>;
-
 /**
  * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>
  *        reads in place of limit members, in the runtime's scalar
@@ -208,6 +202,9 @@ struct ConstantSisoLimits {
     }(); ///< An ESC's estimate of the optimum's (OptimumLimits)
     static constexpr SisoPoint<T> point = siso_point_of<T>(design); ///< The point a design about one works about, u_op and y_op
 };
+
+/** @brief The limits a SISO law's set_limits takes, on its command and the command's move: what a law with no other holds. */
+using command_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 
 /** @brief Where a SISO law's limits are: members (void), the default. */
 template<typename Gains>
@@ -283,6 +280,10 @@ public:
     static constexpr bool holds_actuator = Shape.actuator;           ///< The box on u is held
     static constexpr bool holds_actuator_rate = Shape.actuator_rate; ///< The box on u's rate is held
     static constexpr bool holds_point = Shape.point;                 ///< The law works about an operating point
+
+    /** @brief Whether the box of the option kind @p Kind is held: ActuatorLimits' or ActuatorRateLimits'. */
+    template<typename Kind>
+    static constexpr bool holds = (damp::is_same_v<Kind, kind::ActuatorLimits> && holds_actuator) || (damp::is_same_v<Kind, kind::ActuatorRateLimits> && holds_actuator_rate);
 
 private:
     // ---- members ------------------------------------------------------------------------
@@ -362,6 +363,9 @@ public:
             return rate_.move;
         }
     }
+
+    /** @brief Both limits, as a law with no other stores them (unbounded where none is held). */
+    [[nodiscard]] constexpr CommandLimits<T> limits() const { return {.actuator = actuator(), .actuator_rate = actuator_rate()}; }
 
     /** @brief Both limits are boxes: every end finite (∓max() for none), no lower end above its upper one. */
     [[nodiscard]] constexpr bool valid() const { return actuator().valid() && actuator_rate().valid(); }

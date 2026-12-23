@@ -25,7 +25,8 @@
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
  * | `refit(...)`, `refit_filter(...)` | Scheduled, moving the estimate of an MPC's filter onto another design's model, through the MPC |
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
- * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
+ * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
+ * | `actuator_move()` | Cascade and the composites, on a SISO law's move limit |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
  * Each is a forward, so reading through Access costs nothing.
@@ -95,25 +96,32 @@ struct Access {
         solver.take_prepared(other);
     }
 
-    /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
-    template<typename L>
-    static constexpr bool holds_actuator_limit = [] {
-        if constexpr (requires { L::holds_actuator_limit; }) {
-            return static_cast<bool>(L::holds_actuator_limit);
+    /** @brief Whether the law @p L holds a limit of the option kind @p Kind: its holds_limit<Kind>, or true for a law that does not say. */
+    template<typename L, typename Kind>
+    static constexpr bool holds_limit = [] {
+        if constexpr (requires { L::template holds_limit<Kind>; }) {
+            return static_cast<bool>(L::template holds_limit<Kind>);
         } else {
             return true;
         }
     }();
 
-    /** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say. */
+    /** @brief Whether the law @p L gives its limits as it stores them, limits(). */
     template<typename L>
-    static constexpr bool holds_move_limit = [] {
-        if constexpr (requires { L::holds_move_limit; }) {
-            return static_cast<bool>(L::holds_move_limit);
-        } else {
-            return true;
-        }
-    }();
+    static constexpr bool has_limits = requires(const L& law) { law.limits(); };
+
+    /** @brief Returns the limits in force of a law that has them (has_limits), in their storage: every kind, those it does not hold unbounded. */
+    template<typename L>
+        requires has_limits<L>
+    [[nodiscard]] static constexpr auto limits(const L& law) {
+        return law.limits();
+    }
+
+    /** @brief Puts a whole storage of limits in force on a law; false, nothing changed, where it refuses them. */
+    template<typename L, typename Limits>
+    [[nodiscard]] static constexpr bool take_limits(L& law, const Limits& lim) {
+        return law.take_limits(lim);
+    }
 
     /** @brief Whether the law @p L gives the box on one tick's move, actuator_move(). */
     template<typename L>

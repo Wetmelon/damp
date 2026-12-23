@@ -160,8 +160,8 @@ std::array<T, 7> fields(const design::RepetitiveGains<T, M>& g) {
 /** @brief The limits of @p law as numbers: the command's box, or none. */
 template<typename L>
 auto limits_of(const L& law) {
-    if constexpr (requires { law.limits(); }) {
-        return std::array{law.limits().actuator.lower(0), law.limits().actuator.upper(0)};
+    if constexpr (requires { law.actuator_limits(); }) {
+        return std::array{law.actuator_limits().lower[0], law.actuator_limits().upper[0]};
     } else {
         return std::array<int, 0>{};
     }
@@ -228,13 +228,11 @@ void check_spelling(const L& at_start, const R& res, Spoil spoil) {
 
     // From the same memory, at rest, it is the law built from the redesign, a handover included, inside the limits it kept.
     law.reset();
-    if constexpr (requires { fresh.set_limits(law.limits()); }) {
-        auto lim = fresh.limits();
-        lim.actuator = law.limits().actuator;
-        if constexpr (requires { lim.actuator_rate; }) {
-            lim.actuator_rate = law.limits().actuator_rate;
+    if constexpr (requires { fresh.set_limits(law.actuator_limits()); }) {
+        REQUIRE(fresh.set_limits(law.actuator_limits()));
+        if constexpr (requires { law.actuator_rate_limits(); }) {
+            REQUIRE(fresh.set_limits(law.actuator_rate_limits()));
         }
-        REQUIRE(fresh.set_limits(lim));
         fresh.reset();
     }
     CHECK(worst<T>(law, fresh, 0, 100) <= kTol<T>);
@@ -311,7 +309,7 @@ TEST_SUITE("SISO redesign at run time") {
         CHECK(law.optimum() == sought);
 
         typename Law<kEscTurned, T>::Dense built{damp::as<T>(kEscTurned)};
-        REQUIRE(built.set_limits(law.limits()));
+        REQUIRE(built.set_limits(law.actuator_limits(), law.optimum_limits()));
         law.reset();
         CHECK(law.optimum() == static_cast<T>(0.2));
         CHECK(worst<T>(law, built, 0, 200) <= kTol<T>);

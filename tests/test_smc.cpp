@@ -207,8 +207,8 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         g.b0 = 4.0;
         REQUIRE(law.set_gains(g));
         CHECK(law.step(1.0, 0.0) == doctest::Approx(0.5)); // k/b₀
-        auto lim = law.limits();
-        lim.actuator = {.lower = -0.25, .upper = 0.25};
+        auto lim = law.actuator_limits();
+        lim = {.lower = -0.25, .upper = 0.25};
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(1.0, 0.0) == 0.25);
         auto neg = g;

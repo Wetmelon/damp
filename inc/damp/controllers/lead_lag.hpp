@@ -37,9 +37,10 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/lead_lag_stage.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/lead_lag_rules.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
@@ -174,7 +175,7 @@ struct [[nodiscard]] LeadLagResult {
     using FadeTime = detail::maybe<kHandover, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
-    CommandLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
+    detail::CommandLimits<T>         limits{};                            ///< Initial limits on the output and output rate
     T                                Ts{};                                ///< Fixed-rate tick sample period [s]
     bool                             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
@@ -1088,8 +1089,8 @@ constexpr auto lead_lag(const LeadLagGains<T>& gains, const Opts&... opts) {
  * @endcode
  *
  * @par Limits and anti-windup
- * The output's move is clamped into `limits().actuator_rate` times Ts, then the output into
- * `limits().actuator`. The last section's recursion runs on the clamped output, so the slow pole of
+ * The output's move is clamped into `actuator_rate_limits()` times Ts, then the output into
+ * `actuator_limits()`. The last section's recursion runs on the clamped output, so the slow pole of
  * a lag does not charge toward its DC gain behind the clamp. The sections before the last run on
  * their own outputs. Where a stage after the compensator clamps, `back_calculate(u_sat)` puts the
  * recursion on the output that went out.
@@ -1135,7 +1136,8 @@ constexpr auto lead_lag(const LeadLagGains<T>& gains, const Opts&... opts) {
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | set_gains(res) | installs another design of as many sections at the same sample period, and keeps the limits and the memory |
  * | operating_point(), set_operating_point(op) | the point the compensator works about, u_op and y_op, on a design about one; moves it at run time |
- * | limits(), set_limits(lim) | the limits on the output and its move (`design::CommandLimits`); changes them at run time |
+ * | actuator_limits(), actuator_rate_limits() | the limits on the output and on its rate, as the design's options |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command(), sample_time() | the last output; the sample period |
  * | valid(), reset() | whether the compensator runs; clears the sections, the last output, and a handover's mismatch |
  *
@@ -1178,11 +1180,9 @@ class LeadLagController {
 
     friend struct detail::Access; // the hooks Cascade and the composites read
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind>;
 
     // ---- members ------------------------------------------------------------------------
 
@@ -1272,7 +1272,7 @@ public:
      *        output starts from @p u.
      *
      * The sections before the last run on @p e. The last one's memory is preloaded so that a `step`
-     * at the same @p e returns @p u clamped into `limits().actuator`. @p u is recorded as the
+     * at the same @p e returns @p u clamped into `actuator_limits()`. @p u is recorded as the
      * output applied, so the first move is from it. A last section with its pole at `p = 2/Ts`,
      * at the origin of the z-plane, has no memory of its output to preload: the next `step` returns the law's own
      * output, or with a `design::Handover` @p u clamped into the actuator limits, the mismatch
@@ -1315,24 +1315,31 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return design::CommandLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the command's rate in force, per second: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
+     * It takes the options that the design takes, `ActuatorLimits` and `ActuatorRateLimits`: one or both,
+     * in any order. An end left out is unbounded. To move one end, change it on what the getter returns:
+     * `auto lim = law.actuator_limits(); lim.upper = 0.8f;`. Refused as a whole (false, nothing changed)
+     * for an end that is NaN or ±Inf, or a lower end above its upper one. A limit that the design of a
+     * `Law<kRes, T>::Tunable` left out does not compile, and `::Dense` takes it. A `Law<kRes, T>`,
+     * whose limits are constants of the type, has no `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::command_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1539,7 +1546,17 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    /** @brief Returns the limits as the law stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::CommandLimits<T> limits() const { return cmd_.limits(); }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::CommandLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    /** @brief Returns the limits on one tick's move, the rate limits times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 

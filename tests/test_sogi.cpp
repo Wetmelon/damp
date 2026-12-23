@@ -582,7 +582,7 @@ TEST_SUITE("sogi_fll") {
         REQUIRE(static_cast<double>(fll.frequency()) == doctest::Approx(60.0).epsilon(0.02));
         const T bandpass = fll.in_phase();
 
-        auto lim = fll.limits();
+        auto lim = fll.frequency_limits();
         CHECK(lim.lower == T{0.5});
         lim = {.lower = T{45}, .upper = T{55}};
         CHECK(fll.set_limits(lim));
@@ -590,7 +590,7 @@ TEST_SUITE("sogi_fll") {
         CHECK(fll.in_phase() == bandpass);
         lim.lower = T{60}; // above the upper end: not a band
         CHECK_FALSE(fll.set_limits(lim));
-        CHECK(fll.limits().lower == T{45});
+        CHECK(fll.frequency_limits().lower == T{45});
 
         CHECK(fll.set_gains({.frequency = T{48}, .gain = T{1}, .fll_gain = T{5}}));
         CHECK(static_cast<double>(fll.frequency()) == doctest::Approx(55.0)); // the new start is the next reset()'s

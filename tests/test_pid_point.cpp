@@ -142,47 +142,47 @@ TEST_SUITE("PID about an operating point") {
             Law<kPiClampedFar, float>  law;
             Law<kPiClampedHand, float> hand;
             check_far(law, hand);
-            CHECK(law.limits().integral.upper(0) == 4097.0f);
+            CHECK(law.integral_limits().upper[0] == 4097.0f);
         }
         SUBCASE("its ::Tunable") {
             Law<kPiClampedFar, float>::Tunable  law;
             Law<kPiClampedHand, float>::Tunable hand;
             check_far(law, hand);
         }
-        SUBCASE("the runtime from the result: limits() reads them absolute, and set_limits and set_operating_point keep them so") {
+        SUBCASE("the runtime from the result: integral_limits() reads them absolute, and set_limits and set_operating_point keep them so") {
             PIDController law{kPiClampedFar.as<float>()};
             PIDController hand{kPiClampedHand.as<float>()};
             check_far(law, hand);
-            CHECK(law.limits().integral.lower(0) == 4090.0f);
-            CHECK(law.limits().integral.upper(0) == 4097.0f);
-            auto lim = law.limits();
-            lim.integral = Bounds<1, float>{.lower = {4091.0f}, .upper = {4099.0f}};
+            CHECK(law.integral_limits().lower[0] == 4090.0f);
+            CHECK(law.integral_limits().upper[0] == 4097.0f);
+            auto lim = law.integral_limits();
+            lim = {.lower = {4091.0f}, .upper = {4099.0f}};
             REQUIRE(law.set_limits(lim));
-            CHECK(law.limits().integral.lower(0) == 4091.0f);
+            CHECK(law.integral_limits().lower[0] == 4091.0f);
             CHECK(law.i_term() <= 4099.0f - 4096.0f);
             REQUIRE(law.set_operating_point(design::OperatingPoint{.x = {4000.0f}, .u = {4000.0f}, .y = {4000.0f}}));
-            CHECK(law.limits().integral.lower(0) == 4091.0f);
-            CHECK(law.limits().integral.upper(0) == 4099.0f);
+            CHECK(law.integral_limits().lower[0] == 4091.0f);
+            CHECK(law.integral_limits().upper[0] == 4099.0f);
         }
         SUBCASE("limits that no point holds exactly stay as set, however often the point moves") {
             PIDController law{kPiClampedFar.as<float>()};
-            auto          lim = law.limits();
-            lim.integral = Bounds<1, float>{.lower = {handed_over(4090.3f)}, .upper = {handed_over(4097.7f)}};
+            auto          lim = law.integral_limits();
+            lim = {.lower = {handed_over(4090.3f)}, .upper = {handed_over(4097.7f)}};
             REQUIRE(law.set_limits(lim));
-            CHECK(law.limits().integral.upper(0) == lim.integral.upper(0));
+            CHECK(law.integral_limits().upper[0] == lim.upper[0]);
             for (int i = 0; i < 1000; ++i) {
                 const float u_op = handed_over(static_cast<float>(i) * 7.3f); // formed from the box less the last point, the limits walked off by an ulp
                 REQUIRE(law.set_operating_point(design::OperatingPoint{.x = {u_op}, .u = {u_op}, .y = {u_op}}));
             }
-            CHECK(law.limits().integral.lower(0) == lim.integral.lower(0));
-            CHECK(law.limits().integral.upper(0) == lim.integral.upper(0));
+            CHECK(law.integral_limits().lower[0] == lim.lower[0]);
+            CHECK(law.integral_limits().upper[0] == lim.upper[0]);
         }
     }
 
     TEST_CASE("At the point the law commands u_op, and track hands over in absolute units") {
         PIController law{kPiFar.as<float>()};
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
-        CHECK(law.limits().actuator.upper(0) == static_cast<float>(kHigh)); // absolute, as given
+        CHECK(law.actuator_limits().upper[0] == static_cast<float>(kHigh)); // absolute, as given
         law.track(4090.0f, 4096.0f, 4096.5f);
         CHECK(within_ulps(law.step(4096.0f, 4096.5f), 4090.0f, 16.0f, 4096.0f)); // bumpless
         PDController pd{kPdFar.as<float>()};
@@ -288,8 +288,8 @@ TEST_SUITE("PID about an operating point") {
             static_cast<void>(moved.step(T{1}, T{0}));
             static_cast<void>(fresh.step(T{1}, T{0}));
         }
-        CHECK(redesigned.limits().integral.lower(0) == T{-1});
-        CHECK(redesigned.limits().integral.upper(0) == T{1});
+        CHECK(redesigned.integral_limits().lower[0] == T{-1});
+        CHECK(redesigned.integral_limits().upper[0] == T{1});
         CHECK(T{10} + redesigned.i_term() <= T{1}); // u_op + I inside the absolute limits
         CHECK(within_ulps(redesigned.i_term(), moved.i_term(), T{16}, T{10}));
         CHECK(within_ulps(redesigned.last_command(), fresh.last_command(), T{16}, T{10}));

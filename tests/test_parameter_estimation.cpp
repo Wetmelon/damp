@@ -355,7 +355,7 @@ TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its 
     static_assert(kEst.success);
     CHECK(kEst.rls.lambda == doctest::Approx(damp::exp(-Ts / 10.0)));
     static constinit FirstOrderPlantEstimator<float> est{kEst};
-    CHECK(est.limits().parameters.upper(0) == 1.0f);
+    CHECK(est.parameter_limits().upper[0] == 1.0f);
     CHECK(est.gains().memory == 10.0f);
 
     // A sample that is not finite is refused, and drops the pair it would have started.

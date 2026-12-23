@@ -11,8 +11,7 @@
  *        options of design::state_feedback, design::mpc and the SISO designs (ActuatorLimits of
  *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
  *        disturbance estimate, of design::state_feedback, design::mpc, design::innovation_dob and
- *        design::dob; and the limits a law takes at run time, CommandLimits (a SISO law's) and
- *        StateFeedbackLimits (an LQ law's)
+ *        design::dob; and StateFeedbackLimits, the limits an LQ law takes at run time
  *
  * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...) and
  * actuator_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -24,6 +23,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/lq_shape.hpp" // IWYU pragma: export (StateFeedbackLimits<LqShape{…}, T>)
 #include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -55,17 +55,18 @@ namespace damp::design {
  * float heater_tick(float r, float y) {
  *     return heater.step(r, y); // inside [0, 1], the integral held against the clamp
  * }
- * bool derate() { // at run time, a weaker supply: at most 80 %
- *     auto lim = heater.limits();
- *     lim.actuator.upper[0] = 0.8f;
+ * bool derate() { // at run time, a weaker supply: at most 80 %, and the other limits stay
+ *     auto lim = heater.actuator_limits();
+ *     lim.upper = 0.8f;
  *     return heater.set_limits(lim); // false, and nothing changed, for a box that is not one
  * }
  * @endcode
  *
  * How a design applies the limits is on that design's page: an LQ law or a PID clamps its command,
- * and an MPC's QP constrains it. `set_limits()` changes them at run time
- * (`StateFeedbackLimits::actuator`, `MPCLimits::actuator`, `limits().actuator` of each SISO law,
- * `RelayLimits::actuator`). Use `back_calculate()` to report a stage that clamps after the law.
+ * and an MPC's QP constrains it. At run time, `set_limits()` of a law of one input takes this option
+ * and `actuator_limits()` returns it; an LQ law and an MPC take them in a struct
+ * (`StateFeedbackLimits::actuator`, `MPCLimits::actuator`). Use `back_calculate()` to report a stage
+ * that clamps after the law.
  * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`. `design::relay_test` also refuses limits that clip a relay
  * level.
@@ -133,10 +134,10 @@ ActuatorLimits(L, U = {}) -> ActuatorLimits<1, detail::end_scalar_t<detail::fiel
  * shapes its moves with `MPCCost::Rdu` alone. A limit given but left unbounded keeps the rows and
  * the clamp, so that `set_limits()` can change it at run time
  * (`StateFeedbackLimits::actuator_rate`, `MPCLimits::actuator_rate`), in the same units per second.
+ * A law of one input takes this option there, and `actuator_rate_limits()` returns it.
  *
- * A SISO law's `::Dense` runtime always holds a move limit, unbounded without one
- * (`PIDLimits::actuator_rate`, `PRLimits::actuator_rate`, and so on). It costs two comparisons a
- * tick, and RAM for the box and `u_prev`. The `Law` of a `constexpr` design holds one only when
+ * A SISO law's `::Dense` runtime always holds a move limit, unbounded without one. It costs two
+ * comparisons a tick, and RAM for the box and `u_prev`. The `Law` of a `constexpr` design holds one only when
  * given, as a constant of the type, and its `::Tunable` as a member.
  *
  * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
@@ -172,6 +173,44 @@ template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
 ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
+ * @struct IntegralLimits
+ * @brief Bounds the integral term of a law, its I term or its resonant sum, in the command's units.
+ *
+ * `set_limits()` of a PID, a Smith predictor, and a PR takes it, and `integral_limits()` returns it.
+ * The term is clamped into the new limits at once. A tighter range than the `ActuatorLimits` leaves the
+ * other terms their share of the command. The input count and the scalar come from the ends, as for
+ * `ActuatorLimits`, and an end left out is unbounded.
+ *
+ * The design calls give the range that the law starts with as `AntiWindup{.limits = {...}}`.
+ *
+ * @code
+ * // A drive hot after a long pull: the integral may hold at most 60 % of the command
+ * bool derate_integral(PIDController<float>& pid) {
+ *     return pid.set_limits(design::IntegralLimits{.lower = -0.6f, .upper = 0.6f}); // the other limits stay
+ * }
+ * @endcode
+ */
+template<size_t NU = 1, typename T = double>
+struct IntegralLimits {
+    static constexpr size_t inputs = NU;      ///< Number of inputs whose integral term is bounded
+    using option_kind = kind::IntegralLimits; ///< Design option kind
+    // detail::end_left_out reads an end left out as unbounded.
+    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest integral term per input [units of u]; left out, unbounded
+    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest integral term per input [units of u]; left out, unbounded
+};
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+IntegralLimits(const SL (&)[N], U = {}) -> IntegralLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+IntegralLimits(L, const SU (&)[N]) -> IntegralLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+IntegralLimits(const SL (&)[N], const SU (&)[N]) -> IntegralLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+IntegralLimits(L, U = {}) -> IntegralLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
+
+/**
  * @struct DisturbanceLimits
  * @brief Bounds the disturbance estimate d̂, per disturbance state, in d's units.
  *
@@ -189,8 +228,7 @@ ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<deta
  * `ObserverLimits::disturbance`). On a filter (`design::kalman`, `design::observer`) both its
  * runtimes clamp: `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp
  * leaves as it is.
- * A DOB and an InnovationDOB hold their box at run time in `DOBLimits::disturbance`, which `limits()`
- * reads and `set_limits()` changes.
+ * `set_limits()` of a DOB and an InnovationDOB takes this option, and `disturbance_limits()` returns it.
  *
  * An LQ, MPC, MHE, or filter design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
@@ -216,32 +254,6 @@ template<size_t N, typename SL = double, typename SU = SL>
 DisturbanceLimits(const SL (&)[N], const SU (&)[N]) -> DisturbanceLimits<N, damp::common_type_t<SL, SU>>;
 template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
 DisturbanceLimits(L, U = {}) -> DisturbanceLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
-
-/**
- * @brief Holds the limits of a SISO law on its command and on the command's move.
- *
- * The one type of the laws with these two limits and no other: `SMCController`, `STSMCController`,
- * `LeadLagController`, and `SwitchedController`. A design sets the ones its law starts with from an
- * `ActuatorLimits` and an `ActuatorRateLimits` among its options. Read them, change them, and set
- * them: `auto l = law.limits(); l.actuator.upper(0) = 0.8f; law.set_limits(l);`. A law with a limit
- * on its memory too has a type of its own: `PIDLimits`, `PRLimits`, and `ESCLimits`.
- *
- * @tparam T Scalar type
- */
-template<typename T = double>
-struct CommandLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper], unbounded by default
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second, unbounded by default
-
-    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
-
-    /** @brief The same limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr CommandLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
 
 /**
  * @brief Runtime limits for a state-feedback controller (command, command rate, integrators,
@@ -289,48 +301,10 @@ struct StateFeedbackLimits {
 
 namespace detail {
 
-/**
- * @brief Whether a limit option's end was left out: its first entry still holds its default, the
- *        other end's unbounded value (+max() on a lower end, −max() on an upper one), which no
- *        end of its own takes (no_end). A NaN entry is not the mark, so the design still refuses it.
- */
-template<typename U>
-[[nodiscard]] constexpr bool end_left_out(U first, U mark) {
-    if constexpr (damp::floating_point<U>) {
-        if (!damp::isfinite(first)) {
-            return false; // a NaN end is given: the design refuses it
-        }
-    }
-    return first == mark;
-}
-
 /** @brief The box of a limit option's @p lower and @p upper vector ends (OutputLimits, StateLimits), in the scalar `T`: Bounds::as, so an unbounded end stays one. */
 template<typename T, size_t N, typename U>
 [[nodiscard]] constexpr Bounds<N, T> box_of(const ColVec<N, U>& lower, const ColVec<N, U>& upper) {
     return damp::as<T>(Bounds<N, U>{.lower = lower, .upper = upper});
-}
-
-/**
- * @brief The box of the ends @p lower and @p upper of an actuator limit on N entries, each a
- *        EndField, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an
- *        unbounded end one
- */
-template<size_t N, typename T, typename Field>
-[[nodiscard]] constexpr Bounds<N, T> limit_box(const Field& lower, const Field& upper) {
-    using U = damp::remove_cvref_t<decltype(lower[0])>;
-    using S = damp::conditional_t<damp::floating_point<U>, U, T>; // integer ends read as T
-    const bool   has_lower = !end_left_out(lower[0], damp::numeric_limits<U>::max());
-    const bool   has_upper = !end_left_out(upper[0], -damp::numeric_limits<U>::max());
-    Bounds<N, S> box{}; // unbounded
-    for (size_t i = 0; i < N; ++i) {
-        if (has_lower) {
-            box.lower(i) = static_cast<S>(lower[i]);
-        }
-        if (has_upper) {
-            box.upper(i) = static_cast<S>(upper[i]);
-        }
-    }
-    return damp::as<T>(box);
 }
 
 /** @brief The box of the option of the kind @p Kind among @p opts, on the plant's NU inputs in its scalar @p T (none: unbounded). */

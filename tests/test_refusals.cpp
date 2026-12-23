@@ -51,6 +51,7 @@
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/filters/iir_design.hpp"
+#include "damp/identification/rls.hpp"
 #include "damp/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp"
@@ -106,6 +107,24 @@ const auto                                        kStartUp = state_feedback(kCar
 } // namespace
 
 TEST_SUITE("Refusals") {
+    TEST_CASE("set_limits takes the options a law has a place for, each with an entry per channel (#701)") {
+        static constexpr auto kSpeed = pid(Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, ActuatorLimits{.lower = -1.0, .upper = 1.0});
+        using Speed = damp::Law<kSpeed, float>;
+        using Rate = ActuatorRateLimits<1>;
+        CHECK(damp::detail::limits_held<Speed::Tunable, Limits>);
+        CHECK(!damp::detail::limits_held<Speed::Tunable, Rate>); // left out by the design
+        CHECK(!damp::detail::limits_held<Speed::Tunable, Limits, IntegralLimits<1>>);
+        CHECK(damp::detail::limits_held<Speed::Dense, Limits, Rate, IntegralLimits<1>>);
+        CHECK(!damp::detail::limits_held<damp::PController<float>, IntegralLimits<1>>); // a P has no integral
+
+        using Storage = damp::detail::CommandLimits<float>;
+        CHECK(damp::detail::limits_fit<Storage, Limits, Rate>);
+        CHECK(!damp::detail::limits_fit<Storage, ActuatorLimits<2>>);
+        CHECK(!damp::detail::limits_fit<Storage, Limits, ActuatorRateLimits<2>>);
+        CHECK(damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<2>>);
+        CHECK(!damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<1>>);
+    }
+
     TEST_CASE("an option pack: a number, an option of no listed kind, a kind twice, two of a group") {
         CHECK(Options::numberless<Limits, Tracked>);
         CHECK(!Options::numberless<Limits, bool>); // a bool where a count goes

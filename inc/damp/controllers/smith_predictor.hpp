@@ -70,9 +70,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -522,8 +523,8 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * the design needs. `SmithPredictor smith{primary, res}` runs any other SISO law, such as an ADRC,
  * on the design's model, and the design's own PID is not used.
  *
- * The predictor's command is its primary's, so the limits are the primary's: `limits()` and
- * `set_limits()` forward to it. The gains are retuned through it too,
+ * The predictor's command is its primary's, so the limits are the primary's:
+ * `actuator_limits()`, the other getters, and `set_limits()` forward to it. The gains are retuned through it too,
  * `smith.primary().set_gains(g)`. The models run on the clamped command.
  *
  * @par About an operating point
@@ -545,7 +546,8 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * | step(r, y) | one tick: the primary on y + ŷ − ŷ_d, then both models on its command |
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
- * | limits(), set_limits(lim) | the primary's limits; changes them at run time |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits() | the primary's limits, those it has |
+ * | set_limits(opts...) | changes the primary's limits given, and keeps the others |
  * | operating_point(), set_operating_point(op) | the point the predictor works about, its primary's, on a design about one; moves it at run time |
  * | primary() | the primary controller |
  * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
@@ -578,11 +580,9 @@ public:
 private:
     friend struct detail::Access; // the hooks Cascade reads, and the model and the commands a converting constructor copies
 
-    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
-    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
-
-    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
-    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
+    /** @brief Whether the predictor holds a limit of the option kind @p Kind: its primary's (detail::Access::holds_limit). */
+    template<typename Kind>
+    static constexpr bool holds_limit = detail::Access::holds_limit<Primary, Kind>;
 
     // ---- members ------------------------------------------------------------------------
 
@@ -748,21 +748,44 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the primary's limits, which are the predictor's: its command is the primary's. */
-    [[nodiscard]] constexpr auto limits() const { return primary_.limits(); }
+    /** @brief Returns the primary's limits on the command. */
+    [[nodiscard]] constexpr auto actuator_limits() const {
+        if constexpr (detail::Access::has_limits<Primary>) { // as it stores them: an ADRC has no getter yet (#701, stage 2)
+            return detail::limit_option<design::ActuatorLimits<1, T>>(limits());
+        } else {
+            return primary_.actuator_limits();
+        }
+    }
+
+    /** @brief Returns the primary's limits on the command's rate. */
+    [[nodiscard]] constexpr auto actuator_rate_limits() const
+        requires requires(const Primary& p) { p.actuator_rate_limits(); }
+    {
+        return primary_.actuator_rate_limits();
+    }
+
+    /** @brief Returns the primary's limits on the integral term, on one that has it. */
+    [[nodiscard]] constexpr auto integral_limits() const
+        requires requires(const Primary& p) { p.integral_limits(); }
+    {
+        return primary_.integral_limits();
+    }
 
     /**
-     * @brief Changes the primary's limits, from the next tick on.
+     * @brief Changes the primary's limits given, from the next tick on, and keeps the others.
      *
-     * Refused (false, nothing changed) as the primary refuses them.
+     * It takes the options that the primary's `set_limits` takes, `ActuatorLimits`, `ActuatorRateLimits`,
+     * and `IntegralLimits` on a PID, and refuses them (false, nothing changed) as it does.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    template<typename Limits>
-        requires requires(Primary& p, const Limits& l) { p.set_limits(l); }
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        return primary_.set_limits(lim);
+    template<typename... Opts>
+        requires requires(Primary& p, const Opts&... o) { p.set_limits(o...); }
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return primary_.set_limits(opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -901,7 +924,14 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
+    /** @brief Returns the primary's limits as it stores them (detail::Access). */
+    [[nodiscard]] constexpr auto limits() const
+        requires detail::Access::has_limits<Primary>
+    {
+        return detail::Access::limits(primary_);
+    }
+
+    /** @brief Returns the primary's limits on one tick's move, its rate limits times Ts. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
         requires detail::Access::has_actuator_move<Primary>
     {

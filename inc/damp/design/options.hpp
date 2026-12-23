@@ -62,6 +62,7 @@ struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control comm
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
 struct ActuatorCurve {};         ///< ActuatorCurve: what an actuator gives at each of its commands
 struct DeadZone {};              ///< DeadZone: the commands around 0 at which an actuator does nothing
+struct IntegralLimits {};        ///< IntegralLimits: bounds on a law's integral term, in the command's units
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
 struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
@@ -208,7 +209,13 @@ struct Unset {
 template<typename O, typename Kind>
 concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } && damp::is_same_v<typename damp::remove_cvref_t<O>::option_kind, Kind>;
 
-namespace detail {
+} // namespace damp::design
+
+namespace damp::detail {
+
+namespace kind = ::damp::design::kind; // the kinds, as a design names them
+
+using design::OptionOf;
 
 /** @brief @p O stands for its kind left out (Absent, `static constexpr bool leaves_out_kind = true;`): no check counts it as given. */
 template<typename O>
@@ -354,6 +361,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One ActuatorLimits bounds every input: ActuatorLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::ActuatorRateLimits>) {
         static_assert(N <= 1, "One ActuatorRateLimits bounds every input's move: ActuatorRateLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::IntegralLimits>) {
+        static_assert(N <= 1, "One IntegralLimits bounds every input's integral term: IntegralLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
@@ -768,6 +777,12 @@ consteval bool refuse_known_option() {
             "DerivativeFilter and SetpointWeights are options of design::pid and smith_predictor, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
+    } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, and a PR, not of this call: a design call takes that box as AntiWindup{.limits = {...}}, "
+            "and an LQ design's as IntegralAction{.limits = {...}} (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
     } else if constexpr (damp::is_same_v<K, kind::AntiWindup>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
@@ -1045,6 +1060,34 @@ struct option_set {
     }
 };
 
+} // namespace damp::detail
+
+namespace damp::design::detail {
+
+// A design reads its options with these, and a law's set_limits its own.
+using ::damp::detail::asks_no_margins;
+using ::damp::detail::at_most_one;
+using ::damp::detail::call_without;
+using ::damp::detail::copy_listed;
+using ::damp::detail::design_option;
+using ::damp::detail::filter_kind;
+using ::damp::detail::given_count;
+using ::damp::detail::gives_sample_time;
+using ::damp::detail::indices_valid;
+using ::damp::detail::leaves_out_kind;
+using ::damp::detail::listed_by;
+using ::damp::detail::one_of;
+using ::damp::detail::option;
+using ::damp::detail::option_count;
+using ::damp::detail::option_of_kinds;
+using ::damp::detail::option_set;
+using ::damp::detail::option_t;
+using ::damp::detail::reads_unfiltered;
+using ::damp::detail::refuse_without_ts;
+using ::damp::detail::starts_with_option;
+using ::damp::detail::the;
+using ::damp::detail::unlisted_t;
+
 /**
  * @brief What a spec's slot holds when the call gives it bare braces: a type of no kind, the
  *        slot's default, which spec_set refuses with the slot's message
@@ -1170,6 +1213,4 @@ struct spec_set {
     }
 };
 
-} // namespace detail
-
-} // namespace damp::design
+} // namespace damp::design::detail

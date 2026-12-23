@@ -12,6 +12,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -503,8 +504,8 @@ struct SOGIFLLSpec {
  * The tracked frequency is clamped into the limits each tick. They bound the frequency itself, not
  * its offset from nominal: `FrequencyLimits{.lower = 45.0, .upper = 65.0}` suits a 50 Hz grid. If
  * you leave out `.lower`, it is 0.5 Hz. If you leave out `.upper`, it is the highest frequency the
- * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's `limits()`
- * and `set_limits()` read and move the limits.
+ * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's
+ * `frequency_limits()` and `set_limits()` read and move the limits.
  *
  * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
  * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
@@ -713,7 +714,7 @@ constexpr auto sogi_fll(const SOGIFLLSpec<T>& spec, const Opts&... opts) {
  * vibration mode as temperature or payload moves it, and retune a notch from it. For a frequency you
  * know, a `Goertzel` measures the amplitude and the phase at it.
  *
- * `gains()` and `set_gains(spec)` read and retune the loop. `limits()` and `set_limits(lim)` read and
+ * `gains()` and `set_gains(spec)` read and retune the loop. `frequency_limits()` and `set_limits(opts...)` read and
  * move the band `f̂` is clamped into. Call them between ticks, from the context that runs them
  * (docs/guide.md, "Who owns a law").
  *
@@ -863,17 +864,21 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the band f̂ is clamped into [Hz], as given: its upper end is also held to the stability bound. */
-    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+    [[nodiscard]] constexpr design::FrequencyLimits<T> frequency_limits() const { return k_->limits; }
 
     /**
      * @brief Moves the band f̂ is clamped into, at once.
+     *
+     * It takes `FrequencyLimits`, as the design does.
+     *
+     * @param opts The new band
      * @return True when it is moved. False, with nothing changed, on a tracker that is not valid(), for a
      *         band that is not one, or for one that leaves the starting frequency above it.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::FrequencyLimits<T>& lim)
-        requires kHeld
-    {
-        return take(k_->gains, lim);
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::FrequencyLimits>>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -900,6 +905,20 @@ public:
 
 private:
     // ---- installing a design ------------------------------------------------------------
+
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Returns the band as the loop stores it (detail::Access). */
+    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const design::FrequencyLimits<T>& lim)
+        requires kHeld
+    {
+        return take(k_->gains, lim);
+    }
 
     /** @brief @p f [Hz] clamped into the band in force. */
     [[nodiscard]] constexpr T into_band(T f) const { return damp::clamp(f, k_->band.lower(0), k_->band.upper(0)); }

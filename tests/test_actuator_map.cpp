@@ -204,13 +204,13 @@ TEST_SUITE("Actuator map") {
 
     TEST_CASE_TEMPLATE("a soft step across the zone leaves the limits the actuator's whole travel", T, float, double) {
         ActuatorMap law{damp::as<T>(design::actuator_map(kPi, kCurve, kSoft))};
-        auto        lim = law.limits();
-        lim.actuator = {.lower = {static_cast<T>(-1.2)}, .upper = {static_cast<T>(1.2)}};
+        auto        lim = law.actuator_limits();
+        lim = {.lower = {static_cast<T>(-1.2)}, .upper = {static_cast<T>(1.2)}};
         CHECK(law.set_limits(lim));
         const T end = law.step(T{3}, T{0}); // past the curve
         CHECK(end <= static_cast<T>(1.2));
         CHECK(static_cast<double>(law.output_at(end)) == doctest::Approx(30.0).epsilon(1e-3));
-        lim.actuator.upper(0) = static_cast<T>(1.21);
+        lim.upper = static_cast<T>(1.21);
         CHECK_FALSE(law.set_limits(lim));
     }
 
@@ -255,13 +255,13 @@ TEST_SUITE("Actuator map") {
             CHECK(damp::abs(u - last) <= static_cast<T>(0.05) + (T{4} * eps<T>())); // 50 A/s over 1 ms, across the overlap too
             last = u;
         }
-        auto lim = law.limits();
-        lim.actuator.upper(0) = static_cast<T>(1.3); // the valve is fully open at 1.2
+        auto lim = law.actuator_limits();
+        lim.upper = static_cast<T>(1.3); // the valve is fully open at 1.2
         CHECK_FALSE(law.set_limits(lim));
-        lim.actuator.upper(0) = runtime_nan<T>();
+        lim.upper = runtime_nan<T>();
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == T{1});
-        lim.actuator.upper(0) = static_cast<T>(0.6);
+        CHECK(law.actuator_limits().upper[0] == T{1});
+        lim.upper = static_cast<T>(0.6);
         CHECK(law.set_limits(lim));
         for (int k = 0; k < 100; ++k) {
             last = law.step(T{2}, T{0});
@@ -273,7 +273,7 @@ TEST_SUITE("Actuator map") {
         CHECK(law.set_gains(design::actuator_map(softer, other, kOverlap)));
         CHECK(law.law().gains().Kp == T{1});
         CHECK(damp::abs(law.output_at(static_cast<T>(0.7)) - T{20}) <= T{64} * eps<T>() * T{20});
-        CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.6)); // the last ones set
+        CHECK(law.actuator_limits().upper[0] == static_cast<T>(0.6)); // the last ones set
     }
 
     TEST_CASE_TEMPLATE("a hand-over starts from the actuator's command", T, float, double) {

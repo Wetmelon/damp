@@ -14,9 +14,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/options.hpp"
@@ -108,11 +109,11 @@ struct [[nodiscard]] STSMCResult {
     static constexpr bool kPoint = detail::has(Parts, Holds::point); ///< The design is about an operating point
     using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::SisoSlot::siso_design_point>;
 
-    STSMCGains<T>    gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
-    CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
-    T                Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    bool             success{false};                      ///< True when status == DesignStatus::ok
-    DesignStatus     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    STSMCGains<T>            gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
+    detail::CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
+    T                        Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool                     success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus             status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief The loop's input and output at the operating point, u_op and y_op, on a design about one (an OperatingPoint option) */
     [[no_unique_address]] Point operating_point{};
@@ -135,7 +136,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
     using Result = STSMCResult<T, siso_parts<Opts...>>;
     check_siso_options<stsmc_options, Opts...>();
     static_cast<void>(check_loop_point<Opts...>());
-    const CommandLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
+    const detail::CommandLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
@@ -306,8 +307,8 @@ constexpr auto stsmc(const STSMCGains<T>& gains, const Opts&... opts) {
  * Each has its form of `track`: `track_sliding(u, s)` and `track(u, r, y)`.
  *
  * @par Limits and anti-windup
- * The command's move is clamped into `limits().actuator_rate` times Ts, then the command into
- * `limits().actuator`. Against those clamps, and one reported with `back_calculate`, v gives back
+ * The command's move is clamped into `actuator_rate_limits()` times Ts, then the command into
+ * `actuator_limits()`. Against those clamps, and one reported with `back_calculate`, v gives back
  * what the tick added, up to what the clamp cut off (conditional integration). The move is from the
  * law's share of the input applied last tick: its last command, `u_sat − u_ff` after a
  * `back_calculate`, or the u a `track` handed over from. After construction and `reset()` it is
@@ -316,7 +317,7 @@ constexpr auto stsmc(const STSMCGains<T>& gains, const Opts&... opts) {
  * @par Handing over
  * While another source drives the plant (an operator, another law), call `track` in place of the
  * tick. It preloads v so that the next tick, at the same s or the same r and y, returns u clamped
- * into `limits().actuator`.
+ * into `actuator_limits()`.
  *
  * @par Operating point
  * A design about a point (an `OperatingPoint` option) gives a law whose command is `u_op` plus the super-twisting terms, so at
@@ -331,7 +332,8 @@ constexpr auto stsmc(const STSMCGains<T>& gains, const Opts&... opts) {
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | `k1`, `k2`, `b0`, `lambda`, `k_lin`, and `phi` in force (`design::STSMCGains`); changes them at run time |
  * | set_gains(res) | installs another design of `design::stsmc` at the same sample period, and keeps the limits and the memory |
- * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
+ * | actuator_limits(), actuator_rate_limits() | the limits on the command and on its rate, as the design's options |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
@@ -372,11 +374,9 @@ class STSMCController {
 
     friend struct detail::Access; // the hooks Cascade and the composites read
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind>;
 
     // ---- members ------------------------------------------------------------------------
 
@@ -487,7 +487,7 @@ public:
      *        the next command starts from @p u.
      *
      * It preloads v so that a `step_sliding` at the same @p s returns @p u clamped into
-     * `limits().actuator`, and records @p u, so the first move is from it.
+     * `actuator_limits()`, and records @p u, so the first move is from it.
      *
      * @param u The input applied to the plant
      * @param s The sliding variable
@@ -504,7 +504,7 @@ public:
      *        next command starts from @p u.
      *
      * The last error moves as in a tick. Then v is preloaded so that a `step` at the same @p r and
-     * @p y, where ė = 0, returns @p u clamped into `limits().actuator`.
+     * @p y, where ė = 0, returns @p u clamped into `actuator_limits()`.
      *
      * @param u The input applied to the plant
      * @param r Reference
@@ -535,24 +535,31 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the command's rate in force, per second: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
+     * It takes the options that the design takes, `ActuatorLimits` and `ActuatorRateLimits`: one or both,
+     * in any order. An end left out is unbounded. To move one end, change it on what the getter returns:
+     * `auto lim = law.actuator_limits(); lim.upper = 0.8f;`. Refused as a whole (false, nothing changed)
+     * for an end that is NaN or ±Inf, or a lower end above its upper one. A limit that the design of a
+     * `Law<kRes, T>::Tunable` left out does not compile, and `::Dense` takes it. A `Law<kRes, T>`,
+     * whose limits are constants of the type, has no `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::command_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -763,7 +770,17 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    /** @brief Returns the limits as the law stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::CommandLimits<T> limits() const { return cmd_.limits(); }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::CommandLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    /** @brief Returns the limits on one tick's move, the rate limits times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 

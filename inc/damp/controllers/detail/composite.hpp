@@ -238,11 +238,11 @@ struct PartSlot<Store, I, P> {
  * | `part<I>()` | the I-th part, which keeps its own family's accessors and retuning rules |
  * | `valid()` | the composite's design ran and every part runs |
  * | `reset()` | every part's; an operator with memory resets it too |
- * | `limits()`, `set_limits(lim)` | the output part's, with its move limit, its period and last_command() |
+ * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `set_limits(opts...)` | the output part's, with its period and last_command() |
  * | `set_gains(res)` | a redesign of every part and the operator's data, all or nothing |
  *
  * An operator with a clamp of its own (a sum, a filter on the command) has no output part, @p Output
- * = N, and gives limits(), set_limits() and last_command() itself. A tick commands 0 on a composite that is
+ * = N, and gives its limits, set_limits(), and last_command() itself. A tick commands 0 on a composite that is
  * not valid().
  *
  * @tparam T      Scalar type
@@ -340,21 +340,35 @@ public:
         return true;
     }
 
-    /** @brief The output part's limits: the composite's command is its. */
-    [[nodiscard]] constexpr auto limits() const
-        requires(kOutput && ReadsLimits<OutputPart>)
+    /** @brief Returns the output part's limits on the command. */
+    [[nodiscard]] constexpr auto actuator_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.actuator_limits(); })
     {
-        return part<Output>().limits();
+        return part<Output>().actuator_limits();
+    }
+
+    /** @brief Returns the output part's limits on the command's rate. */
+    [[nodiscard]] constexpr auto actuator_rate_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.actuator_rate_limits(); })
+    {
+        return part<Output>().actuator_rate_limits();
+    }
+
+    /** @brief Returns the output part's limits on the integral term, on one that has it. */
+    [[nodiscard]] constexpr auto integral_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.integral_limits(); })
+    {
+        return part<Output>().integral_limits();
     }
 
     /**
-     * @brief Set the output part's limits at run time; refused (false, nothing changed) as it refuses them.
+     * @brief Changes the output part's limits given, and keeps the others; refused (false, nothing changed) as it refuses them.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<typename Limits>
-        requires(kOutput && requires(OutputPart& law, const Limits& lim) { law.set_limits(lim); })
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        return part<Output>().set_limits(lim);
+    template<typename... Opts>
+        requires(kOutput && requires(OutputPart& law, const Opts&... o) { law.set_limits(o...); })
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return part<Output>().set_limits(opts...);
     }
 
     /** @brief The output part's last command, or the input its last track() recorded. */
@@ -408,11 +422,16 @@ private:
         return Access::actuator_move(part<Output>());
     }
 
-    /** @brief Whether the composite holds a limit on its command: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_actuator_limit_v). */
-    static constexpr bool holds_actuator_limit = !kOutput || detail::holds_actuator_limit_v<OutputPart>;
+    /** @brief Whether the composite holds a limit of the option kind @p Kind: its output part does, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (Access::holds_limit). */
+    template<typename Kind>
+    static constexpr bool holds_limit = !kOutput || Access::holds_limit<OutputPart, Kind>;
 
-    /** @brief Whether the composite holds a limit on its command's move: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_move_limit_v). */
-    static constexpr bool holds_move_limit = !kOutput || detail::holds_move_limit_v<OutputPart>;
+    /** @brief The output part's limits as it stores them. */
+    [[nodiscard]] constexpr auto limits() const
+        requires(kOutput && Access::has_limits<OutputPart>)
+    {
+        return Access::limits(part<Output>());
+    }
 
     /** @brief retune_part of the @p J-th part from @p result's. */
     template<size_t J, typename R>
@@ -479,13 +498,20 @@ public:
     constexpr explicit ClampedComposite(const R& result) : Core(result), cmd_(limited(result)) {}
 
     /** @brief The limits on the input the plant gets: the design's, or the last ones set_limits took. */
-    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return limit_option<design::ActuatorLimits<1, T>>(limits()); }
 
-    /** @brief Change them, from the next tick on: false, nothing changed, for a limit that is not a box, or one a ::Tunable's design left out. */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
-        requires damp::is_same_v<Fixed, void>
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, this->data().Ts);
+    /** @brief The limits on that input's rate, per second: the design's, or the last ones set_limits took. */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
+
+    /**
+     * @brief Changes the limits given, ActuatorLimits, ActuatorRateLimits, or both, from the next tick on, and
+     *        keeps the others: false, nothing changed, for a limit that is not a box, or one the operator
+     *        refuses (its take_limits). One a ::Tunable's design left out does not compile.
+     */
+    template<typename... Opts>
+        requires(damp::is_same_v<Fixed, void> && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return set_limit_options<command_limit_kinds>(static_cast<Op&>(*this), opts...);
     }
 
     /** @brief The input of the last step, or the one the last track recorded. */
@@ -620,8 +646,19 @@ private:
         return Command{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
     }
 
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;  ///< The limits on u are held
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate; ///< The limits on u's rate are held
+    /** @brief Whether the limit of the option kind @p Kind is held. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind>;
+
+    /** @brief The limits as the operator stores them. */
+    [[nodiscard]] constexpr CommandLimits<T> limits() const { return cmd_.limits(); }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const CommandLimits<T>& lim)
+        requires damp::is_same_v<Fixed, void>
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, this->data().Ts);
+    }
 
     /** @brief The limits on one tick's move, formed where the limit was set. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }

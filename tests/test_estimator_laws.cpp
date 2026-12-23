@@ -150,8 +150,8 @@ TEST_SUITE("Estimator Laws") {
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)).epsilon(0.02)); // 2ζω_n/2π as Ts → 0
         CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .omega_n = -1.0f}));
         CHECK(pll.gains().omega_n == 100.0f);
-        CHECK(pll.set_limits({.lower = 49.0f, .upper = 51.0f}));
-        CHECK(pll.limits().upper == 51.0f);
+        CHECK(pll.set_limits(design::FrequencyLimits{.lower = 49.0f, .upper = 51.0f}));
+        CHECK(pll.frequency_limits().upper == 51.0f);
         for (int k = 0; k < 2000; ++k) {
             pll.step(clarke_transform(phases(3 * k)));
             CHECK(pll.frequency() <= 51.0f + 1e-4f);
@@ -217,14 +217,14 @@ TEST_SUITE("Estimator Laws") {
             fll.step(std::cos(grid(k)));
         }
         CHECK(fll.frequency() == doctest::Approx(51.0f).epsilon(1e-2));
-        CHECK(fll.limits().upper == 55.0f);
+        CHECK(fll.frequency_limits().upper == 55.0f);
 
         static constinit Law<kFll, float>::Tunable tunable;
         CHECK(tunable.frequency() == doctest::Approx(48.0f));
         CHECK(tunable.set_gains({.frequency = 50.0f, .fll_gain = 4.0f}));
         CHECK_FALSE(tunable.set_gains({.frequency = -50.0f}));
         CHECK(tunable.gains().fll_gain == 4.0f);
-        CHECK(tunable.set_limits({.lower = 49.0f, .upper = 52.0f}));
+        CHECK(tunable.set_limits(design::FrequencyLimits{.lower = 49.0f, .upper = 52.0f}));
         CHECK(tunable.frequency() == doctest::Approx(49.0f));
     }
 
@@ -250,15 +250,14 @@ TEST_SUITE("Estimator Laws") {
         CHECK(widest_gap<kInnovationDobBoxed>(2000, tick) < 1e-6f);
 
         Law<kInnovationDob, float>::Tunable free{};
-        CHECK_FALSE(free.set_limits({.disturbance = {.lower = {-1.0f}, .upper = {1.0f}}}));
-        CHECK(free.set_limits({}));
-        CHECK(free.limits().disturbance.upper(0) == damp::numeric_limits<float>::max());
+        static_assert(!detail::limits_held<std::remove_cvref_t<decltype(free)>, design::DisturbanceLimits<>>); // refused at compile time
+        CHECK(free.disturbance_limits().upper[0] == damp::numeric_limits<float>::max());
         Law<kInnovationDobBoxed, float>::Tunable boxed{};
         for (int k = 0; k < 500; ++k) {
             boxed.update(0.0f, 1.0f);
         }
         CHECK(boxed.disturbance_estimate() == 0.2f);
-        CHECK(boxed.set_limits({.disturbance = {.lower = {-0.1f}, .upper = {0.1f}}}));
+        CHECK(boxed.set_limits(design::DisturbanceLimits{.lower = -0.1f, .upper = 0.1f}));
         CHECK(boxed.disturbance_estimate() == 0.1f);
     }
 
@@ -346,7 +345,7 @@ TEST_SUITE("Estimator Laws") {
         rls.reset();
         CHECK(rls.state().theta(0) == 0.5f); // θ₀, a constant of the type
         Law<kRls, float>::Tunable free{};
-        CHECK_FALSE(free.set_limits({.parameters = {.lower = {0.0f, 0.0f}, .upper = {1.0f, 1.0f}}}));
+        static_assert(!detail::limits_held<std::remove_cvref_t<decltype(free)>, design::ParameterLimits<2>>); // refused at compile time
 
         Law<kPlantEstimator, float> plant{};
         for (int k = 0; k < 600; ++k) {
@@ -451,7 +450,7 @@ TEST_SUITE("Estimator Laws") {
         REQUIRE(dob.set_gains(design::innovation_dob({.bandwidth = 80.0}, 1e-3, design::InnovationDeadband{.threshold = 0.5}, design::DisturbanceLimits{.lower = {-9.0}, .upper = {9.0}})));
         CHECK(dob.deadband() == static_cast<T>(0.5));
         CHECK(dob.disturbance_estimate() == static_cast<T>(0.2));
-        CHECK(dob.limits().disturbance.upper(0) == static_cast<T>(0.2));
+        CHECK(dob.disturbance_limits().upper[0] == static_cast<T>(0.2));
         RLS<2, T> rls{kRls};
         REQUIRE(rls.set_gains(design::rls<2>({.memory = 2.0, .p0 = 50.0}, 1e-2, design::InitialEstimate{0.25, 0.75})));
         CHECK(rls.state().theta(0) == static_cast<T>(0.5)); // kept

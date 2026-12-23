@@ -41,7 +41,7 @@ namespace {
 
 /// The runtime's gains @p g at @p Ts with the limits @p lim: design::pid of gains you have, every option it takes.
 template<typename T>
-constexpr design::PIDResult<T> deployed(const design::PIDGains<T>& g, damp::type_identity_t<T> Ts, const design::PIDLimits<T>& lim = {}) {
+constexpr design::PIDResult<T> deployed(const design::PIDGains<T>& g, damp::type_identity_t<T> Ts, const detail::PIDLimits<T>& lim = {}) {
     return design::pid(
         design::Parallel<T>{.Kp = g.Kp, .Ki = g.Ki, .Kd = g.Kd},
         Ts,
@@ -219,7 +219,7 @@ TEST_SUITE("PID handover") {
         CHECK(pid.d_term() == 0.0f);
         CHECK(pid.last_command() == 0.0f);
         CHECK(pid.gains().Kd == 0.1f);
-        CHECK(pid.limits().actuator.upper(0) == 1.0f);
+        CHECK(pid.actuator_limits().upper[0] == 1.0f);
         CHECK(pid.step(0.5f, 0.0f) == doctest::Approx(0.5f + (Ts * 0.5f))); // no derivative kick after reset
     }
 
@@ -351,9 +351,9 @@ TEST_SUITE("PID tick") {
         static_assert(std::is_same_v<decltype(design::PIDGains{.Kp = 4.0}), design::PIDGains<double>>);
         constexpr design::PIDGains gains{.Kp = 4.0, .Ki = 8.0};
         static_assert(gains.Kd == 0.0 && gains.b == 1.0 && gains.c == 1.0 && gains.Tf == 0.0 && gains.tracking_time == 0.0);
-        static_assert(design::PIDLimits<double>{}.integral.upper(0) == std::numeric_limits<double>::max());
-        CHECK(pi.limits().actuator.lower(0) == -12.0f);
-        CHECK(pi.limits().actuator.upper(0) == 12.0f);
+        static_assert(detail::PIDLimits<double>{}.integral.upper(0) == std::numeric_limits<double>::max());
+        CHECK(pi.actuator_limits().lower[0] == -12.0f);
+        CHECK(pi.actuator_limits().upper[0] == 12.0f);
         CHECK(pi.step(100.0f, 0.0f) == doctest::Approx(12.0f));
     }
 
@@ -381,7 +381,7 @@ TEST_SUITE("PID tick") {
         CHECK(f.gains().Kp == doctest::Approx(static_cast<float>(d.gains().Kp)));
         CHECK(f.gains().Ki == doctest::Approx(static_cast<float>(d.gains().Ki)));
         CHECK(f.gains().Kd == doctest::Approx(static_cast<float>(d.gains().Kd)));
-        CHECK(f.limits().actuator.upper(0) == 2.0f);
+        CHECK(f.actuator_limits().upper[0] == 2.0f);
         CHECK(f.sample_time() == doctest::Approx(0.01f));
         CHECK(f.i_term() == doctest::Approx(static_cast<float>(d.i_term())));
         CHECK(f.d_term() == doctest::Approx(static_cast<float>(d.d_term())));
@@ -479,13 +479,10 @@ TEST_SUITE("PID gains and limits at run time") {
             (void)pi.step(1.0f, 0.5f);
         }
         REQUIRE(pi.i_term() > 2.0f);
-        auto lim = pi.limits();
-        lim.actuator = {.lower = -1.0f, .upper = 1.0f};
-        lim.integral = {.lower = -0.75f, .upper = 0.75f};
-        REQUIRE(pi.set_limits(lim));
+        REQUIRE(pi.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f}, design::IntegralLimits{.lower = -0.75f, .upper = 0.75f}));
         CHECK(pi.i_term() == 0.75f); // at once
         CHECK(pi.step(1.0f, 0.5f) == 1.0f);
-        CHECK(pi.limits().actuator.lower(0) == -1.0f);
+        CHECK(pi.actuator_limits().lower[0] == -1.0f);
     }
 
     TEST_CASE("set_gains refuses a negative Tf, a negative tracking time and a gain the mode does not compute, and changes nothing") {
@@ -514,10 +511,10 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK_FALSE(pd.set_gains(design::PIDGains{.Kp = 1.0, .Ki = 0.5, .Kd = 0.1})); // a PD cannot realize the I term
         CHECK(pd.gains().Ki == 0.0);
 
-        auto inverted = pi.limits();
-        inverted.actuator = {.lower = 1.0, .upper = -1.0};
+        auto inverted = pi.actuator_limits();
+        inverted = {.lower = 1.0, .upper = -1.0};
         CHECK_FALSE(pi.set_limits(inverted));
-        CHECK(pi.limits().actuator.lower(0) == -std::numeric_limits<double>::max());
+        CHECK(pi.actuator_limits().lower[0] == -std::numeric_limits<double>::max());
     }
 
     TEST_CASE_TEMPLATE("set_gains(res) installs a redesign, such as a relay test's, and keeps the integral and the limits", T, float, double) {
@@ -535,7 +532,7 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK(pid.gains().Kp == second.gains.Kp);
         CHECK(pid.gains().Kd == second.gains.Kd);
         CHECK(pid.i_term() == I);                      // the command does not jump
-        CHECK(pid.limits().actuator.upper(0) == T{5}); // the law's limits stay
+        CHECK(pid.actuator_limits().upper[0] == T{5}); // the law's limits stay
 
         const auto other_scalar = design::pid(design::Ultimate{.Ku = 6.0, .Tu = 1.5}, 0.02, design::LoopShape{.phase_margin = 45.0});
         REQUIRE(pid.set_gains(other_scalar));
@@ -551,7 +548,7 @@ TEST_SUITE("PID gains and limits at run time") {
         REQUIRE(fresh.set_gains(first));
         CHECK(fresh.valid());
         CHECK(fresh.sample_time() == Ts);
-        CHECK(fresh.limits().actuator.upper(0) == T{5});
+        CHECK(fresh.actuator_limits().upper[0] == T{5});
 
         // About a point, the redesign's point goes in with its gains.
         const auto   at = [&](T u_op, T y_op) { return design::pid(design::FOPDT{.K = T{2}, .L = T{1}, .tau = T{5}}, Ts, design::SIMC{}, design::OperatingPoint<0, 1, 1, T>{.x = {}, .u = {u_op}, .y = {y_op}}); };
@@ -565,7 +562,7 @@ TEST_SUITE("PID gains and limits at run time") {
         //! A hand-written C PID's shape: no design, no T_s.
         PIController<float> pi;
         REQUIRE(pi.set_gains({.Kp = 2.0f, .Ki = 10.0f}));
-        REQUIRE(pi.set_limits({.actuator = {.lower = -1.0f, .upper = 1.0f}}));
+        REQUIRE(pi.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f}));
         CHECK(pi.sample_time() == 0.0f);
         CHECK(pi.step(0.25f, 0.0f, 0.01f) == doctest::Approx(0.5f + 0.025f));
         CHECK(pi.step(5.0f, 0.0f, 0.01f) == 1.0f);
@@ -605,8 +602,8 @@ TEST_SUITE("PID limits") {
         (void)pi.step(T{3}, T{0});
         CHECK(damp::abs(pi.i_term() - T{0.5}) <= T{8} * eps<T>());
         //! Nor does the integral limit stop applying.
-        auto lim = pi.limits();
-        lim.integral = {.lower = T{-0.25}, .upper = T{0.25}};
+        auto lim = pi.integral_limits();
+        lim = {.lower = T{-0.25}, .upper = T{0.25}};
         REQUIRE(pi.set_limits(lim));
         (void)pi.step(static_cast<T>(0.1), T{0});
         CHECK(pi.i_term() == T{0.25});
@@ -888,16 +885,16 @@ TEST_SUITE("PID Law") {
         CHECK(axis.law.gains().Kd == 0.0f);
         CHECK(axis.law.gains().Kp == 3.0f);
         //! Its limits stay settable at run time.
-        CHECK(axis.law.limits().actuator.upper(0) == 1.0f);
-        auto lim = axis.law.limits();
-        lim.actuator.upper(0) = 0.5f;
+        CHECK(axis.law.actuator_limits().upper[0] == 1.0f);
+        auto lim = axis.law.actuator_limits();
+        lim.upper = 0.5f;
         CHECK(axis.law.set_limits(lim));
         CHECK(axis.law.step(10.0f, 0.0f) == 0.5f);
         //! A retune that adds a term is the ::Dense, the full PID: built from the Law, its state carried over.
         Law<kPI, float>::Dense full{axis.law};
         CHECK(full.valid());
         CHECK(full.i_term() == axis.law.i_term());
-        CHECK(full.limits().actuator.upper(0) == 0.5f);
+        CHECK(full.actuator_limits().upper[0] == 0.5f);
         CHECK(full.set_gains(with_d));
         CHECK(full.gains().Kd == 0.1f);
         Law<kAtStart, float>::Dense start_up{kAtStart};
@@ -930,8 +927,8 @@ TEST_SUITE("PID Law") {
         static_assert(ReadsLimits<Law<kPI, float>> && !HoldsLimits<Law<kPI, float>>);
         static_assert(HoldsLimits<Law<kPI, float>::Tunable> && HoldsLimits<Law<kPI, float>::Dense>);
         static_assert(SisoLaw<Law<kPI, float>, float>);
-        CHECK(law.limits().actuator.upper(0) == 1.0f);
-        CHECK(law.limits().actuator_rate.upper(0) == std::numeric_limits<float>::max()); // none given: unbounded
+        CHECK(law.actuator_limits().upper[0] == 1.0f);
+        CHECK(law.actuator_rate_limits().upper[0] == std::numeric_limits<float>::max()); // none given: unbounded
         CHECK(law.step(10.0f, 0.0f) == 1.0f);
         // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to ::Tunable's runtime and to the full one.

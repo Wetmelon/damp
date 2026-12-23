@@ -295,7 +295,7 @@ public:
         return true;
     }
 
-    /** @brief The d axis's current PI: its gains(), limits(), i_term(), and valid(). */
+    /** @brief The d axis's current PI: its gains(), its limits, i_term(), and valid(). */
     [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
 
     /** @brief The q axis's current PI, the same. */
@@ -304,13 +304,16 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /**
-     * @brief Move both axes' PI limits (on the PI's command, its move, and its integral):
-     *        PIController::set_limits on each, both or neither
+     * @brief Move one limit of each axis's PI: PIController::set_limits on each, both or neither
      *
+     * @param d The d axis's limit: an ActuatorLimits, an ActuatorRateLimits, or an IntegralLimits
+     * @param q The q axis's
      * @return false, nothing changed, when either PI refuses its limits
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& d, const design::PIDLimits<T>& q) noexcept {
+    template<typename D, typename Q>
+        requires(requires(PIController<T>& pi, const D& d, const Q& q) { pi.set_limits(d); pi.set_limits(q); })
+    [[nodiscard]] constexpr bool set_limits(const D& d, const Q& q) noexcept {
         PIController<T> dn = d_; // both or neither
         PIController<T> qn = q_;
         if (!dn.set_limits(d) || !qn.set_limits(q)) {

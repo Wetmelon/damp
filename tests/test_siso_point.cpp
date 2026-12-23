@@ -20,6 +20,7 @@
 
 #include "damp/control.hpp"
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
 
@@ -160,7 +161,7 @@ void check_stores(float ulps = 4.0f) {
 /** @brief A law's point moved, refused, and read back, and a redesign's installed, its limits and last command kept. */
 template<typename LawType, typename Result>
 void check_moved(LawType law, const Result& redesign) {
-    const auto  limits = law.limits();
+    const auto  limits = test::actuator_limits(law);
     const float at_rest = law.step(handed_over(kOpF), handed_over(kOpF));
     CHECK(at_rest == doctest::Approx(kOpF));
     CHECK(law.operating_point().u(0) == kOpF);
@@ -173,8 +174,8 @@ void check_moved(LawType law, const Result& redesign) {
     CHECK(law.set_operating_point(design::OperatingPoint{.x = {9.0f}, .u = {kOpF - 2.0f}, .y = {kOpF + 16.0f}})); // the plant's: its x is not the law's
     CHECK(law.operating_point().u(0) == kOpF - 2.0f);
     CHECK(law.operating_point().y(0) == kOpF + 16.0f);
-    CHECK(law.limits().actuator.lower(0) == limits.actuator.lower(0));
-    CHECK(law.limits().actuator.upper(0) == limits.actuator.upper(0));
+    CHECK(test::actuator_limits(law).lower[0] == limits.lower[0]);
+    CHECK(test::actuator_limits(law).upper[0] == limits.upper[0]);
     CHECK(law.last_command() == at_rest);
     law.reset();
     CHECK(law.last_command() == kOpF - 2.0f);

@@ -14,7 +14,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -45,12 +45,12 @@ struct [[nodiscard]] SumResult {
     static constexpr size_t parts = 1 + sizeof...(Terms);               ///< The law and the terms
     static constexpr size_t kReferences = detail::references_of<Inner>; ///< The reference r
 
-    Inner                 law{};                                   ///< The law's design
-    damp::tuple<Terms...> terms{};                                 ///< The terms' designs, in the call's order
-    CommandLimits<T>      limits{};                                ///< The limits on the sum, the input the plant gets
-    T                     Ts{};                                    ///< [s] The sample period of every part
-    bool                  success{false};                          ///< status == DesignStatus::ok
-    DesignStatus          status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    Inner                    law{};                                   ///< The law's design
+    damp::tuple<Terms...>    terms{};                                 ///< The terms' designs, in the call's order
+    detail::CommandLimits<T> limits{};                                ///< The limits on the sum, the input the plant gets
+    T                        Ts{};                                    ///< [s] The sample period of every part
+    bool                     success{false};                          ///< status == DesignStatus::ok
+    DesignStatus             status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -382,7 +382,8 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * | step(r, y), step(r, y, m), step(r, m) | one tick: the law, the terms, then the limits on their sum |
  * | track(u, r, y), track(u, r, y, m), track(u, r, m) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
- * | limits(), set_limits(lim) | the limits on the sum; the law's own are `law().limits()` |
+ * | actuator_limits(), actuator_rate_limits() | the limits on the sum; the law's own are `law().actuator_limits()` |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command() | the last input returned |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |

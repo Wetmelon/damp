@@ -415,23 +415,23 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE_TEMPLATE("PR and lead-lag set_limits, set_gains and set_frequency refuse a NaN or an infinite value and change nothing", T, float, double) {
-        const T                   Ts = static_cast<T>(1e-4);
-        PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{{1, 3}})};
-        LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_boost = T{30}, .crossover = T{10}, .dc_gain_boost = T{5}}, Ts)};
-        const design::PRGains<T>  pr_gains = pr.gains();
-        const auto                ll_gains = ll.gains();
-        const design::PRLimits<T> held{.actuator = {.lower = T{-1}, .upper = T{1}}};
+        const T                      Ts = static_cast<T>(1e-4);
+        PRController<T, 2>           pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{{1, 3}})};
+        LeadLagController<T, 2>      ll{design::lead_lag<T>({.phase_boost = T{30}, .crossover = T{10}, .dc_gain_boost = T{5}}, Ts)};
+        const design::PRGains<T>     pr_gains = pr.gains();
+        const auto                   ll_gains = ll.gains();
+        const design::ActuatorLimits held{.lower = T{-1}, .upper = T{1}};
         REQUIRE(pr.valid());
         REQUIRE(ll.valid());
         REQUIRE(pr.set_limits(held));
-        REQUIRE(ll.set_limits({.actuator = held.actuator}));
+        REQUIRE(ll.set_limits(held));
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(pr.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(pr.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
-            CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = T{-1}, .upper = bad}}));
-            CHECK_FALSE(ll.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(pr.set_limits(design::ActuatorLimits{.lower = bad, .upper = T{1}}));
+            CHECK_FALSE(pr.set_limits(design::ActuatorLimits{.lower = T{-1}, .upper = bad}));
+            CHECK_FALSE(pr.set_limits(held, design::IntegralLimits{.lower = bad, .upper = T{1}}));
+            CHECK_FALSE(pr.set_limits(held, design::IntegralLimits{.lower = T{-1}, .upper = bad}));
+            CHECK_FALSE(ll.set_limits(design::ActuatorLimits{.lower = bad, .upper = T{1}}));
+            CHECK_FALSE(ll.set_limits(design::ActuatorLimits{.lower = T{-1}, .upper = bad}));
             for (int field = 0; field < 5; ++field) { // Kp, Ki, frequency, bandwidth, tracking_time
                 auto g = pr_gains;
                 (field == 0 ? g.Kp : field == 1 ? g.Ki
@@ -451,8 +451,8 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(ll.set_gains(g));
             }
         }
-        CHECK(bits_of(pr.limits().actuator.lower(0)) == bits_of(T{-1}));
-        CHECK(bits_of(ll.limits().actuator.upper(0)) == bits_of(T{1}));
+        CHECK(bits_of(pr.actuator_limits().lower[0]) == bits_of(T{-1}));
+        CHECK(bits_of(ll.actuator_limits().upper[0]) == bits_of(T{1}));
         CHECK(bits_of(pr.gains().frequency) == bits_of(pr_gains.frequency));
         CHECK(bits_of(pr.gains().Ki) == bits_of(pr_gains.Ki));
         CHECK(bits_of(ll.gains()[1].p) == bits_of(ll_gains[1].p));
@@ -542,7 +542,7 @@ TEST_SUITE("NaN guards") {
         const auto smc_g = smc.gains();
         const auto st_g = st.gains();
         const auto adrc_K = adrc.gains();
-        const auto lim = smc.limits();
+        const auto lim = smc.actuator_limits();
         const T    v = st.integral_state();
         const auto z = adrc.disturbance_estimate();
         const T    uhat = esc.optimum();
@@ -557,8 +557,8 @@ TEST_SUITE("NaN guards") {
                 && bits_of(c(0, 0)) == bits_of(adrc_K(0, 0)) && bits_of(c(0, 1)) == bits_of(adrc_K(0, 1))
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.disturbance_estimate()) == bits_of(z)
                 && bits_of(esc.optimum()) == bits_of(uhat)
-                && bits_of(smc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(st.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0))
-                && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.actuator.lower(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
+                && bits_of(smc.actuator_limits().upper[0]) == bits_of(lim.upper[0]) && bits_of(st.actuator_limits().lower[0]) == bits_of(lim.lower[0])
+                && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.upper[0]) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.lower[0]) && bits_of(esc.actuator_limits().lower[0]) == bits_of(lim.lower[0]);
         };
         for (const T bad : non_finite<T>()) {
             for (int field = 0; field < 4; ++field) {
@@ -582,17 +582,17 @@ TEST_SUITE("NaN guards") {
             CHECK(unchanged());
             for (int end = 0; end < 2; ++end) {
                 auto l = lim;
-                (end == 0 ? l.actuator.lower(0) : l.actuator.upper(0)) = bad;
+                (end == 0 ? l.lower[0] : l.upper[0]) = bad;
                 CHECK_FALSE(smc.set_limits(l));
-                CHECK_FALSE(st.set_limits({l.actuator}));
+                CHECK_FALSE(st.set_limits(l));
                 auto a = adrc.limits();
-                a.actuator = l.actuator;
+                a.actuator = {.lower = l.lower[0], .upper = l.upper[0]};
                 CHECK_FALSE(adrc.set_limits(a));
-                auto e = esc.limits();
-                (end == 0 ? e.actuator.lower(0) : e.actuator.upper(0)) = bad;
+                auto e = esc.actuator_limits();
+                (end == 0 ? e.lower[0] : e.upper[0]) = bad;
                 CHECK_FALSE(esc.set_limits(e));
-                auto o = esc.limits();
-                (end == 0 ? o.optimum.lower(0) : o.optimum.upper(0)) = bad;
+                auto o = esc.optimum_limits();
+                (end == 0 ? o.lower[0] : o.upper[0]) = bad;
                 CHECK_FALSE(esc.set_limits(o));
                 CHECK(unchanged());
             }
@@ -601,8 +601,7 @@ TEST_SUITE("NaN guards") {
         neg_phi.phi = static_cast<T>(-0.1);
         CHECK_FALSE(smc.set_gains(neg_phi));
         CHECK_FALSE(adrc.set_gains(adrc_of(T{10}, T{50}, T{0})));
-        auto inverted = lim;
-        inverted.actuator = {.lower = T{1}, .upper = T{-1}};
+        const design::ActuatorLimits inverted{.lower = T{1}, .upper = T{-1}};
         CHECK_FALSE(smc.set_limits(inverted));
         CHECK(unchanged());
         //! And the laws run on as they did.
@@ -634,9 +633,7 @@ TEST_SUITE("NaN guards") {
             pid.reset();
             CHECK(bits_of(pid.step(T{1}, y, dt)) == bits_of(sent));
         }
-        auto lim = pid.limits();
-        lim.actuator = {.lower = T{-1}, .upper = T{1}};
-        REQUIRE(pid.set_limits(lim));
+        REQUIRE(pid.set_limits(design::ActuatorLimits{.lower = T{-1}, .upper = T{1}}));
         CHECK(pid.step(T{1}, y, runtime_nan<T>()) == T{1});
     }
 
@@ -1505,10 +1502,8 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
-            RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};
-            design::RLSLimits<1, T> lim{};
-            lim.parameters.upper(0) = bad;
-            CHECK_FALSE(rls.set_limits(lim));
+            RLS<1, T> rls{design::rls<1>({.memory = T{1}}, ts)};
+            CHECK_FALSE(rls.set_limits(design::ParameterLimits{.upper = bad}));
             CHECK_FALSE(rls.set_gains({.memory = bad, .p0 = T{1}}));
 
             // Every gain a PID runtime reads, in a result built by hand past design::pid's check; a
@@ -1594,16 +1589,18 @@ TEST_SUITE("NaN guards") {
         };
         settle();
         const auto gains = pid.gains();
-        const auto limits = pid.limits();
+        const auto u_limits = pid.actuator_limits();
+        const auto i_limits = pid.integral_limits();
         const T    I = pid.i_term();
         const auto unchanged = [&] {
             const auto g = pid.gains();
-            const auto l = pid.limits();
+            const auto lu = pid.actuator_limits();
+            const auto li = pid.integral_limits();
             return bits_of(g.Kp) == bits_of(gains.Kp) && bits_of(g.Ki) == bits_of(gains.Ki) && bits_of(g.Kd) == bits_of(gains.Kd)
                 && bits_of(g.Tf) == bits_of(gains.Tf) && bits_of(g.tracking_time) == bits_of(gains.tracking_time)
                 && bits_of(g.b) == bits_of(gains.b) && bits_of(g.c) == bits_of(gains.c)
-                && bits_of(l.actuator.lower(0)) == bits_of(limits.actuator.lower(0)) && bits_of(l.actuator.upper(0)) == bits_of(limits.actuator.upper(0))
-                && bits_of(l.integral.lower(0)) == bits_of(limits.integral.lower(0)) && bits_of(l.integral.upper(0)) == bits_of(limits.integral.upper(0))
+                && bits_of(lu.lower[0]) == bits_of(u_limits.lower[0]) && bits_of(lu.upper[0]) == bits_of(u_limits.upper[0])
+                && bits_of(li.lower[0]) == bits_of(i_limits.lower[0]) && bits_of(li.upper[0]) == bits_of(i_limits.upper[0])
                 && bits_of(pid.i_term()) == bits_of(I);
         };
         for (const T bad : non_finite<T>()) {
@@ -1615,10 +1612,11 @@ TEST_SUITE("NaN guards") {
                 CHECK(unchanged());
             }
             for (int end = 0; end < 4; ++end) {
-                auto     l = limits;
-                T* const ends[] = {&l.actuator.lower(0), &l.actuator.upper(0), &l.integral.lower(0), &l.integral.upper(0)};
+                auto     lu = u_limits;
+                auto     li = i_limits;
+                T* const ends[] = {&lu.lower[0], &lu.upper[0], &li.lower[0], &li.upper[0]};
                 *ends[end] = bad;
-                CHECK_FALSE(pid.set_limits(l));
+                CHECK_FALSE(pid.set_limits(lu, li));
                 CHECK(unchanged());
             }
         }
@@ -1628,8 +1626,7 @@ TEST_SUITE("NaN guards") {
         auto neg_tt = gains;
         neg_tt.tracking_time = static_cast<T>(-0.1);
         CHECK_FALSE(pid.set_gains(neg_tt));
-        auto inverted = limits;
-        inverted.actuator = {.lower = T{1}, .upper = T{-1}};
+        const design::ActuatorLimits inverted{.lower = T{1}, .upper = T{-1}};
         CHECK_FALSE(pid.set_limits(inverted));
         CHECK(unchanged());
         auto with_d = pi.gains();

@@ -1102,7 +1102,7 @@ template<PlantModel P, typename Design, typename... Opts>
  *   reference response keeps the bandwidth of the 1-DOF design. On an `Ultimate` the weights do not
  *   move the crossover.
  * - `AntiWindup`: acts on the integral term I. Its tracking time is `PIDGains::tracking_time`, which
- *   `set_gains()` retunes, and its `.limits` clamp I (`PIDLimits::integral`). On a design about an operating point they are absolute, the bounds of u_op + I, as the command's are.
+ *   `set_gains()` retunes, and its `.limits` clamp I (`integral_limits()` of the law). On a design about an operating point they are absolute, the bounds of u_op + I, as the command's are.
  * - `InputDelay`: the loop's delay θ in seconds, the design's alone: the law holds no delay states
  *   and costs nothing more. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`. `LoopShape` fits and
  *   certifies the loop on the plant sampled with the delay. Give what comes on top of the hold, which

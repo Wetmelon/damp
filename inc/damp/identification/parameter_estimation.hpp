@@ -234,7 +234,7 @@ struct PlantEstimatorGainSet {
  * | pole() | the discrete pole a of the regression, whether or not valid() |
  * | valid(), confidence() | whether the estimate is physically plausible; how far the data has shrunk the covariance, 0 to 1 |
  * | residual() | the last update's prediction error, for a `ParameterDriftMonitor` |
- * | gains(), set_gains(g), set_gains(res), limits(), set_limits(lim) | those of its RLS on θ = (a, b) |
+ * | gains(), set_gains(g), set_gains(res), parameter_limits(), set_limits(opts...) | those of its RLS on θ = (a, b) |
  * | last_status(), reset() | what the last update did; back to the design's θ₀ |
  *
  * The plant must be excited to be identified. A constant input at steady state carries no information,
@@ -242,7 +242,7 @@ struct PlantEstimatorGainSet {
  * while you commission it.
  *
  * A failed design does not compile when constant-evaluated. At run time `valid()` is false and every
- * update is refused. `gains()`, `set_gains()`, `limits()`, and `set_limits()` are those of its recursive
+ * update is refused. `gains()`, `set_gains()`, `parameter_limits()`, and `set_limits()` are those of its recursive
  * least squares, on θ = (a, b).
  *
  * @tparam T     Scalar type (float for embedded deployment)
@@ -420,17 +420,19 @@ public:
         return true;
     }
 
-    /** @brief Returns the box the RLS projects θ = (a, b) into (design::RLSLimits). */
-    [[nodiscard]] constexpr design::RLSLimits<2, T> limits() const { return rls_.limits(); }
+    /** @brief Returns the limits that θ = (a, b) is projected into, as RLS::parameter_limits. */
+    [[nodiscard]] constexpr design::ParameterLimits<2, T> parameter_limits() const { return rls_.parameter_limits(); }
 
     /**
-     * @brief Moves the box on θ = (a, b), as RLS::set_limits: false, nothing changed, for one that is not a box.
+     * @brief Changes the limits that θ = (a, b) is projected into, as RLS::set_limits: false, nothing changed, for limits that are not a box.
+     *
+     * @param opts The new limits, a `ParameterLimits`
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::RLSLimits<2, T>& lim)
-        requires kHeld
-    {
-        return rls_.set_limits(lim);
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return rls_.set_limits(opts...);
     }
 
     /** @brief Restarts the RLS from the design's θ₀ and p₀·I, and drops the sample stored. */

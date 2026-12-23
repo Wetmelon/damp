@@ -121,16 +121,16 @@ TEST_SUITE("Innovation DOB") {
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.disturbance_estimate() == T{1});
-        CHECK(dob.limits().disturbance.upper(0) == T{1});
+        CHECK(dob.disturbance_limits().upper[0] == T{1});
 
-        auto lim = dob.limits();
-        lim.disturbance.upper(0) = static_cast<T>(0.5);
+        auto lim = dob.disturbance_limits();
+        lim.upper = static_cast<T>(0.5);
         REQUIRE(dob.set_limits(lim));
         CHECK(dob.disturbance_estimate() == static_cast<T>(0.5)); // clamped at once
 
-        lim.disturbance.lower(0) = T{2}; // not a box
+        lim.lower = T{2}; // not a box
         CHECK_FALSE(dob.set_limits(lim));
-        CHECK(dob.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(dob.disturbance_limits().upper[0] == static_cast<T>(0.5));
     }
 
     TEST_CASE("gains() and set_gains() retune the bandwidth at the design's Ts, all or none") {
@@ -278,11 +278,11 @@ TEST_SUITE("DOB") {
             y = alpha * y + beta * (u + 1.0);
         }
         CHECK(dob.disturbance_estimate() == 0.3);
-        auto lim = dob.limits();
-        lim.disturbance.upper(0) = 0.2;
+        auto lim = dob.disturbance_limits();
+        lim.upper = 0.2;
         REQUIRE(dob.set_limits(lim));
         CHECK(dob.disturbance_estimate() == 0.2);
-        lim.disturbance.lower(0) = 1.0;
+        lim.lower = 1.0;
         CHECK_FALSE(dob.set_limits(lim));
     }
 

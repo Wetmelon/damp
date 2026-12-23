@@ -47,14 +47,10 @@ static_assert(kMargins.phase_margin > 45.0f && kMargins.gain_margin_db > 6.0f);
 // Each tick returns a command inside the limits, and the integral holds against the clamp.
 float tick(float speed_ref, float speed_meas) { return speed.step(speed_ref, speed_meas); }
 
-// A limit is a Bounds, one interval per channel. limits() reads a law's limits on every law (a PID's are on its
-// command, the command's rate, and its integral), and set_limits sets them on a law that holds them as
-// members. A box whose ends cross or are not finite is refused: false, and nothing changed.
-bool derate(float i_max) {
-    auto lim = tuned.limits();
-    lim.actuator = {.lower = -i_max, .upper = i_max};
-    return tuned.set_limits(lim);
-}
+// A limit is set at run time as the option that the design took, on a law that holds its limits as members, and the
+// other limits stay. A box whose ends cross or are not finite is refused: false, and nothing changed.
+// tuned.actuator_limits() reads it back.
+bool derate(float i_max) { return tuned.set_limits(design::ActuatorLimits{.lower = -i_max, .upper = i_max}); }
 
 // Every single-loop law meets one contract, which code written once for any law can ask for.
 static_assert(SisoLaw<Law<kSpeed, float>, float> && HoldsLimits<Law<kSpeed, float>::Tunable>);
@@ -76,13 +72,13 @@ TEST_CASE("Topic example: laws and limits") {
     CHECK(tick(300.0f, 400.0f) < 10.0f);
 
     // A derating inside the design's box is taken; one whose ends cross is refused, and the box stays
-    CHECK(tuned.limits().actuator.upper[0] == 10.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 10.0f);
     CHECK(derate(5.0f));
-    CHECK(tuned.limits().actuator.upper[0] == 5.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 5.0f);
     CHECK(tuned.step(300.0f, 0.0f) == 5.0f);
     CHECK_FALSE(derate(-1.0f));
-    CHECK(tuned.limits().actuator.lower[0] == -5.0f);
-    CHECK(tuned.limits().actuator.upper[0] == 5.0f);
+    CHECK(tuned.actuator_limits().lower[0] == -5.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 5.0f);
 
     // The margins on the bench's model: a crossover near 28 rad/s with about 65° of phase, and the dead time
     // and the hold the only lag past it

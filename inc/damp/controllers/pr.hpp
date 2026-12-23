@@ -63,9 +63,10 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/pr_resonator.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/anti_windup.hpp"              // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/handover.hpp" // IWYU pragma: export
@@ -87,7 +88,43 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief The limits a PR's set_limits takes. */
+using pr_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits>;
+
+/**
+ * @brief The limits of a PR law as it holds them: on its command, on the command's rate in u's units per
+ *        second, and on the resonant terms' sum, its integral term, which enters u with unit gain, so in
+ *        u's units.
+ *
+ * Unbounded by default. PRController reads them as the options ActuatorLimits, ActuatorRateLimits, and
+ * IntegralLimits. A resonant term oscillates about 0 and has no constant part, so its box holds 0.
+ */
+template<typename T = double>
+struct PRLimits {
+    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
+    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
+    Bounds<1, T> resonant{};      ///< The resonant terms' sum, in u's units [lower ≤ 0 ≤ upper]
+
+    /** @brief The same limits in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr PRLimits<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+
+    /** @brief Each is a box (every end finite, no lower end above its upper one), and the resonant one holds 0. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid() && resonant.valid() && resonant.contains(T{0}); }
+};
+
+} // namespace detail
+
 namespace design {
+namespace detail {
+
+using ::damp::detail::PRLimits;
+
+} // namespace detail
 
 /**
  * @struct PRSpec
@@ -226,37 +263,6 @@ template<size_t N>
 Harmonics(size_t (&&)[N]) -> Harmonics<N>;
 
 /**
- * @struct PRLimits
- * @brief Holds the limits of a PR law: on its command, on the command's move, and on its resonant
- *        terms.
- *
- * Unbounded by default. design::pr sets the ones a law starts with from its options (ActuatorLimits,
- * ActuatorRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
- * PRController::limits and PRController::set_limits.
- *
- * @p resonant bounds the resonant terms' sum, PRController::resonant, which enters u with unit
- * gain, so it is in u's units, as PIDLimits::integral bounds a PID's I term. A resonant term
- * oscillates about 0 and has no constant part, so the box holds 0. A bound the oscillation reaches
- * clips it, as a clamp on the command does: it is a guard against the resonators winding up (an
- * open loop, a fault), set beyond the amplitude the law needs in steady state.
- */
-template<typename T = double>
-struct PRLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
-    Bounds<1, T> resonant{};      ///< The resonant terms' sum, in u's units [lower ≤ 0 ≤ upper]
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr PRLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-
-    /** @brief Each is a box (every end finite, no lower end above its upper one), and the resonant one holds 0. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid() && resonant.valid() && resonant.contains(T{0}); }
-};
-
-/**
  * @struct PRResult
  * @brief Holds a proportional-resonant design deployed at a sample period: the gains, the harmonics
  *        it resonates at, the limits the law starts with, and Ts.
@@ -282,7 +288,7 @@ struct [[nodiscard]] PRResult {
 
     PRGains<T>                     gains{};                             ///< Fundamental gains Kp, Kᵢ, ω₀, and ωc, plus anti-windup tracking time T_t
     damp::array<size_t, NH>        harmonics{};                         ///< Harmonic order h of each resonator, with gain Kᵢ/h at h·ω₀ ({1} without Harmonics)
-    PRLimits<T>                    limits{};                            ///< Initial limits on the command, its rate, and the sum of the resonant terms
+    detail::PRLimits<T>            limits{};                            ///< Initial limits on the command, its rate, and the sum of the resonant terms
     T                              Ts{};                                ///< Fixed-rate tick sample period [s]
     bool                           success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                   status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
@@ -537,9 +543,9 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * @endcode
  *
  * @par Limits and anti-windup
- * The sum of the resonant terms is clamped into `limits().resonant` (`AntiWindup::limits`), then
- * the command's move into `limits().actuator_rate` times Ts, then the command into
- * `limits().actuator`.
+ * The sum of the resonant terms is clamped into `integral_limits()` (`AntiWindup::limits`), then
+ * the command's move into `actuator_rate_limits()` times Ts, then the command into
+ * `actuator_limits()`.
  *
  * Against the last two clamps, and one reported with `back_calculate`, the resonators give back
  * what the tick added to their outputs, in the order listed, until the command meets the clamp
@@ -570,9 +576,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * domain:
  * @code
  * if (!pr.set_frequency(pll.frequency())) { } // a PLL's estimate, in Hz: refused at or above Nyquist
- * auto lim = pr.limits();
- * lim.actuator = {.lower = -v_bus, .upper = v_bus};
- * if (!pr.set_limits(lim)) { }
+ * if (!pr.set_limits(design::ActuatorLimits{.lower = -v_bus, .upper = v_bus})) { } // the other limits stay
  * @endcode
  *
  * @par A design that failed
@@ -588,7 +592,8 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
  * | set_frequency(f) | changes the resonant frequency [Hz] alone |
  * | set_gains(res) | installs another design of `design::pr` at the same harmonics and sample period, and keeps the limits and the memory |
- * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits() | the limits on the command, on its rate, and on the resonant terms' sum |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
@@ -646,11 +651,9 @@ class PRController {
 
     friend struct detail::Access; // the hooks Cascade and the composites read
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind> || (damp::is_same_v<Kind, design::kind::IntegralLimits> && kResonantLimit);
 
     // ---- members ------------------------------------------------------------------------
 
@@ -790,34 +793,37 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::PRLimits<T> limits() const {
-        return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate(), .resonant = resonant_limits()};
-    }
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the command's rate in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the resonant terms' sum in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::IntegralLimits<1, T> integral_limits() const { return detail::limit_option<design::IntegralLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * The sum of the resonant terms is clamped into its new limits at once. Refused (false, nothing
-     * changed) for an end that is NaN or ±Inf, or a lower end above its upper one, or resonant
-     * limits that do not hold 0. A `Law<kRes, T>::Tunable` also refuses to bound what its design
-     * left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the
-     * type, has no `set_limits`.
+     * It takes `ActuatorLimits`, `ActuatorRateLimits`, and `IntegralLimits`: one or more, in any order.
+     * `IntegralLimits` bounds the sum of the resonant terms, which is clamped into its new limits at
+     * once: a guard against the resonators winding up, set beyond the amplitude that the law needs in
+     * steady state. An end left out is unbounded. To move one end, change it on what the getter returns:
+     * `auto lim = pr.actuator_limits(); lim.upper = 0.8f;`. Refused as a whole (false, nothing changed)
+     * for an end that is NaN or ±Inf, a lower end above its upper one, or `IntegralLimits` that do not
+     * hold 0. A limit that the design of a `Law<kRes, T>::Tunable` left out does not compile, and `::Dense`
+     * takes it. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
-            return false;
-        }
-        if constexpr (kResonantLimit) {
-            res_lim_ = Bounds<1, T>(lim.resonant);
-            static_cast<void>(bound_resonant());
-        }
-        return true;
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::pr_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1016,7 +1022,7 @@ private:
      * @brief Whether the limits @p lim fit the law: each a box, the resonant one holding 0, and none
      *        bounding something where its structure leaves the limit out (a `constexpr` design's Law)
      */
-    [[nodiscard]] static constexpr bool admits(const design::PRLimits<T>& lim) {
+    [[nodiscard]] static constexpr bool admits(const detail::PRLimits<T>& lim) {
         return lim.valid() && Command::admits(lim.actuator, lim.actuator_rate) && (kResonantLimit || !detail::bounds_anything(lim.resonant));
     }
 
@@ -1083,7 +1089,7 @@ private:
     }
 
     /**
-     * @brief Clamp the resonant terms' sum into limits().resonant: the resonators give back what the
+     * @brief Clamp the resonant terms' sum into its limits: the resonators give back what the
      *        tick added, in the order listed, as against the command's clamp, and the first one what
      *        is left, so the sum lands on the limit
      *
@@ -1115,7 +1121,26 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    /** @brief Returns the limits as the law stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::PRLimits<T> limits() const {
+        return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate(), .resonant = resonant_limits()};
+    }
+
+    /** @brief Puts @p lim in force, and the resonant terms' sum into its box, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::PRLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
+            return false;
+        }
+        if constexpr (kResonantLimit) {
+            res_lim_ = Bounds<1, T>(lim.resonant);
+            static_cast<void>(bound_resonant());
+        }
+        return true;
+    }
+
+    /** @brief Returns the limits on one tick's move, the rate limits times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief The resonant terms' sum's limits: the member, a `constexpr` design's Law's constants, or unbounded where none is held. */

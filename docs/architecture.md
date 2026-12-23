@@ -362,15 +362,18 @@ No design can check the kind of a number given to it.
 
 - Every limit a law clamps into is a design option, so its `Law` holds only the ones given, and an option left out costs no code and no RAM.
 - A limit is a `Bounds`, one type for every law, unbounded by default. One that is not a box is refused, by the design and by `set_limits` alike.
-- A limits struct starts with `actuator`, and a design result holds the same struct as `limits`, so the result, the runtime, and `set_limits(lim)` share one spelling.
+- A limit has one spelling, its option: the design call takes it, `set_limits(opts...)` takes it at run time, and a getter per kind returns it, `actuator_limits()` a `design::ActuatorLimits` ([#701](https://github.com/Wetmelon/damp/issues/701)).
+  - A kind left out of `set_limits` stays, and the call is all or nothing.
+  - The struct that stores a law's limits, and its result's `.limits`, is in a `detail` namespace (`detail::PIDLimits`). Another law of the library reads it whole through `detail::Access`, and `design/detail/limit_options.hpp` puts the options on it. `make option-table-check` fails on a public limits struct that is no option.
+  - The LQ laws, the MPC, the MHE, and the Kalman filters still read and set one struct, `limits()` and `set_limits(lim)`, until they move too.
 - A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 
 ### Reading and setting them
 
-- `set_limits` on a `constexpr` design's `::Tunable` refuses a limit its design left out, because that `::Tunable` holds no code and no RAM for it.
-- `::Dense` takes any limit its limits struct holds ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
+- `set_limits` on a `constexpr` design's `::Tunable` refuses a limit its design left out, because that `::Tunable` holds no code and no RAM for it: at compile time where it takes the options, and on a matrix law at run time.
+- `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
 - A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
-  - The concepts are `ReadsLimits` and `HoldsLimits`.
+  - The concepts are `ReadsLimits`, a law with `actuator_limits()`, and `HoldsLimits`, one whose `set_limits` takes it back.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
   - `detail::redesign_on` is the one rule of every `set_gains(res)`: a runtime that is not `valid()` starts on the design as one built from it, its limits included, and a running one refuses a design for another `sample_time()`.
@@ -403,7 +406,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 - A law takes x or y, y_ref, and a planned trajectory in absolute units and returns u, within the limits its design was given.
 - A lead-lag, a PR, an SMC, and an STSMC read the error r − y alone, in which y_op cancels: they add u_op to their terms and hold y_op for `operating_point()`. The error form of a lead-lag and a PR, `step(e)` and `track(u, e)`, takes e as it is and u absolute. Every single-loop law but the ADRC, a PID included, holds its point in `detail::SisoCommand`, beside its limits.
 - An estimator takes the absolute reading and input, and `state()`, `step()`, and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
-- A limit is absolute in the design's options, in `limits()`, and in `set_limits(lim)`.
+- A limit is absolute in the design's options, in the getters, and in `set_limits`.
 - `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it. A runtime that holds no y_op returns .x and .u alone: an LQ law on a measured state, and the model inverses.
 - A design without a point is the type it was, with no storage and no work for one.
 - The point is a rest point of the model. A design on a linearization refuses one that is not ([A point that is not at rest](#a-point-that-is-not-at-rest)).

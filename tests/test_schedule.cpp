@@ -491,7 +491,7 @@ TEST_SUITE("Gain scheduling") {
         CHECK(none.valid());
 
         // the rule of every law (#716): it starts with the table's limits, and a running one refuses a table for another period
-        CHECK(none.limits().actuator.upper(0) == 10.0f);
+        CHECK(none.actuator_limits().upper[0] == 10.0f);
         const auto refuses_another_period = [](auto law, auto table) {
             CAPTURE(law.sample_time());
             const auto Ts = law.sample_time();

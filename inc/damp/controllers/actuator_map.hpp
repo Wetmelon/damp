@@ -14,7 +14,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -197,7 +197,7 @@ struct [[nodiscard]] ActuatorMapResult {
 
     Inner                         law{};                                   ///< The law's design
     detail::ActuatorInverse<N, T> map{};                                   ///< The actuator: command_for(v), its inverse, and output_at(u), itself
-    CommandLimits<T>              limits{};                                ///< The actuator's limits, in its own unit
+    detail::CommandLimits<T>      limits{};                                ///< The actuator's limits, in its own unit
     T                             Ts{};                                    ///< [s] The sample period
     bool                          success{false};                          ///< status == DesignStatus::ok
     DesignStatus                  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -390,7 +390,8 @@ struct ActuatorMapSet {
  * | step(…) | one tick: the law, the inverse, then the limits |
  * | track(u, …) | in place of `step` while another source drives the actuator, u in its unit |
  * | back_calculate(u_sat, u_ff) | records the command the actuator received, in its unit, where a stage after the limits changed it |
- * | limits(), set_limits(lim) | the actuator's limits, in its unit; the law's own are `law().limits()` |
+ * | actuator_limits(), actuator_rate_limits() | the actuator's limits, in its unit; the law's own are `law().actuator_limits()` |
+ * | set_limits(opts...) | changes the limits given, and keeps the other; refuses limits past the curve's ends |
  * | last_command() | the last command returned, in the actuator's unit |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | output_at(u) | what the actuator gives at the command u, in the law's unit |
@@ -417,7 +418,8 @@ struct ActuatorMapSet {
 template<typename T, typename Store>
 class ActuatorMap : public detail::ClampedComposite<ActuatorMap<T, Store>, T, Store, 1> {
     using Core = detail::ClampedComposite<ActuatorMap, T, Store, 1>;
-    friend Core; // its report() and rest()
+    friend Core;                  // its report() and rest()
+    friend struct detail::Access; // set_limits, on the map's take_limits
     using Core::cmd_;
     using Core::pending_;
     using Core::settle;
@@ -485,21 +487,6 @@ public:
         pending_ = true; // the actuator got u, which may be past the limits
     }
 
-    /**
-     * @brief Changes the actuator's limits, from the next tick on.
-     *
-     * Refused (false, nothing changed) for a limit that is not a box, one past the curve's ends, or one a
-     * `::Tunable`'s design left out.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
-        requires requires(Core& core) { core.set_limits(lim); }
-    {
-        return map().spans(lim.actuator) && Core::set_limits(lim);
-    }
-
     // ---- parts --------------------------------------------------------------------------
 
     using Core::law;
@@ -515,6 +502,13 @@ public:
 private:
     /** @brief The actuator's inverse. */
     [[nodiscard]] constexpr const auto& map() const { return this->data().map; }
+
+    /** @brief Puts @p lim in force, or refuses it, as a limit past the curve's ends is: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::CommandLimits<T>& lim)
+        requires requires(Core& core) { detail::Access::take_limits(core, lim); }
+    {
+        return map().spans(lim.actuator) && detail::Access::take_limits(static_cast<Core&>(*this), lim);
+    }
 
     /**
      * @brief Tells the law what the actuator gave at @p u_sat, @p u_ff of it added after the map: what the law
