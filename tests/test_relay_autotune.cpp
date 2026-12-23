@@ -99,16 +99,16 @@ TEST_SUITE("Relay Autotune Design") {
         static_assert(res_f.timeout == 20.0f);
     }
 
-    TEST_CASE("limits() and set_limits() move the command's box, refusing one that clips a level") {
+    TEST_CASE("actuator_limits() and set_limits() move the command's box, refusing one that clips a level") {
         RelayAutotuner<double> tuner{design::relay_test({.amplitude = 1.0}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}})};
-        CHECK(tuner.limits().actuator.upper(0) == 2.0);
-        auto lim = tuner.limits();
-        lim.actuator.upper(0) = 1.5;
+        CHECK(tuner.actuator_limits().upper[0] == 2.0);
+        auto lim = tuner.actuator_limits();
+        lim.upper = 1.5;
         REQUIRE(tuner.set_limits(lim));
-        CHECK(tuner.limits().actuator.upper(0) == 1.5);
-        lim.actuator.upper(0) = 0.5; // clips +d
+        CHECK(tuner.actuator_limits().upper[0] == 1.5);
+        lim.upper = 0.5; // clips +d
         CHECK_FALSE(tuner.set_limits(lim));
-        CHECK(tuner.limits().actuator.upper(0) == 1.5);
+        CHECK(tuner.actuator_limits().upper[0] == 1.5);
     }
 } // TEST_SUITE
 

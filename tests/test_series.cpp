@@ -34,6 +34,7 @@
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -146,7 +147,7 @@ Held held_long(L law, const StateSpace<NX, 1, 1>& sys, T far, T near, const Tick
         if (k > 100 && k < 2000) {
             out.peak = damp::max(out.peak, static_cast<double>(damp::abs(law.law().last_command())));
         }
-        if (k >= 2000 && out.leaves < 0 && u < law.limits().actuator.upper(0)) {
+        if (k >= 2000 && out.leaves < 0 && u < law.actuator_limits().upper[0]) {
             out.leaves = k - 2000;
         }
         x = ColVec<NX, T>((plant.A * x) + (plant.B * ColVec<1, T>{u}));
@@ -304,20 +305,20 @@ TEST_SUITE("Series") {
             CHECK(damp::abs(u - last) <= static_cast<T>(0.2) + (T{4} * eps<T>())); // 20 per second over 10 ms
             last = u;
         }
-        auto lim = law.limits();
-        lim.actuator.upper(0) = runtime_nan<T>();
+        auto lim = law.actuator_limits();
+        lim.upper = runtime_nan<T>();
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == T{1});
-        lim.actuator.upper(0) = static_cast<T>(0.5);
+        CHECK(law.actuator_limits().upper[0] == T{1});
+        lim.upper = static_cast<T>(0.5);
         CHECK(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.5));
+        CHECK(law.actuator_limits().upper[0] == static_cast<T>(0.5));
 
         const auto softer = design::pid(design::Parallel{.Kp = 1.0, .Ki = 1.0}, kTs, design::AntiWindup{.tracking_time = 0.3});
         CHECK_FALSE(law.set_gains(design::series(softer, section_of(0.1, -0.1, -0.9)))); // a washout
         CHECK(law.law().gains().Kp == T{3});
         CHECK(law.set_gains(design::series(softer, kHalf)));
         CHECK(law.law().gains().Kp == T{1});
-        CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.5));
+        CHECK(law.actuator_limits().upper[0] == static_cast<T>(0.5));
         law.track(static_cast<T>(0.25), T{0}, T{0});
         CHECK(static_cast<double>(law.law().last_command()) == doctest::Approx(0.5)); // through the new gain at DC
 
@@ -431,7 +432,7 @@ TEST_SUITE("Series") {
             CHECK(damp::abs(law.step(r, at(r)) - u) <= T{8} * eps<T>() * u);
 
             law.reset();
-            CHECK(law.set_limits({}));
+            CHECK(test::unbound_command(law));
             const auto to = design::OperatingPoint{.x = {2048.0, 0.0}, .u = {100.0}, .y = {2048.0}};
             auto       bad = to;
             bad.u(0) = runtime_nan<double>();

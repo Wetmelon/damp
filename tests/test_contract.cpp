@@ -8,7 +8,7 @@
  * @brief The SISO runtime contract (#142) and the estimators' (#152), checked for every runtime at
  *        compile time
  *
- * Every SISO law holds its limits behind limits()/set_limits(), a move limit among them,
+ * Every SISO law holds its limits behind a getter per kind and set_limits(opts...), a move limit among them,
  * hands over with track(u, r, y),
  * reports its command with last_command() and whether it runs with valid(), and is built from its
  * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
@@ -98,6 +98,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -128,23 +129,19 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
-/** @brief A runtime whose limits say whether they are boxes, limits().valid(), what its set_limits asks first (#591). */
+/** @brief A law with a move limit, a rate per second, read and set as the design's ActuatorRateLimits; an ADRC, an LQ law, has it in limits() until stage 2 of #701. */
+template<typename C, typename T>
+concept HoldsMoveLimit = HoldsLimits<C>
+                      && (requires(C& law, const C& c) {
+                             { c.actuator_rate_limits() } -> damp::same_as<design::ActuatorRateLimits<1, T>>;
+                             { law.set_limits(c.actuator_rate_limits()) } -> damp::same_as<bool>;
+                         } || requires(const C& c) {
+                             { c.limits().actuator_rate } -> damp::convertible_to<Bounds<1, T>>;
+                         });
+
+/** @brief The limits of a runtime are the library's storage, which no user reads (#701). */
 template<typename C>
-concept ChecksItsLimits = requires(const C& c) {
-    { c.limits().valid() } -> damp::same_as<bool>;
-};
-
-/** @brief A runtime whose limits are the shared design::CommandLimits, on the command and its move alone (#591). */
-template<typename C, typename T>
-concept HoldsCommandLimits = requires(const C& c) {
-    { c.limits() } -> damp::same_as<design::CommandLimits<T>>;
-};
-
-/** @brief A law whose limits carry a move limit, limits().actuator_rate, a rate per second (an ActuatorRateLimits among its design's options). */
-template<typename C, typename T>
-concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
-    { c.limits().actuator_rate } -> damp::convertible_to<Bounds<1, T>>;
-};
+concept ShowsStorage = requires(const C& c) { c.limits(); };
 
 } // namespace
 
@@ -173,17 +170,19 @@ static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLim
 static_assert(HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
 static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 
-// Every limits type says whether it is one a law takes (#591), and the laws with these two limits alone share one.
-static_assert(ChecksItsLimits<PIDController<float>> && ChecksItsLimits<PRController<float>> && ChecksItsLimits<LeadLagController<float>> && ChecksItsLimits<SMCController<float>>);
-static_assert(ChecksItsLimits<STSMCController<float>> && ChecksItsLimits<ESC> && ChecksItsLimits<SmithPredictor<16, float>> && ChecksItsLimits<SwitchedPI> && ChecksItsLimits<CascadePI>);
-static_assert(ChecksItsLimits<InnovationDOB<float>> && ChecksItsLimits<DOB<1, 2, 1, 2, float>> && ChecksItsLimits<RLS<2, float>> && ChecksItsLimits<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
-static_assert(ChecksItsLimits<SOGIFLL<float>> && ChecksItsLimits<RelayAutotuner<float>>);
-static_assert(HoldsCommandLimits<SMCController<float>, float> && HoldsCommandLimits<STSMCController<double>, double> && HoldsCommandLimits<LeadLagController<float, 2>, float> && HoldsCommandLimits<SwitchedPI, float>);
+// A limit is read as the option its design takes: none of them gives its storage, nor a getter for a kind it has not (#701).
+static_assert(!ShowsStorage<PIDController<float>> && !ShowsStorage<PRController<float>> && !ShowsStorage<LeadLagController<float>> && !ShowsStorage<SMCController<float>> && !ShowsStorage<STSMCController<float>>);
+static_assert(!ShowsStorage<ESC> && !ShowsStorage<SmithPredictor<16, float>> && !ShowsStorage<SwitchedPI> && !ShowsStorage<CascadePI> && !ShowsStorage<RelayAutotuner<float>>);
+static_assert(!ShowsStorage<InnovationDOB<float>> && !ShowsStorage<DOB<1, 2, 1, 2, float>> && !ShowsStorage<RLS<2, float>> && !ShowsStorage<SOGIFLL<float>> && !ShowsStorage<SinglePhasePLL<float>>);
+template<typename C>
+concept HasIntegralLimits = requires(const C& c) { c.integral_limits(); };
+static_assert(HasIntegralLimits<PIDController<float>> && HasIntegralLimits<PRController<float>> && HasIntegralLimits<SmithPredictor<16, float>> && HasIntegralLimits<CascadePI>);
+static_assert(!HasIntegralLimits<PController<float>> && !HasIntegralLimits<PDController<float>> && !HasIntegralLimits<SMCController<float>> && !HasIntegralLimits<SwitchedPI>);
 
-// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
+// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is its limits (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
 static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
 
-// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
+// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is its limits, track(u), last_command() and valid().
 static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
 static_assert(!SisoController<ESC, float>);
 static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
@@ -781,37 +780,49 @@ TEST_SUITE("Runtime contract") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
-    TEST_CASE_TEMPLATE("limits that are not boxes read valid() false, and set_limits refuses them with nothing changed (#591)", T, float, double) {
-        const T    nan = damp::test::runtime_nan<T>();
-        const auto check = [nan](auto law, auto box_of) { // box_of(lim): the box to spoil
-            const auto held = law.limits();
-            CHECK(held.valid());
-            for (int k = 0; k < 2; ++k) {
-                auto lim = held;
-                if (k == 0) {
-                    box_of(lim).upper(0) = nan;
-                } else {
-                    box_of(lim).lower(0) = T{2};
-                    box_of(lim).upper(0) = T{1};
-                }
-                CHECK_FALSE(lim.valid());
-                CHECK_FALSE(law.set_limits(lim));
-                CHECK(box_of(held).lower(0) == box_of(law.limits()).lower(0));
-                CHECK(box_of(held).upper(0) == box_of(law.limits()).upper(0));
-            }
-        };
-        const auto actuator = [](auto&& lim) -> auto& { return lim.actuator; };
-        const auto rate = [](auto&& lim) -> auto& { return lim.actuator_rate; };
-        const auto disturbance = [](auto&& lim) -> auto& { return lim.disturbance; };
-        const auto parameters = [](auto&& lim) -> auto& { return lim.parameters; };
+    TEST_CASE_TEMPLATE("set_limits takes the design's options: one kind leaves the others, several are all or nothing, and a bad box is refused (#591, #701)", T, float, double) {
+        using test::check_limits;
+        const design::ActuatorLimits     u{.lower = T{-0.75}, .upper = T{0.5}};
+        const design::ActuatorRateLimits du{.lower = T{-7}, .upper = T{6}};
+        const design::IntegralLimits     i{.lower = T{-0.25}, .upper = T{0.375}};
+        const design::DisturbanceLimits  d{.lower = T{-3}, .upper = T{2}};
         using Loop = typename Law<kPiLoop, T>::Dense;
-        check(typename Law<kSmc, T>::Dense{kSmc}, actuator);
-        check(typename Law<kStsmc, T>::Dense{kStsmc}, rate);
-        check(typename Law<kLeadLag, T>::Dense{kLeadLag}, rate);
-        check(SwitchedController<Loop, Loop, Loop, T>{Loop{kPiLoop}, Loop{kPiLoop}, Loop{kPiLoop}}, actuator);
-        check(InnovationDOB<T>{design::innovation_dob({.bandwidth = 700.0}, 1e-3)}, disturbance);
-        check(RLS<2, T>{design::rls<2>({.memory = 1.0, .p0 = 100.0}, 0.01)}, parameters);
-        check(FixedGainObserver{damp::as<T>(design::kalman(*discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01), design::KalmanNoise{.Q = 1e-4, .R = 1e-2}, design::InputDisturbance{.walk = 1e-2}))}, disturbance);
+        const Loop loop{kPiLoop};
+        check_limits(typename Law<kPid, T>::Dense{kPid}, u, du, i);
+        check_limits(loop, i, u, du); // in any order
+        check_limits(PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(0.01))}, du, u);
+        check_limits(PRController<T>{design::pr({.Kp = T{1}, .Ki = T{20}, .frequency = T{50}}, static_cast<T>(1e-3))}, u, du, i);
+        check_limits(typename Law<kSmc, T>::Dense{kSmc}, u, du);
+        check_limits(typename Law<kStsmc, T>::Dense{kStsmc}, u, du);
+        check_limits(typename Law<kLeadLag, T>::Dense{kLeadLag}, u, du);
+        check_limits(typename Law<kEsc, T>::Dense{kEsc}, u, design::OptimumLimits{.lower = T{-0.5}, .upper = T{0.25}});
+        check_limits(SwitchedController<Loop, Loop, Loop, T>{loop, loop, loop}, u, du);
+        check_limits(Cascade<Loop, Loop, T>{loop, loop}, u, du, i);
+        check_limits(SmithPredictor{damp::as<T>(kSmith)}, u, du, i);
+        check_limits(typename Law<kSeries, T>::Dense{kSeries}, u, du);
+        check_limits(typename Law<kSum, T>::Dense{kSum}, u, du);
+        check_limits(typename Law<kPrefiltered, T>::Dense{kPrefiltered}, u, du, i);
+        check_limits(InnovationDOB<T>{design::innovation_dob({.bandwidth = 700.0}, 1e-3)}, d);
+        check_limits(DOB{design::dob(StateSpace{.A = Matrix{{T{-1}}}, .B = Matrix{{T{1}}}, .C = Matrix{{T{1}}}}, static_cast<T>(0.01), design::DOBSpec{.bandwidth = T{20}})}, d);
+        check_limits(RLS<2, T>{design::rls<2>({.memory = 1.0, .p0 = 100.0}, 0.01)}, design::ParameterLimits{.lower = {T{-1}, T{0}}, .upper = {T{1}, T{9}}});
+        check_limits(RelayAutotuner<T>{design::relay_test({.amplitude = 0.25}, 0.01, design::OperatingPoint{.x = {}, .u = {0.0}, .y = {1.0}})}, u);
+        const design::FrequencyLimits band{.lower = T{46}, .upper = T{57}};
+        check_limits(SOGIFLL{design::sogi_fll({.frequency = T{50}}, static_cast<T>(1e-3))}, band);
+        check_limits(SinglePhasePLL<T>{design::pll({.frequency = T{50}, .omega_n = T{60}}, static_cast<T>(1e-4), design::SinglePhase{})}, band);
+    }
+
+    TEST_CASE("set_limits takes an option in the design's scalar, an end left out unbounded, on a float law (#701)") {
+        PIController<float> pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01, design::ActuatorLimits{.lower = -2.0, .upper = 2.0}).as<float>()};
+        REQUIRE(pi.set_limits(design::ActuatorLimits{.upper = 0.75}, design::ActuatorRateLimits{.lower = -5, .upper = 5})); // double, and integers
+        CHECK(pi.actuator_limits().upper[0] == 0.75f);
+        CHECK(pi.actuator_limits().lower[0] == -damp::numeric_limits<float>::max());
+        CHECK(pi.actuator_rate_limits().upper[0] == 5.0f);
+        auto lim = pi.actuator_limits(); // one end moved, the unbounded one stays
+        lim.upper = 0.5f;
+        REQUIRE(pi.set_limits(lim));
+        CHECK(pi.actuator_limits().lower[0] == -damp::numeric_limits<float>::max());
+        CHECK(pi.step(10.0f, 0.0f) == doctest::Approx(0.05f)); // the move limit stayed: 5 per second over 10 ms
+        CHECK_FALSE(pi.set_limits(design::ActuatorLimits{.lower = damp::test::runtime_nan<double>(), .upper = 1.0}));
     }
 
     TEST_CASE_TEMPLATE("a constexpr design's Law and its ::Tunable give its ::Dense's commands over a run", T, float, double) {
@@ -1321,6 +1332,12 @@ TEST_SUITE("Runtime contract") {
 
 namespace {
 
+/** @brief An estimator whose limits on its parameters are read and set as the design's ParameterLimits. */
+template<typename E>
+concept MovesParameterLimits = requires(E& moved, const E& e) {
+    { moved.set_limits(e.parameter_limits()) } -> damp::same_as<bool>;
+};
+
 /** @brief An estimator that says what its last measurement update did: taken, or refused. */
 template<typename E>
 concept ReportsLastUpdate = requires(const E& e) {
@@ -1331,11 +1348,11 @@ concept ReportsLastUpdate = requires(const E& e) {
 
 static_assert(ReportsLastUpdate<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 // The parameter estimators (#199): an RLS and the first-order estimator on it say what their last
-// update did, read and move their box with limits()/set_limits() and retune their memory with
+// update did, read and move their box with parameter_limits() and set_limits(opts...) and retune their memory with
 // gains()/set_gains(), and say whether they run.
-static_assert(ReportsLastUpdate<RLS<2, float>> && HoldsLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
-static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && HoldsLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
-static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !HoldsLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
+static_assert(ReportsLastUpdate<RLS<2, float>> && MovesParameterLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
+static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && MovesParameterLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
+static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !MovesParameterLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
 static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<ParameterDriftMonitor<float>> && ReportsValidity<ParameterDriftMonitor<float>>);
 
 // The contract's names only (#259): no gain() beside gains() meaning another number, an action
@@ -1526,9 +1543,9 @@ template<typename L>
 bool same_limits(const L& a, const L& b) {
     bool       same = true;
     const auto box = [&same](const auto& p, const auto& q) { same = same && p.lower == q.lower && p.upper == q.upper; };
-    if constexpr (requires { a.limits(); }) {
-        const auto p = a.limits();
-        const auto q = b.limits();
+    if constexpr (detail::Access::has_limits<L>) {
+        const auto p = detail::Access::limits(a);
+        const auto q = detail::Access::limits(b);
         if constexpr (requires { p.actuator; }) {
             box(p.actuator, q.actuator);
         }

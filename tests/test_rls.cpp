@@ -159,7 +159,7 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.last_status() == UpdateStatus::ok);
     }
 
-    TEST_CASE("ParameterLimits projects the estimate, and limits() / set_limits() move the box") {
+    TEST_CASE("ParameterLimits projects the estimate, and parameter_limits() / set_limits() move the box") {
         const auto res = design::rls<1>({.p0 = 1000.0}, kTs, ParameterLimits{.lower = {0.0}, .upper = {1.0}});
         REQUIRE(res.success);
         CHECK(res.limits.parameters.upper(0) == 1.0);
@@ -172,8 +172,8 @@ TEST_SUITE("Recursive Least Squares") {
         }
         CHECK(rls.state().theta[0] == 1.0);
 
-        auto lim = rls.limits();
-        lim.parameters.upper(0) = 10.0;
+        auto lim = rls.parameter_limits();
+        lim.upper = 10.0;
         REQUIRE(rls.set_limits(lim));
         for (int k = 1; k <= 200; ++k) {
             const double phi = 0.1 * k;
@@ -183,11 +183,11 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.state().theta[0] > 1.0); // free to move past the old bound, toward 5
         CHECK(rls.state().theta[0] <= 5.0);
 
-        auto bad = rls.limits();
-        bad.parameters.lower(0) = 20.0; // above its upper end
+        auto bad = rls.parameter_limits();
+        bad.lower = 20.0; // above its upper end
         CHECK_FALSE(rls.set_limits(bad));
-        CHECK(rls.limits().parameters.upper(0) == 10.0); // nothing changed
-        bad.parameters.lower(0) = test::runtime_nan<double>();
+        CHECK(rls.parameter_limits().upper[0] == 10.0); // nothing changed
+        bad.lower = test::runtime_nan<double>();
         CHECK_FALSE(rls.set_limits(bad));
     }
 

@@ -72,14 +72,14 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
-- The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
+- The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`, and on the DOBs a `DisturbanceLimits` again). The estimates of `ESO` and `ADRCController` have none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
 - Behind a filter that rings, such as a low-pass with a Q above 1, the input of a `design::series` swings off its limit for as long as the clamp lasts if the law's tracking time is short. Give the law a tracking time of `Q/(π·f_c)` or more, or none ([#720](https://github.com/Wetmelon/damp/issues/720)).
 
 **Units:**
 
-- An integrator limit is in the units of the state it bounds: the I term in output units on a PID (`PIDLimits::integral`), and `ξ ≈ ∫e·dt` on the LQ laws (`IntegralAction::limits`).
+- An integrator limit is in the units of the state it bounds: the I term in the command's units on a PID (`integral_limits()`), and `ξ ≈ ∫e·dt` on the LQ laws (`IntegralAction::limits`).
 - An `ActuatorRateLimits` is a rate per second, like the rates of a `SlewLimiter`. An MPC, the LQ laws, and every SISO law but the ESC take one. On an ESC, a move limit would clip its dither.
 - The law multiplies the rate by `Ts` for each tick, or by the measured `dt` on `PIDController::step(r, y, dt)`.
 

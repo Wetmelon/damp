@@ -13,7 +13,7 @@
  * Both take the design shape: `design::dob<NQ>(plant, Ts, design::DOBSpec{.bandwidth}, opts...)` on
  * the continuous nominal plant (or `(sys, design::DOBSpec{.bandwidth}, opts...)` on a discrete one),
  * and `design::innovation_dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units, each with a
- * DisturbanceLimits that the runtime reads and moves with limits() / set_limits().
+ * DisturbanceLimits that the runtime reads and moves with disturbance_limits() and set_limits(opts...).
  *
  * @code
  * using namespace damp;
@@ -28,8 +28,9 @@
  * @endcode
  */
 
-#include "damp/backend.hpp" // damp::array
-#include "damp/design/actuator_limits.hpp"
+#include "damp/backend.hpp"                // damp::array
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -51,7 +52,31 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief The limits of a disturbance observer as it holds them: the box it clamps d̂ into, unbounded by default. */
+template<typename T = double>
+struct DOBLimits {
+    Bounds<1, T> disturbance{}; ///< Clamp box applied to d̂ after each update (from DisturbanceLimits; unbounded by default)
+
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return disturbance.valid(); }
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr DOBLimits<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+} // namespace detail
+
 namespace design {
+namespace detail {
+
+using ::damp::detail::DOBLimits;
+
+} // namespace detail
 
 /**
  * @struct InnovationDOBSpec
@@ -96,27 +121,6 @@ struct InnovationDeadband {
 };
 
 /**
- * @brief Runtime limits of a disturbance observer: the box it clamps d̂ into.
- *
- * To move it, read the limits, change them and set them:
- * `auto l = dob.limits(); l.disturbance.upper(0) = …; dob.set_limits(l);`. The box the runtime starts with
- * is in the same struct of the design's result (`InnovationDOBResult::limits`, `DOBResult::limits`).
- */
-template<typename T = double>
-struct DOBLimits {
-    Bounds<1, T> disturbance{}; ///< Clamp box applied to d̂ after each update (from DisturbanceLimits; unbounded by default)
-
-    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return disturbance.valid(); }
-
-    /** @brief The limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr DOBLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @brief Innovation DOB design: its tuning, the per-sample innovation weight and leak
  *        it runs at Ts, its deadband and limits, and the status.
  */
@@ -127,7 +131,7 @@ struct [[nodiscard]] InnovationDOBResult {
     T                    leak{};                                  ///< The share of d̂ an update forgets, 1 − exp(−Ts/τ) (0: an integrator)
     T                    Ts{};                                    ///< Update sample period [s]
     T                    deadband{};                              ///< Innovation deadband threshold (0 if disabled)
-    DOBLimits<T>         limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
+    detail::DOBLimits<T> limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
     T                    steady_state_gain{};                     ///< innovation_weight / leak: the d̂ a constant innovation of 1, not fed back, settles at (0 for an integrator, which has none)
     bool                 success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus         status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
@@ -452,7 +456,7 @@ struct [[nodiscard]] DOBResult {
     damp::array<T, NAn>    pn_den{};                                ///< Nominal plant denominator An (in z⁻¹); numerator of Pₙ⁻¹
     T                      q_step{};                                ///< The smoothing step 1 − p of each of Q's first-order sections, one fewer than Qd's coefficients: s ← s + (1 − p)·(x − s)
     T                      Ts{};                                    ///< The period the filters run at [s]: the discrete plant's own, or the one a continuous plant was sampled at
-    DOBLimits<T>           limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
+    detail::DOBLimits<T>   limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
     bool                   success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus           status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -822,7 +826,7 @@ struct DOBGainSet {
  * | compensate(u_nominal) | the command less the estimate |
  * | disturbance_estimate(), innovation() | the estimate d̂, and the last update's innovation after the deadband |
  * | gains(), set_gains(g) | the bandwidth and the leak time in force (design::InnovationDOBSpec), changed at run time |
- * | limits(), set_limits(lim) | the box that the estimate is clamped into (design::DOBLimits), changed at run time |
+ * | disturbance_limits(), set_limits(opts...) | the limits on the estimate, as the option `DisturbanceLimits`; changes them at run time |
  * | innovation_weight(), leak(), deadband() | the share of the innovation an update takes, the share of the estimate it forgets, and the innovation below which it takes 0 |
  * | sample_time(), valid(), last_status(), reset() | the design's period; whether the design succeeded; whether the last update was taken; back to an estimate of 0 |
  *
@@ -924,26 +928,23 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the box that the estimate is clamped into. */
-    [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
+    /** @brief Returns the limits on the estimate in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::DisturbanceLimits<1, T> disturbance_limits() const { return detail::limit_option<design::DisturbanceLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
+     * @brief Changes the limits on the estimate, and clamps the estimate into them at once.
      *
-     * @param lim The new box, a DOBLimits.
-     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
-     *         left out.
+     * It takes `DisturbanceLimits`, as the design does. An end left out is unbounded. Refused (false, nothing changed)
+     * for an end that is NaN or ±Inf, or a lower end above its upper one. A limit that the design of a
+     * `Law<kRes, T>::Tunable` left out does not compile, and `::Dense` takes it.
+     *
+     * @param opts The new limits
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
-        requires kHeld
-    {
-        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
-            return false;
-        }
-        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
-        return true;
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::DisturbanceLimits>>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1024,6 +1025,28 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Whether the box is held: the runtime holds it; a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
+    template<typename Kind>
+    static constexpr bool holds_limit = detail::box_size<decltype(Store::Set::limits)> > 0;
+
+    /** @brief Returns the limits as the observer stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
+
+    /** @brief Puts @p lim in force, and the estimate into it, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::DOBLimits<T>& lim)
+        requires kHeld
+    {
+        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
+            return false;
+        }
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
+        return true;
+    }
+
     // ---- the tick helpers ---------------------------------------------------------------
 
     /** @brief Keep an update's outcome for last_status(). */
@@ -1191,28 +1214,25 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the box that the estimate is clamped into. */
-    [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
+    /** @brief Returns the limits on the estimate in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::DisturbanceLimits<1, T> disturbance_limits() const { return detail::limit_option<design::DisturbanceLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
+     * @brief Changes the limits on the estimate, and clamps the estimate into them at once.
      *
-     * The filters' states are not clamped: the box bounds the compensation, not what the filters have seen.
+     * It takes `DisturbanceLimits`, as the design does. An end left out is unbounded. The filters'
+     * states are not clamped: the limits bound the compensation, not what the filters have seen.
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its upper
+     * one. A limit that the design of a `Law<kRes, T>::Tunable` left out does not compile, and `::Dense`
+     * takes it.
      *
-     * @param lim The new box, a DOBLimits.
-     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
-     *         left out.
+     * @param opts The new limits
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
-        requires kHeld
-    {
-        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
-            return false;
-        }
-        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
-        return true;
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::DisturbanceLimits>>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1308,9 +1328,29 @@ private:
         }
     }
 
-    // ---- the library's internals --------------------------------------------------------
+    // ---- the limits it holds ------------------------------------------------------------
 
-    friend struct detail::Access; // a composite moves the point its reading and input are taken about
+    friend struct detail::Access; // set_limits, on the limits as stored, and the point a composite moves its reading and input about
+
+    /** @brief Whether the box is held: the runtime holds it; a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
+    template<typename Kind>
+    static constexpr bool holds_limit = detail::box_size<decltype(Store::Set::limits)> > 0;
+
+    /** @brief Returns the limits as the observer stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
+
+    /** @brief Puts @p lim in force, and the estimate into it, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::DOBLimits<T>& lim)
+        requires kHeld
+    {
+        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
+            return false;
+        }
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
+        return true;
+    }
+
+    // ---- the library's internals --------------------------------------------------------
 
     /**
      * @brief Take the reading and the input, from the next tick on, as though they had always been @p dy and

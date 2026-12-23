@@ -113,14 +113,12 @@ TEST_SUITE("FOC Controller") {
         CHECK(foc.q_axis().gains().Kp == Kp_q);
 
         // set_limits moves both PIs' limits, or neither when one refuses its box.
-        damp::design::PIDLimits<float> tight{};
-        tight.integral = damp::Bounds<1, float>{.lower = {-2.0f}, .upper = {2.0f}};
+        const damp::design::IntegralLimits tight{.lower = -2.0f, .upper = 2.0f};
         CHECK(foc.set_limits(tight, tight));
-        CHECK(foc.q_axis().limits().integral.upper(0) == 2.0f);
-        damp::design::PIDLimits<float> inverted{};
-        inverted.integral = damp::Bounds<1, float>{.lower = {1.0f}, .upper = {-1.0f}};
-        CHECK_FALSE(foc.set_limits(damp::design::PIDLimits<float>{}, inverted));
-        CHECK(foc.d_axis().limits().integral.upper(0) == 2.0f);
+        CHECK(foc.q_axis().integral_limits().upper[0] == 2.0f);
+        const damp::design::IntegralLimits inverted{.lower = 1.0f, .upper = -1.0f};
+        CHECK_FALSE(foc.set_limits(damp::design::IntegralLimits<1, float>{}, inverted));
+        CHECK(foc.d_axis().integral_limits().upper[0] == 2.0f);
     }
 
     TEST_CASE_TEMPLATE("the current loop is ω/(s + ω): a step reaches 1 − e^(−1) at t = 1/ω", T, float, double) {

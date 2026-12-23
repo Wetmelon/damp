@@ -14,7 +14,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -44,14 +44,14 @@ struct [[nodiscard]] SeriesResult {
     static constexpr size_t parts = 2;                                  ///< The law and the filter
     static constexpr size_t kReferences = detail::references_of<Inner>; ///< The references the law takes
 
-    Inner            law{};                                   ///< The law's design
-    FilterDesign     filter{};                                ///< The filter's design
-    CommandLimits<T> limits{};                                ///< The limits after the filter, on the input the plant gets
-    T                dc_gain{};                               ///< The filter's gain at DC, g₀
-    T                direct{};                                ///< The filter's direct term, d₀: what a tick's output takes of the same tick's input
-    T                Ts{};                                    ///< [s] The sample period of both
-    bool             success{false};                          ///< status == DesignStatus::ok
-    DesignStatus     status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    Inner                    law{};                                   ///< The law's design
+    FilterDesign             filter{};                                ///< The filter's design
+    detail::CommandLimits<T> limits{};                                ///< The limits after the filter, on the input the plant gets
+    T                        dc_gain{};                               ///< The filter's gain at DC, g₀
+    T                        direct{};                                ///< The filter's direct term, d₀: what a tick's output takes of the same tick's input
+    T                        Ts{};                                    ///< [s] The sample period of both
+    bool                     success{false};                          ///< status == DesignStatus::ok
+    DesignStatus             status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -242,7 +242,8 @@ struct SeriesSet {
  * | step(…) | one tick: the law, the filter on its command, then the limits |
  * | track(u, …) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
- * | limits(), set_limits(lim) | the limits after the filter; the law's own are `law().limits()` |
+ * | actuator_limits(), actuator_rate_limits() | the limits after the filter; the law's own are `law().actuator_limits()` |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command() | the last input returned |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |

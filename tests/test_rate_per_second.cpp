@@ -160,12 +160,11 @@ TEST_SUITE("ActuatorRateLimits per second") {
         int        bound = 0;
         for (int k = 0; k < 600; ++k) {
             if (k == 300) {
-                auto lim = fixed.limits();
-                lim.actuator_rate = {.lower = static_cast<T>(-0.75), .upper = static_cast<T>(5.5)};
+                const auto lim = design::ActuatorRateLimits{.lower = static_cast<T>(-0.75), .upper = static_cast<T>(5.5)};
                 REQUIRE(fixed.set_limits(lim));
                 REQUIRE(measured.set_limits(lim));
-                CHECK(fixed.limits().actuator_rate.lower(0) == static_cast<T>(-0.75)); // the rate as set, not a move read back
-                CHECK(fixed.limits().actuator_rate.upper(0) == static_cast<T>(5.5));
+                CHECK(fixed.actuator_rate_limits().lower[0] == static_cast<T>(-0.75)); // the rate as set, not a move read back
+                CHECK(fixed.actuator_rate_limits().upper[0] == static_cast<T>(5.5));
             }
             const T r = static_cast<T>(2.5 * damp::sin(0.02 * k));
             const T before = fixed.last_command();
@@ -179,13 +178,10 @@ TEST_SUITE("ActuatorRateLimits per second") {
         //! With no fixed period (default-constructed, ticked by step(r, y, dt)), a bounded rate allows step(r, y) no move, and an unbounded one passes.
         PIController<T> free{};
         REQUIRE(free.set_gains(design::PIDGains<T>{.Kp = T{2}, .Ki = T{5}}));
-        auto lim = free.limits();
-        lim.actuator_rate = {.lower = T{-5}, .upper = T{5}};
-        REQUIRE(free.set_limits(lim));
+        REQUIRE(free.set_limits(design::ActuatorRateLimits{.lower = T{-5}, .upper = T{5}}));
         CHECK(free.step(T{1}, T{0}) == T{0});
         CHECK(within_ulps(free.step(T{1}, T{0}, static_cast<T>(0.1)), static_cast<T>(0.5)));
-        lim.actuator_rate = Bounds<1, T>{};
-        REQUIRE(free.set_limits(lim));
+        REQUIRE(free.set_limits(design::ActuatorRateLimits<1, T>{}));
         CHECK(within_ulps(free.step(T{1}, T{0}), T{2}, T{8}, T{1}));
     }
 
@@ -254,7 +250,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
         auto spelled = PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(1e-6), design::ActuatorRateLimits<1, T>{})};
         auto free = PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(1e-6))};
         REQUIRE(spelled.valid());
-        CHECK(spelled.limits().actuator_rate.upper(0) == max);
+        CHECK(spelled.actuator_rate_limits().upper[0] == max);
         CHECK(spelled.step(T{100}, T{0}) == free.step(T{100}, T{0}));
         CHECK(spelled.last_command() == T{200});
         //! A dt of 10³⁰ s: the product with ±max() is never formed.
@@ -311,13 +307,13 @@ TEST_SUITE("ActuatorRateLimits per second") {
             auto m = qp.limits();
             m.actuator_rate.lower(0) = bad;
             CHECK_FALSE(qp.set_limits(m));
-            auto p = pid.limits();
-            p.actuator_rate.upper(0) = bad;
+            auto p = pid.actuator_rate_limits();
+            p.upper = bad;
             CHECK_FALSE(pid.set_limits(p));
         }
         CHECK(lq.limits().actuator_rate.upper(0) == T{2}); // nothing changed
         CHECK(qp.limits().actuator_rate.lower(0) == T{-2});
-        CHECK(pid.limits().actuator_rate.upper(0) == T{2});
+        CHECK(pid.actuator_rate_limits().upper[0] == T{2});
     }
 
     TEST_CASE_TEMPLATE("a SlewLimiter's rate is per second through the same product: its default passes over any dt", T, float, double) {

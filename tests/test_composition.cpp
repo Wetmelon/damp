@@ -225,24 +225,33 @@ TEST_SUITE("Cascade and SwitchedController") {
         CHECK(sw.step(0.2, 0.9) == doctest::Approx(-1.5).epsilon(1e-12));
     }
 
+    /// A law of the user's own: a PI that refuses an upper limit below 2
+    struct AtLeastTwo : PIController<double> {
+        [[nodiscard]] constexpr bool set_limits(const design::ActuatorLimits<>& lim) { return lim.upper[0] >= 2.0 && PIController<double>::set_limits(lim); }
+    };
+
     TEST_CASE("SwitchedController::set_limits refuses as a whole what one law refuses (#516)") {
         //! It returned true, and the experiment kept its unbounded upper limit.
         static constexpr auto kBoxed = design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         static constexpr auto kFree = design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01);
         using Boxed = Law<kBoxed, double>::Tunable;
         using Free = Law<kFree, double>::Tunable; // no limit in the design, so no place for one
-        const design::CommandLimits<double> tighter{.actuator = {.lower = {-1.0}, .upper = {1.0}}};
+        const design::ActuatorLimits tighter{.lower = -1.0, .upper = 1.0};
+        static_assert(!detail::limits_held<Free, design::ActuatorLimits<>> && detail::limits_held<Boxed, design::ActuatorLimits<>>); // refused at compile time
+        static_assert(detail::limits_held<Law<kFree, double>::Dense, design::ActuatorLimits<>>);
 
-        SwitchedController<Boxed, Free, Boxed, double> mixed{};
+        SwitchedController<Boxed, AtLeastTwo, Boxed, double> mixed{};
         CHECK_FALSE(mixed.set_limits(tighter));
-        CHECK(mixed.normal().limits().actuator.upper(0) == 2.0); // nothing changed, on the laws that could take them too
-        CHECK(mixed.backup().limits().actuator.upper(0) == 2.0);
+        CHECK(mixed.normal().actuator_limits().upper[0] == 2.0); // nothing changed, on the laws that could take them too
+        CHECK(mixed.backup().actuator_limits().upper[0] == 2.0);
+        CHECK(mixed.set_limits(design::ActuatorLimits{.lower = -3.0, .upper = 3.0}));
+        CHECK(mixed.backup().actuator_limits().upper[0] == 3.0);
 
         SwitchedController<Boxed, Boxed, Boxed, double> alike{};
         CHECK(alike.set_limits(tighter));
-        CHECK(alike.normal().limits().actuator.upper(0) == 1.0);
-        CHECK(alike.experiment().limits().actuator.upper(0) == 1.0);
-        CHECK(alike.backup().limits().actuator.upper(0) == 1.0);
+        CHECK(alike.normal().actuator_limits().upper[0] == 1.0);
+        CHECK(alike.experiment().actuator_limits().upper[0] == 1.0);
+        CHECK(alike.backup().actuator_limits().upper[0] == 1.0);
     }
 
     TEST_CASE("SwitchedController limits: the active law's command limits, set on every law; refused when not a box") {
@@ -251,23 +260,23 @@ TEST_SUITE("Cascade and SwitchedController") {
         SMCController<double>                                     smc{design::smc({.lambda = 10.0, .k = 50.0, .b0 = 1.0}, 0.01)};
         SwitchedController<PI, PI, SMCController<double>, double> sw{PI{gains}, PI{gains}, smc};
         CHECK(sw.valid());
-        auto lim = sw.limits();
-        lim.actuator = {.lower = -2.0, .upper = 2.0};
+        auto lim = sw.actuator_limits();
+        lim = {.lower = -2.0, .upper = 2.0};
         REQUIRE(sw.set_limits(lim));
-        CHECK(sw.normal().limits().actuator.upper(0) == 2.0);
-        CHECK(sw.experiment().limits().actuator.lower(0) == -2.0);
-        CHECK(sw.backup().limits().actuator.upper(0) == 2.0);
-        CHECK(sw.normal().limits().integral.upper(0) == 5.0); // each law's other limits are its own
+        CHECK(sw.normal().actuator_limits().upper[0] == 2.0);
+        CHECK(sw.experiment().actuator_limits().lower[0] == -2.0);
+        CHECK(sw.backup().actuator_limits().upper[0] == 2.0);
+        CHECK(sw.normal().integral_limits().upper[0] == 5.0); // each law's other limits are its own
         CHECK(sw.step(10.0, 0.0) == 2.0);
         sw.set_mode(SwitchMode::Backup);
         CHECK(sw.step(10.0, 0.0) == 2.0); // the relay's 50, clamped
-        CHECK(sw.limits().actuator.upper(0) == 2.0);
+        CHECK(sw.actuator_limits().upper[0] == 2.0);
         for (const double bad : {runtime_nan(), 3.0}) {
-            auto l = sw.limits();
-            l.actuator.lower(0) = bad; // NaN, or above the upper end
+            auto l = sw.actuator_limits();
+            l.lower = bad; // NaN, or above the upper end
             CHECK_FALSE(sw.set_limits(l));
-            CHECK(sw.normal().limits().actuator.lower(0) == -2.0);
-            CHECK(sw.backup().limits().actuator.lower(0) == -2.0);
+            CHECK(sw.normal().actuator_limits().lower[0] == -2.0);
+            CHECK(sw.backup().actuator_limits().lower[0] == -2.0);
         }
         SwitchedController<PI, PI, PI, double> broken{PI{gains}, PI{design::PIDResult<double>{}}, PI{gains}};
         CHECK_FALSE(broken.valid()); // a law it refuses in any slot
@@ -300,16 +309,16 @@ TEST_SUITE("Cascade and SwitchedController") {
         using P = PController<double>;
         Cascade<PI, P, double> cas{PI{outer_gains}, P{inner_gains}};
         CHECK(cas.valid());
-        CHECK(cas.limits().actuator.upper(0) == 4.0);
-        auto lim = cas.limits();
-        lim.actuator = {.lower = -1.0, .upper = 1.0};
+        CHECK(cas.actuator_limits().upper[0] == 4.0);
+        auto lim = cas.actuator_limits();
+        lim = {.lower = -1.0, .upper = 1.0};
         REQUIRE(cas.set_limits(lim));
-        CHECK(cas.inner().limits().actuator.upper(0) == 1.0);
-        CHECK(cas.outer().limits().actuator.upper(0) == 8.0); // the outer law's are its own
+        CHECK(cas.inner().actuator_limits().upper[0] == 1.0);
+        CHECK(cas.outer().actuator_limits().upper[0] == 8.0); // the outer law's are its own
         CHECK(cas.step(5.0, 0.0, 0.0) == 1.0);
-        lim.actuator.upper(0) = runtime_nan();
+        lim.upper = runtime_nan();
         CHECK_FALSE(cas.set_limits(lim));
-        CHECK(cas.limits().actuator.upper(0) == 1.0);
+        CHECK(cas.actuator_limits().upper[0] == 1.0);
         Cascade<PI, P, double> broken{PI{outer_gains}, P{design::PIDResult<double>{}}};
         CHECK_FALSE(broken.valid());
     }
@@ -460,8 +469,8 @@ struct store_of<Chain<T, Store>> {
 };
 using UnlimitedStore = store_of<detail::law_runtime<kUnlimitedFirst, double, detail::Storage::constants>::type>::type;
 using OwnClamp = detail::CompositeCore<double, UnlimitedStore, 2, 2>;
-static_assert(!detail::holds_actuator_limit_v<detail::CompositeCore<double, UnlimitedStore, 2>> && !detail::holds_move_limit_v<detail::CompositeCore<double, UnlimitedStore, 2>>);
-static_assert(detail::holds_actuator_limit_v<OwnClamp> && detail::holds_move_limit_v<OwnClamp>);
+static_assert(!detail::Access::holds_limit<detail::CompositeCore<double, UnlimitedStore, 2>, design::kind::ActuatorLimits> && !detail::Access::holds_limit<detail::CompositeCore<double, UnlimitedStore, 2>, design::kind::ActuatorRateLimits>);
+static_assert(detail::Access::holds_limit<OwnClamp, design::kind::ActuatorLimits> && detail::Access::holds_limit<OwnClamp, design::kind::ActuatorRateLimits>);
 
 // A part left out costs no RAM, and the others what they cost alone; the operator's datum is one scalar where it is a member.
 template<const auto& Res>
@@ -478,7 +487,7 @@ static_assert(law_size<kNested> == law_size<kOuterPi> + law_size<kOuterLqr> + la
 template<typename L, typename R>
 concept TakesRedesign = requires(L& l, const R& r) { l.set_gains(r); };
 template<typename L>
-concept SetsLimits = requires(L& l) { l.set_limits(l.limits()); };
+concept SetsLimits = requires(L& l) { l.set_limits(l.actuator_limits()); };
 static_assert(!TakesRedesign<Law<kNested, float>, decltype(kNested)> && !SetsLimits<Law<kNested, float>>);
 static_assert(TakesRedesign<Law<kNested, float>::Tunable, decltype(kNested)> && TakesRedesign<Law<kNested, float>::Dense, decltype(kNested)>);
 static_assert(TakesRedesign<Law<kAlone, float>::Tunable, decltype(kAlone)>);
@@ -630,17 +639,17 @@ TEST_SUITE("Composite laws") {
         CHECK(law.outer().gains().Kp == T{1});
         CHECK(law.weight() == static_cast<T>(0.25));
 
-        auto lim = law.limits();
-        CHECK(lim.actuator.upper(0) == T{2});
-        lim.actuator = {.lower = {T{-1}}, .upper = {T{1}}};
+        auto lim = law.actuator_limits();
+        CHECK(lim.upper[0] == T{2});
+        lim = {.lower = {T{-1}}, .upper = {T{1}}};
         REQUIRE(law.set_limits(lim));
-        CHECK(law.inner().inner().limits().actuator.upper(0) == T{1});
-        CHECK(law.outer().limits().actuator.upper(0) == T{2});
+        CHECK(law.inner().inner().actuator_limits().upper[0] == T{1});
+        CHECK(law.outer().actuator_limits().upper[0] == T{2});
         CHECK(law.step(T{50}, T{0}) == T{1});
         CHECK(law.last_command() == T{1});
-        lim.actuator.upper(0) = static_cast<T>(runtime_nan());
+        lim.upper = static_cast<T>(runtime_nan());
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == T{1});
+        CHECK(law.actuator_limits().upper[0] == T{1});
     }
 
     TEST_CASE("a composite that holds an estimator takes a whole redesign, at the estimator's own period") {

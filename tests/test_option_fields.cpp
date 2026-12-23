@@ -157,6 +157,7 @@ TEST_SUITE("Option fields") {
         using namespace design;
         LIMIT_SPELLINGS(ActuatorLimits)
         LIMIT_SPELLINGS(ActuatorRateLimits)
+        LIMIT_SPELLINGS(IntegralLimits)
         LIMIT_SPELLINGS(DisturbanceLimits)
         LIMIT_SPELLINGS(ParameterLimits)
         LIMIT_SPELLINGS(OptimumLimits)

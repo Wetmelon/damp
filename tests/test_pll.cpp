@@ -62,8 +62,8 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr SinglePhasePLL<float> pll{loop_at<design::SinglePhase>(Fnom)};
 
         // Loop-filter output (frequency offset about nominal) is clamped to ±50%.
-        static_assert(pll.loop_filter().limits().actuator.upper(0) == Fnom * 0.5f);
-        static_assert(pll.loop_filter().limits().actuator.lower(0) == -Fnom * 0.5f);
+        static_assert(pll.loop_filter().actuator_limits().upper[0] == Fnom * 0.5f);
+        static_assert(pll.loop_filter().actuator_limits().lower[0] == -Fnom * 0.5f);
         static_assert(pll.frequency() == Fnom);
         static_assert(pll.phase() == TurnPhase<float>{});
 
@@ -462,7 +462,7 @@ TEST_SUITE("design::pll") {
         REQUIRE(res.success);
         PLL pll{res};
         CHECK(pll.frequency() == T{45});
-        REQUIRE(pll.set_limits({.lower = T{46}, .upper = T{65}}));
+        REQUIRE(pll.set_limits(design::FrequencyLimits{.lower = T{46}, .upper = T{65}}));
         CHECK(pll.frequency() == T{46});
         pll.reset();
         CHECK(pll.frequency() == T{46});
@@ -614,15 +614,15 @@ TEST_SUITE("design::pll") {
         };
         run(20000);
         REQUIRE(static_cast<double>(pll.frequency()) == doctest::Approx(56.0).epsilon(1e-3));
-        CHECK(pll.set_limits({.lower = T{45}, .upper = T{55}}));
+        CHECK(pll.set_limits(design::FrequencyLimits{.lower = T{45}, .upper = T{55}}));
         CHECK(static_cast<double>(pll.frequency()) == doctest::Approx(55.0)); // clamped at once
         run(1000);
         CHECK(pll.frequency() <= T{55} * (T{1} + (T{4} * eps<T>())));
-        CHECK(pll.limits().upper == T{55});
-        CHECK_FALSE(pll.set_limits({.lower = T{45}, .upper = T{48}})); // the nominal frequency is above it
-        CHECK_FALSE(pll.set_limits({.lower = T{60}, .upper = T{55}}));
+        CHECK(pll.frequency_limits().upper == T{55});
+        CHECK_FALSE(pll.set_limits(design::FrequencyLimits{.lower = T{45}, .upper = T{48}})); // the nominal frequency is above it
+        CHECK_FALSE(pll.set_limits(design::FrequencyLimits{.lower = T{60}, .upper = T{55}}));
         CHECK_FALSE(pll.set_gains(loop_spec(T{58}))); // above the band in force
-        CHECK(pll.limits().upper == T{55});
+        CHECK(pll.frequency_limits().upper == T{55});
         CHECK(pll.gains().frequency == T{50});
     }
 
@@ -655,7 +655,7 @@ TEST_SUITE("design::pll") {
         CHECK(none.set_gains(design::pll(loop_spec(50.0), 1e-4, design::FrequencyLimits{.lower = 40.0, .upper = 60.0})));
         CHECK(none.valid());
         CHECK(none.frequency() == T{50});
-        CHECK(none.limits().upper == T{60});
+        CHECK(none.frequency_limits().upper == T{60});
     }
 
     TEST_CASE_TEMPLATE("PositiveSequence{.reject_dc} takes a DC offset out of the positive sequence, and costs a Law nothing where it is left out (#494)", T, float, double) {

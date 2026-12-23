@@ -23,9 +23,9 @@
  * coefficient or a slack penalty per channel) pairs a `Bounds` with a weight, which
  * `Bounds` does not hold.
  *
- * A law's `limits()` returns its limits as `Bounds`, and its `set_limits(lim)` takes
- * them: the same box its design's `ActuatorLimits`, `OutputLimits`, or `StateLimits`
- * option gave. A clamp of your own on a vector, a saturation channel by channel, is
+ * A design's result holds its limits as `Bounds`, the box that its `ActuatorLimits`,
+ * `OutputLimits`, or `StateLimits` option gave, and so do the `limits()` of an LQ law, an
+ * MPC, an MHE, and a Kalman filter. A clamp of your own on a vector, a saturation channel by channel, is
  * `saturate(x)`, and `contains(x)` tests whether every channel is inside.
  *
  * @par Example

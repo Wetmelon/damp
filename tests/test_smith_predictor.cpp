@@ -83,11 +83,6 @@ struct FopdtPlant {
 
 /// Minimal custom primary to prove Primary is not PID-only: a proportional law on the SISO contract
 struct ProportionalPrimary {
-    /// Its limits: the command's
-    struct Limits {
-        Bounds<1, double> actuator{};
-    };
-
     double            k{1.0};
     Bounds<1, double> lim{};
     double            u_cmd{0.0};
@@ -101,13 +96,15 @@ struct ProportionalPrimary {
 
     constexpr void track(double u, double /*r*/, double /*y*/) { u_cmd = u; }
 
-    [[nodiscard]] constexpr Limits limits() const { return {lim}; }
+    /// Its limits, the command's, as a design's option
+    [[nodiscard]] constexpr design::ActuatorLimits<> actuator_limits() const { return {.lower = lim.lower(0), .upper = lim.upper(0)}; }
 
-    [[nodiscard]] constexpr bool set_limits(const Limits& l) {
-        if (!l.actuator.valid()) {
+    [[nodiscard]] constexpr bool set_limits(const design::ActuatorLimits<>& l) {
+        const Bounds<1, double> box{.lower = {l.lower[0]}, .upper = {l.upper[0]}};
+        if (!box.valid()) {
             return false;
         }
-        lim = l.actuator;
+        lim = box;
         return true;
     }
 
@@ -255,7 +252,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(sp.pid.limits.actuator.upper(0) == 1.0);
         CHECK(sp.delay_samples == 10);
         SmithPredictor smith{sp};
-        CHECK(smith.limits().actuator.upper(0) == 1.0); // the primary's limits are the predictor's
+        CHECK(smith.actuator_limits().upper[0] == 1.0); // the primary's limits are the predictor's
         CHECK(smith.step(10.0, 0.0) == 1.0);
     }
 
@@ -467,7 +464,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(max_diff < 1e-12);
         CHECK(smith.primary().k == doctest::Approx(1.5));
         //! The limits are the primary's.
-        REQUIRE(smith.set_limits(ProportionalPrimary::Limits{{.lower = -0.1, .upper = 0.1}}));
+        REQUIRE(smith.set_limits(design::ActuatorLimits{.lower = -0.1, .upper = 0.1}));
         CHECK(smith.primary().lim.upper(0) == 0.1);
         CHECK(smith.step(10.0, 0.0) == 0.1);
     }
@@ -702,7 +699,7 @@ TEST_SUITE("Smith Law") {
         CHECK((delayed->C * xa)(0, 0) == doctest::Approx(0.3).epsilon(0.02)); // the loop holds the reference
         //! Its limits, the primary's, are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kLate, float>> && !HoldsLimits<Law<kLate, float>>);
-        CHECK(law.limits().actuator.upper(0) == 2.0f);
+        CHECK(law.actuator_limits().upper[0] == 2.0f);
         CHECK(law.step(10.0f, 0.0f) == 2.0f);
         // law = Law<kLate, float>::Dense{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense: the commands in flight, both models and the PI's integral.

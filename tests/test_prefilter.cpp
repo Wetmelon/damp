@@ -194,11 +194,11 @@ TEST_SUITE("Prefilter") {
         CHECK(law.set_gains(slower));
         CHECK(law.law().gains().Kp == T{2});
         CHECK(law.filter().last_output() == kept);
-        auto lim = law.limits();
-        lim.actuator = {.lower = {T{-1}}, .upper = {T{1}}};
+        auto lim = law.actuator_limits();
+        lim = {.lower = {T{-1}}, .upper = {T{1}}};
         CHECK(law.set_limits(lim));
         CHECK(law.step(T{1}, T{-9}) == T{1}); // the law's limit
-        CHECK(law.limits().actuator.upper(0) == T{1});
+        CHECK(law.actuator_limits().upper[0] == T{1});
     }
 
     TEST_CASE_TEMPLATE("it is a part as any law: an inner loop of a cascade, and a prefilter of its own", T, float, double) {

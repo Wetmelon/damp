@@ -34,6 +34,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -280,10 +281,10 @@ TEST_SUITE("Sum") {
             CHECK(damp::abs(u - last) <= static_cast<T>(0.2) + (T{4} * eps<T>())); // 200 per second over 1 ms
             last = u;
         }
-        auto lim = law.limits();
-        lim.actuator.upper(0) = runtime_nan<T>();
+        auto lim = law.actuator_limits();
+        lim.upper = runtime_nan<T>();
         CHECK_FALSE(law.set_limits(lim));
-        lim.actuator.upper(0) = static_cast<T>(0.5);
+        lim.upper = static_cast<T>(0.5);
         CHECK(law.set_limits(lim));
 
         const auto softer = design::pid(design::Parallel{.Kp = 1.0, .Ki = 1.0}, kTs, design::AntiWindup{.tracking_time = 0.0});
@@ -292,7 +293,7 @@ TEST_SUITE("Sum") {
         CHECK(law.law().gains().Kp == T{2});
         CHECK(law.set_gains(design::augment(softer, kPr, kDob, kRep)));
         CHECK(law.law().gains().Kp == T{1});
-        CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.5));
+        CHECK(law.actuator_limits().upper[0] == static_cast<T>(0.5));
 
         typename Law<kPiDob, T>::Dense started; // no design yet: it starts with the design's limits, as a PID does
         CHECK_FALSE(started.valid());
@@ -498,7 +499,7 @@ TEST_SUITE("Sum") {
         law.reset();
         CHECK(law.step(r, r) == static_cast<T>(kFarU));
 
-        CHECK(law.set_limits({}));
+        CHECK(test::unbound_command(law));
         auto to = design::OperatingPoint{.x = {2048.0}, .u = {100.0}, .y = {2048.0}};
         CHECK(law.set_operating_point(to));
         CHECK(law.operating_point().u(0) == T{100});

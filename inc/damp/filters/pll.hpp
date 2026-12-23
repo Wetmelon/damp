@@ -19,6 +19,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/anti_windup.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
@@ -479,7 +480,7 @@ template<typename T>
  *
  * Built from design::pll's result for this input; gains() and set_gains() read and retune it in normal
  * units (PLLSpec), the loop filter taking Kp, Kᵢ, and its tracking time with its integral kept, and
- * set_gains(res) takes another design's whole. limits() and set_limits() are its band.
+ * set_gains(res) takes another design's whole. frequency_limits() and set_limits(opts...) are its band.
  *
  * @tparam Input What it locks to (design::ThreePhase, SinglePhase, or PositiveSequence)
  * @tparam Gains Where its gains live: void, the default, for members, or a `constexpr` design's Law's store
@@ -574,17 +575,21 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the band the frequency is clamped into [Hz], as given: its upper end is also held to what the front end runs at. */
-    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+    [[nodiscard]] constexpr design::FrequencyLimits<T> frequency_limits() const { return k_->limits; }
 
     /**
      * @brief Moves the band the frequency is clamped into, at once.
+     *
+     * It takes `FrequencyLimits`, as the design does.
+     *
+     * @param opts The new band
      * @return True when it is moved. False, with nothing changed, on a PLL that is not valid(), for a band
      *         that is not one, or for one that leaves the nominal frequency above it.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::FrequencyLimits<T>& lim)
-        requires kHeld
-    {
-        return take(k_->gains, lim, k_->input);
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::FrequencyLimits>>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -674,9 +679,23 @@ protected:
 private:
     // ---- installing a design ------------------------------------------------------------
 
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Returns the band as the loop stores it (detail::Access). */
+    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const design::FrequencyLimits<T>& lim)
+        requires kHeld
+    {
+        return take(k_->gains, lim, k_->input);
+    }
+
     /** @brief Where the PLL starts: the nominal frequency, or the end of the band it lies below. */
     [[nodiscard]] constexpr T start_frequency() const {
-        const auto offset = loop_.limits().actuator; // the band less nominal
+        const auto offset = detail::Access::limits(loop_).actuator; // the band less nominal
         return k_->gains.frequency + damp::clamp(T{0}, offset.lower(0), offset.upper(0));
     }
 
@@ -690,9 +709,7 @@ private:
         if (!loop_.set_gains(*pll_loop_gains(spec, sample_time()))) {
             return false;
         }
-        auto loop_limits = loop_.limits();
-        loop_limits.actuator = *box;
-        static_cast<void>(loop_.set_limits(loop_limits)); // a box, as pll_offset_box gives it
+        static_cast<void>(loop_.set_limits(design::ActuatorLimits<1, T>{.lower = box->lower(0), .upper = box->upper(0)})); // a box, as pll_offset_box gives it
         loop_.set_i_term(integral);
         k_.set.gains = spec;
         k_.set.limits = lim;
@@ -727,7 +744,7 @@ private:
  * `PRController` of a current loop. It has no reference, so it is not a `SisoController` and does not go
  * inside a `Cascade`.
  *
- * `gains()` and `set_gains(spec)` read and retune the phase loop, and `limits()` and `set_limits(lim)`
+ * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
@@ -848,7 +865,7 @@ private:
  * It is an estimator, not a controller: give its phase or its frequency to a law. It has no reference,
  * so it is not a `SisoController`.
  *
- * `gains()` and `set_gains(spec)` read and retune the phase loop, and `limits()` and `set_limits(lim)`
+ * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
@@ -1000,7 +1017,7 @@ template<typename T = float>
  * It is an estimator, not a controller: give its phase or its frequency to a law. It has no reference,
  * so it is not a `SisoController`.
  *
- * `gains()` and `set_gains(spec)` read and retune the phase loop, and `limits()` and `set_limits(lim)`
+ * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
@@ -1188,7 +1205,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * | phase(), phase_after(dt) | θ̂ of the last sample taken, in turns (`.to_radians()` in [−π, π]); θ̂ advanced at f̂ over dt [s], for a command applied then |
  * | frequency() | the frequency estimate f̂ [Hz] |
  * | gains(), set_gains(spec), set_gains(res) | the nominal frequency, ωn, and ζ of the phase loop (design::PLLSpec); change them, or install another design, with the tracked frequency kept |
- * | limits(), set_limits(lim) | the band f̂ is clamped into (design::FrequencyLimits); move it |
+ * | frequency_limits(), set_limits(opts...) | the band f̂ is clamped into, as the option `FrequencyLimits`; moves it |
  * | input(), loop_filter() | the input option with its settings; the PI loop filter, to read |
  * | sample_time(), valid(), last_status() | the design's Ts [s]; whether the design runs; whether the last sample was taken or refused |
  * | reset() | back to the nominal frequency and phase 0 |

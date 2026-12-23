@@ -15,7 +15,7 @@
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
+ * | SisoLaw                  | SisoController + `actuator_limits()` (and `set_limits(opts...)` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
@@ -95,24 +95,32 @@ concept SisoController = damp::is_floating_point_v<T> && requires(C c, T r, T y,
 };
 
 /**
- * @brief A law whose limits are read with limits(): every law's, a `constexpr` design's
- *        Law<kRes, T>'s too, whose limits are constants of the type
+ * @brief A law whose limits on its command are read with actuator_limits(), as the design's option
+ *        `ActuatorLimits`: every law's, a `constexpr` design's Law<kRes, T>'s too, whose limits are
+ *        constants of the type
+ *
+ * The matrix laws read theirs with limits() until they have the getters too (#701, stages 2 and 3).
  */
 template<typename C>
-concept ReadsLimits = requires(const C& held) { held.limits(); };
+concept ReadsLimits = requires(const C& held) { held.actuator_limits(); } || requires(const C& held) { held.limits(); };
 
 /**
- * @brief A law whose run-time limits are read with limits() and set with set_limits(lim)
+ * @brief A law whose limits are changed at run time with set_limits(opts...), which takes the
+ *        design's options, and read with a getter per kind, `actuator_limits()` and the others it has
  *
- * set_limits refuses limits that are not a box (an end NaN or ±Inf, a lower end above its upper
- * one): it returns false and changes nothing. A public limit member can't refuse, which is why every
- * law holds its limits behind the pair. A `constexpr` design's Law<kRes, T> reads them
- * and has no set_limits: its limits are constants of the type, as its gains are.
+ * set_limits changes the kinds given, keeps the others, and refuses limits that are not a box (an end
+ * NaN or ±Inf, a lower end above its upper one): it returns false and changes nothing. A public limit
+ * member can't refuse, which is why every law holds its limits behind the pair. A `constexpr`
+ * design's Law<kRes, T> reads them and has no set_limits: its limits are constants of the type, as
+ * its gains are.
  */
 template<typename C>
-concept HoldsLimits = ReadsLimits<C> && requires(C c, const C& held) {
-    { c.set_limits(held.limits()) } -> damp::convertible_to<bool>;
-};
+concept HoldsLimits = ReadsLimits<C>
+                   && (requires(C c, const C& held) {
+                          { c.set_limits(held.actuator_limits()) } -> damp::convertible_to<bool>;
+                      } || requires(C c, const C& held) {
+                          { c.set_limits(held.limits()) } -> damp::convertible_to<bool>; // the matrix laws, until #701's stages 2 and 3
+                      });
 
 /**
  * @brief A SISO law that hands over without a bump: track(u, r, y) in place of step(r, y) while

@@ -8,14 +8,16 @@
 /**
  * @file pid.hpp
  * @brief The PID runtime, PIDController, and what it is built from: design::PIDGains,
- *        design::PIDLimits and design::PIDResult (designed by design::pid, design/pid_design.hpp)
+ *        design::PIDResult (designed by design::pid, design/pid_design.hpp)
  */
 
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
 #include "damp/controllers/detail/handover_fade.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -181,8 +183,8 @@ inline constexpr bool is_parts<PIDIntegralParts> = true;
  *        with @p Fixed the constants of the type a `constexpr` design's Law reads) and I
  *        (absent on a P or a PD)
  *
- * About an operating point (PIDIntegralParts::point) the members hold the limits absolute, as `limits()`
- * reads them, and the box I is clamped into, those less u_op, formed from them where the limit or the
+ * About an operating point (PIDIntegralParts::point) the members hold the limits absolute, as
+ * `integral_limits()` reads them, and the box I is clamped into, those less u_op, formed from them where the limit or the
  * point is set (hold): neither is formed from the other twice, so a point moved again and again leaves
  * the limits as set.
  */
@@ -273,7 +275,7 @@ enum class PIDWeight : uint8_t {
  * refuses a nonzero where its design has an exact 0. The integral and the derivative themselves
  * are the mode's (PIDMode). Each flag is one term's or one limit's, read from the design result:
  * a limit the design leaves out (an ActuatorLimits, ActuatorRateLimits, or AntiWindup::limits that bounds
- * nothing, or none) is no code and no RAM too, and set_limits refuses to add it.
+ * nothing, or none) is no code and no RAM too, and set_limits of it does not compile.
  */
 struct PIDStructure {
     bool      proportional{true};   ///< The P term, K_p·(b·r − y): left out at K_p = 0
@@ -397,22 +399,17 @@ struct PIDGainSet {
 
 } // namespace detail
 
-namespace design {
+namespace detail {
+
+/** @brief The limits a PID's set_limits takes. */
+using pid_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits>;
 
 /**
- * @struct PIDLimits
- * @brief Holds the limits of a PID law: on its command, on the command's move, and on its integral
- *        term.
+ * @brief The limits of a PID law as it holds them: on its command, on the command's rate in u's units per
+ *        second, and on its integral term, which enters u with unit gain, so in u's units.
  *
- * Unbounded by default. design::pid sets the ones a law starts with from its options (ActuatorLimits,
- * ActuatorRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
- * PIDController::limits and PIDController::set_limits.
- *
- * @p actuator_rate bounds the command's rate, in u's units per second, as StateFeedbackLimits'
- * does: each tick's move u_k − u_{k−1} is at most actuator_rate·T_s, or actuator_rate·dt on
- * step(r, y, dt). @p integral clamps the integral term I, which enters u with unit gain, so it is in u's
- * units. That differs from StateFeedbackLimits::integral, which bounds the LQ integrators ξ ≈ ∫e dt
- * in the units of e times seconds.
+ * Unbounded by default. PIDController reads them as the options ActuatorLimits, ActuatorRateLimits, and
+ * IntegralLimits.
  */
 template<typename T = double>
 struct PIDLimits {
@@ -429,6 +426,15 @@ struct PIDLimits {
         return detail::convert<T, U>(*this);
     }
 };
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PIDLimits;
+
+} // namespace detail
 
 /**
  * @struct PIDGains
@@ -616,11 +622,11 @@ struct [[nodiscard]] PIDResult {
     using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::PidSlot::pid_design_point>;
     using FadeTime = detail::maybe<kHandover, T, detail::PidSlot::pid_design_fade_time>;
 
-    PIDGains<T>  gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
-    PIDLimits<T> limits{};                            ///< Initial limits on the command, its rate, and the integral term
-    T            Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    PIDGains<T>          gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
+    detail::PIDLimits<T> limits{};                            ///< Initial limits on the command, its rate, and the integral term
+    T                    Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool                 success{false};                      ///< status == DesignStatus::ok
+    DesignStatus         status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /**
      * @brief The loop's input and output at the plant's operating point, u_op and y_op, on a design
@@ -816,8 +822,8 @@ using ::damp::detail::pid_gain_set;
  * over: the integral and the derivative hold, and a bounded move limit allows no move.
  *
  * @par Limits and anti-windup
- * The integral is clamped into `limits().integral`, then the command's move into
- * `limits().actuator_rate` times the period, then the command into `limits().actuator`. Against
+ * The integral is clamped into `integral_limits()`, then the command's move into
+ * `actuator_rate_limits()` times the period, then the command into `actuator_limits()`. Against
  * those two clamps, and one reported with `back_calculate`, the integral gives back what the tick
  * added, up to what the clamp cut off (conditional integration). With a tracking time it unwinds
  * instead, by `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation).
@@ -832,9 +838,7 @@ using ::damp::detail::pid_gain_set;
  * auto g = pid.gains();
  * g.Kp = 2.5f;
  * if (!pid.set_gains(g)) { } // refused: nothing changed
- * auto lim = pid.limits();
- * lim.actuator = {.lower = -v_bus, .upper = v_bus};
- * if (!pid.set_limits(lim)) { }
+ * if (!pid.set_limits(design::ActuatorLimits{.lower = -v_bus, .upper = v_bus})) { } // the other limits stay
  * @endcode
  * The law holds the integral term in u's units, not the integral of the error, so a new `Ki`
  * changes its rate and not its value. Retuning does not bump the command.
@@ -876,7 +880,8 @@ using ::damp::detail::pid_gain_set;
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PIDGains`); changes them at run time |
  * | set_gains(res) | installs another design of `design::pid`, such as one on a relay test's point, at the same sample period |
- * | limits(), set_limits(lim) | the limits on the command, its move, and the integral (`design::PIDLimits`); changes them at run time |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits() | the limits on the command, on its rate, and on the integral term |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -955,11 +960,9 @@ class PIDController {
 
     friend struct detail::Access; // the hooks Cascade and the composites read
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind> || (damp::is_same_v<Kind, design::kind::IntegralLimits> && kIntegralLimit);
 
     // ---- members ------------------------------------------------------------------------
 
@@ -1078,7 +1081,7 @@ public:
     /**
      * @brief Runs one tick over the measured period @p dt and returns the command.
      *
-     * The move limit is `limits().actuator_rate` times @p dt. A `back_calculate` after it counts
+     * The move limit is `actuator_rate_limits()` times @p dt. A `back_calculate` after it counts
      * with that @p dt too. A @p dt that is not finite and positive holds the state and returns the
      * last command, and a `back_calculate` after it leaves the integral as it is.
      *
@@ -1168,49 +1171,39 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /**
-     * @brief Returns the limits in force: the design's, or the last ones `set_limits` took.
-     *
-     * A limit the law does not hold reads unbounded, as does the integral's on a P or a PD.
-     */
-    [[nodiscard]] constexpr design::PIDLimits<T> limits() const {
-        design::PIDLimits<T> lim{};
-        lim.actuator = cmd_.actuator();
-        lim.actuator_rate = cmd_.actuator_rate();
-        if constexpr (kI) {
-            lim.integral = i_.limits();
-        }
-        return lim;
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the command's rate in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the integral term in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). About an operating point they are absolute, on u_op + I. */
+    [[nodiscard]] constexpr design::IntegralLimits<1, T> integral_limits() const
+        requires kI
+    {
+        return detail::limit_option<design::IntegralLimits<1, T>>(limits());
     }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * The integral is clamped into its new limits at once. A P or a PD checks the integral's limits
-     * and does not keep them. Refused (false, nothing changed) for an end that is NaN or ±Inf, or a
-     * lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
-     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
-     * the type, has no `set_limits`.
+     * It takes `ActuatorLimits`, `ActuatorRateLimits`, and `IntegralLimits`: one or more, in any order.
+     * The integral is clamped into its new limits at once. An end left out is unbounded. To move one end,
+     * change it on what the getter returns: `auto lim = pid.actuator_limits(); lim.upper = 0.8f;`.
+     * Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A limit that the design of a `Law<kRes, T>::Tunable` left out does not compile, nor do
+     * `IntegralLimits` on a P or a PD, and `::Dense` takes them all. A `Law<kRes, T>`, whose limits are
+     * constants of the type, has no `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
-            return false;
-        }
-        if constexpr (kIntegralLimit) {
-            hold_integral(Bounds<1, T>(lim.integral)); // absolute, and less u_op the box I is clamped into
-            const Bounds<1, T> box = i_.box();
-            const Clamped<T>   held = damp::clamp_with_side(i_.value, box.lower(0), box.upper(0));
-            i_.value = held.value;
-            if (held.side != ClampSide::none) {
-                i_.base = i_.value; // the clamp took it: nothing of the last step left to give back
-            }
-        }
-        return true;
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::pid_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1451,7 +1444,7 @@ private:
      *        its structure leaves the limit out (a `constexpr` design's Law); a P's or a PD's
      *        integral limits checked and not kept
      */
-    [[nodiscard]] static constexpr bool admits(const design::PIDLimits<T>& lim) {
+    [[nodiscard]] static constexpr bool admits(const detail::PIDLimits<T>& lim) {
         const bool integral = lim.integral.valid() && (!kI || kIntegralLimit || !detail::bounds_anything(lim.integral));
         return integral && Command::admits(lim.actuator, lim.actuator_rate);
     }
@@ -1682,7 +1675,35 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    /** @brief Returns the limits as the law stores them (detail::Access): one it does not hold unbounded, as is a P's or a PD's integral. */
+    [[nodiscard]] constexpr detail::PIDLimits<T> limits() const {
+        detail::PIDLimits<T> lim{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()};
+        if constexpr (kI) {
+            lim.integral = i_.limits();
+        }
+        return lim;
+    }
+
+    /** @brief Puts @p lim in force, and the integral into its box, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::PIDLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
+            return false;
+        }
+        if constexpr (kIntegralLimit) {
+            hold_integral(Bounds<1, T>(lim.integral)); // absolute, and less u_op the box I is clamped into
+            const Bounds<1, T> box = i_.box();
+            const Clamped<T>   held = damp::clamp_with_side(i_.value, box.lower(0), box.upper(0));
+            i_.value = held.value;
+            if (held.side != ClampSide::none) {
+                i_.base = i_.value; // the clamp took it: nothing of the last step left to give back
+            }
+        }
+        return true;
+    }
+
+    /** @brief Returns the limits on one tick's move, the rate limits times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief Holds the absolute limits @p lim on I, and about an operating point the box less u_op that I is clamped into, formed where the limit or the point is set. */

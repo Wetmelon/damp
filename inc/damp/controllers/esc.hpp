@@ -41,9 +41,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/esc_gains.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -60,7 +61,38 @@ enum class ExtremumType {
     Minimize
 };
 
+namespace detail {
+
+/** @brief The limits an extremum-seeking law's set_limits takes. */
+using esc_limit_kinds = option_set<kind::ActuatorLimits, kind::OptimumLimits>;
+
+/**
+ * @brief The limits of an extremum-seeking law as it holds them: on the input it applies, û plus the
+ *        dither, and on its estimate û of the optimum. Unbounded by default.
+ */
+template<typename T = double>
+struct ESCLimits {
+    Bounds<1, T> actuator{}; ///< Bounds on the applied input û + a·sin(ωt) [lower, upper]
+    Bounds<1, T> optimum{};  ///< Bounds on the estimate û of the optimum, which stays inside the actuator limits as well
+
+    /** @brief The same limits in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ESCLimits<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+
+    /** @brief Both are boxes: every end finite and no lower end above its upper one. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && optimum.valid(); }
+};
+
+} // namespace detail
+
 namespace design {
+namespace detail {
+
+using ::damp::detail::ESCLimits;
+
+} // namespace detail
 
 /**
  * @brief Specifies an extremum-seeking controller's dither, adaptation gain, and filter corner
@@ -91,35 +123,6 @@ struct ESCSpec {
 };
 
 /**
- * @struct ESCLimits
- * @brief Holds the limits of an extremum-seeking law: on the input it applies, û plus the dither,
- *        and on its estimate û of the optimum.
- *
- * Unbounded by default. `design::esc` sets `actuator` from an `ActuatorLimits` among its options and
- * `optimum` from an `OptimumLimits`. The law reads and changes both at run time with
- * `ExtremumSeekingController::limits()` and `set_limits()`.
- *
- * û stays inside both boxes. With `actuator` alone it stays inside the actuator limits, as the
- * applied input does. `optimum` narrows it further, for example by the dither's amplitude on
- * each side, so that the dither is never clipped. Where the two boxes do not overlap, the actuator
- * limits win.
- */
-template<typename T = double>
-struct ESCLimits {
-    Bounds<1, T> actuator{}; ///< Bounds on the applied input û + a·sin(ωt) [lower, upper]
-    Bounds<1, T> optimum{};  ///< Bounds on the estimate û of the optimum, which stays inside the actuator limits as well
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr ESCLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-
-    /** @brief Both are boxes: every end finite and no lower end above its upper one. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && optimum.valid(); }
-};
-
-/**
  * @struct OptimumLimits
  * @brief Bounds an extremum-seeking controller's estimate û of the optimum.
  *
@@ -129,9 +132,9 @@ struct ESCLimits {
  * Where the two boxes do not overlap, the `ActuatorLimits` win.
  *
  * Without this option, a `constexpr` design's `Law` and its `::Tunable` hold no box for û, and clamp
- * it only into the `ActuatorLimits`. The `::Tunable`'s `set_limits()` refuses to add one. The
- * runtime, `Law<kRes, T>::Dense`, always holds one (`ESCLimits::optimum`). It is unbounded
- * until `set_limits()` changes it. The design refuses an end that is NaN or ±Inf, or a lower end
+ * it only into the `ActuatorLimits`: the `::Tunable`'s `set_limits()` of one does not compile. The
+ * runtime, `Law<kRes, T>::Dense`, always holds one. It is unbounded until `set_limits()` changes
+ * it, and `optimum_limits()` returns it. The design refuses an end that is NaN or ±Inf, or a lower end
  * above its upper one, with `DesignStatus::invalid_parameter`.
  */
 template<size_t N = 1, typename T = double>
@@ -190,14 +193,14 @@ struct ESCGains {
  */
 template<typename T = double>
 struct [[nodiscard]] ESCResult {
-    ESCGains<T>  gains{};                             ///< Dither, adaptation gain, and filter corners (with default highpass_omega resolved)
-    T            demodulation_phase{};                ///< Demodulation phase φ [deg], for the plant's phase lag
-    T            direction{T{1}};                     ///< Search sign: +1 to maximize, −1 to minimize
-    T            u_init{};                            ///< Initial estimate û₀ of the optimum
-    ESCLimits<T> limits{};                            ///< Initial limits on the applied input and on û
-    T            Ts{};                                ///< Fixed-rate tick sample period [s]
-    bool         success{false};                      ///< True when status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    ESCGains<T>          gains{};                             ///< Dither, adaptation gain, and filter corners (with default highpass_omega resolved)
+    T                    demodulation_phase{};                ///< Demodulation phase φ [deg], for the plant's phase lag
+    T                    direction{T{1}};                     ///< Search sign: +1 to maximize, −1 to minimize
+    T                    u_init{};                            ///< Initial estimate û₀ of the optimum
+    detail::ESCLimits<T> limits{};                            ///< Initial limits on the applied input and on û
+    T                    Ts{};                                ///< Fixed-rate tick sample period [s]
+    bool                 success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus         status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -342,7 +345,7 @@ template<typename T, typename... Opts>
     requires(!detail::design_option<T>)
 constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_esc_options<Opts...>();
-    const ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .optimum = detail::siso_box_of<kind::OptimumLimits, T>(opts...)};
+    const detail::ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .optimum = detail::siso_box_of<kind::OptimumLimits, T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);
     }
@@ -485,7 +488,8 @@ constexpr auto esc_mppt(const ESCSpec<T>& spec, const Opts&... opts) {
  * | back_calculate(u_sat, u_ff) | moves û by what a stage after the law cut off the input |
  * | gains(), set_gains(g) | the dither, the adaptation gain, and the filter corners (`design::ESCGains`); changes them at run time |
  * | set_gains(res) | installs another design of `design::esc` at the same sample period, and keeps û, the limits, and the memory |
- * | limits(), set_limits(lim) | the limits on the input applied and on û (`design::ESCLimits`); changes them at run time |
+ * | actuator_limits(), optimum_limits() | the limits on the input applied and on û, as the design's options |
+ * | set_limits(opts...) | changes the limits given, and keeps the other |
  * | input(), optimum(), gradient() | the input to apply; û; the gradient estimate |
  * | last_command(), sample_time() | the last input; the sample period |
  * | valid(), reset() | whether the law runs; returns to û₀ with the filters cleared |
@@ -516,6 +520,8 @@ class ExtremumSeekingController {
 
     template<typename, typename>
     friend class ExtremumSeekingController; // cross-precision converting ctor
+
+    friend struct detail::Access; // set_limits, on the limits as stored
 
     // ---- members ------------------------------------------------------------------------
 
@@ -591,9 +597,9 @@ public:
     /**
      * @brief Returns the input to apply, û plus the dither at its present phase.
      *
-     * It is clamped into `limits().actuator`. Near a bound the clamp cuts one side of the dither,
+     * It is clamped into `actuator_limits()`. Near a bound the clamp cuts one side of the dither,
      * which puts a small bias on the gradient. Limits on û inside the actuator's by the dither's
-     * amplitude (`limits().optimum`) keep the dither whole.
+     * amplitude (`optimum_limits()`) keep the dither whole.
      */
     [[nodiscard]] constexpr T input() const { return clamp_input(uhat_ + (k_->dither_amplitude * dither_s_)); }
 
@@ -696,34 +702,31 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.actuator = actuator_limits(), .optimum = optimum_limits()}; }
+    /** @brief Returns the limits on the input applied in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the estimate û of the optimum in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::OptimumLimits<1, T> optimum_limits() const { return detail::limit_option<design::OptimumLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * û moves inside them at once. Refused (false, nothing changed) for an end that is NaN or ±Inf,
-     * or a lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
-     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
-     * the type, has no `set_limits`.
+     * It takes the options that the design takes, `ActuatorLimits` and `OptimumLimits`: one or both, in
+     * any order. û moves inside them at once. An end left out is unbounded. To move one end, change it on
+     * what the getter returns: `auto lim = esc.optimum_limits(); lim.upper = 16.0f;`. Refused as a whole
+     * (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its upper one.
+     * A limit that the design of a `Law<kRes, T>::Tunable` left out does not compile, and `::Dense`
+     * takes it. A `Law<kRes, T>`, whose limits are constants of the type, has no `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::ESCLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        if (!admits(lim)) {
-            return false;
-        }
-        if constexpr (kActuatorLimit) {
-            actuator_lim_ = Bounds<1, T>(lim.actuator);
-        }
-        if constexpr (kOptimumLimit) {
-            op_lim_ = Bounds<1, T>(lim.optimum);
-        }
-        uhat_ = within(uhat_);
-        return true;
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::esc_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -838,7 +841,7 @@ private:
     // ---- installing a design ------------------------------------------------------------
 
     /** @brief Whether the limits @p lim fit the law: both boxes, and none bounding something where its structure leaves it out (a `constexpr` design's Law). */
-    [[nodiscard]] static constexpr bool admits(const design::ESCLimits<T>& lim) {
+    [[nodiscard]] static constexpr bool admits(const detail::ESCLimits<T>& lim) {
         return lim.valid() && (kActuatorLimit || !detail::bounds_anything(lim.actuator)) && (kOptimumLimit || !detail::bounds_anything(lim.optimum));
     }
 
@@ -899,10 +902,34 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = damp::is_same_v<Kind, design::kind::OptimumLimits> ? kOptimumLimit : kActuatorLimit;
+
+    /** @brief Returns the limits as the law stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::ESCLimits<T> limits() const { return {.actuator = actuator_box(), .optimum = optimum_box()}; }
+
+    /** @brief Puts @p lim in force, and û inside them, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::ESCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        if (!admits(lim)) {
+            return false;
+        }
+        if constexpr (kActuatorLimit) {
+            actuator_lim_ = Bounds<1, T>(lim.actuator);
+        }
+        if constexpr (kOptimumLimit) {
+            op_lim_ = Bounds<1, T>(lim.optimum);
+        }
+        uhat_ = within(uhat_);
+        return true;
+    }
+
     /** @brief @p x inside û's limits and the actuator limits, where held: the actuator limits win where the two do not meet. */
     [[nodiscard]] constexpr T within(T x) const {
         if constexpr (kOptimumLimit) {
-            return clamp_input(optimum_limits().saturate(x));
+            return clamp_input(optimum_box().saturate(x));
         } else {
             return clamp_input(x);
         }
@@ -911,14 +938,14 @@ private:
     /** @brief @p x clamped into the actuator limit, where held. */
     [[nodiscard]] constexpr T clamp_input(T x) const {
         if constexpr (kActuatorLimit) {
-            return actuator_limits().saturate(x);
+            return actuator_box().saturate(x);
         } else {
             return x;
         }
     }
 
     /** @brief The actuator limits: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_limits() const {
+    [[nodiscard]] constexpr Bounds<1, T> actuator_box() const {
         if constexpr (!kActuatorLimit) {
             return Bounds<1, T>{};
         } else if constexpr (kLimitsHeld) {
@@ -929,7 +956,7 @@ private:
     }
 
     /** @brief û's limits: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
-    [[nodiscard]] constexpr Bounds<1, T> optimum_limits() const {
+    [[nodiscard]] constexpr Bounds<1, T> optimum_box() const {
         if constexpr (!kOptimumLimit) {
             return Bounds<1, T>{};
         } else if constexpr (kLimitsHeld) {

@@ -64,9 +64,9 @@ namespace damp {
  * entries of each matrix are exactly 0. `Law<kRes, T>` and `::Tunable` keep it, so a term, a
  * limit, or an entry that the design does not have costs no code and no RAM.
  *
- * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have, and a limit
- * the design left out: the setter returns false and nothing changes. A limit left out reads back
- * unbounded from `limits()`, and `set_limits` takes it unbounded again. `::Dense` takes them all: a
+ * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have: the setter
+ * returns false and nothing changes. A limit the design left out reads back unbounded, and setting it
+ * does not compile (on a matrix law, `set_limits` returns false). `::Dense` takes them all: a
  * PI can become a PID, `K` can gain a nonzero, and a limit left out can be set.
  *
  * A zero that comes from the model stays a zero in any redesign on that model. A zero that a weight
@@ -107,7 +107,8 @@ namespace damp {
  *
  * @par What each design deploys as
  * `set_gains(g)` takes the gains or the spec, and `set_gains(res)` a redesign of the same shape.
- * `set_limits(lim)` takes the limits.
+ * `set_limits(opts...)` takes the options that limit the law, one or more, and keeps the others.
+ * `set_limits(lim)` of a matrix law takes them all, in the struct that `limits()` returns.
  *
  * | Design | Runtime | Retuned on `::Tunable` with |
  * | --- | --- | --- |
@@ -118,20 +119,20 @@ namespace damp {
  * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(lim)` |
  * | `design::eso` | `ESO` | `set_gains(res)` |
  * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
- * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(lim)` |
- * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(f)`, `set_limits(lim)` |
- * | `design::lead_lag`, `design::lead`, `design::lag` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(lim)` |
- * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(opts...)` |
+ * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(f)`, `set_limits(opts...)` |
+ * | `design::lead_lag`, `design::lead`, `design::lag` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(opts...)` |
+ * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(opts...)` |
  * | `design::adrc` | `StateFeedback` under the name `ADRC`, as `design::state_feedback`'s with a placed filter and an `InputDisturbance` | `set_gains(res)`, `set_limits(lim)` |
- * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(lim)` |
+ * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(opts...)` |
  * | `design::repetitive` | `RepetitiveController`, on a buffer of the design's period, or the larger one it names | `set_gains(g)`, `set_frequency(f)`, within the buffer |
- * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lowpass_omega = 0` | `set_gains(g)`, `set_limits(lim)` |
- * | `design::pll` | `PLL` of the input the design names | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
- * | `design::sogi_fll` | `SOGIFLL` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lowpass_omega = 0` | `set_gains(g)`, `set_limits(opts...)` |
+ * | `design::pll` | `PLL` of the input the design names | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
+ * | `design::sogi_fll` | `SOGIFLL` | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::encoder_tracker`, `design::exact_differentiator` | `EncoderTracker`, `ExactDifferentiator` | `set_gains(g)`, `set_gains(res)` |
- * | `design::dob`, `design::innovation_dob` | `DOB`, `InnovationDOB` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::dob`, `design::innovation_dob` | `DOB`, `InnovationDOB` | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::complementary`, `design::madgwick`, `design::mahony` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, the last without an integral at `Ki = 0` | `set_gains(g)`, `set_gains(res)` |
- * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
  * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FirFilter` | `set_gains(res)` |
  * | `design::input_shaper` (`damp/trajectory/input_shaper.hpp`, outside `control.hpp`) | `trajectory::InputShaper` | `set_gains(res)` |

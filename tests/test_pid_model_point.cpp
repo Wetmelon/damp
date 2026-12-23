@@ -204,7 +204,7 @@ TEST_SUITE("Smith predictor about an operating point") {
         CHECK(law.delayed_model_output() == 4096.0f);
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
         CHECK(law.model_output() == doctest::Approx(4096.0f)); // the models at rest at the point
-        CHECK(law.limits().actuator.upper(0) == static_cast<float>(kHigh));
+        CHECK(law.actuator_limits().upper[0] == static_cast<float>(kHigh));
         CHECK(law.operating_point().u(0) == 4096.0f);
         law.track(4090.0f, 4096.0f, 4096.0f);
         CHECK(law.last_command() == 4090.0f);

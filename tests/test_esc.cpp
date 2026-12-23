@@ -253,8 +253,8 @@ TEST_SUITE("esc") {
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         CHECK(esc.optimum() == 0.8); // u_init outside the box starts on it
-        auto lim = esc.limits();
-        lim.actuator.upper(0) = 0.5; // a rail that moves
+        auto lim = esc.actuator_limits();
+        lim.upper = 0.5; // a rail that moves
         REQUIRE(esc.set_limits(lim));
         CHECK(esc.optimum() == 0.5); // û moves inside at once
         double u = esc.input();
@@ -272,8 +272,8 @@ TEST_SUITE("esc") {
         const auto   art = design::esc_mppt({.dither_amplitude = a, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
-        auto                              lim = esc.limits();
-        lim.optimum = {.lower = 0.2 + a, .upper = 0.8 - a}; // a dither's amplitude inside
+        auto                              lim = esc.optimum_limits();
+        lim = {.lower = 0.2 + a, .upper = 0.8 - a}; // a dither's amplitude inside
         REQUIRE(esc.set_limits(lim));
         double u = esc.input();
         double lo = 1.0;
@@ -290,15 +290,16 @@ TEST_SUITE("esc") {
 
         const double nan = runtime_nan();
         for (int end = 0; end < 4; ++end) {
-            auto    bad = esc.limits();
-            double* ends[] = {&bad.actuator.lower(0), &bad.actuator.upper(0), &bad.optimum.lower(0), &bad.optimum.upper(0)};
+            auto    input = esc.actuator_limits();
+            auto    optimum = esc.optimum_limits();
+            double* ends[] = {&input.lower[0], &input.upper[0], &optimum.lower[0], &optimum.upper[0]};
             *ends[end] = nan;
-            CHECK_FALSE(esc.set_limits(bad));
-            CHECK(esc.limits().optimum.upper(0) == 0.8 - a);
-            CHECK(esc.limits().actuator.upper(0) == 0.8);
+            CHECK_FALSE(esc.set_limits(input, optimum));
+            CHECK(esc.optimum_limits().upper[0] == 0.8 - a);
+            CHECK(esc.actuator_limits().upper[0] == 0.8);
         }
-        auto inverted = esc.limits();
-        inverted.optimum = {.lower = 0.7, .upper = 0.3};
+        auto inverted = esc.optimum_limits();
+        inverted = {.lower = 0.7, .upper = 0.3};
         CHECK_FALSE(esc.set_limits(inverted));
         CHECK(esc.optimum() == doctest::Approx(0.8 - a)); // nothing changed
     }
@@ -385,7 +386,7 @@ TEST_SUITE("esc") {
             uh = held.step(-(uh - 0.6) * (uh - 0.6));
         }
         CHECK(ul == doctest::Approx(uh).epsilon(1e-12)); // two inlined copies of the tick: a few ulps
-        CHECK(law.limits().actuator.upper(0) == 0.8);
+        CHECK(law.actuator_limits().upper[0] == 0.8);
     }
 }
 
@@ -554,13 +555,14 @@ TEST_SUITE("ESC Law") {
         //! Its limits are constants of the type, as its gains are: read, and not set. kSeek gives
         //! none, so it reads them unbounded and clamps nothing; the runtime with members takes them.
         static_assert(ReadsLimits<Law<kSeek, float>> && !HoldsLimits<Law<kSeek, float>>);
-        auto lim = law.limits();
-        CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
-        CHECK(lim.optimum.upper(0) == damp::numeric_limits<float>::max());
-        lim.actuator.upper(0) = 1.5f;
-        lim.optimum.upper(0) = 1.5f;
+        auto input = law.actuator_limits();
+        auto optimum = law.optimum_limits();
+        CHECK(input.upper[0] == damp::numeric_limits<float>::max());
+        CHECK(optimum.upper[0] == damp::numeric_limits<float>::max());
+        input.upper = 1.5f;
+        optimum.upper = 1.5f;
         ExtremumSeekingController<float> held{kSeek};
-        CHECK(held.set_limits(lim));
+        CHECK(held.set_limits(input, optimum));
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kSeek, float>::Dense copied{law};

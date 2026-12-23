@@ -541,13 +541,13 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
         LeadLagController<T, 2> ll{damp::as<T>(kLeadLag)};
         REQUIRE(ll.valid());
 
-        auto lim = ll.limits();
-        CHECK(lim.actuator.upper(0) == T{2});
-        lim.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        auto lim = ll.actuator_limits();
+        CHECK(lim.upper[0] == T{2});
+        lim = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(ll.set_limits(lim));
         CHECK(ll.step(T{10}) == static_cast<T>(0.5));
-        CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{1}, .upper = T{-1}}}));
-        CHECK(ll.limits().actuator.lower(0) == static_cast<T>(-0.5));
+        CHECK_FALSE(ll.set_limits(design::ActuatorLimits{.lower = T{1}, .upper = T{-1}}));
+        CHECK(ll.actuator_limits().lower[0] == static_cast<T>(-0.5));
 
         auto g = ll.gains();
         g[1].z = T{4};
@@ -589,7 +589,7 @@ TEST_SUITE("Lead-Lag Law") {
         bad[0].p = 0.0f;
         CHECK_FALSE(law.set_gains(bad));
         CHECK(law.gains()[0].p == static_cast<float>(kLeadLag.gains[0].p));
-        CHECK(law.limits().actuator.upper(0) == 2.0f);
+        CHECK(law.actuator_limits().upper[0] == 2.0f);
     }
 
     TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: each section's Tustin coefficients constants of the type") {
@@ -604,7 +604,7 @@ TEST_SUITE("Lead-Lag Law") {
         CHECK(law.valid());
         CHECK(law.gains()[1].z == static_cast<float>(kLeadLag.gains[1].z));
         CHECK(law.sample_time() == 1e-3f);
-        CHECK(law.limits().actuator.upper(0) == 2.0f);
+        CHECK(law.actuator_limits().upper[0] == 2.0f);
         for (int k = 0; k < 2000; ++k) {
             const float e = static_cast<float>(std::sin(0.01 * k));
             const auto  a = law.step(e);
@@ -755,7 +755,7 @@ TEST_SUITE("Lead-Lag on a plant (#546)") {
         static constexpr auto kLead = design::lead(motor<double>(4.0), 1e-3, design::LeadSpec{.phase_boost = 35.0, .crossover = 10.0}, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         static_assert(kLead.success);
         static constinit Law<kLead, float> law;
-        CHECK(law.limits().actuator.upper(0) == 2.0f);
+        CHECK(law.actuator_limits().upper[0] == 2.0f);
         CHECK(law.step(100.0f) == 2.0f);
     }
 }

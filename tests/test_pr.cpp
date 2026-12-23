@@ -364,8 +364,8 @@ TEST_SUITE("PR Controller") {
         PRController<T> pr{damp::as<T>(design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))};
         pr.track(T{1}, T{0});
         pr.track(T{1}, T{0}); // at rest at 1: no increment
-        auto lim = pr.limits();
-        lim.resonant = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        auto lim = pr.integral_limits();
+        lim = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
         CHECK(pr.set_limits(lim));
         for (int k = 0; k < 10; ++k) {
             CHECK(pr.step(T{0}) > static_cast<T>(0.09)); // cos ω₀t from 0.1: was at the lower limit on the first tick
@@ -473,20 +473,20 @@ TEST_SUITE("PR Controller") {
         CHECK(bank_peak <= bound + slack);
 
         // set_limits clamps the sum at once; the limits read back, and a scalar conversion keeps them.
-        auto lim = pr.limits();
-        CHECK(lim.resonant.upper(0) == bound);
-        lim.resonant = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        auto lim = pr.integral_limits();
+        CHECK(lim.upper[0] == bound);
+        lim = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
         REQUIRE(pr.set_limits(lim));
         CHECK(damp::abs(pr.resonant()) <= static_cast<T>(0.1) + slack);
         PRController<double> wide{pr};
-        CHECK(wide.limits().resonant.upper(0) == static_cast<double>(static_cast<T>(0.1)));
+        CHECK(wide.integral_limits().upper[0] == static_cast<double>(static_cast<T>(0.1)));
 
         // A box without 0 is refused: a resonant term has no constant part.
         CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 0.1, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
-        lim.resonant = {.lower = static_cast<T>(0.1), .upper = T{1}};
+        lim = {.lower = static_cast<T>(0.1), .upper = T{1}};
         CHECK_FALSE(pr.set_limits(lim));
-        CHECK(pr.limits().resonant.upper(0) == static_cast<T>(0.1)); // nothing changed
+        CHECK(pr.integral_limits().upper[0] == static_cast<T>(0.1)); // nothing changed
         auto edited = res;
         edited.limits.resonant = {.lower = 0.1, .upper = 1.0};
         CHECK_FALSE(PRController<T>{damp::as<T>(edited)}.valid());
@@ -855,12 +855,12 @@ TEST_SUITE("PR Controller: the runtime contract") {
         PRController<T> pr{design::pr<T>({.Kp = T{1}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{10}}, Ts)};
         REQUIRE(pr.valid());
 
-        auto lim = pr.limits();
-        lim.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        auto lim = pr.actuator_limits();
+        lim = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(pr.set_limits(lim));
         CHECK(pr.step(T{10}) == static_cast<T>(0.5));
-        CHECK_FALSE(pr.set_limits({.actuator = {.lower = T{1}, .upper = T{-1}}}));
-        CHECK(pr.limits().actuator.upper(0) == static_cast<T>(0.5));
+        CHECK_FALSE(pr.set_limits(design::ActuatorLimits{.lower = T{1}, .upper = T{-1}}));
+        CHECK(pr.actuator_limits().upper[0] == static_cast<T>(0.5));
 
         // A retune keeps each resonator's output, so the command does not jump.
         const T held = pr.resonant();
@@ -978,14 +978,12 @@ TEST_SUITE("PR Law") {
         CHECK(law.gains().tracking_time == 0.0f);
         Law<kGrid, float>::Dense full{kGrid.as<float>()};
         CHECK(full.set_gains(unwound));
-        //! kGrid gives no limit: its Law holds none, reads them back unbounded and refuses to add one
-        //! (#221), nothing changed; the ::Dense takes it.
-        auto lim = law.limits();
-        CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
-        REQUIRE(law.set_limits(lim)); // unbounded again: nothing added
-        lim.actuator.upper(0) = 0.5f;
-        CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max());
+        //! kGrid gives no limit: its Law holds none, reads them back unbounded and does not compile with
+        //! one added (#221, #701); the ::Dense takes it.
+        auto lim = law.actuator_limits();
+        CHECK(lim.upper[0] == damp::numeric_limits<float>::max());
+        static_assert(!detail::limits_held<Law<kGrid, float>::Tunable, design::ActuatorLimits<>>);
+        lim.upper = 0.5f;
         REQUIRE(full.set_limits(lim));
         CHECK(full.step(10.0f) == 0.5f);
     }
@@ -1013,13 +1011,13 @@ TEST_SUITE("PR Law") {
         }
         //! Its limits are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kGrid, float>> && !HoldsLimits<Law<kGrid, float>>);
-        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
+        CHECK(law.actuator_limits().upper[0] == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == doctest::Approx(law.resonant()).epsilon(1e-6));      // two inlined sums of the three resonators may associate differently under -ffast-math
-        CHECK(copied.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
+        CHECK(copied.actuator_limits().upper[0] == damp::numeric_limits<float>::max()); // unbounded, as its Law
         for (int k = 0; k < 50; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));
             const auto  a = copied.step(e);

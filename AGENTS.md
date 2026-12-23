@@ -103,7 +103,7 @@ of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_che
 - **Delays:** a delay is what comes on top of the hold, a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
 - **Noise:** on a continuous plant `KalmanNoise{.Q, .R}` is a density and a variance, the continuous-discrete Kalman filter: the design integrates `.Q` over the period, and `.R` is each reading's variance, which no design scales by `Ts`.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. An estimator's `predict` and `update` return nothing (`last_status()` says what the update did), and its `step` returns the estimate. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
-- **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.
+- **Limits:** a law's limits are its design's options, in the design call, in `set_limits(opts...)`, and from a getter per kind (`actuator_limits()`), and the tick returns a command inside them.
 - **Operating point:** a design about a point (a linearization as the plant, or a `design::OperatingPoint` option) gives a runtime whose every argument and accessor is absolute, its limits and `set_operating_point(op)` on the plant's point included; a deviation is internal, under an internal name (`at_command()`), and each difference from the point is formed once, fenced (`detail::formed`).
 - **Errors:** no exceptions and no run-time faults: a refusal is a compile error only under constant evaluation, and at run time a `DesignStatus` or `valid()`, for the application to decide.
 - **Deploy:** a `constexpr` design deploys as `Law<kRes, T>` (constants of the type), `::Tunable` (members), or `::Dense`, and a design made at start-up as `::Dense`.
@@ -157,7 +157,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
 | A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
 | Whether it can run | `valid()` | |
-| Limits | `limits()` and `set_limits(…)`, false and nothing changed when refused; the design's options and a getter per kind (#701) | a limits struct per law |
+| Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). The LQ laws, MPC, MHE, and the Kalman filters: `limits()` and `set_limits(lim)` until its stages 2 and 3 | a public limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |

@@ -134,6 +134,50 @@ def outside_design() -> list[str]:
     return found
 
 
+LIMITS_STRUCT = re.compile(r"^\s*struct\s+(?:\[\[nodiscard\]\]\s+)?(\w+Limits)\b(?!.*;)")
+LIMITS_WAITING = {  # each a limits struct that is no option yet: what retires it (#701)
+    "StateFeedbackLimits": "stage 2 of #701",
+    "ObserverLimits": "stage 2 of #701",
+    "MPCLimits": "stage 3 of #701",
+    "MHELimits": "stage 3 of #701",
+    "DemandLimits": "stage 4 of #701",
+    "TrajectoryLimits": "part 4 of #701, the motion pack",
+}
+
+
+def limits_no_option() -> list[str]:
+    """Every public struct …Limits that is no design option, as header:line: a law's limits are read and set as the options
+    its design takes, and the struct that stores them is in a detail namespace (#701). LIMITS_WAITING names the ones left."""
+    found, seen = [], set()
+    for header in sorted(HEADERS.rglob("*.hpp")):
+        lines = header.read_text(encoding="utf-8").splitlines()
+        stack: list[str] = []
+        for number, line in enumerate(lines, 1):
+            opened = NAMESPACE_OPEN.match(line)
+            if opened:
+                stack.append(opened.group(1))
+                if "}" in line[opened.end():]:
+                    stack.pop()
+                continue
+            if NAMESPACE_CLOSE.match(line):
+                stack.pop()
+                continue
+            named = LIMITS_STRUCT.match(line)
+            where = "::".join(stack).split("::")
+            if not named or "detail" in where or "kind" in where:
+                continue
+            body = []
+            for text in lines[number:]:
+                if text.startswith("};"):
+                    break
+                body.append(text)
+            if named.group(1) in LIMITS_WAITING:
+                seen.add(named.group(1))
+            elif not any(OPTION_KIND.match(text) for text in body):
+                found.append(f"{header.relative_to(ROOT).as_posix()}:{number}: {named.group(1)}")
+    return found + [f"LIMITS_WAITING names {name}, which no header declares: take it off the list" for name in sorted(set(LIMITS_WAITING) - seen)]
+
+
 REFUSAL = re.compile(r"if constexpr \(\s*((?:damp::is_same_v<K, kind::\w+>[\s|]*)+)\) \{\s*static_assert\((.*?)\n        \);", re.S)
 
 
@@ -205,6 +249,12 @@ def main() -> int:
     misplaced = outside_design()
     if misplaced:
         print("option_table: an option type is spelled design::X, so it is declared in namespace damp::design; these are not:\n  " + "\n  ".join(misplaced))
+        return 1
+
+    storage = limits_no_option()
+    if storage:
+        print("option_table: a public limits struct that is no design option (#701): set and read a law's limits as its design's options "
+              "(design/detail/limit_options.hpp), and keep their storage in a detail namespace:\n  " + "\n  ".join(storage))
         return 1
 
     left_out = unnamed(taken)

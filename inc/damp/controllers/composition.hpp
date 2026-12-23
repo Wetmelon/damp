@@ -24,8 +24,9 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
-#include "damp/design/inner_ticks.hpp"     // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
+#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -80,17 +81,17 @@ namespace damp {
  * the inner law alone.
  *
  * @par Limits and anti-windup
- * The cascade's command is the inner law's, so its limits are too: `limits()` and `set_limits()`
- * forward to the inner law. The outer law's limits bound the inner reference (a current command, a
- * speed command), and are set on it, `outer().set_limits(…)`.
+ * The cascade's command is the inner law's, so its limits are too: `actuator_limits()`, the other
+ * getters, and `set_limits()` forward to the inner law. The outer law's limits bound the inner
+ * reference (a current command, a speed command), and are set on it, `outer().set_limits(…)`.
  *
  * While the inner command is clamped, the inner loop cannot follow its reference. The cascade then
  * tells the outer law that its command was held at the last one the inner loop could follow, and
  * the outer law holds as against a clamp of its own, once for the outer tick: an outer law with a
  * tracking time unwinds once for it. This happens when the inner law is at its
- * output limit (`limits().actuator`), when its move is at its move limit (`limits().actuator_rate`
+ * output limit (`actuator_limits()`), when its move is at its move limit (`actuator_rate_limits()`
  * times its sample period), and when a clamp is reported with `back_calculate`. An inner law
- * without `limits()` tells only through `back_calculate`.
+ * without `actuator_limits()` tells only through `back_calculate`.
  *
  * @par Handing over
  * While another source drives the plant (an operator, another law), call
@@ -105,7 +106,8 @@ namespace damp {
  * | step(r, y_outer, y_inner) | one tick: the outer law, then the inner law on its command |
  * | track(u, r, y_outer, y_inner) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the cascade clamped the command |
- * | limits(), set_limits(lim) | the inner law's limits; changes them at run time |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits() | the inner law's limits, those it has |
+ * | set_limits(opts...) | changes the inner law's limits given, and keeps the others |
  * | last_command(), valid(), reset() | the last command; whether both laws run; resets both |
  * | inner_ticks() | the inner ticks per outer tick, `design::InnerTicks::per_outer_tick` |
  * | outer(), inner() | the two laws |
@@ -209,23 +211,23 @@ public:
         const T from = applied_; // the inner law's move is from the input applied last tick
         u_cmd_ = inner_.step(r_inner_, y_inner);
         applied_ = u_cmd_;
-        if constexpr (requires { inner_.limits().actuator.lower(0); }) {
-            if constexpr (detail::holds_actuator_limit_v<Inner>) { // a `constexpr` design's Law without an ActuatorLimits: nothing to check
-                const auto lim = inner_.limits().actuator;
+        if constexpr (detail::tells_limit<design::kind::ActuatorLimits, Inner>) {
+            if constexpr (detail::Access::holds_limit<Inner, design::kind::ActuatorLimits>) { // a `constexpr` design's Law without an ActuatorLimits: nothing to check
+                const auto lim = detail::told_limit<design::kind::ActuatorLimits>(inner_);
                 if (!cut_ && !(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
                     hold_outer(); // the inner command is on its limit
                 }
             }
         }
         if constexpr (detail::Access::has_actuator_move<Inner>) {
-            if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an ActuatorRateLimits
+            if constexpr (detail::Access::holds_limit<Inner, design::kind::ActuatorRateLimits>) { // the move a tick, formed where the limit was set; none without an ActuatorRateLimits
                 if (!cut_ && on_move_limit(detail::Access::actuator_move(inner_), from)) {
                     hold_outer(); // the inner command's move is on its limit
                 }
             }
-        } else if constexpr (requires { inner_.limits().actuator_rate.lower(0); }) {
+        } else if constexpr (detail::tells_limit<design::kind::ActuatorRateLimits, Inner>) {
             static_assert(requires(const Inner& in) { in.sample_time(); }, "A move limit is a rate per second: the Cascade reads the inner law's move over its sample_time().");
-            if (!cut_ && on_move_limit(detail::move_box(inner_.limits().actuator_rate, static_cast<T>(inner_.sample_time())), from)) {
+            if (!cut_ && on_move_limit(detail::move_box(detail::told_limit<design::kind::ActuatorRateLimits>(inner_), static_cast<T>(inner_.sample_time())), from)) {
                 hold_outer(); // the inner command's move is on its limit
             }
         }
@@ -279,26 +281,42 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the inner law's limits, which are the cascade's: its command is the inner law's. */
-    [[nodiscard]] constexpr auto limits() const
-        requires ReadsLimits<Inner>
+    /** @brief Returns the inner law's limits on the command. */
+    [[nodiscard]] constexpr auto actuator_limits() const
+        requires requires(const Inner& in) { in.actuator_limits(); }
     {
-        return inner_.limits();
+        return inner_.actuator_limits();
+    }
+
+    /** @brief Returns the inner law's limits on the command's rate. */
+    [[nodiscard]] constexpr auto actuator_rate_limits() const
+        requires requires(const Inner& in) { in.actuator_rate_limits(); }
+    {
+        return inner_.actuator_rate_limits();
+    }
+
+    /** @brief Returns the inner law's limits on the integral term, on one that has it. */
+    [[nodiscard]] constexpr auto integral_limits() const
+        requires requires(const Inner& in) { in.integral_limits(); }
+    {
+        return inner_.integral_limits();
     }
 
     /**
-     * @brief Changes the inner law's limits, from the next tick on.
+     * @brief Changes the inner law's limits given, from the next tick on, and keeps the others.
      *
-     * Refused (false, nothing changed) as the inner law refuses them. The outer law's are set with
-     * `outer().set_limits(…)`.
+     * It takes the options that the inner law's `set_limits` takes, and refuses them (false, nothing
+     * changed) as it does. The outer law's are set with `outer().set_limits(…)`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    template<typename Limits>
-        requires HoldsLimits<Inner> && requires(Inner& in, const Limits& l) { in.set_limits(l); }
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        return inner_.set_limits(lim);
+    template<typename... Opts>
+        requires requires(Inner& in, const Opts&... o) { in.set_limits(o...); }
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return inner_.set_limits(opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -428,9 +446,10 @@ enum class SwitchMode : uint8_t {
  * `SwitchMode::Experiment` and record each command with `inject(u)`.
  *
  * @par Limits
- * The three laws drive one actuator. `limits()` reads the active law's limits on the command and on
- * its move, and `set_limits()` sets them on every law that holds them. A law's other limits, such
- * as a PID's on its integral, are its own: set them with `normal().set_limits(…)`.
+ * The three laws drive one actuator. `actuator_limits()` and `actuator_rate_limits()` read the active
+ * law's limits on the command and on its rate, and `set_limits()` sets them on every law that holds
+ * them. A law's other limits, such as a PID's on its integral, are its own: set them with
+ * `normal().set_limits(…)`.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -438,7 +457,8 @@ enum class SwitchMode : uint8_t {
  * | step(r, y) | one tick of the active law |
  * | track(u, r, y) | in place of `step` while another source drives the plant: the active law tracks u |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the switch clamped the command |
- * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them on every law |
+ * | actuator_limits(), actuator_rate_limits() | the active law's limits on the command and on its rate |
+ * | set_limits(opts...) | changes the limits given on every law, and keeps the others |
  * | inject(u) | records a command from outside, in experiment mode |
  * | normal() | the normal controller, to retune it or to read its state |
  * | experiment() | the experiment's controller, to set it up or to read its result |
@@ -575,51 +595,47 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the active law's limits on the command and on its move, unbounded for a law without them. */
-    [[nodiscard]] constexpr design::CommandLimits<T> limits() const {
-        design::CommandLimits<T> out{};
-        on_active([&](const auto& law) {
-            if constexpr (requires { law.limits().actuator; }) {
-                out.actuator = law.limits().actuator;
-            }
-            if constexpr (requires { law.limits().actuator_rate; }) {
-                out.actuator_rate = law.limits().actuator_rate;
-            }
-        });
-        return out;
-    }
+    /** @brief Returns the active law's limits on the command, unbounded for a law without them. */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the active law's limits on the command's rate, unbounded for a law without them. */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
 
     /**
-     * @brief Changes the limits on the command and on its move, on every law that holds them.
+     * @brief Changes the limits given, on every law that has them, and keeps the others.
      *
-     * Each law keeps its other limits. Refused (false, nothing changed on any law) for an end that is
-     * NaN or ±Inf, a lower end above its upper one, or limits that one of the laws refuses, such as a
-     * `::Tunable` whose design left out a limit that @p lim bounds. A `Law<kRes, T>`, whose limits are
-     * constants of the type, has none to set: it keeps them, and the call still returns true.
+     * It takes `ActuatorLimits` and `ActuatorRateLimits`: one or both, in any order. An end left out is
+     * unbounded. Refused (false, nothing changed on any law) for an end that is NaN or ±Inf, a lower end
+     * above its upper one, or limits that one of the laws refuses. A limit that the design of one of the
+     * laws, a `::Tunable`, left out does not compile. A `Law<kRes, T>`, whose limits are constants of the
+     * type, has none to set: it keeps them, and the call still returns true.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim) {
-        if (!lim.valid()) {
-            return false;
-        }
+    template<typename... Opts>
+        requires(sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        detail::command_limit_kinds::check<Opts...>();
+        detail::CommandLimits<T> given{}; // checked here too, for laws that have none to set
+        (detail::lay_over(given, opts), ...);
         const auto apply = [&](auto& law) {
-            if constexpr (requires { law.limits().actuator; law.set_limits(law.limits()); }) {
-                auto own = law.limits();
-                own.actuator = lim.actuator;
-                if constexpr (requires { own.actuator_rate = lim.actuator_rate; }) {
-                    own.actuator_rate = lim.actuator_rate;
+            const auto one = [&law](const auto& opt) {
+                using L = damp::remove_cvref_t<decltype(law)>;
+                if constexpr (HoldsLimits<L> && detail::tells_limit<typename damp::remove_cvref_t<decltype(opt)>::option_kind, L>) {
+                    return law.set_limits(opt);
+                } else {
+                    return true;
                 }
-                return law.set_limits(own); // its other limits are its own, already boxes
-            } else {
-                return true;
-            }
+            };
+            return (one(opts) && ...);
         };
         Normal     n = normal_; // all or none: on copies first, since a law that takes a limit may move its memory inside it
         Experiment e = experiment_;
         Backup     b = backup_;
-        if (!apply(n) || !apply(e) || !apply(b)) {
+        if (!given.valid() || !apply(n) || !apply(e) || !apply(b)) {
             return false;
         }
         normal_ = n;
@@ -696,6 +712,25 @@ private:
                 f(normal_);
                 break;
         }
+    }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    friend struct detail::Access; // a law that runs the switch reads its limits
+
+    /** @brief Returns the active law's limits on the command and on its rate, unbounded for a law without them. */
+    [[nodiscard]] constexpr detail::CommandLimits<T> limits() const {
+        detail::CommandLimits<T> out{};
+        on_active([&out](const auto& law) {
+            using L = damp::remove_cvref_t<decltype(law)>;
+            if constexpr (detail::tells_limit<design::kind::ActuatorLimits, L>) {
+                out.actuator = detail::told_limit<design::kind::ActuatorLimits>(law);
+            }
+            if constexpr (detail::tells_limit<design::kind::ActuatorRateLimits, L>) {
+                out.actuator_rate = detail::told_limit<design::kind::ActuatorRateLimits>(law);
+            }
+        });
+        return out;
     }
 };
 

@@ -40,6 +40,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/actuator_limits.hpp" // limit_box
 #include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -57,7 +58,31 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief The limits of a recursive least-squares estimator as it holds them: the box θ is projected into, unbounded by default. */
+template<size_t NP, typename T = double>
+struct RLSLimits {
+    Bounds<NP, T> parameters{}; ///< Projection box applied to θ after each update (from ParameterLimits; unbounded by default)
+
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return parameters.valid(); }
+
+    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr RLSLimits<NP, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+} // namespace detail
+
 namespace design {
+namespace detail {
+
+using ::damp::detail::RLSLimits;
+
+} // namespace detail
 
 /**
  * @struct RLSGains
@@ -93,8 +118,8 @@ struct RLSGains {
  * a number for one parameter, or as a flat brace list with one entry per parameter, as in `ActuatorLimits`:
  * `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. An end you leave out is unbounded,
  * and without this option `θ` is unbounded. The initial estimate `θ₀` is projected into the same
- * box. The runtime reads the box with `limits()` and moves it with `set_limits()`
- * (`RLSLimits::parameters`). A number of entries other than `NP` does not compile. An end that is
+ * box. The runtime reads the box with `parameter_limits()` and moves it with
+ * `set_limits()`. A number of entries other than `NP` does not compile. An end that is
  * NaN or ±Inf, or a lower end above its upper one, fails the design with
  * `DesignStatus::invalid_parameter`.
  */
@@ -117,27 +142,6 @@ template<size_t N, typename SL = double, typename SU = SL>
 ParameterLimits(const SL (&)[N], const SU (&)[N]) -> ParameterLimits<N, damp::common_type_t<SL, SU>>;
 template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
 ParameterLimits(L, U = {}) -> ParameterLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
-
-/**
- * @brief Runtime limits of a recursive least-squares estimator: the projection box applied to θ.
- *
- * Read the limits, change them, and set them back:
- * `auto l = rls.limits(); l.parameters.upper(0) = ...; rls.set_limits(l);`.
- * The design's result holds the box the runtime starts with in the same struct (`RLSResult::limits`).
- */
-template<size_t NP, typename T = double>
-struct RLSLimits {
-    Bounds<NP, T> parameters{}; ///< Projection box applied to θ after each update (from ParameterLimits; unbounded by default)
-
-    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return parameters.valid(); }
-
-    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr RLSLimits<NP, U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
 
 } // namespace design
 
@@ -205,13 +209,13 @@ template<size_t NP, typename T = double>
 struct [[nodiscard]] RLSResult {
     using scalar_type = scalar_type_t<T>; ///< The real scalar of T
 
-    RLSGains<scalar_type>      gains{};                                 ///< Memory time constant τ and initial covariance scale p₀
-    scalar_type                lambda{scalar_type{1}};                  ///< Per-sample forgetting factor λ = exp(−Ts/τ) (1 means no forgetting)
-    scalar_type                Ts{0};                                   ///< Update sample period [s]
-    ColVec<NP, T>              theta0{};                                ///< Initial parameter estimate θ₀ (from InitialEstimate, projected into limits; 0 if omitted)
-    RLSLimits<NP, scalar_type> limits{};                                ///< Parameter projection box (from ParameterLimits; unbounded if omitted)
-    bool                       success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    RLSGains<scalar_type>              gains{};                                 ///< Memory time constant τ and initial covariance scale p₀
+    scalar_type                        lambda{scalar_type{1}};                  ///< Per-sample forgetting factor λ = exp(−Ts/τ) (1 means no forgetting)
+    scalar_type                        Ts{0};                                   ///< Update sample period [s]
+    ColVec<NP, T>                      theta0{};                                ///< Initial parameter estimate θ₀ (from InitialEstimate, projected into limits; 0 if omitted)
+    detail::RLSLimits<NP, scalar_type> limits{};                                ///< Parameter projection box (from ParameterLimits; unbounded if omitted)
+    bool                               success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus                       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -332,7 +336,7 @@ constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts
  *
  * @par Options
  * - `ParameterLimits`: the box `θ` is projected into after each update. The initial `θ₀` is
- *   projected into it too. A complex `RLS` projects nothing and has no `limits()`.
+ *   projected into it too. A complex `RLS` projects nothing and has no `parameter_limits()`.
  * - `InitialEstimate`: the estimate `θ₀` the runtime starts from and `reset()` returns to, projected
  *   into the `ParameterLimits`. Use it to start from nameplate values. `p0` then sets how far the
  *   data may move the estimate from them.
@@ -474,7 +478,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  * excite every parameter leaves the covariance `state().covariance` large.
  *
  * A complex regression, y = φᴴθ, runs on a real design converted:
- * `RLS<NP, damp::complex<float>> rls{res};`, which projects nothing and has no `limits()`.
+ * `RLS<NP, damp::complex<float>> rls{res};`, which projects nothing and has no `parameter_limits()`.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -482,7 +486,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  * | output(φ) | the model's output φᵀθ |
  * | state() | the estimate `.theta`, its covariance `.covariance` (P), and the last update's `.predicted_output` (φᵀθ before it), `.residual`, and `.gain` |
  * | gains(), set_gains(g), set_gains(res) | the memory τ and the prior p₀ in force (design::RLSGains); change them, or install another design |
- * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar; move it |
+ * | parameter_limits(), set_limits(opts...) | the limits θ is projected into, as the option `ParameterLimits`, on a real scalar; changes them at run time |
  * | forgetting_factor(), sample_time() | λ, the weight an update gives the past; the design's Ts [s] |
  * | valid(), last_status() | whether the design runs; whether the last update was taken or refused |
  * | reset(), reset(θ₀) | back to the design's θ₀, or to another, with P = p₀·I: false, nothing changed, for a θ₀ that is not finite |
@@ -633,24 +637,28 @@ public:
         return true;
     }
 
-    /** @brief Returns the box θ is projected into. */
-    [[nodiscard]] constexpr design::RLSLimits<NP, scalar_type> limits() const
+    /** @brief Returns the limits that θ is projected into, in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ParameterLimits<NP, scalar_type> parameter_limits() const
         requires(!is_complex_v<T>)
     {
-        return {.parameters = detail::estimate_box<NP, scalar_type>(k_->limits)};
+        return detail::limit_option<design::ParameterLimits<NP, scalar_type>>(limits());
     }
 
     /**
-     * @brief Moves the box θ is projected into, from the next update (θ is not moved now).
-     * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower end above
-     *         its upper one), or, on a `constexpr` design's ::Tunable whose design has no ParameterLimits, for
-     *         one that bounds anything.
+     * @brief Changes the limits that θ is projected into, from the next update (θ is not moved now).
+     *
+     * It takes `ParameterLimits`, as the design does. An end left out is unbounded. To move one entry,
+     * change it on what the getter returns: `auto lim = rls.parameter_limits(); lim.lower[0] = 0.1f;`. Refused
+     * (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its upper one. A limit
+     * that the design of a `Law<kRes, T>::Tunable` left out does not compile, and `::Dense` takes it.
+     *
+     * @param opts The new limits
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::RLSLimits<NP, scalar_type>& lim)
-        requires(!is_complex_v<T> && kHeld)
-    {
-        return detail::take_estimate_box(k_.set.limits, lim.parameters);
+    template<typename... Opts>
+        requires(!is_complex_v<T> && kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::ParameterLimits>>(*this, opts...);
     }
 
     /** @brief Returns λ, the weight each update gives the past (1: never forgets). */
@@ -669,6 +677,26 @@ public:
     constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Whether the box is held: the runtime holds it; a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
+    template<typename Kind>
+    static constexpr bool holds_limit = detail::box_size<decltype(Store::Set::limits)> > 0;
+
+    /** @brief Returns the limits as the estimator stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::RLSLimits<NP, scalar_type> limits() const { return {.parameters = detail::estimate_box<NP, scalar_type>(k_->limits)}; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::RLSLimits<NP, scalar_type>& lim)
+        requires kHeld
+    {
+        return detail::take_estimate_box(k_.set.limits, lim.parameters);
+    }
+
+    // ---- the tick helpers ---------------------------------------------------------------
+
     /** @brief The root √p₀·I of the prior covariance that the estimate starts from. */
     static constexpr Matrix<NP, NP, T> prior_root(scalar_type p0) {
         return Matrix<NP, NP, T>::identity() * static_cast<T>(damp::sqrt(p0));
