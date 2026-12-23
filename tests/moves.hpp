@@ -88,7 +88,7 @@ template<size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, 3, T>
 cubic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
     if constexpr (N == 2) {
-        return spline<3>(times, points, start, end);
+        return test::spline<3>(times, points, start, end);
     } else {
         return through(times, points, design::StartBoundary{points[0], start.velocity}, design::EndBoundary{points[N - 1], end.velocity});
     }
@@ -97,7 +97,7 @@ template<size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, 5, T>
 quintic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
     if constexpr (N == 2) {
-        return spline<5>(times, points, start, end);
+        return test::spline<5>(times, points, start, end);
     } else {
         return through(times, points, design::StartBoundary{points[0], start.velocity, start.acceleration}, design::EndBoundary{points[N - 1], end.velocity, end.acceleration});
     }
