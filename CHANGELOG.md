@@ -143,6 +143,7 @@ and [known limitations](docs/known_limitations.md)).
 - `DAMP_MATH_BACKEND_DAMP`'s `float` sin is within 1.4e-7, six times closer than before, and keeps a small angle's digits; cos, asin, and acos are closer too ([#668](https://github.com/Wetmelon/damp/issues/668), [#677](https://github.com/Wetmelon/damp/issues/677)).
 - `DAMP_MATH_BACKEND_DAMP`'s `double` sin and cos are within 2.2e-16 and 3.4e-16, four and eight times closer than before, and cos(0) is exactly 1 ([#677](https://github.com/Wetmelon/damp/issues/677)).
 - A function of your own that takes a `PatternMatrix` takes its type, `template<typename F>`, where it deduced the pattern, `template<const auto& P>` (#774).
+- An `MHE` without a `RecursiveArrival` has none of its code or RAM: the tick of one on two states is about half the size on a Cortex-M7. **Breaking:** `MHE::reset(x0, P0)` does not compile without the option, where it returned false, and `MHEResult::recursive_arrival` is `shape.recursive_arrival()` (#487).
 
 ### Fixed
 

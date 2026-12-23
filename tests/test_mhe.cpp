@@ -294,7 +294,7 @@ TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it 
     constexpr auto plain = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
     static_assert(started.success && plain.success);
     //! Given or left out, the design is one type: the start is a member of every design, 0 where left out.
-    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>> && damp::is_same_v<decltype(started), decltype(plain)>);
+    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1, .parts = Holds::recursive_arrival}, double>> && damp::is_same_v<decltype(started), decltype(plain)>);
     MHE                a{damp::as<T>(started)};
     MHE                b{damp::as<T>(plain)};
     const ColVec<1, T> start{static_cast<T>(0.5)};

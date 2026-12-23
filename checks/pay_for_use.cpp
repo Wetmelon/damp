@@ -17,10 +17,6 @@
 //   an ObserverGain's.
 // - A start, which reset() reads and the tick does not: InitialEstimate and InitialCovariance.
 // tests/test_pay_for_use.cpp compares the RAM of the same options.
-//
-// One option left out does cost code, and has no row until it does not: RecursiveArrival. An MHE holds its
-// design as a member, so its tick reads whether the arrival's covariance is propagated at run time and
-// carries both: 1.7 kB of the 5.7 kB of a bare MHE on two states, and its RAM is the same with the option.
 
 #include <numbers>
 
@@ -204,8 +200,10 @@ constexpr auto kMhePoint = mhe_of(kHeldAt); // u − u_op, and x̂ + x_op
 constexpr auto kMheDelay = mhe_of(InputDelay<1>{0.005});
 constexpr auto kMheLate = mhe_of(OutputDelay<1>{0.005});
 constexpr auto kMheMeasured = mhe_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}});
+constexpr auto kMheRecursive = mhe_of(RecursiveArrival{}); // the arrival's covariance step, and the weight from it
 
 constexpr auto kMheFree = mhe<3>(kCart, 0.01, kNoise); // without the disturbance model of kMheBare
+constexpr auto kMheFreeRecursive = mhe<3>(kCart, 0.01, kNoise, RecursiveArrival{});
 
 // The filters alone: a Kalman design on its fixed gain and on the recursive filter, and an observer of
 // placed poles, on the fixed gain. With a disturbance model, which a DisturbanceLimits needs, a family of its own.
@@ -552,6 +550,7 @@ PFU_ESTIMATOR(mhe, state, kMheState)
 PFU_ESTIMATOR(mhe, disturbance, kMheDisturbance)
 PFU_ESTIMATOR(mhe, delay, kMheDelay)
 PFU_ESTIMATOR(mhe, late, kMheLate)
+PFU_ESTIMATOR(mhe, recursive, kMheRecursive)
 PFU_MEASURED_ESTIMATOR(mhe, measured, kMheMeasured)
 
 PFU_PREDICT(mhe_predict, bare, kMheBare)
@@ -559,6 +558,7 @@ PFU_PREDICT(mhe_predict, point, kMhePoint)
 
 PFU_ESTIMATOR(mhe_free, bare, kMheFree)
 PFU_ESTIMATOR(mhe_free, load, kMheBare)
+PFU_ESTIMATOR(mhe_free, recursive, kMheFreeRecursive)
 
 PFU_ESTIMATOR(kalman, bare, kKalmanBare)
 PFU_ESTIMATOR(kalman, point, kKalmanPoint)

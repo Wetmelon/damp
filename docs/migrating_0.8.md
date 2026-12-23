@@ -84,6 +84,14 @@ These names changed and nothing else did: the units and the values are the same,
 | `law = res.as<float>()` on the `Law<kRes, float>` of an MPC on the measured state | `Law<kRes, float>::Dense law{kRes.as<float>()};`, which a design of the same shape is assigned to |
 | `Law<kRes, float>` and `Law<kRes, float>::Tunable` of an MPC on the measured state are one type | Two: the `Law` keeps the QP's data in flash |
 
+## An MHE's type says whether it has a `RecursiveArrival`
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `mhe.reset(x0, P0)` on a design without a `design::RecursiveArrival`, which returned false | It does not compile: use `mhe.reset(x0)`, or give the design the option |
+| `res.recursive_arrival` | `res.shape.recursive_arrival()` |
+| `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>` for a design with the option | `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .parts = Holds::recursive_arrival}, float>` |
+
 ## A law's limits are its design's options
 
 `set_limits` takes the options that the design call takes, one or more, and keeps the limits that the call leaves out. A getter for each kind returns the option in force. The structs that carried them (`PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `DOBLimits`, `RLSLimits`, `RelayLimits`, `StateFeedbackLimits`, `ObserverLimits`, `MPCLimits`, and `MHELimits`) are gone, and so is `limits()`. `res.limits` of a design's result stays.

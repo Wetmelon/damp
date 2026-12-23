@@ -66,6 +66,10 @@ constexpr StateSpace kTankC{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
 /// A delayed design at namespace scope, its arrival recursive, for Law<kRes, T>.
 inline constexpr auto kDelayedLawRes = design::mhe<4>(kTankC, kTs, design::KalmanNoise{.Q = 1e-3, .R = 2.5e-3}, kHardLevel, design::InputDelay{0.05}, design::RecursiveArrival{});
 
+/// An estimator that restarts from a covariance, reset(x0, P0): one of a RecursiveArrival.
+template<typename Est>
+concept TakesCovariance = requires(Est& e, const ColVec<Est::NXK, typename Est::Result::scalar>& x0, const Matrix<Est::NXK, Est::NXK, typename Est::Result::scalar>& P0) { e.reset(x0, P0); };
+
 /// The ticks a run with a disturbance takes before worst_gap compares: its slowest pole is d's.
 constexpr size_t kSettle = 600;
 
@@ -358,8 +362,7 @@ TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to roundi
     const auto recursive = design::mhe<8>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
     REQUIRE(steady.success);
     REQUIRE(recursive.success);
-    CHECK_FALSE(steady.recursive_arrival);
-    CHECK(recursive.recursive_arrival);
+    static_assert(!decltype(steady)::shape.recursive_arrival() && decltype(recursive)::shape.recursive_arrival());
     CHECK(within_ulps(recursive.hessian(), steady.hessian(), 64.0)); // the same design, to the rounding of two instantiations: only the runtime's arrival differs
 
     MHE    a{steady};
@@ -461,7 +464,7 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     MHE                             a{damp::as<T>(design::mhe<8>(kTank, trusted))};
     MHE                             b{damp::as<T>(design::mhe<8>(kTank, trusted, design::RecursiveArrival{}))};
     const Matrix<1, 1, T>           unsure{{T{1}}};
-    CHECK_FALSE(a.reset(ColVec<1, T>{T{0}}, unsure)); // a steady-state arrival takes no P₀: its weight is P∞⁻¹
+    static_assert(!TakesCovariance<decltype(a)> && TakesCovariance<decltype(b)>); // a steady-state arrival takes no P₀: its weight is P∞⁻¹
     REQUIRE(b.reset(ColVec<1, T>{T{0}}, unsure));
 
     double     level = 0.6;
@@ -500,11 +503,9 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
 TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as reset() then reset(x0)", T, double, float) {
     //! A full window of readings at 0.6, then a restart at 0.25 with readings there: the old
     //! readings would hold the estimate near 0.43 for a window's length.
-    for (const bool recursive : {false, true}) {
-        CAPTURE(recursive);
-        const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
-        MHE                             a{recursive ? damp::as<T>(design::mhe<8>(kTank, trusted, design::RecursiveArrival{})) : damp::as<T>(design::mhe<8>(kTank, trusted))};
-        MHE                             b = a;
+    const auto check = [](auto a) {
+        CAPTURE(TakesCovariance<decltype(a)>);
+        auto b = a;
         for (size_t k = 0; k < 40; ++k) {
             a.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
             b.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
@@ -520,7 +521,10 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
             CHECK(within_ulps(xa, xb, T{4}, there(0))); // two inlined copies of one tick: to a few ulps, never bit for bit (AGENTS.md)
             CHECK(damp::abs(xa - there(0)) < static_cast<T>(1e-3));
         }
-    }
+    };
+    const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
+    check(MHE{damp::as<T>(design::mhe<8>(kTank, trusted))});
+    check(MHE{damp::as<T>(design::mhe<8>(kTank, trusted, design::RecursiveArrival{}))});
 }
 
 TEST_CASE_TEMPLATE("set_state(x) moves an MHE's estimate as it moves the Kalman filter's, the covariance kept (#725)", T, double, float) {
@@ -581,10 +585,8 @@ TEST_CASE_TEMPLATE("set_state(x) moves an MHE's estimate as it moves the Kalman 
 }
 
 TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not finite, and the estimator recovers once it leaves the window", T, double, float) {
-    for (const bool recursive : {false, true}) {
-        CAPTURE(recursive);
-        const auto art = recursive ? damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel, design::RecursiveArrival{}))
-                                   : damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel));
+    const auto check = [](const auto& art) {
+        CAPTURE(damp::remove_cvref_t<decltype(art)>::shape.recursive_arrival());
         REQUIRE(art.success);
         MHE est{art};
         MHE twin{art}; // the same samples, the bad ones replaced by good ones: the reference
@@ -616,7 +618,9 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
         }
         CHECK(damp::isfinite(est.state()(0)));
         CHECK(damp::abs(static_cast<double>(est.state()(0) - twin.state()(0))) < 2e-3);
-    }
+    };
+    check(damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel)));
+    check(damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel, design::RecursiveArrival{})));
 
     //! A P₀ that is not a covariance is refused, and nothing changes.
     MHE        est{damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}))};
@@ -649,17 +653,21 @@ TEST_CASE_TEMPLATE("reset(x0) and reset(x0, P0) return false and change nothing 
                 auto x0 = good;
                 x0(i) = bad;
                 CHECK_FALSE(est.reset(x0));
-                CHECK_FALSE(est.reset(x0, P0));
+                if constexpr (TakesCovariance<decltype(est)>) {
+                    CHECK_FALSE(est.reset(x0, P0));
+                }
             }
         }
-        Matrix<N, N, T> above = P0; // what the factor alone does not read
-        above(0, 1) = runtime_nan<T>();
-        CHECK_FALSE(est.reset(good, above));
-        above(0, 1) = static_cast<T>(0.5);
-        CHECK_FALSE(est.reset(good, above)); // not symmetric
-        Matrix<N, N, T> negative = P0;
-        negative(0, 0) = T{-1};
-        CHECK_FALSE(est.reset(good, negative));
+        if constexpr (TakesCovariance<decltype(est)>) {
+            Matrix<N, N, T> above = P0; // what the factor alone does not read
+            above(0, 1) = runtime_nan<T>();
+            CHECK_FALSE(est.reset(good, above));
+            above(0, 1) = static_cast<T>(0.5);
+            CHECK_FALSE(est.reset(good, above)); // not symmetric
+            Matrix<N, N, T> negative = P0;
+            negative(0, 0) = T{-1};
+            CHECK_FALSE(est.reset(good, negative));
+        }
 
         CHECK(est.valid());
         CHECK(est.last_status() == UpdateStatus::refused);
@@ -679,8 +687,10 @@ TEST_CASE_TEMPLATE("reset(x0) and reset(x0, P0) return false and change nothing 
         CHECK(est.reset(good));
         CHECK(est.last_status() == UpdateStatus::ok);
         CHECK(est.state() == good);
-        CHECK(est.reset(good, P0) == art.recursive_arrival);
-        CHECK(est.state() == good);
+        if constexpr (TakesCovariance<decltype(est)>) {
+            CHECK(est.reset(good, P0));
+            CHECK(est.state() == good);
+        }
     };
     check(damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise)), ColVec<2, T>{T{1}, T{0}});
     check(damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise, design::RecursiveArrival{})), ColVec<2, T>{T{1}, T{0}});
@@ -723,8 +733,8 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveArrival is its MHE") {
     using Res = damp::remove_cvref_t<decltype(kDelayedLawRes)>;
     static_assert(Res::shape.nxk() == 2 && Res::NXW == 1 && Res::shape.nxd() == 1 && Res::shape.nid == 1);
-    static_assert(kDelayedLawRes.success && kDelayedLawRes.recursive_arrival);
-    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nid = 1, .nxc = 1}, float>>);
+    static_assert(kDelayedLawRes.success && Res::shape.recursive_arrival());
+    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
 
     Law<kDelayedLawRes, float> law;
     MHE                        plain{kDelayedLawRes.as<float>()};
@@ -939,9 +949,9 @@ TEST_CASE("A StateLimits lists the plant's states only, and set_limits' Disturba
 
 TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and a RecursiveArrival, is its MHE") {
     using Res = damp::remove_cvref_t<decltype(kOffsetFreeLawRes)>;
-    static_assert(kOffsetFreeLawRes.success && kOffsetFreeLawRes.recursive_arrival);
+    static_assert(kOffsetFreeLawRes.success && Res::shape.recursive_arrival());
     static_assert(Res::shape.nd == 1 && Res::shape.nxk() == 3 && Res::NXW == 2 && Res::shape.nxd() == 1); // [x; v; d], v held
-    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1, .nxc = 1}, float>>);
+    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
 
     static constinit MHE          constant{kOffsetFreeLawRes};
     Law<kOffsetFreeLawRes, float> law;
@@ -1080,12 +1090,13 @@ TEST_CASE_TEMPLATE("A growing window gives the Kalman filter's estimate from a l
 }
 
 TEST_CASE_TEMPLATE("The first sample's input that is not finite is refused, and last_arrival_status() says so (#494)", T, double, float) {
-    for (const bool recursive : {false, true}) {
-        MHE est{recursive ? damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{})) : damp::as<T>(design::mhe<8>(kTank, kTankNoise))};
+    const auto check = [](auto est) {
         est.step(ColVec{static_cast<T>(0.4)}, ColVec<1, T>{runtime_nan<T>()});
         CHECK(est.last_arrival_status() == UpdateStatus::refused);
         est.reset();
         est.step(ColVec{static_cast<T>(0.4)}, ColVec{static_cast<T>(0.4)});
         CHECK(est.last_arrival_status() == UpdateStatus::ok);
-    }
+    };
+    check(MHE{damp::as<T>(design::mhe<8>(kTank, kTankNoise))});
+    check(MHE{damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}))});
 }

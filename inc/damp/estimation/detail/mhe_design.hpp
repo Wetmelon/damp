@@ -464,8 +464,10 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     art.A = w.A;
     art.C = w.C;
     art.arrival_factor = *S_inf;
-    art.process_factor = *Gamma;
-    art.reading_factor = *Lr;
+    if constexpr (Result::shape.recursive_arrival()) {
+        art.process_factor = *Gamma;
+        art.reading_factor = *Lr;
+    }
 
     mhe_rows(art);
 
@@ -503,8 +505,7 @@ constexpr MHEResult<S, T> mhe_on_model(
     const MHEStateSet<S.nxc, T>&                  set,
     const Bounds<S.nd, T>&                        disturbance,
     const damp::array<DelaySplit<T>, S.ny>&       out_delays,
-    size_t                                        budget,
-    bool                                          recursive
+    size_t                                        budget
 ) {
     using Result = MHEResult<S, T>;
     static_assert(mhe_horizon<S.nh>, "The estimation window must cover at least two states.");
@@ -515,7 +516,6 @@ constexpr MHEResult<S, T> mhe_on_model(
     art.states = set.states;
     art.softness = set.softness;
     art.max_qp_iterations = budget;
-    art.recursive_arrival = recursive;
 
     if (!damp::finite_positive(model.Ts)) {
         return set_status(art, DesignStatus::invalid_sample_time); // a discrete plant here; a continuous one takes mhe(plant, Ts, …)
@@ -558,7 +558,7 @@ inline constexpr InputDelayStates mhe_input_delay_states = (instance_of<option_t
                                                              ? InputDelayStates::estimated
                                                              : InputDelayStates::held;
 
-/** @brief The shape of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs, and NW columns of G (0: none named), with @p Opts, holding @p Parts: Holds::point about an operating point. */
+/** @brief The shape of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs, and NW columns of G (0: none named), with @p Opts, holding @p Parts (Holds::point about an operating point) and what a RecursiveArrival among them holds. */
 template<size_t NX, size_t NU, size_t NY, size_t NW, size_t NH, Holds Parts, typename... Opts>
 inline constexpr MheShape mhe_shape_of = MheShape{
     .nx = NX,
@@ -571,7 +571,7 @@ inline constexpr MheShape mhe_shape_of = MheShape{
     .nod = output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>,
     .nxc = listed_by<kind::StateLimits, Opts...>,
     .delay = mhe_input_delay_states<Opts...>,
-    .parts = Parts,
+    .parts = Parts | part_if(option_count<kind::ArrivalCost, Opts...> > 0, Holds::recursive_arrival),
 };
 
 /**
@@ -691,7 +691,6 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
     const auto     budget = mhe_budget_of<Result>(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     const auto     delay = delays_of(opts...);
-    constexpr bool kRecursive = option_count<kind::ArrivalCost, Opts...> > 0;
     const auto     no_feedthrough = mat::all_of(sys.D, [](T v) { return v == T{0}; });
     if constexpr (!kModelFits) {
         static_cast<void>(Ts);
@@ -714,13 +713,13 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         if constexpr (has_point<Point>) {
             MHEStateSet<S.nxc, T> about = set;
             about.limits = mhe_limits_about(set.limits, set.states, point.x); // the window's rows on deviations, as a design by hand on them
-            Result out = mhe_on_model<S>(m.sys, m.noise, Bm, no_feedthrough, about, d_limits, out_delays, budget, kRecursive);
+            Result out = mhe_on_model<S>(m.sys, m.noise, Bm, no_feedthrough, about, d_limits, out_delays, budget);
             out.limits.state = set.limits.state; // absolute, as the runtime reads and sets them
             out.operating_point = point;
             return (out.success && !point_finite(point)) ? refused<Result>(DesignStatus::invalid_parameter) : mhe_started(out, opts...);
         } else {
             static_cast<void>(point);
-            return mhe_started(mhe_on_model<S>(m.sys, m.noise, Bm, no_feedthrough, set, d_limits, out_delays, budget, kRecursive), opts...);
+            return mhe_started(mhe_on_model<S>(m.sys, m.noise, Bm, no_feedthrough, set, d_limits, out_delays, budget), opts...);
         }
     }
 }

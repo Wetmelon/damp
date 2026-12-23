@@ -64,7 +64,7 @@ struct MheShape {
     size_t           nxc{0};                        ///< States with limits, a StateLimits' (0: none, no rows)
     size_t           ndc{nd};                       ///< Disturbance states with rows on d̂: nd, or 0 on the Law of a `constexpr` design without a DisturbanceLimits
     InputDelayStates delay{InputDelayStates::held}; ///< Who holds the input delay states: the runtime, or the window where an InputDisturbance adds d to them
-    Holds            parts{Holds::none};            ///< What the estimator holds beyond its window: `Holds::point`, an operating point
+    Holds            parts{Holds::none};            ///< What the estimator holds beyond its window: `Holds::point`, an operating point, and `Holds::recursive_arrival`, a RecursiveArrival's covariance
 
     /** @brief Returns the plant's states and its input delay states: where the late readings' states start on the model. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
@@ -102,6 +102,9 @@ struct MheShape {
 
     /** @brief Whether the estimator runs about an operating point. */
     [[nodiscard]] constexpr bool about_point() const { return detail::has(parts, Holds::point); }
+
+    /** @brief Whether the estimator propagates its arrival covariance each tick, a RecursiveArrival's (false: the arrival's weight is the design's). */
+    [[nodiscard]] constexpr bool recursive_arrival() const { return detail::has(parts, Holds::recursive_arrival); }
 
     /** @brief Whether two shapes are the same. */
     [[nodiscard]] constexpr bool operator==(const MheShape&) const = default;
