@@ -19,6 +19,7 @@
 #include "damp/systems/transfer_function.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "companion_rates.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
 
@@ -250,6 +251,50 @@ TEST_SUITE("Modal canonical form (canon)") {
         //! One state: the model itself.
         constexpr StateSpace one{.A = Matrix{{-3.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}};
         static_assert(modal_form(one).success && modal_form(one).sys.A(0, 0) == -3.0);
+    }
+
+    TEST_CASE_TEMPLATE("modal_form keeps the poles and the gain of a slow or a fast companion matrix (#680)", T, float, double) {
+        const auto modes = [](const auto& A) { // λ of each block, a pair by its upper pole
+            damp::array<damp::complex<double>, 6> out{};
+            for (size_t i = 0; i < 6; ++i) {
+                const size_t mate = (i % 2 == 0) ? i + 1 : i - 1; // every pole of this filter is one of a pair
+                out[i] = {static_cast<double>(A(i, i)), damp::abs(static_cast<double>(A(i, mate)))};
+            }
+            return out;
+        };
+        StateSpace<6, 1, 1> at_one{.A = damp::test::companion_at_rate<double>(0), .B = {}, .C = {}};
+        const auto          ref = modal_form(at_one);
+        REQUIRE(ref.success);
+        const auto   known = modes(ref.sys.A);
+        const double tol = 4096.0 * static_cast<double>(eps<T>());
+        for (const int shift : {-20, -10, 10, 20}) {
+            if (damp::is_same_v<T, float> && (shift < -10 || shift > 10)) {
+                continue;
+            }
+            for (const bool dual : {false, true}) {
+                CAPTURE(shift);
+                CAPTURE(dual);
+                // y/u = 2^(6·shift)/(s⁶ + …): a gain of 1 at rest
+                const Matrix<6, 6, T>  A = damp::test::companion_at_rate<T>(shift);
+                StateSpace<6, 1, 1, T> sys{.A = dual ? Matrix<6, 6, T>(A.transpose()) : A, .B = {}, .C = {}};
+                sys.B(dual ? 0 : 5, 0) = mat::detail::scale_by_pow2(T{1}, 6 * shift);
+                sys.C(0, dual ? 5 : 0) = T{1};
+                const auto modal = modal_form(sys);
+                REQUIRE(modal.success);
+                for (const auto& pole : modes(modal.sys.A)) {
+                    double nearest = 1.0;
+                    for (const auto& k : known) {
+                        const double re = mat::detail::scale_by_pow2(pole.real(), -shift) - k.real();
+                        const double im = mat::detail::scale_by_pow2(pole.imag(), -shift) - k.imag();
+                        nearest = damp::min(nearest, damp::hypot(re, im));
+                    }
+                    CHECK(nearest <= tol);
+                }
+                const auto rest = mat::lu_solve(modal.sys.A, modal.sys.B);
+                REQUIRE(rest.has_value());
+                CHECK(damp::abs(static_cast<double>((modal.sys.C * rest.value())(0, 0)) + 1.0) <= tol);
+            }
+        }
     }
 
     TEST_CASE("matlab::canon forwards to modal_form") {

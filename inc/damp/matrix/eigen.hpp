@@ -245,8 +245,8 @@ template<size_t M, typename T>
 
 /** @brief What a balanced matrix is reduced for, which decides when balance_block keeps D. */
 enum class BalanceFor : uint8_t {
-    matrix_result, ///< A result mapped back through D (a matrix function, a basis): D only where it lowers that result's error bound
-    eigenvalues,   ///< The eigenvalues, which no D moves: D always
+    matrix_result,  ///< A result mapped back through D (a matrix function, a basis): D only where it lowers that result's error bound
+    balanced_units, ///< The eigenvalues, which no D moves, or a result certified on D⁻¹AD: D always
 };
 
 /**
@@ -287,11 +287,14 @@ template<size_t M, typename T>
  * The off-diagonal part is balanced to its norm optimum (gebal_log2_scale with the block's
  * diagonal cleared; D⁻¹AD leaves the diagonal as it is), which takes a grading out in full.
  *
- * For the eigenvalues D is always kept. A computed eigenvalue is off by about κᵢ·ε·‖D⁻¹AD‖_F, κᵢ its
+ * For a result in balanced units D is always kept, the eigenvalues first. A computed eigenvalue is off by about κᵢ·ε·‖D⁻¹AD‖_F, κᵢ its
  * condition number in the balanced matrix, and nothing is mapped back, so κ(D) is not in the
  * bound. A slow companion matrix shows the difference: a sixth-order one with its poles near
  * 10⁻³ rad/s has κ(D) = 2⁴⁹ and a norm that falls by 530, so the test below drops D, and its
- * eigenvalues came out off by 10⁻⁶ in double where the bound is 10⁻¹⁷ (#670).
+ * eigenvalues came out off by 10⁻⁶ in double where the bound is 10⁻¹⁷ (#670). A caller that maps a result back
+ * through D may ask for it too if it certifies the result on D⁻¹AD, entry by entry or mode by mode: the
+ * Lyapunov solvers, modal_form, and the stable model inverse do (#680), as for them the norm test below
+ * dropped the D that a slow companion matrix needs.
  *
  * For a matrix result D is kept only when it lowers the bound on the backward error of a result
  * mapped back through it. For the balanced matrix that bound is κ(D)·‖D⁻¹AD‖_F/‖A‖_F units of roundoff (James,
@@ -340,7 +343,7 @@ template<size_t M, typename T>
             return true;
         }
     }
-    if (purpose == BalanceFor::eigenvalues) {
+    if (purpose == BalanceFor::balanced_units) {
         e = trial;
         return true;
     }
@@ -1178,13 +1181,13 @@ struct RealSchur {
     bool                success{false}; ///< Finite A, every eigenvalue deflated, finite T
 };
 
-/** @brief V = D·Z, D = diag(2^e): a balanced Schur form's coordinates to the matrix's, column j the image of the j-th Schur vector (exact: D is powers of two). */
-template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> balanced_basis(const Matrix<N, N, T>& Z, const damp::array<int, N>& e) {
-    Matrix<N, N, T> out{};
+/** @brief D·M, D = diag(2^e), exact: a balanced Schur form's coordinates M = Z to the matrix's, or with −e the way there. */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr Matrix<N, M, T> scaled_rows(const Matrix<N, M, T>& X, const damp::array<int, N>& e) {
+    Matrix<N, M, T> out{};
     for (size_t i = 0; i < N; ++i) {
-        for (size_t j = 0; j < N; ++j) {
-            out(i, j) = scale_by_pow2(Z(i, j), e[i]);
+        for (size_t j = 0; j < M; ++j) {
+            out(i, j) = scale_by_pow2(X(i, j), e[i]);
         }
     }
     return out;
@@ -1541,7 +1544,7 @@ constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
     } else {
         // N == 2 deflates immediately through the stable 2×2 branch of
         // francis_qr (its bulge chase is compiled only for N ≥ 3).
-        const auto rs = detail::real_schur(A, detail::BalanceFor::eigenvalues);
+        const auto rs = detail::real_schur(A, detail::BalanceFor::balanced_units);
         result.success = rs.success;
 
         for (size_t i = 0; i < N; ++i) {
