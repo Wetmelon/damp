@@ -16,5 +16,5 @@ void on_camera(float position) {
 #else
     static LateReadings filter{ExtendedKalmanFilter{cart, 0.01F, {.Q = Matrix{{0.0F, 0.0F}, {0.0F, 0.1F}}}}, Lookback<10>{}, wheel};
 #endif
-    filter.update_late(camera, ColVec{position}, 1e-4F, 6);
+    filter.update(camera, ColVec{position}, 1e-4F, 0.06F);
 }

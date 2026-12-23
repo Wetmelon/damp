@@ -15,6 +15,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/estimate.hpp" // period_usable
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -58,7 +59,7 @@ struct NoStepLength {};
  * A GNSS fix, a camera's pose, or a reading over a slow bus describes the state of some periods ago. Give the
  * filter to a LateReadings with how far back a reading may reach and the function h of each sensor, then tick it
  * in the filter's place: `predict(u)` every period, `update(h, y, R)` for a reading taken now, and
- * `update_late(h, y, R, predicts_ago)` for one that arrives late. The estimate is then what the filter would
+ * `update(h, y, R, age)` for one taken `age` seconds ago. The estimate is then what the filter would
  * have given had every reading come on time, on a linear and a nonlinear model alike.
  *
  * @code
@@ -76,16 +77,17 @@ struct NoStepLength {};
  *     filter.update(wheel, ColVec{speed}, 1e-3F);
  * }
  *
- * void on_camera(float position, size_t predicts_ago) { // from the frame's time stamp: its age over kTs, rounded
- *     filter.update_late(camera, ColVec{position}, 1e-4F, predicts_ago);
+ * void on_camera(float position, float age) { // from the frame's time stamp: now less its epoch [s]
+ *     filter.update(camera, ColVec{position}, 1e-4F, age);
  * }
  * @endcode
  *
  * @par Epoch
- * A reading names its epoch as the number of `predict` calls made since it was taken: 0 is now, as `update`
- * takes it. One older than the oldest epoch held is `refused`, with nothing changed. `predicts_held()` is that
- * epoch: 0 at the start and after a reset, then N once N predicts have run. A reading taken between two
- * predicts goes to the nearer one, which errs by up to half a period of the state's motion.
+ * A reading's age is the time since it was taken, up to the last predict [s]: 0 is a reading taken now, as
+ * `update` without an age takes it. `reach()` is the oldest age now: 0 at the start and after a reset, then N
+ * periods once N predicts have run. A reading goes to the predict nearest to its age, over the steps' own `dt`
+ * where they differ, which errs by up to half a period of the state's motion. An age that is negative, or past
+ * `reach()` by more than half a period, is `refused`, with nothing changed.
  *
  * @par Sensors
  * The type names the function h of every sensor, on time or late, as a late reading has the readings after it
@@ -102,7 +104,8 @@ struct NoStepLength {};
  * | Member | What it is |
  * | ------ | ---------- |
  * | `state()`, `covariance()`, `covariance_factor()` | The estimate now and its covariance |
- * | `last_status()`, `nis()` | What the last `update` or `update_late` made of its reading |
+ * | `last_status()`, `nis()` | What the last `update` made of its reading |
+ * | `reach()` | The oldest age a reading may have now |
  * | `filter()` | The filter at the present, for its model and its other accessors |
  *
  * @par Changing the filter
@@ -112,8 +115,8 @@ struct NoStepLength {};
  * @par Cost
  * The filter is held twice, with N inputs and N readings of each sensor, so RAM grows with the readings and not
  * with N covariances. Every `predict` past the first N, and the readings of one period, run twice: once at the
- * present and once at the oldest epoch. A late reading runs `predicts_held()` predicts and their readings, at most
- * N of each, however late it is, and holds one more filter on the stack. Give one `update_late` the readings that
+ * present and once at the oldest epoch. A late reading runs every predict held and their readings, at most
+ * N of each, however late it is, and holds one more filter on the stack. Give one `update` the readings that
  * share an epoch, such as a fix's position and velocity, in one h. In float, a filter of 4 states with N = 10, a
  * reading of 1 entry every period, and a late one of 2 takes 1.3 kB, where the filter alone takes 0.3 kB, and a late
  * reading takes about 11 times as long as a period's predict and reading.
@@ -194,7 +197,7 @@ public:
      *
      * @param filter   The filter, which is copied.
      * @param lookback `Lookback<N>{}`: the most predicts back.
-     * @param sensors  The h(x, u) of every sensor whose readings `update` and `update_late` will be given. Only their types are kept.
+     * @param sensors  The h(x, u) of every sensor whose readings `update` will be given. Only their types are kept.
      */
     constexpr explicit LateReadings(const Filter& filter, Lookback<N> /*lookback*/, const Hs&... /*sensors*/) : now_(filter), oldest_(filter) {}
 
@@ -238,7 +241,7 @@ public:
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
-        update_late(h, y, R, 0);
+        take(reading_of(h, y, R, nullptr), 0);
     }
 
     /**
@@ -252,48 +255,39 @@ public:
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const InnovationGate<T>& gate) {
-        update_late(h, y, R, 0, gate);
+        take(reading_of(h, y, R, &gate), 0);
     }
 
     /**
-     * @brief Corrects the estimate with a reading taken `predicts_ago` predicts ago.
+     * @brief Corrects the estimate with a reading taken `age` seconds ago.
      *
      * The filter runs again from the oldest epoch held, with this reading at its own. A refused reading changes
      * nothing, and `last_status()` says so.
      *
-     * @param h            The sensor's function h(x, u), one of those named at construction. Its u is the input of the predict before the reading.
-     * @param y            The reading, NY entries.
-     * @param R            Covariance of the reading's noise, positive semidefinite.
-     * @param predicts_ago The `predict` calls made since the reading was taken, up to `predicts_held()`. 0 is a reading taken now.
+     * @param h   The sensor's function h(x, u), one of those named at construction. Its u is the input of the predict before the reading.
+     * @param y   The reading, NY entries.
+     * @param R   Covariance of the reading's noise, positive semidefinite.
+     * @param age Time since the reading was taken, up to the last predict [s], from 0 to `reach()`.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update_late(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, size_t predicts_ago) {
-        static_assert(holds<H>, "LateReadings applies its readings again after a late one: name each sensor's h at construction, LateReadings filter{ekf, Lookback<N>{}, h1, h2}.");
-        if constexpr (holds<H>) {
-            take(Reading<H>{.y = y, .R = R, .gate = {}, .h = h, .held = Held::ungated}, predicts_ago);
-        }
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, T age) {
+        take(reading_of(h, y, R, nullptr), predicts_in(age));
     }
 
     /**
-     * @brief Corrects the estimate with a reading taken `predicts_ago` predicts ago unless its NIS there passes the
-     *        gate's threshold.
+     * @brief Corrects the estimate with a reading taken `age` seconds ago unless its NIS there passes the gate's threshold.
      *
-     * @param h            The sensor's function h(x, u), one of those named at construction.
-     * @param y            The reading, NY entries.
-     * @param R            Covariance of the reading's noise, positive semidefinite.
-     * @param predicts_ago The `predict` calls made since the reading was taken, up to `predicts_held()`.
-     * @param gate         The largest NIS taken, a χ² quantile for NY degrees of freedom.
+     * @param h    The sensor's function h(x, u), one of those named at construction.
+     * @param y    The reading, NY entries.
+     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param age  Time since the reading was taken, up to the last predict [s], from 0 to `reach()`.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update_late(
-        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, size_t predicts_ago, const InnovationGate<T>& gate
-    ) {
-        static_assert(holds<H>, "LateReadings applies its readings again after a late one: name each sensor's h at construction, LateReadings filter{ekf, Lookback<N>{}, h1, h2}.");
-        if constexpr (holds<H>) {
-            take(Reading<H>{.y = y, .R = R, .gate = gate, .h = h, .held = Held::gated}, predicts_ago);
-        }
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, T age, const InnovationGate<T>& gate) {
+        take(reading_of(h, y, R, &gate), predicts_in(age));
     }
 
     // ---- state and status ---------------------------------------------------------------
@@ -310,8 +304,14 @@ public:
     [[nodiscard]] constexpr T nis() const { return nis_; }
     /** @brief Returns true when the filter runs, as its own `valid()` says. */
     [[nodiscard]] constexpr bool valid() const { return now_.valid(); }
-    /** @brief Returns how many predicts back a late reading may reach now: N, or fewer until N have run since the start. */
-    [[nodiscard]] constexpr size_t predicts_held() const { return count_; }
+    /** @brief Returns the oldest age a reading may have now [s]: N periods, or fewer until N predicts have run since the start. */
+    [[nodiscard]] constexpr T reach() const {
+        T sum{0};
+        for (size_t i = 0; i < count_; ++i) {
+            sum += step(period(i));
+        }
+        return sum;
+    }
     /** @brief Returns the filter at the present. After a late reading, its `last_status()` and `nis()` are those of the last reading applied again. */
     [[nodiscard]] constexpr const Filter& filter() const { return now_; }
 
@@ -364,9 +364,41 @@ private:
     // ---- the ring -----------------------------------------------------------------------
 
     /** @brief The period @p i places after the oldest, i < N. */
-    [[nodiscard]] constexpr Period& period(size_t i) {
+    [[nodiscard]] constexpr Period& period(size_t i) { return periods_[place_of(i)]; }
+    /** @brief The same, to read. */
+    [[nodiscard]] constexpr const Period& period(size_t i) const { return periods_[place_of(i)]; }
+
+    /** @brief Where in the ring the period @p i places after the oldest is, i < N. */
+    [[nodiscard]] constexpr size_t place_of(size_t i) const {
         const size_t at = first_ + i;
-        return periods_[(at < N) ? at : at - N];
+        return (at < N) ? at : at - N;
+    }
+
+    /** @brief The length of the period @p p [s]. */
+    [[nodiscard]] constexpr T step(const Period& p) const {
+        if constexpr (!Filter::discrete) {
+            if (p.dt > T{0}) {
+                return p.dt;
+            }
+        }
+        return now_.sample_time();
+    }
+
+    /** @brief The predicts since the epoch nearest to @p age, or count_ + 1, which none held is, for an age out of reach. */
+    [[nodiscard]] constexpr size_t predicts_in(T age) const {
+        if (!detail::period_usable(age)) {
+            return count_ + 1;
+        }
+        T left = age;
+        T length = now_.sample_time();
+        for (size_t n = 0; n < count_; ++n) {
+            length = step(period(count_ - 1 - n));
+            if (left < T{0.5} * length) {
+                return n;
+            }
+            left -= length;
+        }
+        return (left < T{0.5} * length) ? count_ : count_ + 1;
     }
 
     /** @brief Hold a predict the present has just made; with N held, the oldest filter first runs over the oldest. */
@@ -449,7 +481,14 @@ private:
 
     // ---- a reading ----------------------------------------------------------------------
 
-    /** @brief Take a reading at its epoch: held, and applied to the present, by running again from the oldest filter when it is late. */
+    /** @brief A reading as it is held, behind @p gate where it has one. */
+    template<typename H, size_t NY>
+    [[nodiscard]] static constexpr auto reading_of(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R, const InnovationGate<T>* gate) {
+        static_assert(holds<H>, "LateReadings applies its readings again after a late one: name each sensor's h at construction, LateReadings filter{ekf, Lookback<N>{}, h1, h2}.");
+        return Reading<H>{.y = y, .R = R, .gate = (gate != nullptr) ? *gate : InnovationGate<T>{}, .h = h, .held = (gate != nullptr) ? Held::gated : Held::ungated};
+    }
+
+    /** @brief Take a reading at its epoch, @p predicts_ago (predicts_in): held, and applied to the present, by running again from the oldest filter when it is late. */
     template<typename H>
     constexpr void take(const Reading<H>& reading, size_t predicts_ago) {
         const bool  at_oldest = (predicts_ago == count_); // no period before it: the oldest filter itself takes it

@@ -140,7 +140,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A planned move's limits | `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, and `SnapLimit`, each a magnitude, `.max` (#699) | `TrajectoryLimits` |
 | **Models and settings** | | |
 | A delay of the plant | `InputDelay<N>{θ}`, `OutputDelay<M>{θ}`, options of the sampled design | a delay argument on a tick |
-| A reading whose latency varies | to decide, #703 | `LateReadings`' count of predicts and `DelayedInsNavigator`'s seconds, until then |
+| A reading whose latency varies | Its age in seconds, `update(…, R, age, gate)`, and `reach()`, the oldest one taken (#703) | a count of predicts, an `update_late` |
 | The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
