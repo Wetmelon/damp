@@ -189,7 +189,7 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 
 ## A function that takes a `PatternMatrix` takes its type
 
-`PatternMatrix<kF, T>` is spelled as it was, and is now an alias, so a function template can no longer deduce the pattern `kF` from it.
+`PatternMatrix<kF, T>` is spelled as it was, and is now an alias, so a function template can no longer deduce the pattern `kF` from it. It is so since 0.7.1.
 
 | 0.7 | 0.8 |
 | --- | --- |

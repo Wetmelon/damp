@@ -354,6 +354,17 @@ class Blocks(unittest.TestCase):
         self.assertEqual(re.findall(r'<h2 id="(\w+)">(.*?)</h2>', page), [("TON", "plc::TON"), ("Latch", "Latch"), ("names", "Other names")])
         self.assertEqual(rows(page, "names"), [["plc::REAL", "float"], ["ResetLatch", "Names the latch in which reset wins."]])
 
+    def test_alias_of_a_store(self) -> None:
+        """A function of a user's PatternMatrix is on the page, by the alias they write, though it takes the detail:: type behind it; one of another detail:: type is not."""
+        x = library()
+        x.function("times", takes="detail::PatternMatrix<P, T>")
+        x.function("walk", takes="detail::Walker<T>")
+        with mock.patch.object(gen_site, "BLOCKS", {"Fixtures": [HEADER.removeprefix("damp/")]}), mock.patch.object(gen_site, "file_brief", lambda h: ""):
+            page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
+        self.assertIn("PatternMatrix&lt;P, T&gt;", page)
+        self.assertNotIn("detail::", page)
+        self.assertNotIn("walk", page)
+
 
 class Names(unittest.TestCase):
     """A name in code goes to its page or its row, and no other word does."""

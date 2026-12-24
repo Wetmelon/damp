@@ -10,7 +10,7 @@ Compiler bugs, and compiler behavior, that change the results of code built with
 | Vectorizer wrong code | GCC 15.1 and 15.2, `-O3 -ffast-math` | Worked around | Possible |
 | Fused multiply-add and fast-math folds | Any FMA target | Written for it | Exact comparisons break |
 | Internal error on a computed alias argument | GCC 13.2 and 13.3 | Worked around | Possible with a shape in an alias |
-| Two files' constants of one name | GCC 14 | Worked around after 0.7.0 | Affected in a template on `const auto&` |
+| Two files' constants of one name | GCC 14 | Worked around since 0.7.1 | Affected in a template on `const auto&` |
 
 ## `pow(0, y)` folded to 0
 
@@ -122,7 +122,7 @@ A template on `const auto&` that takes a `static constexpr` object is a speciali
 
 - **Compilers:** GCC 14.2, the one 14.x tested, on `x86_64-w64-mingw32`, Debian, and `arm-none-eabi`. GCC 11.5, 12.5, 13.2, 13.3, 15.2, 15.3, 16.2, and trunk (`17.0.0 20261212`) are unaffected, and so is clang.
 - **Trigger:** A function or a constant of the template that is not inlined: almost all of them at `-O0`, the larger ones at `-Os`, and a few at `-O2`. An anonymous namespace does not help.
-- **Damp:** Worked around after 0.7.0 ([#774](https://github.com/Wetmelon/damp/issues/774)). `Law<kRes, T>`, `PatternMatrix<kF, T>`, and `ConstMatrix<kA>` name your object with a digest of its type and its numbers, so two designs have two names, and two copies of one design share their code. With 0.7.0, give each design its own name (`kPitchRes`, `kYawRes`), or put each in a namespace with a name of its own.
+- **Damp:** Worked around since 0.7.1 ([#774](https://github.com/Wetmelon/damp/issues/774)). `Law<kRes, T>`, `PatternMatrix<kF, T>`, and `ConstMatrix<kA>` name your object with a digest of its type and its numbers, so two designs have two names, and two copies of one design share their code. With 0.7.0, give each design its own name (`kPitchRes`, `kYawRes`), or put each in a namespace with a name of its own.
 - **Your code:** A template of your own on `const auto&` is affected. Give each file's object its own name, or take the object by value, `template<Design Res>`, whose name then holds its numbers: this needs a type with public members alone.
 - **Upstream:** GCC 15 is correct. Not reported for GCC 14 yet.
 
