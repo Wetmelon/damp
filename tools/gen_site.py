@@ -371,7 +371,7 @@ SLOT_TYPES = {
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Linear algebra", ["Matrices and matrix operations", "Scalar math and rotations"]),
-    ("Models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
+    ("Plant models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
     ("Control", ["Laws and limits", "Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
@@ -386,7 +386,8 @@ REDIRECTS = {
     "topic.estimation.html": "group.estimation.html",
     "topic.filters.html": "group.filters.html",
     "topic.identification.html": "group.identification.html",
-    "topic.models.html": "group.models.html",
+    "topic.models.html": "group.plant-models.html",
+    "group.models.html": "group.plant-models.html",  # whose models
     "topic.pid-and-single-loop-control.html": "topic.classical-siso.html",
     "topic.plls-and-signal-analysis.html": "topic.plls-and-tones.html",
     "topic.qp-solvers-and-safety-filters.html": "topic.mpc.html",
@@ -431,7 +432,7 @@ def redirect_page(target: str) -> str:
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
     "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
-    "Models": "Models of the plant every design starts from: linear models and their conversions, nonlinear models with their rest points and linearizations, and the checks and reductions to run before a design.",
+    "Plant models": "Models of the plant every design starts from: linear models and their conversions, nonlinear models with their rest points and linearizations, and the checks and reductions to run before a design.",
     "Control": "Laws that command a plant: classical single-loop control, state feedback on every state, model-predictive control, and nonlinear control.",
     "Estimation": "Filters and observers that estimate a plant's state, its disturbances, and its attitude and position from its readings.",
     "Filters": "Signal filters, from one pole to cascades and FIRs, and the loops that lock onto a sine.",
@@ -1673,7 +1674,7 @@ def vendor() -> None:
 THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
 
 
-SITE_SUMMARY = "Header-only C++20 control library for embedded systems: LQR, LQG, MPC, PID, Kalman filters, and digital filters, designed at compile time and run on an MCU."
+SITE_SUMMARY = "Design MIMO controllers and estimators in the same C++ that runs them on the MCU: LQR, LQG, MPC, Kalman filters, and PID, at compile time. Header-only, C++20."
 
 
 def page_summary(body: str) -> str:
@@ -3151,13 +3152,16 @@ def doc_page(src: str, text: str | None = None) -> tuple[str, str, list[tuple[st
 
 
 
-FRONT_INTRO = "Give Damp a model of your plant and what you want from it. It designs the controller or the estimator while your firmware compiles, and gives you a small object to call on every tick. Your simulation runs that same object."
-# What the front page says of Damp under its sample, a heading and a line each. README.md's "How it's built" has the detail.
+FRONT_INTRO = ("A MIMO controller usually means Python or MATLAB® for the gains, and then C written by hand for the tick, with the delays, the limits, and the anti-windup worked out twice. "
+               "In Damp the design and the firmware are the same C++. Give it a model of your plant and what you want from it, and it gives you the controller or the estimator to call on every tick.")
+# What the front page says of Damp under its sample, a heading and a line each: the five tenets of AGENTS.md ("Project"), and the toolchain. README.md's "How it's built" has the detail.
 FRONT_POINTS = [
-    ("Designed at compile time", "The compiler solves for the gains and keeps them as constants. A design that fails doesn't compile. The same calls also run at startup."),
-    ("Small on the target", "No heap, exceptions, or virtual functions, and every loop has a fixed bound. An option you leave out costs no code and no RAM."),
-    ("Simulate what you flash", "The simulation on your PC calls the same object as the firmware, with the same gains and limits."),
-    ("Your toolchain", "C++20 with GCC 13.3 or Clang 19 and newer, on the standard library, on ETL, or with no C++ standard headers."),
+    ("What you design is what you flash", "LQR, LQI, LQG, MPC, and Kalman filters, for as many inputs and outputs as your plant has. The simulation on your PC calls the same object as the firmware, with the same gains and limits."),
+    ("Every design is `constexpr`", "The compiler solves for the gains and keeps them as constants, and a design that fails doesn't compile. The same call also runs at startup."),
+    ("Pay for what you use", "An option you leave out costs no code and no RAM. No heap, exceptions, or virtual functions, and every loop has a fixed bound."),
+    ("Right on the host and on the target", "`damp::sin` is a series in the compiler, `<cmath>` on your PC, and a kernel you pick on the target. The containers are the standard library's or ETL's."),
+    ("One set of options", "Limits, integral action, delays, disturbances, and filters are typed options, in any order, with the same name on every law that takes them. One that doesn't apply is a compile error that says why."),
+    ("Your toolchain", "C++20 with GCC 13.3 or Clang 19 and newer, with the standard library, with ETL, or with no C++ standard headers."),
 ]
 
 
@@ -3170,7 +3174,7 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     toc: list[tuple[str, str]] = []
     sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])}</p>'
     section("sample", r["title"], sample, toc, body)
-    body.append('<div class="cards two points">' + "".join(f"<div><b>{esc(h)}</b><span>{esc(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
+    body.append('<div class="cards two points">' + "".join(f"<div><b>{md_inline(h)}</b><span>{md_inline(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
     get = (f'<div class="ways"><div><h3>Download</h3><p>Version {esc(r["version"])} as a <a href="{LIBRARY}.zip">.zip</a> or a <a href="{LIBRARY}.tar.gz">.tar.gz</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link. The <a href="{LATEST}">latest release</a> says what changed.</p></div>'
            f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    URL {GITHUB}/releases/download/v{esc(r["version"])}/damp-library.tar.gz)\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
            f'<div><h3>PlatformIO</h3><p>From the <a href="{PLATFORMIO}">registry</a>, in <code>platformio.ini</code>:</p><pre><code>lib_deps = wetmelon/damp@{esc(r["version"])}</code></pre></div></div>'

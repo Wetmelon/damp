@@ -1,6 +1,6 @@
 # Damp
 
-Compile-time controls for embedded C++. Header-only, C++20.
+Design MIMO controllers and estimators in the same C++ that runs them. Compile-time, header-only, C++20.
 
 v0.7.0 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.6](docs/migrating_0.7.md) · BSL-1.0 ([LICENSE](LICENSE))
 
@@ -31,6 +31,16 @@ float  u = pendulum.step(x); // one input: the command is a number
 ```
 
 The compiler solves the discrete Riccati equation, and `Law<result, float>` holds the gain's nonzeros as constants of its type. The tick is then only the multiply-adds that those terms need, in flash, with no constructor to run. A failed design does not compile. That is the design-is-deploy path.
+
+## What Damp holds to
+
+1. **What you design is what you flash.** A MIMO controller or estimator goes from its model to the firmware with no gains copied by hand and no tick written twice, and the host SIL runs the same object.
+2. **Every design is `constexpr`.** The same call also runs at startup.
+3. **You pay for what you use.** An option left out costs no code and no RAM.
+4. **A `damp::` call is right on the host and on the target.** The math and the containers go through backends that a profile picks.
+5. **One set of options.** A limit, a delay, or a disturbance is the same type, under the same name, on every design that takes it.
+
+PID and the other single-loop laws follow the same rules. They make the library complete, and the MIMO laws are what it is for.
 
 ## How it's built
 

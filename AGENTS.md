@@ -8,9 +8,21 @@ links** over re-stating the full library map here.
 Header-only C++20 control library (`damp`): stack-only fixed sizes, no core heap,
 `constexpr`-friendly design, firmware-ready runtime ticks.
 
-**Product promise:** compile-time / init-time design in the same tree as firmware
-(variants as `constexpr` / template params), closed in SIL with the same runtime
-objects.
+**Tenets.** Damp fixes what makes a MIMO controller designed in Python or MATLAB® awkward to
+ship: gains copied by hand, and a tick written twice. Judge a change, and rank an issue, by these:
+
+1. **Design is deploy, for MIMO controllers and estimators.** The design is in the firmware's tree
+   (variants as `constexpr` or template params), and the SIL runs the same runtime object.
+2. **`constexpr` guaranteed.** Every `design::` call and every tick is constant-evaluable, and a
+   test evaluates it so.
+3. **Pay for what you use.** What a design leaves out costs no code, no RAM, and no cycles.
+4. **Customization points.** A `damp::` call is right on the host and on the target: math and
+   containers go through the backends of `damp_profile.hpp`.
+5. **One options API.** One option type per thing, on every design that takes it
+   ([One thing, one spelling](#one-thing-one-spelling)).
+
+The SISO laws are there for completeness, by the same rules. DSP, identification, and motion are
+extras around the core.
 
 The public tree is the design-is-deploy **core** and two opt-in packs outside
 `control.hpp`: the motion pack (`damp/motion_pack.hpp`: `damp/trajectory/` and
