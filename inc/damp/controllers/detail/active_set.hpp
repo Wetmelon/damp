@@ -16,6 +16,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -1162,8 +1163,11 @@ constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
  *        seeds the next, and what the scan reads of A (QPRows). The factor of H is the caller's:
  *        WarmStartActiveSetSolver::On holds a dense one beside it, damp::MHE the window's
  *        (WindowFactor).
+ *
+ * @tparam Rows Where what is read of A lives: a member (HeldValue), or a constant of the type (TypeConstant),
+ *              a `constexpr` design's
  */
-template<size_t NV, size_t NI, typename T>
+template<size_t NV, size_t NI, typename T, typename Rows = HeldValue<QPRows<NI, T>>>
 class WarmStart {
 public:
     static constexpr size_t KMAX = (NV < 2 * NI) ? NV : 2 * NI; ///< The sides active at once, at most
@@ -1171,16 +1175,18 @@ public:
     /** @brief Form what the scan reads of the rows of @p sides, where it is missing. */
     template<Sided S>
     constexpr void prepare(const QPSides<NV, NI, T, S>& sides) {
-        if (!rows_known_) {
-            rows_ = QPRows<NI, T>::of(sides);
-            rows_known_ = true;
+        if constexpr (!Rows::constant) {
+            if (!rows_known_) {
+                rows_ = Rows{QPRows<NI, T>::of(sides)};
+                rows_known_ = true;
+            }
         }
     }
 
     /** @brief The solve on @p sides with the factor @p L of H, from the last one's active set, which its own replaces (prepare() first). */
     template<typename Factor, Sided S>
     constexpr ActiveSetResult<NV, KMAX, T> solve(const Factor& L, const ColVec<NV, T>& f, const QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
-        const auto result = gi_active_set(L, f, sides, rows_, max_iterations, hint_, hint_count_);
+        const auto result = gi_active_set(L, f, sides, rows_.value(), max_iterations, hint_, hint_count_);
 
         // The active set, its sides with a positive multiplier, is the next call's hint.
         hint_count_ = 0;
@@ -1208,10 +1214,12 @@ public:
 private:
     using Row = qp_row_t<2 * NI>;
 
-    QPRows<NI, T>          rows_{}; // A's row weights, and the x its rows can be read at
-    damp::array<Row, KMAX> hint_{}; // previous solve's active set, by side
-    size_t                 hint_count_{0};
-    bool                   rows_known_{false};
+    using Known = Validity<Rows::constant ? Checked::where_declared : Checked::at_run_time>;
+
+    [[no_unique_address]] Rows  rows_{}; // A's row weights, and the x its rows can be read at
+    damp::array<Row, KMAX>      hint_{}; // previous solve's active set, by side
+    size_t                      hint_count_{0};
+    [[no_unique_address]] Known rows_known_{};
 };
 
 /** @brief The two-sided rows @p rows inside @p b as the active set reads them. */

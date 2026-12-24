@@ -49,7 +49,7 @@ static constinit Law<kExplicit, float> law;   // the regions constants of the ty
 
 `kRange` is a little wider than what the loop meets: ±25 A, ±12 V, ±7.5 V of back-EMF, and ±20 A of reference. Past it, the law takes the nearest region and says so (`QPStatus::OutsideRange`); the SIL counts the ticks that found no region, and there are none.
 
-Here that gives 7 regions of at most 12 facets each, 58 in all, which lie on 16 hyperplanes: two regions that meet share one. They are found at compile time, in 30% of the default budget of clang's `constexpr` steps that a sketch must fit. A third move would give 13 regions, and take 72% of it. The table holds each hyperplane once, and is 0.6 KB of flash in float (`Law<kRes, T>` holds it as a constant of the type, sized on those counts), and the law's RAM is its filter, its held input, and the QP's data, 444 bytes (the online law's: 492).
+Here that gives 7 regions of at most 12 facets each, 58 in all, which lie on 16 hyperplanes: two regions that meet share one. They are found at compile time, in 30% of the default budget of clang's `constexpr` steps that a sketch must fit. A third move would give 13 regions, and take 72% of it. The table holds each hyperplane once, and is 0.6 KB of flash in float (`Law<kRes, T>` holds it as a constant of the type, sized on those counts), and the law's RAM is its filter and its held input, 64 bytes (the online law's: 108, with its limits and its last active set).
 
 ---
 

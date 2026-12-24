@@ -113,8 +113,8 @@ namespace damp {
  * | Design | Runtime | Retuned on `::Tunable` with |
  * | --- | --- | --- |
  * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(opts...)` |
- * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(opts...)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
- * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table as a constant of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
+ * | `design::mpc` | `MPC`, with rows on `u` only where the design bounds `u`, and its estimator on the design's nonzeros. The `Law` holds the QP's data as constants of the type and the limits in force as members; `::Tunable` holds both as members | `set_limits(opts...)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
+ * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table and the limits as constants of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
  * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(opts...)` |
  * | `design::eso` | `ESO` | `set_gains(res)` |
@@ -191,14 +191,12 @@ struct Law<Res, T, Design> : detail::ConstantLaw<Design, typename detail::law_ru
 };
 
 /**
- * @brief Runs a design whose data stay members on every spelling (an MPC on the measured state, an
- *        MHE): one of the same type assigned replaces it. A `constexpr` design that failed, or that
+ * @brief Runs a design whose data stay members on every spelling (an MHE): one of the same type assigned replaces it. A `constexpr` design that failed, or that
  *        `.as<T>()` refuses, does not compile, and the error names its status.
  *
  * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
- * is its limits: a `constexpr` design that leaves out the limit on u (an MPC's ActuatorLimits) or on
- * d̂ (an MHE's DisturbanceLimits) gives a Law without its rows, whose set_limits does not compile with it
- * and which is then not its ::Dense.
+ * is its limits: a `constexpr` design that leaves out the limit on d̂ (a DisturbanceLimits) gives a Law
+ * without its rows, whose set_limits does not compile with it and which is then not its ::Dense.
  */
 template<const auto& Res, typename T, const auto& Design>
     requires(detail::law_design<Design, T> && detail::member_law_design<Design>)

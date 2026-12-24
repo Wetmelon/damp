@@ -627,8 +627,8 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
         static constexpr auto kWithout = design::mpc<6, 3>(kPlant, kMoveCost, kPosition, design::TrackedOutputs{0}, kMeasured);
         static_assert(kRes.success && kRes.shape.nmp == 1 && kWithout.shape.nmp == 0);
         static_assert(std::is_empty_v<decltype(kWithout.mpc.preview)>);
-        static_assert(sizeof(Law<kWithout, float>) < sizeof(Law<kRes, float>));
-        static_assert(sizeof(Law<kRes, float>) - sizeof(Law<kWithout, float>) == sizeof(kRes.as<float>().mpc.preview));
+        static_assert(sizeof(Law<kRes, float>) == sizeof(Law<kWithout, float>)); // the maps are constants of the type
+        static_assert(sizeof(Law<kRes, float>::Tunable) - sizeof(Law<kWithout, float>::Tunable) == sizeof(kRes.as<float>().mpc.preview));
 
         static constinit Law<kRes, float> law;
         Law<kRes, float>::Dense           dense{kRes.as<float>()};

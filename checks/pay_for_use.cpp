@@ -282,29 +282,24 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
         return law.step(ColVec{x0, x1});                                                         \
     }
 
-#define PFU_TRACKING(family, option, res)                                                                     \
+#define PFU_TRACKING_TUNABLE(family, option, res)                                                             \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float x0, float x1) { \
         static constinit Law<res, float>::Tunable law;                                                        \
         return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                       \
-    }                                                                                                         \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float x0, float x1) {     \
-        static constinit Law<res, float> law;                                                                 \
-        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                       \
+    }
+#define PFU_TRACKING(family, option, res)                                                                 \
+    PFU_TRACKING_TUNABLE(family, option, res)                                                             \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float x0, float x1) { \
+        static constinit Law<res, float> law;                                                             \
+        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                   \
     }
 
-// The reference over the horizon, a Preview of 6 periods.
+// The reference over the horizon, a Preview of 6 periods. On ::Tunable alone: on the Law the periods of a
+// HoldSteps are constants, which fold into the tick, so its code is no larger with one.
 #define PFU_PREVIEW(family, option, res)                                                                             \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(const float* y_ref, float x0, float x1) { \
         static constinit Law<res, float>::Tunable law;                                                               \
         decltype(law)::Preview                    ahead{};                                                           \
-        for (size_t k = 0; k < ahead.size(); ++k) {                                                                  \
-            ahead[k] = ColVec{y_ref[k]};                                                                             \
-        }                                                                                                            \
-        return law.step(ahead, ColVec{x0, x1});                                                                      \
-    }                                                                                                                \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(const float* y_ref, float x0, float x1) {     \
-        static constinit Law<res, float> law;                                                                        \
-        decltype(law)::Preview           ahead{};                                                                    \
         for (size_t k = 0; k < ahead.size(); ++k) {                                                                  \
             ahead[k] = ColVec{y_ref[k]};                                                                             \
         }                                                                                                            \
@@ -341,14 +336,16 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
         return law.step(ColVec{y_ref}, ahead, ColVec{x0, x1});                                                                \
     }
 
-#define PFU_OFFSET(family, option, res)                                                            \
+#define PFU_OFFSET_TUNABLE(family, option, res)                                                    \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float y) { \
         static constinit Law<res, float>::Tunable law;                                             \
         return law.step(ColVec{y_ref}, ColVec{y});                                                 \
-    }                                                                                              \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float y) {     \
-        static constinit Law<res, float> law;                                                      \
-        return law.step(ColVec{y_ref}, ColVec{y});                                                 \
+    }
+#define PFU_OFFSET(family, option, res)                                                        \
+    PFU_OFFSET_TUNABLE(family, option, res)                                                    \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float y) { \
+        static constinit Law<res, float> law;                                                  \
+        return law.step(ColVec{y_ref}, ColVec{y});                                             \
     }
 
 #define PFU_FEEDFORWARD(option, res)                                                                                  \
@@ -528,11 +525,12 @@ PFU_TRACKING(mpc, state, kMpcState)
 PFU_TRACKING(mpc, integer, kMpcInteger)
 PFU_TRACKING(mpc, coupled, kMpcCoupled)
 PFU_TRACKING(mpc, point, kMpcPoint)
-PFU_TRACKING(mpc, delay, kMpcDelay)
+PFU_TRACKING_TUNABLE(mpc, delay, kMpcDelay) // on the Law it adds an entry to a constant, and no code
 PFU_MEASURED(mpc, measured, kMpcMeasured)
 
-PFU_OFFSET(mpc_terminal, bare, kMpcTerminalBare)
-PFU_OFFSET(mpc_terminal, set, kMpcTerminalSet)
+// On ::Tunable alone: with an InvariantSet nothing moves the limits, so they are constants of the Law, whose code is smaller with it.
+PFU_OFFSET_TUNABLE(mpc_terminal, bare, kMpcTerminalBare)
+PFU_OFFSET_TUNABLE(mpc_terminal, set, kMpcTerminalSet)
 
 PFU_PREVIEW(mpc_preview, bare, kMpcBare)
 PFU_PREVIEW(mpc_preview, hold, kMpcHold)

@@ -1050,7 +1050,7 @@ template<MpcShape S, typename T>
 }
 
 /**
- * @brief Write the box rows of the QP's bounds from @p lim with the design's scales: Δu (with
+ * @brief Write the box rows of the bounds @p b of the QP @p art from @p lim with the design's scales: Δu (with
  *        an ActuatorRateLimits, its rate per second times the design's Ts, mpc_move_box)
  *        and u over the control horizon, the bounded outputs and states over the prediction horizon,
  *        and the coupled limits at each of their points.
@@ -1061,7 +1061,7 @@ template<MpcShape S, typename T>
  * break it.
  */
 template<MpcShape S, typename T, MpcShape L>
-constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
+constexpr void mpc_box_bounds(Bounds<design::MPCArtifacts<S, T>::NI1, T>& b, const design::MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
     static_assert(
         L.nu == S.nu && L.ndu == S.ndu && L.nyc == S.nyc && L.nxc == S.nxc && L.ncl == S.ncl,
         "The limits are the law's: a box on each input, move, bounded output, bounded state, and coupled limit."
@@ -1081,16 +1081,16 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L
             const T hi = scaled_bound(move.upper(j), su);
             const T lo = scaled_bound(move.lower(j), su);
             for (size_t i = 0; i < NC; ++i) {
-                art.b_bound.upper(R::du + (i * NU) + j) = hi;
-                art.b_bound.lower(R::du + (i * NU) + j) = lo;
+                b.upper(R::du + (i * NU) + j) = hi;
+                b.lower(R::du + (i * NU) + j) = lo;
             }
         }
         if constexpr (NUC > 0) {
             const T hi = scaled_bound(lim.actuator.upper(j), su);
             const T lo = scaled_bound(lim.actuator.lower(j), su);
             for (size_t i = 0; i < NC; ++i) {
-                art.b_bound.upper(R::u + (i * NU) + j) = hi;
-                art.b_bound.lower(R::u + (i * NU) + j) = lo;
+                b.upper(R::u + (i * NU) + j) = hi;
+                b.lower(R::u + (i * NU) + j) = lo;
             }
         }
     }
@@ -1099,8 +1099,8 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L
         const T hi = scaled_bound(lim.output.upper(j), sy);
         const T lo = scaled_bound(lim.output.lower(j), sy);
         for (size_t kb = 0; kb < NP; ++kb) {
-            art.b_bound.upper(R::y + (kb * NYC) + j) = hi;
-            art.b_bound.lower(R::y + (kb * NYC) + j) = lo;
+            b.upper(R::y + (kb * NYC) + j) = hi;
+            b.lower(R::y + (kb * NYC) + j) = lo;
         }
     }
     for (size_t j = 0; j < NXC; ++j) {
@@ -1108,8 +1108,8 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L
         const T hi = scaled_bound(lim.state.upper(j), sx);
         const T lo = scaled_bound(lim.state.lower(j), sx);
         for (size_t kb = 0; kb < NP; ++kb) {
-            art.b_bound.upper(R::x + (kb * NXC) + j) = hi;
-            art.b_bound.lower(R::x + (kb * NXC) + j) = lo;
+            b.upper(R::x + (kb * NXC) + j) = hi;
+            b.lower(R::x + (kb * NXC) + j) = lo;
         }
     }
     if constexpr (S.ncl > 0) {
@@ -1122,8 +1122,8 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L
                 for (size_t c = 0; c < NC * NU; ++c) {
                     reads = reads || art.A_con.A(row, c) != T{0};
                 }
-                art.b_bound.upper(row) = reads ? hi : unbounded_bound<T>();
-                art.b_bound.lower(row) = reads ? lo : -unbounded_bound<T>();
+                b.upper(row) = reads ? hi : unbounded_bound<T>();
+                b.lower(row) = reads ? lo : -unbounded_bound<T>();
             }
         }
     }

@@ -1048,12 +1048,13 @@ struct ExplicitMPCResult;
  * @tparam T         Scalar type
  * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
  * @tparam Solver    QP solver, named without a size
+ * @tparam Store     Where the design's data live: members (void), or on `Law<kRes, T>` constants of the type
  */
-template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver>
+template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver, typename Store = void>
 class MPC
-    : private detail::MPCCore<S, T, Estimator, Solver>,
-      public detail::TickForms<MPC<S, T, Estimator, Solver>, typename detail::MPCCore<S, T, Estimator, Solver>::TickShape> {
-    using Core = detail::MPCCore<S, T, Estimator, Solver>;
+    : private detail::MPCCore<S, T, Estimator, Solver, Store>,
+      public detail::TickForms<MPC<S, T, Estimator, Solver, Store>, typename detail::MPCCore<S, T, Estimator, Solver, Store>::TickShape> {
+    using Core = detail::MPCCore<S, T, Estimator, Solver, Store>;
     using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
     // detail::MPCCore's comment says how the QP is posed and how a design about a point is formed.
@@ -1234,21 +1235,21 @@ template<const auto& Res>
 inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bounds_anything(Res.limits.actuator) ? Res.mpc.shape.nu : 0);
 
 /**
- * @brief design::mpc deploys as MPC. Its QP data is dense, members that set_limits rewrites on every
- *        spelling, and its filter, when it has one, is on the design's nonzeros: constants of the
- *        type on the Law, members on ::Tunable, retuned through `law.estimator.set_gains(M)` and
- *        `law.estimator.set_gains(res.observer)`
+ * @brief design::mpc deploys as MPC. The Law holds the QP's data, its solver's factor, and the target's
+ *        maps as constants of the type (MpcConstants), and ::Tunable as members. Both hold the limits in
+ *        force as members, which set_limits rewrites, and the filter, when there is one, on the design's
+ *        nonzeros: constants of the type on the Law, members on ::Tunable, retuned through
+ *        `law.estimator.set_gains(M)` and `law.estimator.set_gains(res.observer)`
  *
- * On both, a `constexpr` design without an ActuatorLimits has no u rows and no clamp on u, as one
+ * With an InvariantSet, which is built for the design's limits, the Law's limits are constants too. On
+ * both, a `constexpr` design without an ActuatorLimits has no u rows and no clamp on u, as one
  * without a DisturbanceLimits has no box on d̂, and set_limits with either does not compile; ::Dense holds
- * both. On the measured state that is the one structure, so the ::Tunable is the Law.
+ * both.
  */
 template<typename Art, typename Observer, typename Target>
 struct law_family<design::MPCResult<Art, Observer, Target>> {
     static constexpr bool refused_by_scalar = true; ///< `.as<T>()` refuses a QP whose Hessian does not factor in T, which no store of the filter's checks
 
-    template<const auto& Res>
-    static constexpr bool members = damp::is_same_v<Observer, NoEstimator> && constant_design<Res>; ///< No filter to fold
     template<const auto& Res, typename T>
     using dense = MPC<Art::shape, T, runtime_estimator_t<Observer, T>>; ///< Its filter's matrices dense members, every limit's rows held
 
@@ -1256,9 +1257,10 @@ struct law_family<design::MPCResult<Art, Observer, Target>> {
     template<const auto& Res, typename T>
     using tunable = MPC<mpc_law_shape<Res>, T, typename filter_on_design<Res, T, Observer, Storage::members>::type>;
 
-    /** @brief The same, its filter's nonzeros constants of the type. */
+    /** @brief The same, the design's data and its filter's nonzeros constants of the type. */
     template<const auto& Res, typename T>
-    using constant = MPC<mpc_law_shape<Res>, T, typename filter_on_design<Res, T, Observer, Storage::constants>::type>;
+    using constant = MPC<
+        mpc_law_shape<Res>, T, typename filter_on_design<Res, T, Observer, Storage::constants>::type, WarmStartActiveSetSolver, MpcConstants<Res, T, tunable<Res, T>>>;
 };
 
 } // namespace detail

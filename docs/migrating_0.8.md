@@ -77,6 +77,13 @@ These names changed and nothing else did: the units and the values are the same,
 | `MPCCost{.Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Ru = 0.5}` | `MPCCost{.Qy = {}, .Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Rdu = {}, .Ru = 0.5}`: `{}` is the weight's default |
 | `MPCCost{.Qy = 1.0, .Rdu = 0.1, .slack_weight = 1e6}` | `MPCCost{.Qy = 1.0, .Rdu = 0.1}`, and `SlackWeight{1e6}` among the options |
 
+## An MPC's `Law` is constant
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `law = res.as<float>()` on the `Law<kRes, float>` of an MPC on the measured state | `Law<kRes, float>::Dense law{kRes.as<float>()};`, which a design of the same shape is assigned to |
+| `Law<kRes, float>` and `Law<kRes, float>::Tunable` of an MPC on the measured state are one type | Two: the `Law` keeps the QP's data in flash |
+
 ## A law's limits are its design's options
 
 `set_limits` takes the options that the design call takes, one or more, and keeps the limits that the call leaves out. A getter for each kind returns the option in force. The structs that carried them (`PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `DOBLimits`, `RLSLimits`, `RelayLimits`, `StateFeedbackLimits`, `ObserverLimits`, `MPCLimits`, and `MHELimits`) are gone, and so is `limits()`. `res.limits` of a design's result stays.

@@ -21,7 +21,7 @@
  * | `constant<Res, T>` | `Law<kRes, T>`'s base: the design's structure, its values constants of the type |
  * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
  * | `extras<Res, T>` | optional: names the Law and its ::Tunable have beside the runtime's (an observer's `Recursive`) |
- * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MPC on the measured state, an MHE) |
+ * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MHE) |
  *
  * A family whose gains are scalars in one set (the SISO laws) derives from gain_set_family and gives
  * two members in place of the first three: `runtime<Res, T, Gains>`, the runtime on a gain store, and `gain_set<Res, T>()`, the checked set on the design's structure. Its
