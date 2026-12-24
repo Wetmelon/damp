@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -1083,4 +1084,151 @@ TEST_CASE("a KalmanFilter closing a delayed LQR on an unstable plant holds its e
     const ColVec<2> f = filtered_regulator_run<float>();
     CHECK(f(0) == doctest::Approx(d(0)).epsilon(1e-4));
     CHECK(f(1) == doctest::Approx(f(0)).epsilon(1e-4));
+}
+
+namespace {
+
+/// |P − Q| over the entries' standard deviations: a covariance's error, whatever its states' units
+template<size_t N, typename T>
+double covariance_gap(const Matrix<N, N, T>& P, const Matrix<N, N, double>& reference) {
+    double gap = 0.0;
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const double size = std::sqrt(reference(i, i) * reference(j, j));
+            gap = damp::max(gap, std::abs(static_cast<double>(P(i, j)) - reference(i, j)) / size);
+        }
+    }
+    return gap;
+}
+
+/// A drive and its load on a shaft: motor 0.01 kg·m², load 1e-4 kg·m², 1000 N·m/rad, the motor's angle read
+constexpr StateSpace kStiffDrive{
+    .A = Matrix{{0.0F, 1.0F, 0.0F, 0.0F}, {-1e5F, -0.1F, 1e5F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1e7F, 0.0F, -1e7F, -10.0F}},
+    .B = Matrix{{0.0F}, {100.0F}, {0.0F}, {0.0F}},
+    .C = Matrix{{1.0F, 0.0F, 0.0F, 0.0F}},
+};
+constexpr float kDriveTs = 1e-4F;
+constexpr auto  kDrive = *discretize(kStiffDrive, kDriveTs);
+
+/// Its noise per step: a torque of 0.01 N·m held over each period, one source on four states
+constexpr design::KalmanNoise kDriveNoise{.Q = kDrive.B * kDrive.B.t() * 1e-4F, .R = Matrix{{1e-6F}}};
+
+/// Numbers in [0, 1) for random plants, the same with every compiler
+struct Draws {
+    uint32_t state{1};
+
+    double operator()() {
+        state = (state * 1664525U) + 1013904223U;
+        return static_cast<double>(state >> 8U) / 16777216.0;
+    }
+};
+
+/// Five random modes, from 1e-4 inside the unit circle to dead in a step, in mixed states, and one noise on all of them
+template<typename T>
+struct RandomFilter {
+    StateSpace<5, 1, 1, T>       plant{};
+    design::KalmanNoise<5, 1, T> noise{.Q = Matrix<5, 5, T>{}, .R = Matrix<1, 1, T>{}};
+};
+
+template<typename T>
+RandomFilter<T> random_filter(Draws& draw) {
+    Matrix<5, 5>    V = Matrix<5, 5>::identity() * 2.0;
+    Matrix<5, 5>    modes{};
+    ColVec<5>       g{};
+    RandomFilter<T> out{};
+    for (size_t i = 0; i < 5; ++i) {
+        for (size_t j = 0; j < 5; ++j) {
+            V(i, j) += (3.0 * draw()) - 1.5;
+        }
+        modes(i, i) = std::exp(-std::pow(10.0, (4.7 * draw()) - 4.0));
+        g(i) = (2.0 * draw()) - 1.0;
+        out.plant.C(0, i) = static_cast<T>((2.0 * draw()) - 1.0);
+    }
+    const auto inverse = mat::solve(V, Matrix<5, 5>::identity());
+    if (inverse) {
+        out.plant.A = damp::as<T>(Matrix<5, 5>(V * modes * *inverse));
+    }
+    out.plant.Ts = T{1};
+    const Matrix<5, 1, T> G = damp::as<T>(Matrix<5, 1>(V * g));
+    out.noise.Q = G * G.t();
+    out.noise.R(0, 0) = static_cast<T>(std::pow(10.0, (10.0 * draw()) - 8.0));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("design::kalman in float: a P that rounding would leave indefinite is a covariance, and its filter runs and settles on it") {
+    // The Riccati solver's P has a variance, or a combination of states, below its rounding. It came out negative here,
+    // with the design a success and KalmanFilter{res} not valid(). Constant-evaluated, so no flag moves it.
+    static constexpr auto kRes = design::kalman(kDrive, kDriveNoise);
+    static_assert(kRes.success);
+    static_assert(detail::factorable_covariance(kRes.P));
+
+    static constinit Law<kRes, float>::Recursive in_flash{};
+    KalmanFilter                                 filter{kRes};
+    REQUIRE(filter.valid());
+    CHECK(in_flash.valid());
+
+    // The same design in double, on the noise's one source
+    const StateSpace<4, 1, 1, double, 1, 1> plant{
+        .A = damp::as<double>(kDrive.A),
+        .B = damp::as<double>(kDrive.B),
+        .C = damp::as<double>(kDrive.C),
+        .G = damp::as<double>(kDrive.B),
+        .H = Matrix{{1.0}},
+        .Ts = static_cast<double>(kDrive.Ts),
+    };
+    const auto exact = design::kalman(plant, design::KalmanNoise{.Q = 1e-4, .R = 1e-6});
+    REQUIRE(exact.success);
+    CHECK(covariance_gap(kRes.P, exact.P) < 5e-3);
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(static_cast<double>(kRes.M(i, 0)) == doctest::Approx(exact.M(i, 0)).epsilon(5e-3));
+    }
+
+    for (int k = 0; k < 1000; ++k) {
+        filter.predict(ColVec{0.0F});
+        filter.update(ColVec{0.0F});
+        REQUIRE(filter.last_status() == UpdateStatus::ok);
+    }
+    filter.predict(ColVec{0.0F});
+    CHECK(covariance_gap(filter.covariance(), damp::as<double>(kRes.P)) < 5e-3);
+}
+
+TEST_CASE_TEMPLATE("a design::kalman that succeeds gives a KalmanFilter that runs, converted to float too, on random plants", T, float, double) {
+    Draws draw{};
+    int   designs = 0;
+    int   refused = 0;
+    for (int n = 0; n < 400; ++n) {
+        const auto [plant, noise] = random_filter<T>(draw);
+        const auto res = design::kalman(plant, noise);
+        if (!res.success) {
+            continue;
+        }
+        ++designs;
+        refused += KalmanFilter{res}.valid() ? 0 : 1;
+        refused += KalmanFilter{res.template as<float>()}.valid() ? 0 : 1;
+    }
+    CHECK(designs > 100);
+    CHECK(refused == 0);
+}
+
+TEST_CASE_TEMPLATE("design::kalman refuses a Q its filter cannot factor: bad_weights, not a success whose KalmanFilter is not valid()", T, float, double) {
+    // Two states of small variance whose covariance is three times theirs: no covariance, but indefinite by little
+    // enough beside the first state's variance that the DARE takes it for one.
+    const T                      e = eps<T>();
+    const StateSpace<3, 1, 1, T> plant{
+        .A = Matrix<3, 3, T>::identity() * static_cast<T>(0.9),
+        .B = Matrix<3, 1, T>{{T{1}}, {T{0}}, {T{0}}},
+        .C = Matrix<1, 3, T>{{T{1}, T{1}, T{1}}},
+        .Ts = static_cast<T>(0.01),
+    };
+    Matrix<3, 3, T> Q = Matrix<3, 3, T>::diagonal({T{1}, T{85} * e, T{85} * e});
+    Q(1, 2) = Q(2, 1) = T{255} * e;
+    CHECK(design::kalman(plant, design::KalmanNoise{.Q = Q, .R = Matrix<1, 1, T>{{T{1}}}}).status == design::DesignStatus::bad_weights);
+
+    // Covariances that small are fine
+    Q(1, 2) = Q(2, 1) = T{42} * e;
+    const auto res = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = Matrix<1, 1, T>{{T{1}}}});
+    REQUIRE(res.success);
+    CHECK(KalmanFilter{res}.valid());
 }

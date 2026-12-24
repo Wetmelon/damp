@@ -1382,6 +1382,59 @@ TEST_SUITE("the square-root covariance kernel") {
         }
     }
 
+    TEST_CASE_TEMPLATE("A singular covariance rounded away from semidefinite is a start and a noise like any other; an indefinite one is refused", T, float, double) {
+        // V Vᵀ of rank 2 on three states, units and all: the third pivot is 0, and rounding leaves about 1 in 150 of them with a
+        // small second pivot whose column takes the third one far below 0.
+        uint32_t   state = 1;
+        const auto draw = [&state] { // in [0, 1), the same with every compiler
+            state = (state * 1664525U) + 1013904223U;
+            return static_cast<double>(state >> 8U) / 16777216.0;
+        };
+        const auto                   I = Matrix<3, 3, T>::identity();
+        const StateSpace<3, 1, 3, T> model{.A = I * static_cast<T>(0.9), .B = Matrix<3, 1, T>{{T{1}}, {T{0}}, {T{0}}}, .C = I, .Ts = static_cast<T>(0.01)};
+        KalmanFilter                 filter{model, {.Q = I, .R = I}};
+        int                          raised = 0;
+        int                          refused = 0;
+        double                       worst = 0.0;
+        for (int n = 0; n < 3000; ++n) {
+            Matrix<3, 2, T> V{};
+            for (size_t i = 0; i < 3; ++i) {
+                const double unit = std::pow(10.0, (4.0 * draw()) - 2.0);
+                for (size_t j = 0; j < 2; ++j) {
+                    V(i, j) = static_cast<T>(unit * ((2.0 * draw()) - 1.0));
+                }
+            }
+            const Matrix<3, 3, T> P = V * V.t();
+            Matrix<3, 3, T>       S{};
+            const bool            as_it_is = detail::semidefinite_factor(P, S);
+            raised += as_it_is ? 0 : 1;
+            if (!detail::factor_covariance(P, S)) {
+                ++refused;
+                continue;
+            }
+            const Matrix<3, 3, T> back = detail::covariance_of_factor(S);
+            for (size_t i = 0; i < 3 && !as_it_is; ++i) {
+                for (size_t j = 0; j < 3; ++j) {
+                    worst = damp::max(worst, std::abs(static_cast<double>(back(i, j) - P(i, j))) / std::sqrt(static_cast<double>(P(i, i)) * static_cast<double>(P(j, j))));
+                }
+            }
+            // a filter's process noise, its own reading's noise, and its start
+            KalmanFilter noisy{model, {.Q = P, .R = P}};
+            noisy.predict(ColVec<1, T>{T{0}});
+            noisy.update(ColVec<3, T>{T{1}, T{0}, T{0}});
+            refused += (noisy.valid() && noisy.last_status() == UpdateStatus::ok && filter.reset(ColVec<3, T>{}, P)) ? 0 : 1;
+        }
+        CHECK(raised > 0); // else the draws hold none of them
+        CHECK(refused == 0);
+        CHECK(worst <= 1000.0 * static_cast<double>(eps<T>())); // the raise, 3·256·ε, and roundoff
+
+        const T               over = static_cast<T>(1.001); // a correlation past 1
+        const Matrix<3, 3, T> indefinite{{T{1}, over, T{0}}, {over, T{1}, T{0}}, {T{0}, T{0}, T{1}}};
+        CHECK_FALSE(detail::factorable_covariance(indefinite));
+        CHECK_FALSE(filter.reset(ColVec<3, T>{}, indefinite));
+        CHECK_FALSE(detail::reading_noise_factor(indefinite).valid);
+    }
+
     TEST_CASE_TEMPLATE("reading_noise_factor keeps its pivots' reciprocals and where its perfect rows end, in its own scalar", T, float, double) {
         //! Taken where R is set, so an update multiplies by them; a constexpr design's are constants.
         static constexpr auto noise = detail::reading_noise_factor(Matrix<3, 3, double>::diagonal({4.0, 0.0, 9.0}));
