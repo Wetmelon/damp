@@ -20,6 +20,7 @@
 #include "damp/controllers/detail/branch_and_bound.hpp"
 #include "damp/controllers/detail/integer_values.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
+#include "damp/controllers/detail/qp_store.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/mpc_shape.hpp"
@@ -186,53 +187,6 @@ struct MpcPoint {
     ColVec<NU, T>                   u{};   ///< u_op
     ColVec<NY, T>                   y{};   ///< y_op
     [[no_unique_address]] Reference ref{}; ///< y_ref at the point (a target with y_ref)
-};
-
-/** @brief An MPC's QP as a member of its law: the design's data, and in it the bounds and the limits in force. */
-template<typename Artifacts>
-struct MemberQp {
-    Artifacts art{}; ///< The QP
-
-    /** @brief The design's data. */
-    [[nodiscard]] constexpr const Artifacts& value() const { return art; }
-
-    /** @brief The constant terms of the rows' bounds in force. */
-    [[nodiscard]] constexpr const auto& bounds() const { return art.b_bound; }
-    /** @brief The same, for a set_limits to rewrite. */
-    [[nodiscard]] constexpr auto& bounds() { return art.b_bound; }
-
-    /** @brief The limits in force. */
-    [[nodiscard]] constexpr const auto& limits() const { return art.constraints.limits; }
-    /** @brief The same, for a set_limits to rewrite. */
-    [[nodiscard]] constexpr auto& limits() { return art.constraints.limits; }
-};
-
-/** @brief An MPC's QP on the Law of a `constexpr` design: the design's data the constant @p V of the type, and the bounds and the limits in force, which set_limits rewrites, members. */
-template<const auto& V>
-struct ConstantQp : TypeConstant<V> {
-    /** @brief The constant terms of the rows' bounds in force. */
-    [[nodiscard]] constexpr const auto& bounds() const { return bounds_; }
-    /** @brief The same, for a set_limits to rewrite. */
-    [[nodiscard]] constexpr auto& bounds() { return bounds_; }
-
-    /** @brief The limits in force. */
-    [[nodiscard]] constexpr const auto& limits() const { return limits_; }
-    /** @brief The same, for a set_limits to rewrite. */
-    [[nodiscard]] constexpr auto& limits() { return limits_; }
-
-private:
-    damp::remove_cvref_t<decltype(V.b_bound)>            bounds_ = V.b_bound;            ///< The bounds
-    damp::remove_cvref_t<decltype(V.constraints.limits)> limits_ = V.constraints.limits; ///< The limits
-};
-
-/** @brief The same where no set_limits changes the limits, the design's (MPCCore::kLimitsFixed): the whole QP @p V a constant of the type. */
-template<const auto& V>
-struct FixedQp : TypeConstant<V> {
-    /** @brief The constant terms of the rows' bounds. */
-    [[nodiscard]] static constexpr const auto& bounds() { return V.b_bound; }
-
-    /** @brief The limits. */
-    [[nodiscard]] static constexpr const auto& limits() { return V.constraints.limits; }
 };
 
 /** @brief Whether a value an MPC takes of its design can change at run time: a limit unless an InvariantSet or an explicit law was built for it, or the operating point of a law whose filter has none in its type. */

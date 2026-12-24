@@ -419,7 +419,7 @@ TEST_SUITE("Pay for what you use") {
         using Load = Law<kMheLoad, T>;
         static_assert(Bare::NI == 0 && Load::NI == 5);
         static_assert(sizeof(Bare) < sizeof(Load) && sizeof(typename Bare::Dense) == sizeof(typename Load::Dense));
-        static_assert(std::is_same_v<typename Bare::Tunable, Bare>);
+        static_assert(sizeof(typename Bare::Tunable) < sizeof(typename Load::Tunable) && !std::is_same_v<typename Bare::Tunable, typename Bare::Dense>); // its structure too
         Bare law;
         Load held;
         static_assert(!detail::limits_held<Bare, design::DisturbanceLimits<>>); // set_limits with one does not compile

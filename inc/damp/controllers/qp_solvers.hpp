@@ -243,7 +243,7 @@ private:
 private:
     using Factored = detail::Validity<Factor::constant ? detail::Checked::where_declared : detail::Checked::at_run_time>;
 
-    [[no_unique_address]] Factor       factor_{}; // cached chol(H), with its diagonal's reciprocals
+    [[no_unique_address]] Factor       factor_{}; // cached chol(H)
     detail::WarmStart<NV, NI, T, Rows> warm_{};   // the last active set, and what the scan reads of A
     [[no_unique_address]] Factored     factored_{};
 };

@@ -322,39 +322,49 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
 
 TEST_CASE_TEMPLATE("The window's factor solves on its Hessian, whichever window state is the first with a sample (#494)", T, double, float) {
     //! A late reading (the last states' is still on its way) and a slack: every block the factor has.
-    const auto art = damp::as<T>(design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}));
-    REQUIRE(art.success);
-    using Art = decltype(art);
-    constexpr size_t N = Art::NXW;
-    const auto       Ma = Matrix<N, N, T>(static_cast<T>(0.1) * art.M_a); // an arrival weight that is not the design's
-    for (size_t first = 0; first <= Art::shape.nh; ++first) {
-        CAPTURE(first);
-        const auto H = damp::detail::mhe_hessian(art, Ma, first);
-        CHECK(within_ulps(H, Matrix<Art::NZ1, Art::NZ1, T>(H.transpose()), T{16}));
-        const auto start = damp::detail::factor_hessian(Matrix<N, N, T>(Ma + art.window.information[first]));
-        REQUIRE(start);
-        const damp::detail::WindowSolve<N, Art::shape.nh, Art::NZ1, T> G{art.window, *start, first};
-        ColVec<Art::NZ1, T>                                            rhs{};
-        for (size_t i = first * N; i < Art::NZ1; ++i) {
-            rhs(i) = static_cast<T>(noise(i));
-        }
-        const ColVec<Art::NZ1, T> x = G.backward(G.forward(rhs));
-        const ColVec<Art::NZ1, T> left = H * x;
-        for (size_t i = 0; i < Art::NZ1; ++i) { // each row's residual against its own terms
-            T size = damp::abs(rhs(i));
-            for (size_t c = 0; c < Art::NZ1; ++c) {
-                size += damp::abs(H(i, c) * x(c));
+    const auto check = [](const auto& art, T weight) {
+        REQUIRE(art.success);
+        using Art = damp::remove_cvref_t<decltype(art)>;
+        constexpr size_t N = Art::NXW;
+        const auto       Ma = Matrix<N, N, T>(weight * art.M_a);
+        for (size_t first = 0; first <= Art::shape.nh; ++first) {
+            CAPTURE(first);
+            const auto H = damp::detail::mhe_hessian(art, Ma, first);
+            CHECK(within_ulps(H, Matrix<Art::NZ1, Art::NZ1, T>(H.transpose()), T{16}));
+            damp::detail::HessianFactor<N, T> start{};
+            if constexpr (Art::shape.recursive_arrival()) { // the tick factors it
+                const auto factor = damp::detail::factor_hessian(Matrix<N, N, T>(Ma + art.window.first[first]));
+                REQUIRE(factor);
+                start = *factor;
+            } else {
+                start = art.window.first[first]; // the design's
             }
-            CHECK(damp::abs(left(i) - rhs(i)) <= T{64} * eps<T>() * size);
+            const damp::detail::WindowSolve<N, Art::shape.nh, Art::NZ1, T, Art::kWeight> G{art.window, start, first};
+            ColVec<Art::NZ1, T>                                                          rhs{};
+            for (size_t i = first * N; i < Art::NZ1; ++i) {
+                rhs(i) = static_cast<T>(noise(i));
+            }
+            const ColVec<Art::NZ1, T> x = G.backward(G.forward(rhs));
+            const ColVec<Art::NZ1, T> left = H * x;
+            for (size_t i = 0; i < Art::NZ1; ++i) { // each row's residual against its own terms
+                T size = damp::abs(rhs(i));
+                for (size_t c = 0; c < Art::NZ1; ++c) {
+                    size += damp::abs(H(i, c) * x(c));
+                }
+                CHECK(damp::abs(left(i) - rhs(i)) <= T{64} * eps<T>() * size);
+            }
+            for (size_t i = 0; i < first * N; ++i) {
+                CHECK(x(i) == T{0}); // no sample there
+            }
+            //! forward and backward are a factor's: ‖G⁻¹b‖² = bᵀH⁻¹b.
+            const ColVec<Art::NZ1, T> y = G.forward(rhs);
+            CHECK(y.dot(y) == doctest::Approx(static_cast<double>(rhs.dot(x))).epsilon((sizeof(T) == 4) ? 1e-3 : 1e-10));
         }
-        for (size_t i = 0; i < first * N; ++i) {
-            CHECK(x(i) == T{0}); // no sample there
-        }
-        //! forward and backward are a factor's: ‖G⁻¹b‖² = bᵀH⁻¹b.
-        const ColVec<Art::NZ1, T> y = G.forward(rhs);
-        CHECK(y.dot(y) == doctest::Approx(static_cast<double>(rhs.dot(x))).epsilon((sizeof(T) == 4) ? 1e-3 : 1e-10));
-    }
-    CHECK(damp::as<double>(art).hessian().norm() == doctest::Approx(static_cast<double>(art.hessian().norm())));
+        CHECK(damp::as<double>(art).hessian().norm() == doctest::Approx(static_cast<double>(art.hessian().norm())));
+    };
+    const design::StateLimits speed{.states = {1}, .lower = {-0.2}, .upper = {0.2}};
+    check(damp::as<T>(design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, speed)), T{1});
+    check(damp::as<T>(design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, speed, design::RecursiveArrival{})), static_cast<T>(0.1)); // an arrival weight that is not the design's
 }
 
 TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to rounding") {

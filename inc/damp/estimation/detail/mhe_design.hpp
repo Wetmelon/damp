@@ -289,7 +289,8 @@ constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>&
 /**
  * @brief The window's factor (WindowFactor), from the weights and the maps @p art holds: one backward
  *        pass over its states.
- * @return false if a block does not factor (Q⁻¹ not positive definite to its rounding, or not finite)
+ * @return false if a block does not factor (Q⁻¹ not positive definite to its rounding, or not finite), the
+ *         first state's of a window still filling among them
  */
 template<typename Result>
 [[nodiscard]] constexpr bool form_window_factor(Result& art) {
@@ -297,9 +298,24 @@ template<typename Result>
     using Block = Matrix<Result::NXW, Result::NXW, T>;
     const Block WA = art.M_q * art.A;
     Block       info = mhe_readings_weight(art, Result::shape.nh);
+    const auto  hold_first = [&art](size_t k, const Block& information) { // the block of state k as the window's first
+        if constexpr (Result::shape.recursive_arrival()) {
+            art.window.first[k] = information; // its tick adds the weight and factors, a full window's first with the design's
+            return k > 0 || factor_hessian(Block(art.M_a + information)).has_value();
+        } else {
+            const auto first = factor_hessian(Block(art.M_a + information));
+            if (!first) {
+                return false;
+            }
+            art.window.first[k] = *first;
+            return true;
+        }
+    };
     for (size_t k = Result::shape.nh; k > 0; --k) {
         info = static_cast<T>(0.5) * Block(info + info.transpose());
-        art.window.information[k] = info;
+        if (!hold_first(k, info)) {
+            return false;
+        }
         const auto S = factor_hessian(Block(art.M_q + info));
         if (!S) {
             return false;
@@ -322,7 +338,9 @@ template<typename Result>
         art.window.step[k - 1] = forward(WA);
         info = mhe_readings_weight(art, k - 1) + Block(forward(info * art.A).transpose() * art.window.step[k - 1]);
     }
-    art.window.information[0] = static_cast<T>(0.5) * Block(info + info.transpose());
+    if (!hold_first(0, static_cast<T>(0.5) * Block(info + info.transpose()))) {
+        return false;
+    }
     if constexpr (Result::NS > 0) {
         art.window.slack = T{1} / (damp::sqrt(T{2} * mhe_slack_weight<T>) * art.scale_slack);
     }
@@ -371,7 +389,7 @@ constexpr void mhe_rows(Result& art) {
             art.A_con.A(row, col) = T{1};
         }
     }
-    mhe_box_bounds(art, art.limits);
+    mhe_box_bounds<Result::shape>(art.b_bound, art.limits, art.states, art.scale_state);
 }
 
 /**
@@ -471,12 +489,12 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 
     mhe_rows(art);
 
-    // The first state's block too, M_a + Π₀, which the tick factors for a full window (MHE::refactor): its last pivot
-    // can be lost to rounding where every other block and H keep theirs, and no full window would then solve.
-    // And chol(H), which the window's own factor implies in exact arithmetic but not to its rounding: of random
+    // The window's factor holds the first state's blocks too, M_a + Πₖ, of the full window and of each shorter one while
+    // it fills: the last pivot of one can be lost to rounding where every other block and H keep theirs, and that window
+    // would not solve. And chol(H), which the window's own factor implies in exact arithmetic but not to its rounding: of random
     // float windows far out of scale, a quarter of those that its factor takes and chol(H) refuses gave an estimate
     // more than 1 % off the window's exact answer, against 3 % of those that both take (#660).
-    if (!form_window_factor(art) || !mhe_factor_holds(art) || !mat::cholesky(art.hessian())) {
+    if (!form_window_factor(art) || !mat::cholesky(art.hessian())) {
         return set_status(art, DesignStatus::singular);
     }
     return set_status(art, DesignStatus::ok);

@@ -21,7 +21,6 @@
  * | `constant<Res, T>` | `Law<kRes, T>`'s base: the design's structure, its values constants of the type |
  * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
  * | `extras<Res, T>` | optional: names the Law and its ::Tunable have beside the runtime's (an observer's `Recursive`) |
- * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MHE) |
  *
  * A family whose gains are scalars in one set (the SISO laws) derives from gain_set_family and gives
  * two members in place of the first three: `runtime<Res, T, Gains>`, the runtime on a gain store, and `gain_set<Res, T>()`, the checked set on the design's structure. Its
@@ -114,10 +113,6 @@ template<const auto& Res, typename T>
     }
 }
 
-/** @brief A design whose data stay members on every spelling (law_family's `members`): its Law is its ::Tunable. */
-template<const auto& Res>
-concept member_law_design = requires { requires law_family_of<Res>::template members<Res>; };
-
 /** @brief The design of the @p I-th law that @p Res's runtime holds, named: what that law's own family reads. */
 template<const auto& Res, size_t I>
 inline constexpr auto law_part = law_family_of<Res>::template part<I>(Res);
@@ -131,7 +126,7 @@ enum class Storage : uint8_t {
     constants, ///< Constants of the type, in flash and folded into the tick (Law<kRes, T>)
 };
 
-/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type (a member_law_design's members on either). */
+/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type. */
 template<const auto& Res, typename T, Storage Where>
 struct law_runtime {
     using type = law_family_of<Res>::template tunable<Res, T>; ///< `Law<kRes, T>::Tunable`'s base
@@ -139,7 +134,7 @@ struct law_runtime {
 
 /** @brief The same, on constants: `Law<kRes, T>`'s base. */
 template<const auto& Res, typename T>
-    requires(!gain_set_design<Res> && !member_law_design<Res>)
+    requires(!gain_set_design<Res>)
 struct law_runtime<Res, T, Storage::constants> {
     using type = law_family_of<Res>::template constant<Res, T>; ///< `Law<kRes, T>`'s base
 };
