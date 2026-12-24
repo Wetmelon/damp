@@ -67,50 +67,59 @@ enum class ModelReductionMethod {
  * where @f$ \sigma @f$ are the Hankel singular values (descending). The original
  * state maps as @f$ x = T x_b @f$.
  *
+ * @tparam Sys The model's type, a `StateSpace`, as `BalancedRealizationResult<StateSpace<2, 1, 1>>` for two states, one input, and one output
+ *
  * @note Compare with MATLAB®'s `[sysb, g] = balreal(sys)`.
  * @see balanced_realization(), hankel_singular_values(), balanced_reduction(), eliminate_states()
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] BalancedRealizationResult {
-    StateSpace<NX, NU, NY, T, NW, NV> balanced{};                          ///< The model in balanced coordinates
-    ColVec<NX, T>                     sigma{};                             ///< Hankel singular values σ, in descending order
-    Matrix<NX, NX, T>                 transform{};                         ///< Balancing transform T: x = T·x_b, with x the original state and x_b the balanced one
-    bool                              success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the realization is refused
+    Sys                                                    balanced{};                          ///< The model in balanced coordinates
+    ColVec<Sys::states, typename Sys::scalar>              sigma{};                             ///< Hankel singular values σ, in descending order
+    Matrix<Sys::states, Sys::states, typename Sys::scalar> transform{};                         ///< Balancing transform T: x = T·x_b, with x the original state and x_b the balanced one
+    bool                                                   success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                                           status{DesignStatus::not_converged}; ///< ok, or why the realization is refused
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same realization in the scalar @p U. */
     template<typename U>
-    constexpr BalancedRealizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr BalancedRealizationResult<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 };
 
 /**
  * @brief Holds a reduced-order model from balanced truncation or residualization, and its error bound.
  *
- * @tparam NR Reduced state dimension
+ * @code
+ * struct Reduced {
+ *     design::BalancedReductionResult<2, StateSpace<3, 1, 1>> plant{}; // a plant of three states, on two
+ * };
+ * @endcode
+ *
+ * @tparam NR  Number of states kept
+ * @tparam Sys The type of the model that was reduced, a `StateSpace`
  *
  * @note Compare with MATLAB®'s `balred` output.
  * @see balanced_reduction(), BalancedRealizationResult
  */
-template<size_t NR, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<size_t NR, StateSpaceModel Sys>
 struct [[nodiscard]] BalancedReductionResult {
-    StateSpace<NR, NU, NY, T, NW, NV> reduced{};                           ///< Reduced-order model
-    ColVec<NR, T>                     sigma_kept{};                        ///< Hankel singular values of the states kept, in descending order
-    T                                 error_bound{T{0}};                   ///< Twice the sum of the discarded σ: with Truncate, a bound on the largest gain error over frequency, ‖G − G_r‖∞
-    bool                              success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
+    detail::resized_model<Sys, NR>   reduced{};                           ///< Reduced-order model
+    ColVec<NR, typename Sys::scalar> sigma_kept{};                        ///< Hankel singular values of the states kept, in descending order
+    typename Sys::scalar             error_bound{};                       ///< Twice the sum of the discarded σ: with Truncate, a bound on the largest gain error over frequency, ‖G − G_r‖∞
+    bool                             success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                     status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
-    constexpr BalancedReductionResult<NR, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr BalancedReductionResult<NR, detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 };
 
@@ -160,10 +169,11 @@ struct [[nodiscard]] BalancedReductionResult {
  *      https://doi.org/10.1109/TAC.1981.1102568
  * @see "Computation of system balancing transformations" (Laub et al., 1987), IEEE TAC 32(2)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr BalancedRealizationResult<NX, NU, NY, T, NW, NV>
-balanced_realization(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    using Result = BalancedRealizationResult<NX, NU, NY, T, NW, NV>;
+template<StateSpaceModel Sys>
+constexpr BalancedRealizationResult<Sys>
+balanced_realization(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using Result = BalancedRealizationResult<Sys>;
     const auto factors = detail::square_root_balance_factors(sys);
     if (factors.status != DesignStatus::ok) {
         return detail::refused<Result>(factors.status);
@@ -207,9 +217,9 @@ balanced_realization(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  *
  * @see design::balanced_realization(), design::balanced_reduction()
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr damp::optional<ColVec<NX, T>>
-hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<ColVec<Sys::states, typename Sys::scalar>>
+hankel_singular_values(const Sys& sys) {
     const auto factors = detail::square_root_balance_factors(sys);
     if (factors.status != DesignStatus::ok) {
         return damp::nullopt;
@@ -243,7 +253,7 @@ hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  * static_assert(kReduced.success); // kReduced.reduced, off by at most kReduced.error_bound
  * @endcode
  *
- * @tparam NR Number of states kept, from 1 to the model's `NX`
+ * @tparam NR Number of states kept, from 1 to the model's own
  *
  * @note Compare with MATLAB®'s `balred(sys, NR, balredOptions('StateElimMethod', …))`,
  *       whose default is MatchDC.
@@ -274,20 +284,14 @@ hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  * @see "Truncated balanced realization of a stable non-minimal state-space system" (Tombs & Postlethwaite, 1987)
  * @see "All optimal Hankel-norm approximations…" (Glover, 1984), Int. J. Control 39(6)
  */
-template<
-    size_t NR,
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NW = 0,
-    size_t NV = 0,
-    typename T = double>
-constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    ModelReductionMethod                     method = ModelReductionMethod::Truncate
+template<size_t NR, StateSpaceModel Sys>
+constexpr BalancedReductionResult<NR, Sys> balanced_reduction(
+    const Sys&           sys,
+    ModelReductionMethod method = ModelReductionMethod::Truncate
 ) {
+    constexpr size_t NX = Sys::states;
     static_assert(NR > 0 && NR <= NX, "balanced_reduction: require 0 < NR <= NX");
-    using Result = BalancedReductionResult<NR, NU, NY, T, NW, NV>;
+    using Result = BalancedReductionResult<NR, Sys>;
 
     const auto factors = detail::square_root_balance_factors(sys);
     if (factors.status != DesignStatus::ok) {
@@ -343,7 +347,7 @@ constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
  * static_assert(kSpeed.has_value());
  * @endcode
  *
- * @tparam Elim Indices of the states to eliminate, counted from 0: each below `NX` and listed once,
+ * @tparam Elim Indices of the states to eliminate, counted from 0: each one the model has, listed once,
  *              with at least one state kept. Any other list does not compile.
  *
  * @note Compare with MATLAB®'s `modred(sys, elim, 'MatchDC'|'Truncate')`; MATLAB® indices are 1-based.
@@ -365,12 +369,13 @@ constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
  * @see design::balanced_reduction()
  * @see "Singular Perturbation Methods in Control: Analysis and Design" (Kokotović, Khalil & O'Reilly, 1986)
  */
-template<size_t... Elim, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-    requires(detail::valid_elimination<NX, Elim...>())
-[[nodiscard]] constexpr damp::optional<StateSpace<NX - sizeof...(Elim), NU, NY, T, NW, NV>> eliminate_states(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    ModelReductionMethod                     method = ModelReductionMethod::MatchDC
+template<size_t... Elim, StateSpaceModel Sys>
+    requires(detail::valid_elimination<Sys::states, Elim...>())
+[[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, Sys::states - sizeof...(Elim)>> eliminate_states(
+    const Sys&           sys,
+    ModelReductionMethod method = ModelReductionMethod::MatchDC
 ) {
+    constexpr size_t NX = Sys::states;
     constexpr size_t NR = NX - sizeof...(Elim);
     const auto       reordered = detail::permute_states(sys, detail::kept_then_eliminated<NX, Elim...>());
     if (method == ModelReductionMethod::Truncate) {

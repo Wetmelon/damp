@@ -276,8 +276,8 @@ template<size_t Nz, size_t Np, typename T = double>
  * @brief MATLAB® short alias for SISO to_zpk (state space → zero-pole-gain)
  * @note Compare with MATLAB®'s [z, p, k] = ss2zpk(A, B, C, D) / zpk(ss).
  */
-template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr StateSpaceZPKResult<NX, T> ss2zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> ss2zpk(const Sys& sys) {
     return to_zpk(sys);
 }
 
@@ -383,9 +383,9 @@ make2DOF(design::PIDGains<T> r, T b = T{1}, T c = T{1}) noexcept {
  * @note Compare with MATLAB®'s minreal(sys, tol).
  * @see design::minreal()
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr design::MinimalRealizationResult<NX, NU, NY, T, NW, NV>
-minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>())) {
+template<StateSpaceModel Sys>
+constexpr design::MinimalRealizationResult<Sys>
+minreal(const Sys& sys, typename Sys::scalar tol = damp::sqrt(eps<typename Sys::scalar>())) {
     return design::minreal(sys, tol);
 }
 
@@ -404,8 +404,8 @@ constexpr design::MinimalZPKResult<Nz, Np, T> minreal(const ZPK<Nz, Np, T>& sys,
  * @brief MATLAB® short alias for design::balanced_realization
  * @note Compare with MATLAB®'s [sysb, g] = balreal(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr design::BalancedRealizationResult<NX, NU, NY, T, NW, NV> balreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr design::BalancedRealizationResult<Sys> balreal(const Sys& sys) {
     return design::balanced_realization(sys);
 }
 
@@ -413,8 +413,8 @@ constexpr design::BalancedRealizationResult<NX, NU, NY, T, NW, NV> balreal(const
  * @brief MATLAB® short alias for design::hankel_singular_values
  * @note Compare with MATLAB®'s hsv = hankelsv(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr damp::optional<ColVec<NX, T>> hankelsv(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<ColVec<Sys::states, typename Sys::scalar>> hankelsv(const Sys& sys) {
     return design::hankel_singular_values(sys);
 }
 
@@ -423,10 +423,10 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @note Compare with MATLAB®'s balred(sys, NR, balredOptions('StateElimMethod', …)); the
  *       default here is Truncate, MATLAB®'s is MatchDC.
  */
-template<size_t NR, size_t NX, size_t NU, size_t NY, size_t NW = 0, size_t NV = 0, typename T = double>
-constexpr design::BalancedReductionResult<NR, NU, NY, T, NW, NV> balred(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    design::ModelReductionMethod             method = design::ModelReductionMethod::Truncate
+template<size_t NR, StateSpaceModel Sys>
+constexpr design::BalancedReductionResult<NR, Sys> balred(
+    const Sys&                   sys,
+    design::ModelReductionMethod method = design::ModelReductionMethod::Truncate
 ) {
     return design::balanced_reduction<NR>(sys, method);
 }
@@ -435,11 +435,11 @@ constexpr design::BalancedReductionResult<NR, NU, NY, T, NW, NV> balred(
  * @brief MATLAB® short alias for design::eliminate_states (0-based indices)
  * @note Compare with MATLAB®'s modred(sys, elim, 'MatchDC'|'Truncate'); MATLAB® indices are 1-based.
  */
-template<size_t... Elim, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-    requires(design::detail::valid_elimination<NX, Elim...>())
-[[nodiscard]] constexpr damp::optional<StateSpace<NX - sizeof...(Elim), NU, NY, T, NW, NV>> modred(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    design::ModelReductionMethod             method = design::ModelReductionMethod::MatchDC
+template<size_t... Elim, StateSpaceModel Sys>
+    requires(design::detail::valid_elimination<Sys::states, Elim...>())
+[[nodiscard]] constexpr damp::optional<::damp::detail::resized_model<Sys, Sys::states - sizeof...(Elim)>> modred(
+    const Sys&                   sys,
+    design::ModelReductionMethod method = design::ModelReductionMethod::MatchDC
 ) {
     return design::eliminate_states<Elim...>(sys, method);
 }
@@ -455,8 +455,8 @@ constexpr Matrix<NX, NX * NU, T> ctrb(const Matrix<NX, NX, T>& A, const Matrix<N
 /**
  * @brief MATLAB® short alias for controllability_matrix taking StateSpace
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr Matrix<NX, NX * NU, T> ctrb(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
+template<StateSpaceModel Sys>
+constexpr Matrix<Sys::states, Sys::states * Sys::inputs, typename Sys::scalar> ctrb(const Sys& sys) noexcept {
     return stability::controllability_matrix(sys.A, sys.B);
 }
 
@@ -471,8 +471,8 @@ constexpr Matrix<NX * NY, NX, T> obsv(const Matrix<NX, NX, T>& A, const Matrix<N
 /**
  * @brief MATLAB® short alias for observability_matrix
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
+template<StateSpaceModel Sys>
+constexpr Matrix<Sys::states * Sys::outputs, Sys::states, typename Sys::scalar> obsv(const Sys& sys) noexcept {
     return stability::observability_matrix(sys.A, sys.C);
 }
 
@@ -480,20 +480,20 @@ constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& s
  * @brief MATLAB® interface function c2d to discretize a continuous-time state-space system
  *
  * @param sys               Continuous-time state-space model (Ts should be 0)
- * @param sampling_time     Desired sampling period for discrete system
+ * @param Ts                Desired sampling period for discrete system
  * @param method            Discretization method (ZOH or Tustin)
  * @param prewarp_frequency [rad/s] Tustin pre-warp frequency (c2dOptions 'PrewarpFrequency'); 0 for none
  *
  * @return Discrete StateSpace and status, as damp::discretize (e.g. DesignStatus::singular for a singular Tustin factor)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        sampling_time,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    T                                        prewarp_frequency = T{0}
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> c2d(
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    DiscretizationMethod method = DiscretizationMethod::ZOH,
+    typename Sys::scalar prewarp_frequency = 0
 ) {
-    return discretize(sys, sampling_time, method, prewarp_frequency);
+    return discretize(sys, Ts, method, prewarp_frequency);
 }
 
 /**
@@ -503,28 +503,28 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
  * fails (den[0] = 0), otherwise with damp::discretize's status.
  */
 template<size_t Nnum, size_t Nden, typename T = double>
-constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
+constexpr DiscretizationResult<StateSpace<Nden - 1, 1, 1, T>> c2d(
     const TransferFunction<Nnum, Nden, T>& tf_sys,
-    T                                      sampling_time,
+    T                                      Ts,
     DiscretizationMethod                   method = DiscretizationMethod::ZOH
 ) {
     const auto ss = tf_sys.to_state_space();
     if (!ss) {
-        return ::damp::detail::refused<DiscretizationResult<Nden - 1, 1, 1, T>>(design::DesignStatus::singular);
+        return ::damp::detail::refused<DiscretizationResult<StateSpace<Nden - 1, 1, 1, T>>>(design::DesignStatus::singular);
     }
-    return discretize(*ss, sampling_time, method);
+    return discretize(*ss, Ts, method);
 }
 
 /**
  * @brief Resamples a ZOH-discrete model to a new sample time (MATLAB®'s d2d).
  * @note Forwards to damp::resample. Compare with MATLAB®'s d2d(sys, Ts) (ZOH method).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    std::type_identity_t<T>                  sampling_time
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> d2d(
+    const Sys&           sys,
+    typename Sys::scalar Ts
 ) {
-    return resample(sys, sampling_time);
+    return resample(sys, Ts);
 }
 
 /**
@@ -532,11 +532,11 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
  * @note Forwards to damp::undiscretize. Compare with MATLAB®'s d2c(sysd, method) and
  *       d2cOptions('PrewarpFrequency', w0).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2c(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    std::type_identity_t<T>                  prewarp_frequency = T{0}
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> d2c(
+    const Sys&           sys,
+    DiscretizationMethod method = DiscretizationMethod::ZOH,
+    typename Sys::scalar prewarp_frequency = 0
 ) {
     return undiscretize(sys, method, prewarp_frequency);
 }
@@ -545,9 +545,9 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2c(
  * @brief Upsamples a discrete model, sys(z) → sys(zᴸ) at Ts / L (MATLAB®'s upsample).
  * @note Forwards to damp::upsample. Compare with MATLAB®'s upsample(sys, L); L is a template argument here.
  */
-template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+template<size_t L, StateSpaceModel Sys>
     requires(L >= 1)
-[[nodiscard]] constexpr StateSpace<NX * L, NU, NY, T, NW, NV> upsample(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+[[nodiscard]] constexpr ::damp::detail::resized_model<Sys, Sys::states * L> upsample(const Sys& sys) {
     return damp::upsample<L>(sys);
 }
 
@@ -556,8 +556,8 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @note Forwards to damp::balance_states, the ssbal-style balance. MATLAB®'s prescale(sys)
  *       chooses its factors over a frequency band; both return a scaled model and the scaling.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateScaling<NX, NU, NY, T, NW, NV> prescale(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StateScaling<Sys> prescale(const Sys& sys) {
     return balance_states(sys);
 }
 
@@ -565,8 +565,8 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> prescale(const StateSpace<NX, NU, 
  * @brief Balances [A B; C 0] by a diagonal scaling of the state (MATLAB®'s ssbal).
  * @note Forwards to damp::balance_states. Compare with MATLAB®'s [sysb, T] = ssbal(sys): T = diag(1 / scale()).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateScaling<NX, NU, NY, T, NW, NV> ssbal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StateScaling<Sys> ssbal(const Sys& sys) {
     return balance_states(sys);
 }
 
@@ -576,8 +576,8 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> ssbal(const StateSpace<NX, NU, NY,
  * @note Forwards to damp::modal_form; MATLAB®'s default form is 'modal'.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, 'modal'): csys = result.sys, T = result.transform.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StateTransformResult<Sys> canon(const Sys& sys) {
     return modal_form(sys);
 }
 
@@ -588,9 +588,11 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX,
  *       'companion' on a MIMO model, is refused with DesignStatus::invalid_parameter.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, type).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
-canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
+template<StateSpaceModel Sys>
+constexpr StateTransformResult<Sys>
+canon(const Sys& sys, std::string_view type) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
     if (type == "modal") {
         return modal_form(sys);
     }
@@ -599,7 +601,7 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
             return companion_form(sys);
         }
     }
-    StateTransformResult<NX, NU, NY, T, NW, NV> refused{};
+    StateTransformResult<Sys> refused{};
     return damp::detail::set_status(refused, design::DesignStatus::invalid_parameter);
 }
 
@@ -607,9 +609,9 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
  * @brief Returns the model in the state z = T·x (MATLAB®'s ss2ss(sys, T)).
  * @note Forwards to damp::similarity_transform. Compare with MATLAB®'s ss2ss(sys, T).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
-ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& transform) {
+template<StateSpaceModel Sys>
+constexpr StateTransformResult<Sys>
+ss2ss(const Sys& sys, const Matrix<Sys::states, Sys::states, typename Sys::scalar>& transform) {
     return similarity_transform(sys, transform);
 }
 
@@ -619,8 +621,8 @@ ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& tra
  * @note Forwards to damp::controllability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> ctrbf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StaircaseFormResult<Sys> ctrbf(const Sys& sys) {
     return controllability_staircase(sys);
 }
 
@@ -630,8 +632,8 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> ctrbf(const StateSpace<NX, 
  * @note Forwards to damp::observability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = obsvf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> obsvf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StaircaseFormResult<Sys> obsvf(const Sys& sys) {
     return observability_staircase(sys);
 }
 
@@ -641,8 +643,8 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> obsvf(const StateSpace<NX, 
  * @note Forwards to damp::transmission_zeros. Compare with MATLAB®'s z = tzero(sys):
  *       result.zeros[0 .. result.n_zeros).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr TransmissionZerosResult<NX, T> tzero(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr TransmissionZerosResult<Sys::states, typename Sys::scalar> tzero(const Sys& sys) {
     return transmission_zeros(sys);
 }
 
@@ -990,17 +992,17 @@ template<size_t NI, size_t NY, typename T>
     return list;
 }
 
-/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
+/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain of a plant in @p domain (lqgreg takes the filter's Ts). */
 template<LqShape S, typename T>
     requires(S == LqShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
-constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, bool discrete) {
+constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, ::damp::detail::TimeDomain domain) {
     return design::LQRResult<S.nx, S.nu, T>{
         .K = res.K,
         .S = res.S,
         .e = res.e,
         .success = res.success,
         .status = res.status,
-        .discrete = discrete,
+        .discrete = domain == ::damp::detail::TimeDomain::discrete,
         .limits = res.limits
     };
 }
@@ -1114,7 +1116,7 @@ constexpr design::LQRResult<NX, NU, T> lqr(
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, design::LQRCost{Q, R, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, design::LQRCost{Q, R, N}), ::damp::detail::TimeDomain::continuous);
 }
 
 /**
@@ -1135,7 +1137,7 @@ constexpr design::LQRResult<NX, NU, T> dlqr(
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     // a carrier Ts, as dlqe's: the DARE does not read it
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), true);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), ::damp::detail::TimeDomain::discrete);
 }
 
 /**
@@ -1239,7 +1241,7 @@ constexpr design::LQRResult<NX, NU, T> lqry(
     const Matrix<NY, NY, T>& Qy,
     const Matrix<NU, NU, T>& R
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), ::damp::detail::TimeDomain::continuous);
 }
 
 /**
@@ -1556,8 +1558,9 @@ template<typename T>
  *
  * @note Compare with MATLAB®'s [y, t] = step(sys, time); S = stepinfo(y, t).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] analysis::StepInfo<T> stepinfo(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& time) {
+template<SisoModel Sys>
+[[nodiscard]] analysis::StepInfo<typename Sys::scalar> stepinfo(const Sys& sys, const std::vector<typename Sys::scalar>& time) {
+    using T = Sys::scalar;
     const auto     response = analysis::step(sys, time);
     std::vector<T> y;
     y.reserve(response.y.size());
@@ -1645,8 +1648,9 @@ struct [[nodiscard]] MarginResult {
  *
  * @note Compare with MATLAB®'s [Gm, Pm, Wcg, Wcp] = margin(sys, w).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-MarginResult<T> margin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
+template<SisoModel Sys>
+MarginResult<typename Sys::scalar> margin(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
+    using T = Sys::scalar;
     const auto      bode_data = analysis::bode(sys, omega);
     constexpr T     inf = std::numeric_limits<T>::max();
     MarginResult<T> m{inf, inf, T{0}, T{0}};
@@ -1693,8 +1697,9 @@ struct [[nodiscard]] AllMarginResult {
  *
  * @note Compare with MATLAB®'s S = allmargin(sys).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-AllMarginResult<T> allmargin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
+template<SisoModel Sys>
+AllMarginResult<typename Sys::scalar> allmargin(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
+    using T = Sys::scalar;
     const MarginResult<T> m = margin(sys, omega);
     constexpr T           inf = std::numeric_limits<T>::max();
     AllMarginResult<T>    a{m.Gm, m.Pm, inf, m.Wcg, m.Wcp};
@@ -1710,8 +1715,8 @@ AllMarginResult<T> allmargin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const s
  *       DiskMargin = alpha, GainMargin = [gain_low gain_high], PhaseMargin = ±phase_margin,
  *       Frequency = frequency.
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr analysis::DiskMarginResult<T> diskmargin(const StateSpace<NX, 1, 1, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
+template<SisoModel Sys>
+constexpr analysis::DiskMarginResult<typename Sys::scalar> diskmargin(const Sys& L, typename Sys::scalar sigma = 0) {
     return analysis::disk_margin(L, sigma);
 }
 
@@ -1721,9 +1726,9 @@ constexpr analysis::DiskMarginResult<T> diskmargin(const StateSpace<NX, 1, 1, T,
  *       DM = diskmargin(L, sigma) for a MIMO L: DM(i) is channel[i]. The multiloop margin MM
  *       needs μ and is not computed.
  */
-template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
-    requires(N > 1)
-constexpr analysis::LoopDiskMarginResult<N, T> diskmargin(const StateSpace<NX, N, N, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
+template<StateSpaceModel Sys>
+    requires(Sys::inputs == Sys::outputs && Sys::inputs > 1)
+constexpr analysis::LoopDiskMarginResult<Sys::inputs, typename Sys::scalar> diskmargin(const Sys& L, typename Sys::scalar sigma = 0) {
     return analysis::loop_at_a_time_disk_margin(L, sigma);
 }
 
@@ -1734,8 +1739,8 @@ constexpr analysis::LoopDiskMarginResult<N, T> diskmargin(const StateSpace<NX, N
  *
  * @note Compare with MATLAB®'s tf = isstable(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr bool isstable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool isstable(const Sys& sys) {
     return stability::is_stable(sys);
 }
 
@@ -1781,8 +1786,8 @@ template<size_t N, typename T = double>
  *
  * @note Compare with MATLAB®'s fb = bandwidth(sys). Grid is explicit here.
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] damp::optional<T> bandwidth(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
+template<SisoModel Sys>
+[[nodiscard]] damp::optional<typename Sys::scalar> bandwidth(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
     return analysis::bode(sys, omega).bandwidth();
 }
 
@@ -1876,9 +1881,9 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
  * @return Gramian (NX × NX), or nullopt if the Lyapunov solve fails.
  * @note Compare with MATLAB®'s @c gram(sys,'c') / @c gram(sys,'o').
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
-gram(const StateSpace<NX, NU, NY, T, NW, NV>& sys, char kind = 'c') {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>>
+gram(const Sys& sys, char kind = 'c') {
     if (kind == 'o' || kind == 'O') {
         return stability::observability_gramian(sys);
     }
@@ -1890,8 +1895,8 @@ gram(const StateSpace<NX, NU, NY, T, NW, NV>& sys, char kind = 'c') {
  * @note Returns nullopt if infinite (non-strictly-proper continuous system) or the
  *       Gramian solve fails. @see analysis::norm_h2.
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr damp::optional<T> norm(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<typename Sys::scalar> norm(const Sys& sys) {
     return analysis::norm_h2(sys);
 }
 
@@ -1900,8 +1905,8 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @note Forwards to analysis::norm_hinf: ninf = gain, fpeak = omega [rad/s]; an unstable
  *       sys returns success = false. The default tol is 1e-12 (1e-6 for float), not MATLAB®'s 0.01.
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr analysis::HinfNormResult<T> hinfnorm(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::type_identity_t<T> tol = default_tol<T>()) {
+template<StateSpaceModel Sys>
+constexpr analysis::HinfNormResult<typename Sys::scalar> hinfnorm(const Sys& sys, typename Sys::scalar tol = default_tol<typename Sys::scalar>()) {
     return analysis::norm_hinf(sys, tol);
 }
 

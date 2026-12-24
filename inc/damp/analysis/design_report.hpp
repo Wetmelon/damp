@@ -29,10 +29,12 @@ namespace damp::analysis {
 
 namespace detail {
 
-// The shared internals the report reads: an LQ design's kind, a law closed on its plant, and the checksum with its byte count.
+// The shared internals the report reads: an LQ design's kind, a law closed on its plant, the loop's time domain, and the checksum with its byte count.
 using ::damp::detail::closed_on;
+using ::damp::detail::domain_of;
 using ::damp::detail::law_crc_of;
 using ::damp::detail::lq_design_of;
+using ::damp::detail::TimeDomain;
 
 // ---- numbers ---------------------------------------------------------------------------
 
@@ -370,8 +372,9 @@ template<typename R, typename P, typename... Opts>
     return "unknown";
 }
 
-/** @brief Writes the eigenvalues @p e and checks them against the stability boundary: |z| < 1 at a period, Re s < 0 without one. */
-inline bool stable_poles(std::ostream& os, const std::string& indent, std::string_view what, const std::vector<std::complex<double>>& e, bool discrete) {
+/** @brief Writes the eigenvalues @p e and checks them against the stability boundary of @p domain: |z| < 1 discrete, Re s < 0 continuous. */
+inline bool stable_poles(std::ostream& os, const std::string& indent, std::string_view what, const std::vector<std::complex<double>>& e, TimeDomain domain) {
+    const bool discrete = domain == TimeDomain::discrete;
     os << indent << what << " (" << e.size() << "):\n";
     double worst = discrete ? 0.0 : -damp::numeric_limits<double>::max();
     for (const auto& z : e) {
@@ -426,10 +429,10 @@ inline std::string required(const design::Require& req) {
 /** @brief Writes the loop of the law @p res on @p plant: its closed-loop poles and its margins, each checked, recomputed here rather than read from the result. */
 template<typename R, typename P, typename... Opts>
 void loop(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const P& plant, const Opts&... opts) {
-    const bool discrete = res.to_state_space().Ts != decltype(res.to_state_space().Ts){0};
+    const auto domain = domain_of(res.to_state_space().Ts);
     const auto e = with_delays([&](const auto&... d) { return closed_loop_poles(res, plant, d...); }, opts...);
-    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", e, discrete);
-    checks.add(stable, discrete ? "closed-loop poles inside the unit circle" : "closed-loop poles in the left half-plane");
+    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", e, domain);
+    checks.add(stable, domain == TimeDomain::discrete ? "closed-loop poles inside the unit circle" : "closed-loop poles in the left half-plane");
 
     const auto m = with_delays([&](const auto&... d) { return design::loop_margins(plant, res, d...); }, opts...);
     if (!m.success) {
@@ -458,11 +461,11 @@ template<typename R>
 void own_poles(std::ostream& os, const std::string& indent, Checks& checks, const R& res) {
     if constexpr (ObserverReport<R>) {
         const auto e = sorted_eigenvalues(Matrix<R::NX, R::NX, double>(damp::as<double>(res.sys.A - (res.L * res.sys.C))));
-        checks.add(stable_poles(os, indent, "error poles, eig(A - L C)", e, true), "error poles inside the unit circle");
+        checks.add(stable_poles(os, indent, "error poles, eig(A - L C)", e, TimeDomain::discrete), "error poles inside the unit circle");
     } else if constexpr (!LoopReport<R> && requires { res.to_state_space().A; }) {
         const auto sys = res.to_state_space();
         const auto e = sorted_eigenvalues(damp::as<double>(sys.A));
-        checks.add(stable_poles(os, indent, "poles", e, true), "poles inside the unit circle");
+        checks.add(stable_poles(os, indent, "poles", e, TimeDomain::discrete), "poles inside the unit circle");
     }
 }
 

@@ -780,11 +780,13 @@ template<size_t NX, typename T>
  * the origin, on the unit circle, and outside it are left out, and so is a cluster of computed poles
  * that rounding has moved off @f$z = 1@f$.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr MPCHorizonSuggestion<T> suggest_mpc_horizon(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        settle_time_constants = T{4}
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr MPCHorizonSuggestion<typename Sys::scalar> suggest_mpc_horizon(
+    const Sys&           sys,
+    typename Sys::scalar settle_time_constants = 4
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     MPCHorizonSuggestion<T> s{};
     if (!damp::finite_positive(sys.Ts)) {
         return s;

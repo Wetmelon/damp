@@ -144,14 +144,14 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
  * @param controller Controller K, inputs [r; y] (2·NY), NU outputs, on the plant's sample time
  * @return The seven closed-loop maps, closed-loop stability, and success
  */
-template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXK, size_t NUK, size_t NYK, size_t NWK, size_t NVK, typename T>
-    requires(NUK == 2 * NY) && (NYK == NU)
-constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
-    const StateSpace<NXP, NU, NY, T, NWP, NVP>&   plant,
-    const StateSpace<NXK, NUK, NYK, T, NWK, NVK>& controller
-) {
-    GangOfSevenResult<NXP + NXK, NU, NY, T> out{};
-    const auto                              cl = lft(detail::loop_plant(plant), controller);
+template<StateSpaceModel Plant, StateSpaceModel Controller>
+    requires damp::is_same_v<typename Plant::scalar, typename Controller::scalar> && (Controller::inputs == 2 * Plant::outputs) && (Controller::outputs == Plant::inputs)
+constexpr GangOfSevenResult<Plant::states + Controller::states, Plant::inputs, Plant::outputs, typename Plant::scalar> gang_of_seven(const Plant& plant, const Controller& controller) {
+    constexpr size_t NU = Plant::inputs;
+    constexpr size_t NY = Plant::outputs;
+    using T = Plant::scalar;
+    GangOfSevenResult<Plant::states + Controller::states, NU, NY, T> out{};
+    const auto                                                       cl = lft(detail::loop_plant(plant), controller);
     if (!cl) {
         return out;
     }
@@ -201,12 +201,13 @@ constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
  * @param controller Controller C from the error r − y (NY inputs) to u (NU outputs)
  * @return S, T, PS, CS, closed-loop stability, and success
  */
-template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXC, size_t NUC, size_t NYC, size_t NWC, size_t NVC, typename T>
-    requires(NUC == NY) && (NYC == NU)
-constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
-    const StateSpace<NXP, NU, NY, T, NWP, NVP>&   plant,
-    const StateSpace<NXC, NUC, NYC, T, NWC, NVC>& controller
-) {
+template<StateSpaceModel Plant, StateSpaceModel Controller>
+    requires damp::is_same_v<typename Plant::scalar, typename Controller::scalar> && (Controller::inputs == Plant::outputs) && (Controller::outputs == Plant::inputs)
+constexpr GangOfFourResult<Plant::states + Controller::states, Plant::inputs, Plant::outputs, typename Plant::scalar> gang_of_four(const Plant& plant, const Controller& controller) {
+    constexpr size_t NU = Plant::inputs;
+    constexpr size_t NY = Plant::outputs;
+    using T = Plant::scalar;
+    constexpr size_t               NXC = Controller::states;
     StateSpace<NXC, 2 * NY, NU, T> two_dof{.A = controller.A, .Ts = controller.Ts};
     if constexpr (NXC > 0) {
         mat::block<NXC, NY>(two_dof.B, 0, 0) = controller.B;
@@ -217,7 +218,7 @@ constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
     mat::block<NU, NY>(two_dof.D, 0, NY) = -controller.D;
 
     const auto g = gang_of_seven(plant, two_dof);
-    return GangOfFourResult<NXP + NXC, NU, NY, T>{
+    return GangOfFourResult<Plant::states + NXC, NU, NY, T>{
         .sensitivity = g.sensitivity,
         .complementary_sensitivity = g.complementary_sensitivity,
         .load_sensitivity = g.load_sensitivity,

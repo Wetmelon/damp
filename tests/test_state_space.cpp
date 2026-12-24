@@ -675,6 +675,20 @@ constexpr auto kAGivesTheScalarInALambda = [](auto scalar) {
 static_assert(kAGivesTheScalarInALambda(0.0f) && kAGivesTheScalarInALambda(0.0));
 } // namespace
 
+TEST_CASE("a function on a model reads its sizes and scalar from its type") {
+    using Plant = StateSpace<3, 2, 1, float, 4, 1>;
+    static_assert(Plant::states == 3 && Plant::inputs == 2 && Plant::outputs == 1);
+    static_assert(Plant::process_noises == 4 && Plant::measurement_noises == 1 && damp::is_same_v<Plant::scalar, float>);
+    static_assert(StateSpaceModel<Plant> && !SisoModel<Plant> && SisoModel<StateSpace<3, 1, 1>>);
+    static_assert(!StateSpaceModel<damp::optional<Plant>> && !StateSpaceModel<Matrix<3, 3>>); // checked, then dereferenced
+    static_assert(damp::is_same_v<damp::detail::model_as<Plant, double>, decltype(Plant{}.as<double>())>);
+
+    // Two models connect only on one scalar, and where the signals between them have one size
+    static_assert(requires(StateSpace<1, 1, 2> a, StateSpace<3, 2, 1> b) { series(a, b); });
+    static_assert(![](auto a, auto b) { return requires { series(a, b); }; }(StateSpace<1, 1, 2>{}, StateSpace<3, 1, 1>{}));
+    static_assert(![](auto a, auto b) { return requires { series(a, b); }; }(StateSpace<1, 1, 1>{}, StateSpace<1, 1, 1, float>{}));
+}
+
 TEST_CASE("StateSpace deduces its sizes and scalar from braces") {
     constexpr StateSpace first_order{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
     static_assert(std::is_same_v<decltype(first_order), const StateSpace<1, 1, 1, double>>);

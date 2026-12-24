@@ -159,8 +159,12 @@ constexpr void reflect_pencil_cols(Matrix<K, K, T>& M, const IndexReflector<K, T
  * the inputs, or of the outputs, and depend on the state units only as far as balancing A
  * removes them.
  */
-template<size_t K, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr SystemPencil<K, T> scaled_system_pencil(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<size_t K, StateSpaceModel Sys>
+[[nodiscard]] constexpr SystemPencil<K, typename Sys::scalar> scaled_system_pencil(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     SystemPencil<K, T> out{.n = NX, .m = NU, .p = NY};
     const auto         e = mat::detail::balance_exponents(sys.A);
     const auto         A = mat::detail::balanced(sys.A, e);
@@ -441,8 +445,12 @@ template<size_t NX, size_t K, typename T>
  * @param sys Model, continuous or discrete, any NU and NY
  * @return TransmissionZerosResult: zeros[0 .. n_zeros), success, and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr TransmissionZerosResult<Sys::states, typename Sys::scalar> transmission_zeros(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     using Result = TransmissionZerosResult<NX, T>;
     const auto finite_entry = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite_entry) || !mat::all_of(sys.B, finite_entry) || !mat::all_of(sys.C, finite_entry)

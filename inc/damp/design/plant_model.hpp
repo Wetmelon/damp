@@ -54,14 +54,14 @@ concept LinearizedModel = requires(const P& p) {
     { p.at_rest() } -> damp::convertible_to<bool>;
     p.success;
     p.status;
-} && detail::is_state_space_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
+} && StateSpaceModel<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
 
 /**
  * @brief Gives a design its linear plant: a StateSpace, whose point is given as an OperatingPoint
  *        option (zero without one), or a LinearizedModel, which carries its own.
  */
 template<typename P>
-concept PlantModel = detail::is_state_space_v<P> || LinearizedModel<P>;
+concept PlantModel = StateSpaceModel<P> || LinearizedModel<P>;
 
 namespace detail {
 

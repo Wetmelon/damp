@@ -46,16 +46,13 @@ take_block(const Matrix<R, C, T>& M, size_t r0, size_t c0) {
 /**
  * @brief Truncate a partitioned state-space to the leading NR states.
  */
-template<
-    size_t NR,
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NW,
-    size_t NV,
-    typename T>
-[[nodiscard]] constexpr StateSpace<NR, NU, NY, T, NW, NV>
-truncate_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<size_t NR, StateSpaceModel Sys>
+[[nodiscard]] constexpr detail::resized_model<Sys, NR>
+truncate_states(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
     static_assert(NR > 0 && NR <= NX, "truncate_states: 0 < NR <= NX");
     if constexpr (NW > 0) {
         return StateSpace{
@@ -68,7 +65,7 @@ truncate_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
             .Ts = sys.Ts,
         };
     } else {
-        return StateSpace<NR, NU, NY, T, NW, NV>{
+        return detail::resized_model<Sys, NR>{
             .A = take_block<NR, NR>(sys.A, 0, 0),
             .B = take_block<NR, NU>(sys.B, 0, 0),
             .C = take_block<NY, NR>(sys.C, 0, 0),
@@ -86,16 +83,14 @@ truncate_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  * Discrete: set @f$ x_2^+ = x_2 @f$ (steady state) and eliminate @f$ x_2 @f$.
  * Returns nullopt if the eliminated dynamics block is singular.
  */
-template<
-    size_t NR,
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NW,
-    size_t NV,
-    typename T>
-[[nodiscard]] constexpr damp::optional<StateSpace<NR, NU, NY, T, NW, NV>>
-residualize_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<size_t NR, StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, NR>>
+residualize_states(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     static_assert(NR > 0 && NR <= NX, "residualize_states: 0 < NR <= NX");
 
     if constexpr (NR == NX) {
@@ -156,7 +151,7 @@ residualize_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
                 .Ts = sys.Ts,
             };
         } else {
-            return StateSpace<NR, NU, NY, T, NW, NV>{
+            return detail::resized_model<Sys, NR>{
                 .A = Ar,
                 .B = Br,
                 .C = Cr,
@@ -209,9 +204,12 @@ template<size_t NX, size_t... Elim>
 }
 
 /** @brief The same system with state i of the result being state order[i] of @p sys. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, NU, NY, T, NW, NV>
-permute_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const damp::array<size_t, NX>& order) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr Sys
+permute_states(const Sys& sys, const damp::array<size_t, Sys::states>& order) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     Matrix<NX, NX, T> P{}; // x = P x', exact in floating point
     for (size_t i = 0; i < NX; ++i) {
         P(order[i], i) = T{1};
@@ -241,9 +239,13 @@ struct SquareRootBalance {
     DesignStatus      status{DesignStatus::not_converged}; ///< ok when the factors and the SVD succeeded
 };
 
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr SquareRootBalance<NX, NU, NY, T>
-square_root_balance_factors(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr SquareRootBalance<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar>
+square_root_balance_factors(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     SquareRootBalance<NX, NU, NY, T> out{};
     static_assert(NX > 0, "square_root_balance_factors requires NX > 0");
     if (!finite_model(sys)) {
@@ -323,10 +325,11 @@ template<size_t NR, size_t NX, size_t NU, size_t NY, typename T>
 }
 
 /** @brief The model in the coordinates x = T x_b of the leading NR balanced states. */
-template<size_t NR, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NR, NU, NY, T, NW, NV>
-project_balanced(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const BalancingTransforms<NR, NX, T>& tf) {
-    StateSpace<NR, NU, NY, T, NW, NV> out{
+template<size_t NR, StateSpaceModel Sys>
+[[nodiscard]] constexpr detail::resized_model<Sys, NR>
+project_balanced(const Sys& sys, const BalancingTransforms<NR, Sys::states, typename Sys::scalar>& tf) {
+    constexpr size_t               NW = Sys::process_noises;
+    detail::resized_model<Sys, NR> out{
         .A = tf.Tinv * sys.A * tf.Tmat,
         .B = tf.Tinv * sys.B,
         .C = sys.C * tf.Tmat,

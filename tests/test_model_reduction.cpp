@@ -8,12 +8,15 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/design/minreal.hpp"
 #include "damp/design/model_reduction.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/discretization.hpp"
+#include "damp/systems/realization.hpp"
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -426,3 +429,46 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         CHECK_FALSE(hankel_singular_values(sys).has_value());
     }
 } // TEST_SUITE
+
+namespace {
+
+using Plant = StateSpace<3, 1, 1>;
+using PlantF = StateSpace<3, 1, 1, float>;
+
+/** @brief The results that hold a model as members, their types written out by hand. */
+struct HeldModels {
+    DiscretizationResult<Plant>       sampled{};
+    StateScaling<Plant>               scaled{};
+    StateTransformResult<Plant>       modal{};
+    StaircaseFormResult<Plant>        staircase{};
+    BalancedRealizationResult<Plant>  balanced{};
+    BalancedReductionResult<2, Plant> reduced{}; // of two states, from the plant's three
+    MinimalRealizationResult<Plant>   minimal{};
+};
+
+} // namespace
+
+TEST_CASE("a result that holds a model is named by the model's type, as<U>() included") {
+    constexpr Plant  plant{.A = {{-1.0, 1.0, 0.0}, {0.0, -2.0, 1.0}, {0.0, 0.0, -30.0}}, .B = {{0.0}, {0.0}, {30.0}}, .C = {{1.0, 0.0, 0.0}}};
+    const HeldModels held{
+        .sampled = discretize(plant, 0.01),
+        .scaled = balance_states(plant),
+        .modal = modal_form(plant),
+        .staircase = controllability_staircase(plant),
+        .balanced = balanced_realization(plant),
+        .reduced = balanced_reduction<2>(plant),
+        .minimal = minreal(plant),
+    };
+    CHECK((held.sampled && held.modal && held.staircase && held.balanced && held.reduced && held.minimal));
+    static_assert(damp::is_same_v<decltype(held.reduced.reduced), StateSpace<2, 1, 1>>);
+    static_assert(damp::is_same_v<decltype(held.reduced.sigma_kept), ColVec<2>>);
+
+    static_assert(damp::is_same_v<decltype(held.sampled.as<float>()), DiscretizationResult<PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.scaled.as<float>()), StateScaling<PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.modal.as<float>()), StateTransformResult<PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.staircase.as<float>()), StaircaseFormResult<PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.balanced.as<float>()), BalancedRealizationResult<PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.reduced.as<float>()), BalancedReductionResult<2, PlantF>>);
+    static_assert(damp::is_same_v<decltype(held.minimal.as<float>()), MinimalRealizationResult<PlantF>>);
+    CHECK(held.reduced.as<float>().reduced.A(0, 0) == static_cast<float>(held.reduced.reduced.A(0, 0)));
+}
