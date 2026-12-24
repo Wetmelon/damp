@@ -119,8 +119,9 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §5.3: setpoint filtering
  */
-template<typename Inner, typename FilterDesign>
-[[nodiscard]] constexpr auto prefilter(const Inner& law, const FilterDesign& filter) {
+template<typename LawDesign, typename FilterDesign>
+[[nodiscard]] constexpr auto prefilter(const LawDesign& law, const FilterDesign& filter) {
+    using Inner = detail::design_alone_t<LawDesign>;
     constexpr bool kLaw = detail::prefilter_takes_law<Inner>;
     constexpr bool kFilter = detail::prefilter_takes_filter<FilterDesign>;
     static_assert(
@@ -131,7 +132,7 @@ template<typename Inner, typename FilterDesign>
     static_assert(kFilter, "design::prefilter(law, filter) takes a filter's design second: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
     if constexpr (kLaw && kFilter) {
         using T = detail::design_scalar_t<Inner>;
-        PrefilterResult<T, Inner, FilterDesign> out{.law = law, .filter = filter, .Ts = detail::law_period(law)};
+        PrefilterResult<T, Inner, FilterDesign> out{.law = detail::design_alone(law), .filter = filter, .Ts = detail::law_period(law)};
 
         const auto f = detail::signal_filter(filter);
         using F = damp::remove_cvref_t<decltype(f.dc)>;

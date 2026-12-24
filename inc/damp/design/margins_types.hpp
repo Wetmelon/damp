@@ -40,6 +40,9 @@ namespace damp::design {
  * that has no plant to close its loop on (gains you have, a spec alone, a PR law, LoopShape at an
  * Ultimate) refuses a Require at compile time. A field that is not finite, or negative, is refused
  * with DesignStatus::invalid_parameter.
+ *
+ * A composite law (`design::prefilter`, `design::cascade`) and a table (`design::schedule`) hold the design
+ * without its margins: read those on the design you gave them, `kPid.margins`.
  */
 struct Require {
     using option_kind = kind::Require;              ///< Design option kind

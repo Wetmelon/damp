@@ -318,8 +318,9 @@ template<typename T, typename... Opts>
  *
  * @see "Adaptive Control of Systems with Actuator and Sensor Nonlinearities" (Tao & Kokotović, 1996): the inverse of a dead zone ahead of the actuator
  */
-template<typename Inner, typename... Opts>
-[[nodiscard]] constexpr auto actuator_map(const Inner& law, const Opts&... opts) {
+template<typename LawDesign, typename... Opts>
+[[nodiscard]] constexpr auto actuator_map(const LawDesign& law, const Opts&... opts) {
+    using Inner = detail::design_alone_t<LawDesign>;
     constexpr bool kLaw = detail::one_command<Inner>;
     constexpr bool kMap = detail::actuator_mapped<Opts...>;
     detail::check_map_last<Inner>();
@@ -339,7 +340,7 @@ template<typename Inner, typename... Opts>
         const auto map = detail::actuator_inverse<T>(opts...);
 
         ActuatorMapResult<T, Inner, decltype(map)::points> out{
-            .law = law,
+            .law = detail::design_alone(law),
             .map = map,
             .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)},
             .Ts = detail::law_period(law)

@@ -26,10 +26,11 @@
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
  * | `refit(...)`, `refit_filter(...)` | Scheduled, moving the estimate of an MPC's filter onto another design's model, through the MPC |
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
+ * | `active_row(first, last)` | an MPC, on the rows its warm-started solver had active in the last solve |
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
  * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
  * | `actuator_move()` | the composites, on a law's move limit |
- * | `reference_cut()` | Cascade, on a cascade inside it whose own laws were on a limit |
+ * | `reference_cut()` | Cascade, on an inner law that a limit inside it kept from its reference: an LQ law with integrators, an MPC, or a cascade |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
  * Each is a forward, so reading through Access costs nothing.
@@ -105,6 +106,16 @@ struct Access {
         solver.take_prepared(other);
     }
 
+    /** @brief Whether the solver @p S says which rows its last solve had active, active_row(first, last). */
+    template<typename S>
+    static constexpr bool has_active_rows = requires(const S& solver) { solver.active_row(0U, 0U); };
+
+    /** @brief Whether one of the rows from @p first up to @p last was active in the last solve of a solver that says it (has_active_rows). */
+    template<typename S>
+    [[nodiscard]] static constexpr bool active_row(const S& solver, size_t first, size_t last) {
+        return solver.active_row(first, last);
+    }
+
     /** @brief Whether the law @p L holds a limit of the option kind @p Kind: its holds_limit<Kind>, or true for a law that does not say. */
     template<typename L, typename Kind>
     static constexpr bool holds_limit = [] {
@@ -154,7 +165,7 @@ struct Access {
         return law.actuator_move();
     }
 
-    /** @brief Whether the law @p L says that a limit inside it kept it from its reference, reference_cut(): a Cascade. */
+    /** @brief Whether the law @p L says that a limit inside it kept it from its reference, reference_cut(): a Cascade, or an LQ law or an MPC with a limit on a state or an output that it can tell. */
     template<typename L>
     static constexpr bool has_reference_cut = requires(const L& law) { law.reference_cut(); };
 

@@ -1199,6 +1199,17 @@ public:
         return result;
     }
 
+    /** @brief Whether one of the rows from @p first up to @p last, itself left out, was active in the last solve, on either side and with a positive multiplier: the next one's hint. */
+    [[nodiscard]] constexpr bool active_row(size_t first, size_t last) const {
+        bool any = false;
+        for (size_t a = 0; a < hint_count_; ++a) {
+            const size_t side = hint_[a];
+            const size_t row = (side < NI) ? side : side - NI;
+            any = any || (row >= first && row < last);
+        }
+        return any;
+    }
+
     /** @brief Take what @p other knows of its rows, another A of this size, and keep this one's last active set as the next hint. */
     constexpr void take_rows(const WarmStart& other) {
         rows_ = other.rows_;

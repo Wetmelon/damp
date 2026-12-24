@@ -178,7 +178,7 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
     requires(!design_option<Next>)
 [[nodiscard]] constexpr auto augment_with(const Inner& law, const damp::tuple<Terms...>& terms, const Next& next, const Rest&... rest) {
     return [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
-        return augment_with(law, damp::tuple<Terms..., Next>{damp::get<I>(terms)..., next}, rest...);
+        return augment_with(law, damp::tuple<Terms..., design_alone_t<Next>>{damp::get<I>(terms)..., design_alone(next)}, rest...);
     }(damp::make_index_sequence<sizeof...(Terms)>{});
 }
 
@@ -247,7 +247,7 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  */
 template<typename Inner, typename... Rest>
 [[nodiscard]] constexpr auto augment(const Inner& law, const Rest&... rest) {
-    return detail::augment_with(law, damp::tuple<>{}, rest...);
+    return detail::augment_with(detail::design_alone(law), damp::tuple<>{}, rest...);
 }
 
 /**
@@ -302,8 +302,9 @@ template<typename Inner, typename... Rest>
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), ch. 5: feedforward
  */
-template<typename Inner, typename Forward, typename... Opts>
-[[nodiscard]] constexpr auto feedforward(const Inner& law, const Forward& ff, const Opts&... opts) {
+template<typename LawDesign, typename Forward, typename... Opts>
+[[nodiscard]] constexpr auto feedforward(const LawDesign& law, const Forward& ff, const Opts&... opts) {
+    using Inner = detail::design_alone_t<LawDesign>;
     constexpr bool kLaw = detail::sum_takes_law<Inner>;
     constexpr bool kForward = detail::feedforward_takes<Forward>;
     detail::check_map_last<Inner>();
@@ -329,9 +330,9 @@ template<typename Inner, typename Forward, typename... Opts>
             const T         gain = static_cast<T>(ff);
             FirResult<1, T> tap{.b = {gain}, .n_taps = 1, .Ts = detail::law_period(law)}; // a filter with one tap
             static_cast<void>(detail::set_status(tap, damp::isfinite(gain) ? DesignStatus::ok : DesignStatus::invalid_parameter));
-            return detail::sum_of(law, damp::tuple<FirResult<1, T>>{tap}, DesignStatus::ok, opts...);
+            return detail::sum_of(detail::design_alone(law), damp::tuple<FirResult<1, T>>{tap}, DesignStatus::ok, opts...);
         } else {
-            return detail::sum_of(law, damp::tuple<Forward>{ff}, detail::signal_filter(ff).stable ? DesignStatus::ok : DesignStatus::bad_filter, opts...);
+            return detail::sum_of(detail::design_alone(law), damp::tuple<Forward>{ff}, detail::signal_filter(ff).stable ? DesignStatus::ok : DesignStatus::bad_filter, opts...);
         }
     } else {
         return SumResult<double, Inner>{}; // the message says why: nothing further
