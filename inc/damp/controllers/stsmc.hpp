@@ -172,8 +172,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * This overload takes the bound @f$L@f$ and sets @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, a
  * standard sufficient choice (Levant; Moreno and Osorio). It multiplies both by the spec's
  * `gain_factor`, at least 1, for robustness to model error. The scalar type follows `Ts` in both
- * overloads, so braces need no template argument. An option other than one `ActuatorLimits` and one
- * `ActuatorRateLimits`, each on one input, does not compile.
+ * overloads, so braces need no template argument.
  *
  * Set `k_lin > 0` for a noisy measurement, or for a higher-order or under-modelled actuator such as
  * a hydraulic swash-plate stage. That selects the generalized super-twisting algorithm. Its linear
@@ -199,6 +198,9 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * - `ActuatorRateLimits`: limits the command's rate, and `v` holds against that clamp too.
  * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The command is
  *   `u_op` plus the super-twisting terms, and the limits are absolute.
+ *
+ * It takes no `Handover`, as there is nothing left to fade: `track()` sets the integral `v` so that the next command is
+ * the input tracked, clamped into the actuator limits.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

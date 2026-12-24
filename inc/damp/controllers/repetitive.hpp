@@ -233,7 +233,7 @@ constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const Repet
     return out;
 }
 
-/** @brief The options design::repetitive takes: its robustness filter. A plug-in add-on is clamped with the law it adds to, and takes no limits. */
+/** @brief The options design::repetitive takes: its robustness filter. A plug-in add-on is clamped with the law it adds to, and takes no limits, point, or Handover. */
 using repetitive_options = option_set<kind::RobustnessFilter>;
 
 /** @brief The robustness filter's taps a repetitive design with the options @p Opts holds: a BinomialFilter's MaxHalfWidth, 0 for the scalar Q. */
@@ -301,6 +301,10 @@ inline constexpr size_t repetitive_taps = [] {
  * - `BinomialFilter`: the robustness filter, a zero-phase binomial FIR of half-width M, its taps
  *   scaled by the spec's `q`. The lead in samples plus M must be below N, and `N + M` within a
  *   `MaxPeriod` named.
+ *
+ * It takes no limits, `OperatingPoint`, or `Handover`, as it adds a correction to a law and never drives the plant alone.
+ * Give the point and the `Handover` to that law's design, and the `ActuatorLimits` and `ActuatorRateLimits` to
+ * `design::augment(law, rep, opts...)`, which clamps the sum and holds both against it.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

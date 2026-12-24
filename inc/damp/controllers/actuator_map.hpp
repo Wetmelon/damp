@@ -301,6 +301,9 @@ template<typename T, typename... Opts>
  *   plans over limits of its own, in its unit, so give it both.
  * - `ActuatorRateLimits`: the actuator's, in its own unit per second. A step across a dead zone takes time under them.
  *
+ * It takes no `Require`: one on the law's own design covers the loop that runs, where the curve and the edges are the
+ * actuator's. Ask it for a `.gain_margin_db` that covers what they are off by.
+ *
  * @par Errors
  * - `invalid_parameter`: the curve's commands do not increase strictly, its outputs are not strictly monotonic,
  *   a limit is past the curve's ends, a dead zone does not hold 0, a limit is not a box, or a number is not finite.

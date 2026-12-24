@@ -130,6 +130,10 @@ struct [[nodiscard]] WithMargins : Result {
  * A design given a design::Require computes the same margins and carries them as its result's
  * `margins`.
  *
+ * A `design::series` runs its law's loop behind its filter: `loop_margins(plant, res.law, MeasurementFilter{res.filter})`
+ * measures it, as on a loop with one input and one output a filter on the command and one on the reading
+ * have the same margins.
+ *
  * @par Algorithm
  * At each of 256 frequencies log-spaced over eight decades, up to the Nyquist frequency π/Ts (on a
  * continuous loop, up to ten times a bound on the closed loop's poles, its largest row sum), and at

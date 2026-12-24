@@ -32,7 +32,8 @@ namespace damp::design::detail {
  *
  * An option of another kind, a second one of a kind, or a limit on two inputs does not compile,
  * each with its message. On a law that takes an AntiWindup (pid, pr) an IntegralAction, the LQ
- * designs' integrators, is refused with a message that names the AntiWindup in its place.
+ * designs' integrators, is refused with a message that names the AntiWindup in its place, and on one
+ * that takes an OptimumLimits (esc) an OperatingPoint, with one that says the law finds its own.
  */
 template<typename Options, typename... Opts>
 consteval void check_siso_options() {
@@ -42,7 +43,7 @@ consteval void check_siso_options() {
         "This law's integral is a term of its own (a PID's I term, a PR's resonators), so it takes no IntegralAction, which adds integrators to an LQ law. "
         "IntegralLimits{.lower = lo, .upper = hi} bounds the term, and AntiWindup{.tracking_time = ...} sets how it meets a clamp, on both."
     );
-    constexpr bool kPoint = !Options::template takes<kind::OperatingPoint> && (option_count<kind::OperatingPoint, Opts...> > 0);
+    constexpr bool kPoint = Options::template takes<kind::OptimumLimits> && (option_count<kind::OperatingPoint, Opts...> > 0);
     static_assert(
         !kPoint,
         "An extremum-seeking law finds its operating point itself, so it takes none to work about: "

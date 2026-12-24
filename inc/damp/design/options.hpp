@@ -796,19 +796,21 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
-            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a repetitive controller runs under design::augment's, "
+            "and a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, series, augment, feedforward, and actuator_map, not of this design "
-            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, series, augment, feedforward, and actuator_map, not of this design; "
+            "a repetitive controller runs under design::augment's (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, and mhe with a disturbance model, and "
-            "of design::adrc, dob, and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "of design::adrc, dob, and innovation_dob, not of this design; clamp an ESO's where you use it, disturbance_estimate() "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OptimumLimits>) {
         static_assert(
@@ -819,8 +821,9 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::Handover>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "Handover fades a law's first command after track(): an option of design::state_feedback, adrc, pid, pr, and the lead-lag designs, not of "
-            "this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "Handover fades a law's first command after track(): an option of design::state_feedback, adrc, pid, smith_predictor, pr, and the lead-lag designs, not of "
+            "this design. A super-twisting law's integral holds all of the input tracked, an ActuatorRateLimits ramps an SMC's command from it, and a "
+            "composite hands over with its law's Handover (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
         static_assert(
@@ -873,7 +876,15 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "MeasurementFilter puts the filter on the reading in the loop a law is tuned on: an option of design::pid, lead, lag, lead_lag, smith_predictor, and "
             "loop_margins, not of this design. An estimator reads the raw reading, ahead of a filter that the firmware runs, and a design on a StateSpace takes a "
-            "continuous filter in its plant, series(plant, filter) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "continuous filter in its plant, series(plant, filter); loop_margins(plant, res, MeasurementFilter{...}) measures an ADRC behind one "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::Require>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "Require checks the margins of a law's loop on the plant it is designed on: an option of design::state_feedback, mpc, pid, smith_predictor, lead, lag, "
+            "lead_lag, and adrc, not of this design. Give it to a composite's own law, and where design::series puts a filter in that loop, give the law's design "
+            "MeasurementFilter{filter} beside it (option_of_kinds<the option given, kind::...> names the kinds this design takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
         static_assert(
@@ -1011,7 +1022,8 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, mpc, pid, lead, lag, lead_lag, pr, smc, stsmc, adrc, smith_predictor, observer, kalman, mhe, "
-            "state_feedforward and output_inverse, and of the sampled simulations, not of this design: here the model is in deviations from its point, and so is the law "
+            "state_feedforward and output_inverse, and of the sampled simulations, not of this design: a composite works about its law's point, "
+            "and elsewhere the model is in deviations from its point, and so is the law "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {

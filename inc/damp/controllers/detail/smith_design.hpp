@@ -15,6 +15,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/detail/pid_tuning.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
@@ -36,7 +37,11 @@ namespace detail {
  *        which is the predictor's own positional argument. The Require and the MeasurementFilter are the
  *        predictor's; it forwards the others to design::pid and its check.
  */
-using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>;
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Handover, kind::Require>;
+
+/** @brief What a predictor designed with the options @p Opts holds beyond its model, its primary's: an operating point, a handover's fade. */
+template<typename... Opts>
+inline constexpr Holds smith_parts = part_if(option_count<kind::OperatingPoint, Opts...> > 0, Holds::point) | part_if(pid_handover<Opts...>, Holds::handover);
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -90,7 +95,7 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  * where a model without the filter leaves the whole lag in the primary's feedback.
  */
 template<typename T, size_t N, typename S, typename Primary, typename Filter, typename... Opts>
-constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_design(
+constexpr SmithPredictorResult<T, N, smith_parts<Opts...>> smith_design(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
@@ -119,7 +124,7 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
         "its primary is tuned on the delay-free plant and takes none."
     );
     constexpr bool kPointed = detail::option_count<kind::OperatingPoint, Opts...> > 0;
-    using Result = SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>;
+    using Result = SmithPredictorResult<T, N, detail::smith_parts<Opts...>>;
     FOPDT<T>           read{.K = model.K, .L = detail::channel_seconds<T>(delay.seconds, 0), .tau = model.tau}; // the plant with its delay, as the reading shows it
     const DesignStatus through = detail::read_through(read, filter, Ts);
     const T            seconds = read.L;

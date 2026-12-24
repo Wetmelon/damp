@@ -110,7 +110,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |  |  |  |  |
 | `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
 | `MeasurementFilter` | ✓ |  | ✓ |  |  |  |  |  | ✓ |  |  |  |  |
-| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |
+| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  | ✓ |  |  |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
@@ -121,9 +121,13 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |  |  |  |  |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too. Its `Require` and its `MeasurementFilter` are its own and not forwarded to the primary: the first is checked on the loop it runs, and the second goes in its delayed model.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too. Its `Require` and its `MeasurementFilter` are its own and not forwarded to the primary: the first is checked on the loop it runs, and the second goes in its delayed model.
 - `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it. Its `MeasurementFilter` is the filter on the reading, in the same loop, as it is on `lead`, `lag`, and `lead_lag` on a plant; those from a spec or gains alone refuse it.
 - The `OperatingPoint` of `pr`, `smc`, `stsmc`, and the lead-lag designs is the loop's, `{.x = {}, .u, .y}`: the command is `u_op` plus the law's own terms, and y_op cancels in r − y. `lead`, `lag`, `lead_lag`, and `adrc` also take the point of a `StateSpace`, or a linearization as the plant. `pid` takes none with gains given as `Parallel` or `Standard`, and an ESC finds its own.
+- `repetitive` adds its correction to a law, which has the point and the `Handover`; `augment` clamps the two together.
+- `smc` takes no `Handover`, as the offset that fades would be a disturbance to it, and `stsmc` none, as its integral holds all of the input tracked.
+- `adrc` takes no `MeasurementFilter`, as its observer filters the reading: `loop_margins(plant, res, MeasurementFilter{filter})` measures it behind one.
+- `series`, `augment`, `feedforward`, and `actuator_map` have no plant to check a `Require` on. One on the law's own design covers the loop that runs under a `feedforward`, and under an `actuator_map` whose curve is the actuator's. It does not cover a `series`' filter, unless the law's design has it as its `MeasurementFilter`, nor the terms of an `augment`. `loop_margins(plant, res.law, MeasurementFilter{res.filter})` measures a `series`.
 
 ### LQ and MPC
 

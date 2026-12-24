@@ -80,11 +80,12 @@ class Xml:
 
     def design(self, name: str, params: str, brief: str = "", returns: str = "FixResult", concepts: dict[str, str] = {}, **said: str) -> None:
         """An overload of design::@p name: its parameters as `Plant<T> sys, double Ts, Opts... opts`, the text of a @param by its
-        name, and the items of an @par list by its title, Errors=\"`bad`: why; `worse`: why\". @p concepts constrains its
+        name, and the items of an @par list by its title, Errors=\"`bad`: why; `worse`: why\", a paragraph after them past a |. @p concepts constrains its
         type parameters by name, {"Sys": "StateSpaceModel"}."""
         ps = [p.rsplit(" ", 1) for p in re.split(r",\s*(?![^<]*>)", params)]
         items = lambda s: "".join(f"<listItem><blocks><paragraph>{text(x.strip())}</paragraph></blocks></listItem>" for x in s.split(";"))  # noqa: E731
-        sections = "".join(f"<heading>{text(k)}</heading><list><items>{items(v)}</items></list>" for k, v in said.items() if k in gen_site.SECTIONS)
+        after = lambda s: f"<paragraph>{text(s.strip())}</paragraph>" if s else ""  # noqa: E731
+        sections = "".join(f"<heading>{text(k)}</heading><list><items>{items(v.partition('|')[0])}</items></list>{after(v.partition('|')[2])}" for k, v in said.items() if k in gen_site.SECTIONS)
         docs = "".join(f"<param><name>{n}</name>{text(said[n])}</param>" for _, n in ps if n in said)
         tps = "".join(f"<type><name>{n}</name><keyKind>class</keyKind><constraint><identifier><identifier>{k}</identifier></identifier></constraint></type>" for n, k in concepts.items())
         template = f"<template><params>{tps}</params></template>" if tps else ""
@@ -290,6 +291,16 @@ class Overloads(unittest.TestCase):
         d = gen_site.Design("one", x.corpus())
         self.assertEqual({n: [gen_site.plain_text(h) for h in hs] for n, hs in d.option_notes.items()},
                          {"Limits": ["On u"], "Noise": ["Without Ts: Per sample", "With Ts: A density"]})
+
+    def test_option_left_out(self) -> None:
+        """A paragraph after the options, which says why the design takes none of a kind, closes the section, once for every form that says it."""
+        x = library()
+        for params in ("Cost cost, Opts... opts", "StateSpace<T> plant, Cost cost, Opts... opts"):
+            x.design("one", params, Options="`Limits`: on u|It takes no `Noise`: it reads none.")
+        c = x.corpus()
+        c.lists = {"one": Listed("kind::Limits")}
+        page = design_page(gen_site.Design("one", c), "kind::Limits")
+        self.assertEqual(gen_site.plain_text(page.split('<h2 id="opt">', 1)[1].split("<h2 ", 1)[0]).count("It takes no Noise: it reads none."), 1)
 
 
     def test_empty_pack(self) -> None:

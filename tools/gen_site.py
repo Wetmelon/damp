@@ -2360,6 +2360,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             note = f'<div class="note">{"".join(named(h) for h in said)}</div>' if said else ""
             if rs:
                 opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>{note}' + "".join(option_row(r, said) for r in rs) + "</div>"
+    # A paragraph after the list says which option of its siblings the design leaves out, and what to use: it has no row to go in.
+    opt += "".join(dict.fromkeys(blocks([b for b in secs.get("Options", []) if b.tag != "list"], c) for _, secs in d.parts))
     section("opt", "Options", opt, toc, body)
 
     # One entry per type the forms return, its text from the first form that says it: a design whose form with Ts

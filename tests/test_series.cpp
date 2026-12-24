@@ -19,6 +19,8 @@
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/anti_windup.hpp"
+#include "damp/design/margins.hpp"
+#include "damp/design/measurement_filter.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/biquad.hpp"
@@ -154,9 +156,46 @@ Held held_long(L law, const StateSpace<NX, 1, 1>& sys, T far, T near, const Tick
     return out;
 }
 
+// A law whose Require passes on its own loop, and behind a low-pass that its design does not know of.
+constexpr auto kSlowFilter = design::lowpass_1st({.cutoff = 2.0}, kTs);
+constexpr auto kShape = design::LoopShape{.crossover = 10.0, .phase_margin = 60.0};
+constexpr auto kChecked = design::pid(kLag, kTs, kShape, design::Require{.phase_margin = 55});
+constexpr auto kUnchecked = design::series(kChecked, kSlowFilter);
+constexpr auto kBehind = design::loop_margins(kLag, kUnchecked.law, design::MeasurementFilter{kUnchecked.filter});
+static_assert(kChecked && kUnchecked && kBehind.success);
+static_assert(kChecked.margins.phase_margin > 55.0 && kBehind.phase_margin < 30.0);
+static_assert(![]<typename R>(const R&) { return requires(const R& r) { r.margins; }; }(kUnchecked.law)); // the composite carries no certificate that its filter voids
+// With the filter in the law's design, its Require checks the loop that the series runs.
+constexpr auto kKnown = design::pid(kLag, kTs, design::LoopShape{.crossover = 4.0, .phase_margin = 60.0}, design::MeasurementFilter{kSlowFilter}, design::Require{.phase_margin = 55});
+static_assert(kKnown && kKnown.margins.phase_margin == design::loop_margins(kLag, design::series(kKnown, kSlowFilter).law, design::MeasurementFilter{kSlowFilter}).phase_margin);
+
+/** @brief How much larger the output of kUnchecked's loop on kLag is after 30 s than after 10 s, the plant's input scaled by @p gain. */
+double growth(double gain) {
+    const auto              plant = *discretize(kLag, kTs);
+    Law<kUnchecked, double> law;
+    double                  x = 1.0;
+    double                  early = 0.0;
+    double                  late = 0.0;
+    for (int k = 0; k < 3000; ++k) {
+        x = (plant.A(0, 0) * x) + (plant.B(0, 0) * gain * law.step(0.0, x));
+        double& peak = (k < 1000) ? early : late;
+        if (k >= 2500 || (k >= 500 && k < 1000)) {
+            peak = damp::max(peak, damp::abs(x));
+        }
+    }
+    return late / early;
+}
+
 } // namespace
 
 TEST_SUITE("Series") {
+    TEST_CASE("the loop that runs has the margins of the law behind the filter, which loop_margins measures, and not its Require's") {
+        const double limit = damp::pow(10.0, kBehind.gain_margin_db / 20.0);
+        CHECK(growth(0.9 * limit) < 1.0);
+        CHECK(growth(1.1 * limit) > 1.0);
+        CHECK(kBehind.gain_margin_db > kChecked.margins.gain_margin_db + 6.0); // the law's own margins are another loop's, this one's too low and its phase margin too high
+    }
+
     TEST_CASE_TEMPLATE("it is its parts wired by hand, with one report a tick, on every spelling", T, float, double) {
         const double tol = 512.0 * static_cast<double>(eps<T>());
         const auto   ref = [](int k) { return (k % 300 < 150) ? T{1} : static_cast<T>(-0.5); };

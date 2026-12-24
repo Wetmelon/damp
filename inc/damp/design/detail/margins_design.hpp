@@ -1088,7 +1088,7 @@ consteval bool check_loop_margins() {
         static_assert(
             !damp::is_same_v<R, R>,
             "loop_margins(plant, res, opts...) takes a linear law's design: the result of design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback or "
-            "mpc, which has a to_state_space()."
+            "mpc, which has a to_state_space(). The loop of design::series is its law's behind its filter: loop_margins(plant, res.law, MeasurementFilter{res.filter})."
         );
         return false;
     } else {

@@ -34,7 +34,7 @@ namespace design {
 /**
  * @brief Holds a law's design, the filter's on its command, and the limits after the filter, checked together.
  *
- * It deploys as a `Law`, as each of its parts does.
+ * It deploys as a `Law`, as each of its parts does. `law` is without the margins of a `Require`, as they do not count the filter.
  *
  * @tparam T      The law's scalar
  * @tparam Inner  The law's design
@@ -96,9 +96,10 @@ using series_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * one input, or another composite law. A law with several inputs is refused at compile time; run a filter
  * on each command after the law's tick, and report the input applied with `back_calculate`.
  *
- * The filter is inside the feedback loop, so its lag takes phase from the law's margins. Give the same
- * filter to `design::pid` as a `MeasurementFilter`: on a loop with one input and one output a filter on the
- * command and one on the reading have the same margins. `design::loop_margins` takes it too.
+ * The filter is inside the feedback loop, so its lag takes phase from the law's margins, and those of the law's
+ * own design are not the ones of the loop that runs. Give the same filter to the law's design as a
+ * `MeasurementFilter`, which `design::pid` and the lead-lag designs take: on a loop with one input and one output
+ * a filter on the command and one on the reading have the same margins.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -114,6 +115,10 @@ using series_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * - `ActuatorLimits`: the actuator's, on the filter's output. Give them here and not to the law: the law's
  *   own limits bound what it asks of the filter, and hold it before the actuator is at its limit.
  * - `ActuatorRateLimits`: the actuator's, on the filter's output.
+ *
+ * It takes no `Require`, as it has no plant to close the loop on, and one on the law's design alone does not cover
+ * the filter. Give that design `MeasurementFilter{filter}` beside its `Require`, or, for any law that reads the
+ * plant's output, measure the loop with `design::loop_margins(plant, res.law, MeasurementFilter{res.filter})`.
  *
  * @par Errors
  * - `bad_filter`: the filter is not stable, or its gain at DC is not above 0. Behind a high-pass, a constant

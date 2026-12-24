@@ -197,7 +197,7 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * share, and so is a second law with an integral, such as a PID as a term: how two integrals of one error
  * share a command is not determined.
  *
- * Each term is in the feedback loop, so it changes the law's margins, and the design does not check them.
+ * Each term is in the feedback loop, so the margins of the law's own design are not the ones of the loop that runs.
  *
  * @code
  * constexpr double     kTs = 1e-3;
@@ -213,6 +213,10 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * @par Options
  * - `ActuatorLimits`: the actuator's, on the sum. Give them here and not to the parts.
  * - `ActuatorRateLimits`: the actuator's, on the sum.
+ *
+ * It takes no `Require`, and one on the law's design does not cover the terms, nor does `design::loop_margins` take a
+ * sum. Where the loop has to hold a margin, reject a load inside the law: `design::adrc` and `design::state_feedback`
+ * with an `InputDisturbance` take a `Require` on the whole loop.
  *
  * @par Errors
  * - `invalid_sample_time`: a term is designed at another sample period than the law.
@@ -282,6 +286,8 @@ template<typename Inner, typename... Rest>
  * @par Options
  * - `ActuatorLimits`: the actuator's, on the sum. Give them here and not to the law.
  * - `ActuatorRateLimits`: the actuator's, on the sum. A step of r through a gain steps the command.
+ *
+ * It takes no `Require`: F is outside the feedback loop, so one on the law's own design covers the loop that runs.
  *
  * @par Errors
  * - `bad_filter`: the filter is not stable.

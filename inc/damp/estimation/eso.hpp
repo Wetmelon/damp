@@ -168,6 +168,10 @@ struct [[nodiscard]] ESOResult {
  * @param opts No option yet: the pack keeps the shape every design shares, and an option given here does not compile.
  * @return The design, an @ref ESOResult, with β, Φ, Γ, L, and the status.
  *
+ * @par Options
+ * It takes no `DisturbanceLimits`, which `design::adrc` takes: clamp `disturbance_estimate()` where you use it. The
+ * observer takes the input the plant received, so its estimate does not wind up behind that clamp.
+ *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
  * - `invalid_parameter`: `bandwidth` is not finite and positive; `b0` is not finite; the product
