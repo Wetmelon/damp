@@ -1,7 +1,7 @@
 // expect-error: an end gives more than the limits can hold
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// An acceleration at the start of a trapezoidal move (trajectory/trajectory_design.hpp, refuse_move).
+// An acceleration at the start of a trapezoidal move (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

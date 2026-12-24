@@ -13,7 +13,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/segment.hpp"
@@ -106,6 +105,87 @@ struct [[nodiscard]] ScurveResult {
     /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
     template<typename U>
     constexpr ScurveResult<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/** @brief Holds one phase of a snap-limited S-curve, of constant snap, with the state at its start. */
+template<typename T = double>
+struct SnapSegment {
+    T start_time{T{0}};   ///< When the phase starts [s]
+    T duration{T{0}};     ///< Its length [s]
+    T position{T{0}};     ///< At the start [LU]
+    T velocity{T{0}};     ///< At the start [LU/s]
+    T acceleration{T{0}}; ///< At the start [LU/s²]
+    T jerk{T{0}};         ///< At the start [LU/s³]
+    T snap{T{0}};         ///< Throughout [LU/s⁴]
+
+    /** @brief Returns the state @p tau after the phase starts. */
+    [[nodiscard]] constexpr TrajectoryState<T> state(T tau) const {
+        const T half = static_cast<T>(0.5);
+        const T sixth = static_cast<T>(1.0 / 6.0);
+        return {
+            .position = position + (tau * (velocity + (tau * ((half * acceleration) + (tau * ((sixth * jerk) + (static_cast<T>(1.0 / 24.0) * snap * tau))))))),
+            .velocity = velocity + (tau * (acceleration + (tau * ((half * jerk) + (sixth * snap * tau))))),
+            .acceleration = acceleration + (tau * (jerk + (half * snap * tau))),
+            .jerk = jerk + (snap * tau),
+        };
+    }
+
+    /** @brief Returns the phase that follows this one, with its start alone. */
+    [[nodiscard]] constexpr SnapSegment next() const {
+        const TrajectoryState<T> then = state(duration);
+        return {.start_time = start_time + duration, .position = then.position, .velocity = then.velocity, .acceleration = then.acceleration, .jerk = then.jerk};
+    }
+
+    /** @brief Converts the segment to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr SnapSegment<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief Holds a planned snap-limited S-curve, its phases of constant snap, for a Trajectory to play.
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct [[nodiscard]] SnapLimitedResult {
+    static constexpr size_t kMaxSegments = 15; ///< Phases a move has at most: each end of the window passes the S-curve's seven
+
+    damp::array<SnapSegment<T>, kMaxSegments> segments{}; ///< The phases that did not vanish, in order
+
+    size_t       count{0};                            ///< Segments in use
+    T            duration{T{0}};                      ///< Length of the move [s]
+    T            start_position{T{0}};                ///< Start position [LU]
+    T            start_velocity{T{0}};                ///< Start velocity [LU/s]
+    T            end_position{T{0}};                  ///< Target position [LU]
+    T            end_velocity{T{0}};                  ///< Target velocity [LU/s]
+    bool         success{false};                      ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+
+    /** @brief Returns true when the design succeeded. */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /**
+     * @brief Returns the state at time t. Outside [0, duration] the position and velocity of that end hold, at acceleration 0.
+     *
+     * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 4 halvings.
+     */
+    [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
+        if (success && t >= duration) {
+            return {.position = end_position, .velocity = end_velocity};
+        }
+        if (t <= T{0} || count == 0 || !success) {
+            return {.position = start_position, .velocity = start_velocity};
+        }
+        const size_t i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
+        return segments[i].state(t - segments[i].start_time);
+    }
+
+    /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
+    template<typename U>
+    constexpr SnapLimitedResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -336,91 +416,6 @@ constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
         return axis.success && detail::keeps(axis, limits[i]);
     });
 }
-
-} // namespace detail
-
-/** @brief Holds one phase of a snap-limited S-curve, of constant snap, with the state at its start. */
-template<typename T = double>
-struct SnapSegment {
-    T start_time{T{0}};   ///< When the phase starts [s]
-    T duration{T{0}};     ///< Its length [s]
-    T position{T{0}};     ///< At the start [LU]
-    T velocity{T{0}};     ///< At the start [LU/s]
-    T acceleration{T{0}}; ///< At the start [LU/s²]
-    T jerk{T{0}};         ///< At the start [LU/s³]
-    T snap{T{0}};         ///< Throughout [LU/s⁴]
-
-    /** @brief Returns the state @p tau after the phase starts. */
-    [[nodiscard]] constexpr TrajectoryState<T> state(T tau) const {
-        const T half = static_cast<T>(0.5);
-        const T sixth = static_cast<T>(1.0 / 6.0);
-        return {
-            .position = position + (tau * (velocity + (tau * ((half * acceleration) + (tau * ((sixth * jerk) + (static_cast<T>(1.0 / 24.0) * snap * tau))))))),
-            .velocity = velocity + (tau * (acceleration + (tau * ((half * jerk) + (sixth * snap * tau))))),
-            .acceleration = acceleration + (tau * (jerk + (half * snap * tau))),
-            .jerk = jerk + (snap * tau),
-        };
-    }
-
-    /** @brief Returns the phase that follows this one, with its start alone. */
-    [[nodiscard]] constexpr SnapSegment next() const {
-        const TrajectoryState<T> then = state(duration);
-        return {.start_time = start_time + duration, .position = then.position, .velocity = then.velocity, .acceleration = then.acceleration, .jerk = then.jerk};
-    }
-
-    /** @brief Converts the segment to another scalar type. */
-    template<typename U>
-    [[nodiscard]] constexpr SnapSegment<damp::remove_const_t<U>> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
- * @brief Holds a planned snap-limited S-curve, its phases of constant snap, for a Trajectory to play.
- * @tparam T Scalar type
- */
-template<typename T = double>
-struct [[nodiscard]] SnapLimitedResult {
-    static constexpr size_t kMaxSegments = 15; ///< Phases a move has at most: each end of the window passes the S-curve's seven
-
-    damp::array<SnapSegment<T>, kMaxSegments> segments{}; ///< The phases that did not vanish, in order
-
-    size_t       count{0};                            ///< Segments in use
-    T            duration{T{0}};                      ///< Length of the move [s]
-    T            start_position{T{0}};                ///< Start position [LU]
-    T            start_velocity{T{0}};                ///< Start velocity [LU/s]
-    T            end_position{T{0}};                  ///< Target position [LU]
-    T            end_velocity{T{0}};                  ///< Target velocity [LU/s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
-
-    /** @brief Returns true when the design succeeded. */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    /**
-     * @brief Returns the state at time t. Outside [0, duration] the position and velocity of that end hold, at acceleration 0.
-     *
-     * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 4 halvings.
-     */
-    [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
-        if (success && t >= duration) {
-            return {.position = end_position, .velocity = end_velocity};
-        }
-        if (t <= T{0} || count == 0 || !success) {
-            return {.position = start_position, .velocity = start_velocity};
-        }
-        const size_t i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
-        return segments[i].state(t - segments[i].start_time);
-    }
-
-    /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
-    template<typename U>
-    constexpr SnapLimitedResult<damp::remove_const_t<U>> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-namespace detail {
 
 /** @brief Whether the phases of @p prof end at its target at rest, and keep the limits at each phase's start, to rounding. */
 template<typename T>

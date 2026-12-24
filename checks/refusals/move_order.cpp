@@ -1,7 +1,7 @@
 // expect-error: With Waypoints it takes a
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// Straight lines between waypoints, which have no design (trajectory/trajectory_design.hpp, refuse_move).
+// Straight lines between waypoints, which have no design (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

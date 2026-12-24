@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A Smith predictor about a point, closed on a plant that does not carry the point
-// (design/close_loop.hpp, point_has_states).
+// (design/detail/close_loop_design.hpp, point_has_states).
 #include "plants.hpp"
 
 constexpr auto kPlant = design::linearize(
