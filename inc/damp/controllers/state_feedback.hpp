@@ -244,7 +244,8 @@ namespace design {
  * - `not_stabilizable`: `(A, B)` is not stabilizable, the loop `A − B·K` of a `Gain`, integrators
  *   included, is not Schur stable (Hurwitz for the continuous gain), or the error dynamics
  *   `(I − M·C)·A` of an `ObserverGain` are not Schur stable.
- * - `not_converged`: the Riccati solve or a target's least-squares solve does not converge.
+ * - `not_converged`: the Riccati solve or a target's least-squares solve does not converge, or rounding keeps
+ *   the gain from settling, as it can in `float` where an input barely reaches a slow mode.
  * - `singular`: `R + BᵀSB` is not positive definite (the discrete LQ gain), the target's steady
  *   state is not unique (as many tracked outputs as inputs), or none holds every `y_ref` (fewer
  *   tracked outputs than inputs). Also a rank-deficient
@@ -275,7 +276,9 @@ namespace design {
  *
  * @par Algorithm
  * The LQ gain solves the algebraic Riccati equation on the law's model: the plant, then the delay
- * states of an `InputDelay`, then the integrators. Poles are placed through their eigenvectors.
+ * states of an `InputDelay`, then the integrators. With several states of very different cost the solution
+ * is right only relative to its largest entry, so on a sampled plant it is then refined as the cost of its own
+ * gain, which keeps the digits of the others, in `float` too. Poles are placed through their eigenvectors.
  * With several inputs the eigenvectors are turned apart, which lowers the condition number of the
  * eigenvector matrix, and so how far the poles move when the plant differs from the model. A pole
  * repeated more times than there are inputs takes Jordan chains. Clustered poles on one input take

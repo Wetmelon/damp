@@ -1320,15 +1320,17 @@ template<size_t N, size_t M, typename T>
 }
 
 /**
- * @brief The least standard deviation of each state that is more than rounding in A_cl P A_clᵀ: 4·N·ε times the terms that A_cl sums into it
+ * @brief The least standard deviation of each state that is more than rounding in A_cl P A_clᵀ + W Wᵀ: 4·N·ε times the
+ *        terms that A_cl sums into it, and the @p terms that cancel in W
  *
  * All that a state no noise moves has for one, such as a late reading of a combination that stays put.
  */
 template<size_t N, typename T>
-constexpr ColVec<N, T> least_deviations(const Matrix<N, N, T>& Acl, const Matrix<N, N, T>& P) {
-    ColVec<N, T> out{};
+constexpr ColVec<N, T> least_deviations(const Matrix<N, N, T>& Acl, const Matrix<N, N, T>& P, const ColVec<N, T>& terms) {
+    constexpr T  kRounding = static_cast<T>(4 * N) * eps<T>();
+    ColVec<N, T> out = terms * kRounding;
     for (size_t j = 0; j < N; ++j) {
-        const T deviation = static_cast<T>(4 * N) * eps<T>() * damp::sqrt(damp::max(P(j, j), T{0}));
+        const T deviation = kRounding * damp::sqrt(damp::max(P(j, j), T{0}));
         for (size_t i = 0; i < N; ++i) {
             out[i] += damp::abs(Acl(i, j)) * deviation;
         }
@@ -1438,11 +1440,15 @@ template<size_t N, typename T>
  * An E₀ at rounding leaves P as it is, which most designs in double do: that costs no sum. A zero pivot of S₀ is
  * no coordinate, and the solution is then summed as it is (summed_covariance()).
  *
+ * @param P The solution's approximation, such as a Riccati solver's
+ * @param F The closed loop
+ * @param W A factor of the noise
+ * @param terms The size of the terms that cancel in each row of W: 0 where none do
  * @return How far P moved (covariance_move()). Empty, with P as it was, for an F that is not stable to rounding.
  */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr damp::optional<T> settle_covariance(Matrix<N, N, T>& P, const Matrix<N, N, T>& F, const Matrix<N, M, T>& W) {
-    const ColVec<N, T>              least = least_deviations(F, P);
+[[nodiscard]] constexpr damp::optional<T> settle_covariance(Matrix<N, N, T>& P, const Matrix<N, N, T>& F, const Matrix<N, M, T>& W, const ColVec<N, T>& terms = {}) {
+    const ColVec<N, T>              least = least_deviations(F, P, terms);
     damp::optional<Matrix<N, N, T>> next{};
     if (Matrix<N, N, T> S0{}; factor_covariance(P, S0)) {
         bool            full = true;
@@ -1778,6 +1784,61 @@ template<size_t NX, size_t NU, typename T = double>
 }
 
 /**
+ * @brief Refines an LQ design's S and K (settle_riccati()): S as the cost of the law u = −K x, then the K of that S, and
+ *        at the end the poles of a K that moved
+ *
+ * S = (A − B K)ᵀ S (A − B K) + W Wᵀ, with W Wᵀ the stage cost [I −Kᵀ] [Q N; Nᵀ R] [I −Kᵀ]ᵀ, factored as a whole. A cost
+ * that is positive semidefinite only to the solver's rounding does not factor, and keeps the solver's S.
+ */
+template<size_t NX, size_t NU, typename T>
+constexpr DesignStatus settle_cost(
+    LQRResult<NX, NU, T>&    out,
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N
+) {
+    constexpr size_t  NZ = NX + NU;
+    Matrix<NZ, NZ, T> cost{};
+    mat::block<NX, NX>(cost, 0, 0) = Q;
+    mat::block<NX, NU>(cost, 0, NX) = N;
+    mat::block<NU, NX>(cost, NX, 0) = N.t();
+    mat::block<NU, NU>(cost, NX, NX) = R;
+    Matrix<NZ, NZ, T> factor{};
+    if (!factor_covariance(cost, factor)) {
+        return DesignStatus::ok;
+    }
+    const Matrix<NX, NZ, T> on_x = mat::block<NX, NZ>(factor, 0, 0);
+    const Matrix<NU, NZ, T> on_u = mat::block<NU, NZ>(factor, NX, 0);
+
+    ColVec<NX, T> terms{}; // on_x and Kᵀ on_u cancel for a cost on an output that u can hold at 0: S is then 0
+    for (size_t i = 0; i < NX; ++i) {
+        terms[i] = damp::sqrt(damp::max(Q(i, i), T{0}));
+    }
+
+    bool               moved = false; // K, and the closed loop with it
+    const DesignStatus status = settle_riccati<T>([&]() -> damp::optional<T> {
+        const auto move = settle_covariance(out.S, Matrix<NX, NX, T>((A - (B * out.K)).t()), Matrix<NX, NZ, T>(on_x - (out.K.t() * on_u)), terms);
+        const auto K = move ? lqr_gain(A, B, out.S, R, N) : damp::nullopt;
+        if (!K) {
+            return damp::nullopt;
+        }
+        moved = moved || !(*K == out.K);
+        out.K = *K;
+        return move;
+    });
+    if (status == DesignStatus::ok && moved) {
+        const auto poles = stability::closed_loop_poles(A, B, out.K);
+        if (!poles) {
+            return DesignStatus::not_converged;
+        }
+        out.e = *poles;
+    }
+    return status;
+}
+
+/**
  * @brief Discrete-time Linear-Quadratic Regulator design
  *
  * Computes the optimal state-feedback gain @f$ K @f$ that minimizes
@@ -1822,7 +1883,7 @@ constexpr LQRResult<NX, NU, T> discrete_lqr(
     out.K = K.value();
     out.S = sol.X;
     out.e = sol.e;
-    return set_status(out, DesignStatus::ok);
+    return set_status(out, settle_cost(out, A, B, Q, R, N));
 }
 
 /** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R, and N. */
