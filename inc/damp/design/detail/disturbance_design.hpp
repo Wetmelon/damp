@@ -39,24 +39,15 @@ template<size_t NX, typename T, typename... Opts>
     return option<kind::MeasuredDisturbance>(MeasuredDisturbance<NX, 0, T>{}, opts...);
 }
 
-/**
- * @brief Where a disturbance enters: @c Bd on the filter's model before the disturbance (NXE
- *        states), @c Cd on the readings, and @c Bd_c on the continuous plant (the Van Loan noise
- *        of a continuous design).
- */
+/** @brief Where a disturbance enters the model a design is on (NXE states: the plant's, then its delay states), and whether its channels were accepted. */
 template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
 struct DisturbanceChannels {
-    Matrix<NXE, ND, T> Bd{};   ///< Into the discrete state update of the filter's model
-    Matrix<NY, ND, T>  Cd{};   ///< Into the readings
-    Matrix<NX, ND, T>  Bd_c{}; ///< Into the continuous plant (Van Loan of the random walk)
+    Matrix<NXE, ND, T> Bd{};                     ///< Into the discrete state update of the model
+    Matrix<NY, ND, T>  Cd{};                     ///< Into the model's readings: none into a late one, whose delay states hold what d put in it
+    Matrix<NX, ND, T>  Bd_c{};                   ///< Into the plant, as given (on a continuous one, for the Van Loan of the random walk)
+    Matrix<NY, ND, T>  Cd_c{};                   ///< Into each reading when it is taken, as given
+    DesignStatus       status{DesignStatus::ok}; ///< ok, the model's refusal, or non_finite_model for a channel that is not finite
 };
-
-/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::non_finite_model, as the target's design does. */
-template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
-[[nodiscard]] constexpr bool finite_channels(const DisturbanceChannels<NX, NXE, NY, ND, T>& ch) {
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    return mat::all_of(ch.Bd, finite) && mat::all_of(ch.Cd, finite) && mat::all_of(ch.Bd_c, finite);
-}
 
 /**
  * @brief Where a disturbance d held over the period enters the model a design is on, d entering
@@ -71,20 +62,21 @@ template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
  * into the period loads (C·∫₀ˢ e^{Aη} dη·B_d + C_d)·d, whatever the input's delay, so a model
  * with both delays reads exactly the same d, and @c Cd keeps C_d on an output read at once, none
  * on a late one. Without an OutputDelay @c Cd is @p Cd.
- * @return The channels, @c Bd on the model's NX + delay_states rows and @c Bd_c = @p Bd; nullopt
- *         on a non-finite entry
+ * @return The channels, @c Bd on the model's NX + delay_states rows; status non_finite_model for a
+ *         non-finite entry, or one that overflows within the period
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Delay>
-[[nodiscard]] constexpr damp::optional<DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T>> held_channel(
+[[nodiscard]] constexpr DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T> held_channel(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     const Matrix<NX, ND, T>&                 Bd,
     const Matrix<NY, ND, T>&                 Cd,
     const Delay&                             delay
 ) {
-    constexpr size_t                                                     NOD = output_delay_states<Delay>;
-    DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T> out{.Cd = Cd, .Bd_c = Bd};
-    const auto                                                           finite = [](T v) { return damp::isfinite(v); };
+    constexpr size_t NOD = output_delay_states<Delay>;
+    using Channels = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T>;
+    Channels   out{.Cd = Cd, .Bd_c = Bd, .Cd_c = Cd};
+    const auto finite = [](T v) { return damp::isfinite(v); };
     if constexpr (ND == 0) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -92,7 +84,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(finite);
         return out; // none: no exponential to take
     } else if (!mat::all_of(Bd, finite) || !mat::all_of(Cd, finite)) {
-        return damp::nullopt; // the exponential would carry it; refused before
+        return Channels{.status = DesignStatus::non_finite_model}; // the exponential would carry it
     } else if constexpr (D == Domain::plant) {
         static_cast<void>(Ts);
         static_cast<void>(delay);
@@ -101,13 +93,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(delay);
         const auto d = ::damp::discretize(StateSpace<NX, ND, 1, T>{.A = sys.A, .B = Bd}, Ts);
         if (!d) {
-            return damp::nullopt;
+            return Channels{.status = DesignStatus::non_finite_model};
         }
         mat::block<NX, ND>(out.Bd, 0, 0) = d->B;
     } else {
         const auto d = ::damp::discretize(StateSpace<NX, ND, NY, T>{.A = sys.A, .B = Bd, .C = sys.C, .D = Cd}, Ts, delay.output);
         if (!d) {
-            return damp::nullopt;
+            return Channels{.status = DesignStatus::non_finite_model};
         }
         constexpr size_t first = NX + (input_delay_states<Delay> * NU); // the late readings' delay states, after the input's
         mat::block<NX, ND>(out.Bd, 0, 0) = mat::block<NX, ND>(d->B, 0, 0);
@@ -133,10 +125,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Delay&                             delay
 ) {
     const auto channel = held_channel<D>(sys, Ts, measured.Bd, Matrix<NY, NM, T>{}, delay);
-    if (!channel) {
+    if (channel.status != DesignStatus::ok) {
         return damp::nullopt;
     }
-    return channel->Bd;
+    return channel.Bd;
 }
 
 /** @brief @p left then @p right, side by side: the channels of an estimated disturbance, then a measured one's. */
@@ -312,126 +304,67 @@ template<size_t NI, size_t NY, typename T>
     return Ci;
 }
 
+/** @brief The channels of the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
+template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
+using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
+
 /**
- * @brief The channels a disturbance model enters through: into the discrete state update of the
- *        filter's @p model (the plant, then its delay states), into the readings, and into the
- *        continuous @p plant (Van Loan of the walk); none without a disturbance model
+ * @brief The channels the disturbance model @p spec enters through on @p m, the model of @p sys with
+ *        @p delay (sampled_model), which its filter and its target both read; none without one
  *        (Absent, TrackedOutputs).
  *
  * | Disturbance model | B_d | C_d |
  * | --- | --- | --- |
  * | InputDisturbance | the model's B: d adds to u, through any delay states, so on a model with them none of its walk acts within the period (B_d,c = 0) | the model's D |
  * | OutputDisturbance | 0 | I: a bias on each reading |
- * | PlantDisturbance | the model's G, off the delay states | the plant's H |
- * | CustomDisturbance | its B_d on the plant's states, ZOH'd on a continuous plant | its C_d (zero left out) |
+ * | PlantDisturbance | the plant's G | the plant's H |
+ * | CustomDisturbance | its B_d on the plant's states | its C_d (zero left out) |
+ *
+ * All but the first are held over the period (held_channel): B_d ZOH'd on a continuous plant, off
+ * the input's delay states, and d reaching a late reading as it was when the reading was taken.
+ * @return status the model's, or held_channel's
  */
-template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXE, size_t NWE, size_t NVE>
-[[nodiscard]] constexpr DisturbanceChannels<NX, NXE, NY, disturbance_states<Spec, NU, NY, NW>, T> disturbance_channels(
-    const Spec&                                 spec,
-    const StateSpace<NX, NU, NY, T, NW, NV>&    plant,
-    const StateSpace<NXE, NU, NY, T, NWE, NVE>& model,
-    T                                           Ts
+template<Domain D, typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
+[[nodiscard]] constexpr channels_t<Spec, Delay, NX, NU, NY, T, NW> model_channels(
+    const Spec&                                                      spec,
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& m,
+    T                                                                Ts,
+    const Delay&                                                     delay
 ) {
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    using Channels = DisturbanceChannels<NX, NXE, NY, ND, T>;
+    using Channels = channels_t<Spec, Delay, NX, NU, NY, T, NW>;
+    if (m.status != DesignStatus::ok) {
+        return Channels{.status = m.status};
+    }
     if constexpr (instance_of<Spec, InputDisturbance>) {
-        if constexpr (NXE == NX) {
-            return Channels{.Bd = model.B, .Cd = model.D, .Bd_c = plant.B};
-        } else {
-            return Channels{.Bd = model.B, .Cd = model.D};
+        Channels out{.Bd = m.law.B, .Cd = m.law.D};
+        if constexpr (delay_states<Delay, NU, NY> == 0) {
+            out.Bd_c = sys.B;
         }
+        return out;
     } else if constexpr (instance_of<Spec, OutputDisturbance>) {
-        return Channels{.Cd = Matrix<NY, NY, T>::identity()};
+        const auto each = Matrix<NY, NY, T>::identity();
+        if constexpr (output_delay_states<Delay> == 0) {
+            return Channels{.Cd = each, .Cd_c = each}; // no state moves under it: no exponential to take
+        } else {
+            return held_channel<D>(sys, Ts, Matrix<NX, NY, T>{}, each, delay);
+        }
     } else if constexpr (instance_of<Spec, PlantDisturbance>) {
-        static_assert(NV == NW && NWE == NW, "PlantDisturbance takes C_d = H: H needs one column per column of G.");
-        if constexpr (NV == NW && NWE == NW) {
-            return Channels{.Bd = model.G, .Cd = plant.H, .Bd_c = plant.G};
+        static_assert(NV == NW, "PlantDisturbance takes C_d = H: H needs one column per column of G.");
+        if constexpr (NV == NW) {
+            return held_channel<D>(sys, Ts, sys.G, sys.H, delay);
         } else {
             return Channels{}; // the message says why: nothing further
         }
     } else if constexpr (DisturbanceModel<Spec>) {
-        Channels out{.Bd_c = spec.Bd};
+        Matrix<NY, Spec::nd, T> Cd{};
         if constexpr (Spec::ny > 0) {
-            out.Cd = spec.Cd;
+            Cd = spec.Cd;
         }
-        if (plant.Ts == T{0}) {
-            // plant.A has already been sampled, so the exponential fails only on a non-finite B_d; it is
-            // carried into Bd, which every design refuses with non_finite_model (finite_channels; the
-            // target's measured and held channels).
-            const auto d = discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
-            mat::block<NX, ND>(out.Bd, 0, 0) = d ? d->B : spec.Bd;
-        } else {
-            mat::block<NX, ND>(out.Bd, 0, 0) = spec.Bd;
-        }
-        return out;
+        return held_channel<D>(sys, Ts, spec.Bd, Cd, delay);
     } else {
         return Channels{};
     }
-}
-
-/**
- * @brief Whether a disturbance model's d reaches a late reading as it was when the reading was taken, a state of
- *        the plant held over the period (held_channel): with an OutputDelay in @p Delay, every one
- *        with states but InputDisturbance, whose d adds to u and so rides the model's own B and D.
- */
-template<typename Spec, typename Delay>
-inline constexpr bool held_on_late_readings = DisturbanceModel<Spec> && !instance_of<Spec, InputDisturbance> && (output_delay_states<Delay> > 0);
-
-/**
- * @brief A disturbance's channels @p ch (disturbance_channels) on the filter's model with the
- *        delays `delay`: on readings that arrive late, the held_channel of its continuous B_d and
- *        its C_d, d reaching each reading as it was when the reading was taken. Without an
- *        OutputDelay, and for an InputDisturbance, @p ch itself.
- *
- * A non-finite B_d or C_d keeps @p ch, which carries it to the design's refusal; @p sys.A has
- * already been sampled, so the exponential fails on nothing else.
- */
-template<typename Spec, size_t NX, size_t NXE, size_t NY, size_t ND, typename T, size_t NU, size_t NW, size_t NV, typename Delay>
-[[nodiscard]] constexpr DisturbanceChannels<NX, NXE, NY, ND, T> on_late_readings(
-    const Spec&                                    spec,
-    const DisturbanceChannels<NX, NXE, NY, ND, T>& ch,
-    const StateSpace<NX, NU, NY, T, NW, NV>&       sys,
-    T                                              Ts,
-    const Delay&                                   delay
-) {
-    static_cast<void>(spec);
-    if constexpr (held_on_late_readings<Spec, Delay>) {
-        static_assert(NXE == NX + delay_states<Delay, NU, NY>, "The channels are on the filter's model, with its delay states.");
-        const auto held = held_channel<Domain::sampled>(sys, Ts, ch.Bd_c, ch.Cd, delay); // a late reading needs the continuous plant
-        return held ? *held : ch;
-    } else {
-        static_cast<void>(sys);
-        static_cast<void>(Ts);
-        static_cast<void>(delay);
-        return ch;
-    }
-}
-
-/** @brief A disturbance model's channels on a filter's model, which its filter and its target both read (model_channels). */
-template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
-struct ModelChannels {
-    DisturbanceChannels<NX, NXE, NY, ND, T> given{}; ///< As the disturbance model gives them (disturbance_channels)
-    DisturbanceChannels<NX, NXE, NY, ND, T> held{};  ///< As they reach the readings, a late one's as d was when it was taken (on_late_readings)
-};
-
-/** @brief The channels of the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
-template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
-using channels_t = ModelChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
-
-/** @brief The channels of the disturbance model @p spec on @p m, the model of @p sys with @p delay (sampled_model); empty when that was refused. */
-template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
-[[nodiscard]] constexpr channels_t<Spec, Delay, NX, NU, NY, T, NW> model_channels(
-    const Spec&                                                              spec,
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& m,
-    T                                                                        Ts,
-    const Delay&                                                             delay
-) {
-    if (m.status != DesignStatus::ok) {
-        return {};
-    }
-    const auto given = disturbance_channels(spec, sys, m.law, Ts);
-    return {.given = given, .held = on_late_readings(spec, given, sys, Ts, delay)};
 }
 
 /**
@@ -451,15 +384,15 @@ template<size_t NX, size_t NY, size_t ND, typename T>
     return mat::rank(test) == NX + ND;
 }
 
-/** @brief The filter's model with the disturbance states last: [A B_d; 0 I], [B; 0], [C C_d], D. */
-template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, size_t NWE, size_t NVE>
-[[nodiscard]] constexpr StateSpace<NXE + ND, NU, NY, T, NWK, NVE> disturbance_augment(
-    const StateSpace<NXE, NU, NY, T, NWE, NVE>& model,
-    const Matrix<NXE, ND, T>&                   Bd,
-    const Matrix<NY, ND, T>&                    Cd,
-    T                                           Ts
+/** @brief The filter's model with the disturbance states last: [A B_d; 0 I], [B; 0], [C C_d], D, and the plant's @p H. */
+template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, size_t NV>
+[[nodiscard]] constexpr StateSpace<NXE + ND, NU, NY, T, NWK, NV> disturbance_augment(
+    const StateSpace<NXE, NU, NY, T>& model,
+    const Matrix<NXE, ND, T>&         Bd,
+    const Matrix<NY, ND, T>&          Cd,
+    const Matrix<NY, NV, T>&          H
 ) {
-    StateSpace<NXE + ND, NU, NY, T, NWK, NVE> aug{.D = model.D, .H = model.H, .Ts = Ts};
+    StateSpace<NXE + ND, NU, NY, T, NWK, NV> aug{.D = model.D, .H = H, .Ts = model.Ts};
     mat::block<NXE, NXE>(aug.A, 0, 0) = model.A;
     mat::block<NXE, ND>(aug.A, 0, NXE) = Bd;
     mat::block<ND, ND>(aug.A, NXE, NXE) = Matrix<ND, ND, T>::identity();
@@ -473,9 +406,8 @@ template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, si
 template<size_t NX, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, size_t NW, size_t NV, size_t NWK>
 struct AugmentedFilterModel {
     StateSpace<NXE + ND, NU, NY, T, NWK, NV> law{};                    ///< The plant, its delay states, then d, with G on it
-    StateSpace<NXE, NU, NY, T, NW, NV>       plant{};                  ///< The model before d: the plant and its delay states (sampled_model)
-    DisturbanceChannels<NX, NXE, NY, ND, T>  given{};                  ///< d's channels as the disturbance model gives them
-    DisturbanceChannels<NX, NXE, NY, ND, T>  channels{};               ///< As they reach the readings, a late one's as d was when it was taken
+    StateSpace<NXE, NU, NY, T>               plant{};                  ///< The model before d: the plant and its delay states (sampled_model)
+    DisturbanceChannels<NX, NXE, NY, ND, T>  channels{};               ///< d's on it (model_channels)
     DesignStatus                             status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay, or a channel was refused
 };
 
@@ -483,7 +415,7 @@ struct AugmentedFilterModel {
  * @brief The filter's model a disturbance model @p spec adds to @p sys, before its noise: the plant
  *        in its own time domain (@p D plant) or sampled at @p Ts, with the delay states of
  *        @p delay, then d's states, d reaching a late reading as it was when the reading was taken
- *        (on_late_readings). G is the plant's with I on d in the plant's domain, and I on every
+ *        (model_channels). G is the plant's with I on d in the plant's domain, and I on every
  *        state sampled, where the process noise is one period of the continuous noise.
  *
  * The one builder of the model on [x; d]: kalman_design adds the noise to it
@@ -502,12 +434,12 @@ struct AugmentedFilterModel {
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto augmented_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t                                          NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t                                          ND = disturbance_states<Spec, NU, NY, NW>;
@@ -519,16 +451,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return out;
     }
     out.plant = m.law;
-    const auto ch = (channels != nullptr) ? *channels : model_channels(spec, sys, m, Ts, delay);
-    out.given = ch.given;
-    out.channels = ch.held;
-    if (!finite_channels(out.given) || !finite_channels(out.channels)) {
-        out.status = DesignStatus::non_finite_model;
+    out.channels = (channels != nullptr) ? *channels : model_channels<D>(spec, sys, m, Ts, delay);
+    out.status = out.channels.status;
+    if (out.status != DesignStatus::ok) {
         return out;
     }
-    out.law = disturbance_augment<NWK>(m.law, out.channels.Bd, out.channels.Cd, (D == Domain::plant) ? sys.Ts : Ts);
+    out.law = disturbance_augment<NWK>(m.law, out.channels.Bd, out.channels.Cd, sys.H);
     if constexpr (D == Domain::plant) {
-        mat::block<NXE, NW>(out.law.G, 0, 0) = m.law.G; // the plant's noise inputs, then d's walk
+        mat::block<NXE, NW>(out.law.G, 0, 0) = sys.G; // the plant's noise inputs, then d's walk
         mat::block<ND, ND>(out.law.G, NXE, NW) = Matrix<ND, ND, T>::identity();
     } else {
         out.law.G = Matrix<NXE + ND, NXE + ND, T>::identity(); // on every state: the noise is one period of the continuous noise

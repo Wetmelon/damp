@@ -2049,19 +2049,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     return out;
 }
 
-/** @brief Each input's delay as discretize split it, d·Ts + τ: none without an InputDelay. */
-template<size_t NU, typename T, typename Delay>
-[[nodiscard]] constexpr damp::array<DelaySplit<T>, NU> input_delays_of(const Delay& delay, T Ts) {
-    if constexpr (OptionOf<Delay, kind::InputDelay>) {
-        const auto split = channel_delay_splits<NU>(delay.seconds, Ts, input_delay_states<Delay>);
-        return split ? *split : damp::array<DelaySplit<T>, NU>{}; // sampled_model refused a delay discretize does not take
-    } else {
-        static_cast<void>(delay);
-        static_cast<void>(Ts);
-        return {};
-    }
-}
-
 /**
  * @brief Whether the runtime can read y_ref on the outputs @p aim holds: fewer than every output, every
  *        output with no list, or a list of all NY in the plant's order. With every output held
@@ -2299,19 +2286,11 @@ template<
     constexpr size_t NXL = NX + (NID * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
     constexpr bool   kLate = !damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>; // a late reading: its delay states are the filter's alone
-    const auto       m = sampled_model(sys, Ts, D, in);                                   // the QP's model
-    //! The filter's and the target's model, sampled once for both: the QP's, unless a late reading's
-    //! delay states set it apart
-    const auto mf = [&] {
-        if constexpr (kLate) {
-            return sampled_model(sys, Ts, D, delay);
-        } else {
-            return m;
-        }
-    }();
-    const auto on_filter = model_channels(spec, sys, mf, Ts, delay); // the disturbance model's channels on it, worked out once for both
-    const auto Bm = measured_channel<D>(sys, Ts, measured, delay);   // on the filter's model
-    const auto kf =                                                  // its readings and inputs absolute about a point
+    const auto       mf = sampled_model(sys, Ts, D, delay);                               // the filter's model and the target's
+    const auto       m = law_model(sys, Ts, mf, delay);                                   // the QP's, the same without a late reading
+    const auto       on_filter = model_channels<D>(spec, sys, mf, Ts, delay);             // the disturbance model's channels on it, worked out once for both
+    const auto       Bm = measured_channel<D>(sys, Ts, measured, delay);                  // on the filter's model
+    const auto       kf =                                                                 // its readings and inputs absolute about a point
         with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &on_filter), Bm), point), start);
     const auto aim = target_spec_of(spec, held);
     const auto share = offset_free_share<NY, T>(aim, Absent{}, spec); // the tracked outputs d̂ corrects
@@ -2348,9 +2327,9 @@ template<
     //! The disturbance model's channels on the QP's model: the filter's without a late reading
     const auto channels = [&] {
         if constexpr (kLate) {
-            return disturbance_channels(spec, sys, m.law, Ts);
+            return model_channels<D>(spec, sys, m, Ts, in);
         } else {
-            return on_filter.given;
+            return on_filter;
         }
     }();
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel

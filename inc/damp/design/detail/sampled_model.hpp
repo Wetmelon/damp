@@ -19,6 +19,7 @@
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -36,12 +37,21 @@ enum class Domain : uint8_t {
     sampled, ///< Sampled at Ts from the continuous plant
 };
 
-/** @brief The discrete model a design is on, and whether the plant was accepted. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+/**
+ * @brief The discrete model a design is on, and whether the plant was accepted. It holds no noise
+ *        channels: a filter's design integrates the continuous plant's own over the period.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T>
 struct SampledModel {
-    StateSpace<NX, NU, NY, T, NW, NV> law{};                    ///< The discrete model
-    DesignStatus                      status{DesignStatus::ok}; ///< ok, invalid_sample_time, non_finite_model, or not_converged
+    StateSpace<NX, NU, NY, T> law{};                    ///< The discrete model
+    DesignStatus              status{DesignStatus::ok}; ///< ok, invalid_sample_time, non_finite_model, or not_converged
 };
+
+/** @brief @p sys without its noise channels G and H, which would enlarge the exponential that samples it. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr StateSpace<NX, NU, NY, T> without_noise(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    return {.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
+}
 
 /**
  * @brief Whether a design takes `sys`: in its own time domain (@p domain plant) or continuous
@@ -155,13 +165,13 @@ consteval bool check_filtered() {
  * @brief The discrete model a design on @p sys is on: itself in the plant's own domain (@p domain
  *        plant), else sampled at @p Ts (ZOH) by discretize, with the delay states of `delay`: an
  *        InputDelay's v(k−1) … v(k−N) after the plant's, then a late reading's (PlantDelays with an
- *        OutputDelay).
+ *        OutputDelay). The plant's noise channels are checked and left out (SampledModel).
  * @return status plant_status's; invalid_sample_time for a delay in the plant's own domain, which
  *         has no delayed model; else discretize's: not_converged for a model that overflows within
  *         one period, its refusal of a delay
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
-[[nodiscard]] constexpr SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV> sampled_model(
+[[nodiscard]] constexpr SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T> sampled_model(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     Domain                                   domain,
@@ -169,27 +179,28 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 ) {
     constexpr bool kDelayed = !damp::is_same_v<Delay, NoDelay>;
 
-    SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV> out{
+    SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T> out{
         .status = (kDelayed && domain == Domain::plant) ? DesignStatus::invalid_sample_time : plant_status(sys, Ts, domain)
     };
     if (out.status != DesignStatus::ok) {
         return out;
     }
+    const auto plant = without_noise(sys);
     if constexpr (!kDelayed) {
         if (domain == Domain::plant) {
-            out.law = sys;
+            out.law = plant;
             return out;
         }
     }
     const auto d = [&] {
         if constexpr (!kDelayed) {
-            return ::damp::discretize(sys, Ts);
+            return ::damp::discretize(plant, Ts);
         } else if constexpr (OptionOf<Delay, kind::InputDelay>) {
-            return ::damp::discretize(sys, Ts, delay);
+            return ::damp::discretize(plant, Ts, delay);
         } else if constexpr (input_delay_states<Delay> == 0) {
-            return ::damp::discretize(sys, Ts, delay.output); // a late reading alone
+            return ::damp::discretize(plant, Ts, delay.output); // a late reading alone
         } else {
-            return ::damp::discretize(sys, Ts, delay.input, delay.output);
+            return ::damp::discretize(plant, Ts, delay.input, delay.output);
         }
     }();
     if (!d) {
@@ -198,6 +209,46 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     }
     out.law = *d;
     return out;
+}
+
+/** @brief Each input's delay as discretize split it, d·Ts + τ: none without an InputDelay. */
+template<size_t NU, typename T, typename Delay>
+[[nodiscard]] constexpr damp::array<DelaySplit<T>, NU> input_delays_of(const Delay& delay, T Ts) {
+    if constexpr (OptionOf<Delay, kind::InputDelay>) {
+        const auto split = channel_delay_splits<NU>(delay.seconds, Ts, input_delay_states<Delay>);
+        return split ? *split : damp::array<DelaySplit<T>, NU>{}; // sampled_model refused a delay discretize does not take
+    } else {
+        static_cast<void>(delay);
+        static_cast<void>(Ts);
+        return {};
+    }
+}
+
+/**
+ * @brief The model a law's gain is on, read off @p m, the model of @p sys with @p delay
+ *        (sampled_model): without the delay states of a late reading, which come last and which its
+ *        filter alone carries, and with every output read as it is taken. @p m itself without an
+ *        OutputDelay.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
+[[nodiscard]] constexpr auto law_model(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& m, const Delay& delay
+) {
+    if constexpr (output_delay_states<Delay> == 0) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(delay);
+        return m;
+    } else {
+        constexpr size_t                          NID = input_delay_states<Delay>;
+        constexpr size_t                          NXL = NX + (NID * NU);
+        DelayedModel<NID, 0, NX, NU, NY, T, 0, 0> law{.inputs = input_delays_of<NU>(delay.input, Ts)};
+        law.model.A = mat::block<NXL, NXL>(m.law.A, 0, 0);
+        law.model.B = mat::block<NXL, NU>(m.law.B, 0, 0);
+        law.model.Ts = m.law.Ts;
+        law.read_outputs(without_noise(sys), {});
+        return SampledModel<NXL, NU, NY, T>{.law = law.model, .status = m.status};
+    }
 }
 
 /**
@@ -273,9 +324,9 @@ filtered_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, Domain domain
         const auto       model = reading_filter(filter.filter);
         const auto       lag = damp::as<T>(model.sys);
         constexpr size_t NF = reading_filter_states<damp::remove_cvref_t<decltype(model)>>;
-        using Out = SampledModel<NX + delay_states<Delay, NU, NY> + ((Through == Feedthrough::held) ? NU : 0) + NF, NU, NY, T, 0, 0>;
+        using Out = SampledModel<NX + delay_states<Delay, NU, NY> + ((Through == Feedthrough::held) ? NU : 0) + NF, NU, NY, T>;
         const StateSpace<NF, NY, NY, T> F{.A = lag.A, .B = lag.B, .C = lag.C, .D = lag.D, .Ts = (lag.Ts == T{0}) ? T{0} : Ts};
-        const StateSpace<NX, NU, NY, T> quiet{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
+        const auto                      quiet = without_noise(sys);
         if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {
             return Out{.status = st};
         }

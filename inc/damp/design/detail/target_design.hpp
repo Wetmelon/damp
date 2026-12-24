@@ -458,14 +458,14 @@ constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
 [[nodiscard]] constexpr auto target_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{},
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay = Delay{},
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const Matrix<NS, NY, T>&                                         corrected = Matrix<NS, NY, T>{},
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
@@ -479,9 +479,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (!rows) {
         return refused<Result>(DesignStatus::bad_index_lists); // a controlled output out of range or listed twice
     }
-    const auto ch = ((channels != nullptr) ? *channels : model_channels(spec, sys, m, Ts, delay)).held; // the filter's: d on a late reading as it was when taken
-    if (!mat::all_of(ch.Bd, [](T v) { return damp::isfinite(v); }) || !mat::all_of(ch.Cd, [](T v) { return damp::isfinite(v); })) {
-        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d or C_d
+    const auto ch = (channels != nullptr) ? *channels : model_channels<D>(spec, sys, m, Ts, delay); // the filter's: d on a late reading as it was when taken
+    if (ch.status != DesignStatus::ok) {
+        return refused<Result>(ch.status); // a non-finite B_d or C_d
     }
 
     //! [A − I, B; C_z, D_z]: z the listed rows of the law's model, C_{d,z} the same rows of C_d
@@ -524,11 +524,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, size_t NM>
 constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Delay&                                                             delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Delay&                                                     delay,
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, NM, 0, T>;
@@ -600,14 +600,14 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
 [[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Aim&                                                               aim,
-    const Delay&                                                             delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{},
-    const channels_t<Aim, Delay, NX, NU, NY, T, NW>*                         channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Aim&                                                       aim,
+    const Delay&                                                     delay,
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const Matrix<NS, NY, T>&                                         corrected = Matrix<NS, NY, T>{},
+    const channels_t<Aim, Delay, NX, NU, NY, T, NW>*                 channels = nullptr
 ) {
     static_cast<void>(channels); // a regulator's target has no disturbance model
     if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
@@ -644,7 +644,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         const auto m = sampled_model(sys, Ts, D, delay);
         return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::non_finite_model); // the model's refusal first, as the designs'; else a non-finite B_d
     }
-    using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>;
+    using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>;
     return held_target<D>(sys, Ts, spec, delay, *channel, static_cast<const Model*>(nullptr), corrected);
 }
 

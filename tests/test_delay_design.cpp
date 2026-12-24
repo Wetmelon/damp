@@ -26,6 +26,7 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -594,6 +595,41 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(frac.Q(0, 2) == doctest::Approx(EQ(0, 0)).epsilon(1e-9));
         CHECK(frac.Q(1, 2) == doctest::Approx(EQ(1, 0)).epsilon(1e-9));
         CHECK(frac.Q(3, 3) == 0.0); // the older reading holds no new noise
+    }
+
+    TEST_CASE("the law's model read off the filter's is the plant's sampled without the late readings") {
+        // Two inputs and two readings with feedthrough: the law's readings take D on the input held at
+        // the sample, in B's place or in the delay state that holds it.
+        const StateSpace<2, 2, 2, double, 1, 1> two{
+            .A = mass_spring().A,
+            .B = {{0.0, 0.3}, {1.0, 0.0}},
+            .C = {{1.0, 0.0}, {0.5, 1.0}},
+            .D = {{0.1, 0.2}, {0.3, 0.4}},
+            .G = {{0.0}, {1.0}},
+            .H = {{1.0}, {0.0}}
+        };
+        const auto law_of = [&](const auto& in, const auto& late) {
+            using design::detail::Domain;
+            const auto delay = design::detail::PlantDelays<damp::remove_cvref_t<decltype(in)>, damp::remove_cvref_t<decltype(late)>>{in, late};
+            const auto of_filter = design::detail::sampled_model(two, kTs, Domain::sampled, delay);
+            const auto law = design::detail::law_model(two, kTs, of_filter, delay);
+            const auto alone = design::detail::sampled_model(two, kTs, Domain::sampled, in);
+            REQUIRE(of_filter.status == design::DesignStatus::ok);
+            REQUIRE(law.status == design::DesignStatus::ok);
+            CHECK(within_ulps(law.law.A, alone.law.A, 4.0));
+            CHECK(within_ulps(law.law.B, alone.law.B, 4.0));
+            CHECK(within_ulps(law.law.C, alone.law.C, 4.0));
+            CHECK(within_ulps(law.law.D, alone.law.D, 4.0));
+            CHECK(law.law.Ts == kTs);
+        };
+        for (const double late : {0.4, 1.0, 1.4}) { // of a period
+            CAPTURE(late);
+            const design::OutputDelay<2> out{late * kTs};
+            law_of(design::detail::NoDelay{}, out);
+            law_of(design::InputDelay<1>{0.4 * kTs}, out);
+            law_of(design::InputDelay<2>{1.4 * kTs}, out);
+            law_of(design::InputDelay<2, ColVec<2>>{{0.0, 1.0 * kTs}}, out); // u₀ reaches the reading at once, u₁ through its delay state
+        }
     }
 
     TEST_CASE("two late readings: each holds its noise up to when it was taken, whichever was taken first, or both at once") {

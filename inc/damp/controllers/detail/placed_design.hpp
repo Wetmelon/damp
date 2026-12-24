@@ -125,12 +125,12 @@ consteval bool check_gain_spec_size() {
  */
 template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename In>
 [[nodiscard]] constexpr Result placed_or_given_law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                              sys,
-    T                                                                     Ts,
-    const Spec&                                                           spec,
-    const Matrix<NI, NY, T>&                                              Ci,
-    const In&                                                             delay,
-    const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                      sys,
+    T                                                             Ts,
+    const Spec&                                                   spec,
+    const Matrix<NI, NY, T>&                                      Ci,
+    const In&                                                     delay,
+    const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T>* model = nullptr
 ) {
     constexpr size_t NID = input_delay_states<In>;
     constexpr size_t NXL = NX + (NID * NU); // the law's model: the plant, then the delay states

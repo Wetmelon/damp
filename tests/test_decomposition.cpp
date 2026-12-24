@@ -1381,6 +1381,36 @@ template<typename T>
 } // namespace
 
 TEST_SUITE("cholesky kernels agree") {
+    TEST_CASE_TEMPLATE("on rows that start with zeros, whose products the storage form skips", T, float, double, complex<float>, complex<double>) {
+        using R = scalar_type_t<T>;
+        // Banded, but for a last row with a zero inside it: a zero after a row's first entry fills in.
+        constexpr T               o{R{0}};
+        constexpr T               m{R{-1}};
+        constexpr Matrix<5, 5, T> banded{
+            {T{R{4}}, m, o, o, T{R{2}}},
+            {m, T{R{5}}, m, o, o},
+            {o, m, T{R{6}}, m, o},
+            {o, o, m, T{R{7}}, m},
+            {T{R{2}}, o, o, m, T{R{8}}}
+        };
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(banded), true));
+        CHECK(factors_agree<Reciprocals::skipped>(handed_over(banded), true));
+        constexpr auto L_constant = cholesky(banded);
+        static_assert(L_constant.has_value() && L_constant.value()(2, 0) == o && L_constant.value()(4, 2) != o);
+        const auto L_run = cholesky(handed_over(banded));
+        REQUIRE(L_run.has_value());
+        CHECK(agree(*L_run, *L_constant));
+        // Indefinite past the zeros, and a NaN after them: refused by both.
+        auto indefinite = handed_over(banded);
+        indefinite(3, 3) = T{R{0.01}};
+        CHECK(factors_agree<Reciprocals::kept>(indefinite, false));
+        for (const size_t c : {size_t{1}, size_t{2}}) {
+            auto bad = handed_over(banded);
+            bad(3, c) = entry_of<T>(runtime_nan<R>(), false);
+            CHECK(factors_agree<Reciprocals::kept>(bad, false));
+        }
+    }
+
     TEST_CASE_TEMPLATE("on positive definite and Hermitian matrices", T, float, double, complex<float>, complex<double>) {
         check_positive_definite<1, T>();
         check_positive_definite<2, T>();

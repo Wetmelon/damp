@@ -131,6 +131,7 @@ and [known limitations](docs/known_limitations.md)).
 - `make` reads the estimate fence in clang's code for a Cortex-M7 too, and `make codegen-release-check` in TI's compilers' for a Cortex-R5F and a C29 (#493).
 - The estimate fence check counts a tick's fences, so one that runs two fenced updates no longer passes with one of them gone (#610).
 - `constexpr` designs with an `OutputDelay` or a `CustomDisturbance` and `design::mhe` need fewer compile-time operations, up to 17% fewer for an MPC with both, with bit-identical results (#438).
+- `constexpr` LQG, LQGI, MPC, and MHE designs on a continuous plant need fewer compile-time operations again, 36% fewer for an LQGI with both delays. Their results move by rounding only (#660).
 - The configuration page compares the fast trig's accuracy, size, and estimated cycles with CMSIS-DSP, SLEEF, and CORE-MATH ([#488](https://github.com/Wetmelon/damp/issues/488)).
 - `DAMP_MATH_BACKEND_DAMP`'s `float` sin is within 1.4e-7, six times closer than before, and keeps a small angle's digits; cos, asin, and acos are closer too ([#668](https://github.com/Wetmelon/damp/issues/668), [#677](https://github.com/Wetmelon/damp/issues/677)).
 - `DAMP_MATH_BACKEND_DAMP`'s `double` sin and cos are within 2.2e-16 and 3.4e-16, four and eight times closer than before, and cos(0) is exactly 1 ([#677](https://github.com/Wetmelon/damp/issues/677)).
