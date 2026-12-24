@@ -841,6 +841,7 @@ def type_text(t: ET.Element | None) -> str:
             for wrapper in ("damp::type_identity_t<", "type_identity_t<"):
                 if s.startswith(wrapper) and s.endswith(">"):
                     s = s[len(wrapper):-1]
+            s = re.sub(r"\b(?:damp::)?detail::PatternMatrix<", "PatternMatrix<", s)  # the store a user's PatternMatrix is
             return ("const " if c.find("isConst") is not None else "") + s
         if k in ("lValueReference", "rValueReference"):
             amp = "&" if k == "lValueReference" else "&&"

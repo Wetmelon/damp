@@ -616,7 +616,7 @@ public:
      * @param dt Step the noise density is integrated over [s], ≥ 0.
      */
     template<const auto& Pattern>
-    constexpr void predict(const PatternMatrix<Pattern, T>& F, const T dt) {
+    constexpr void predict(const detail::PatternMatrix<Pattern, T>& F, const T dt) {
         if (!valid() || !detail::period_usable(dt)) {
             record(false);
             return;
@@ -677,10 +677,10 @@ public:
     template<const auto& Pattern, size_t NY>
     constexpr void update_innovation(
         const ColVec<NY, T>&                            innovation,
-        const PatternMatrix<Pattern, T>&                H,
+        const detail::PatternMatrix<Pattern, T>&        H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R
     ) {
-        static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NDX, "H is NY × NDX.");
+        static_assert(detail::PatternMatrix<Pattern, T>::NR == NY && detail::PatternMatrix<Pattern, T>::NC == NDX, "H is NY × NDX.");
         if (!valid() || !finite(innovation)) {
             record(false);
             return;
@@ -731,7 +731,7 @@ public:
      * @param G Jacobian of the reset, its runtime values filled in.
      */
     template<const auto& Pattern>
-    constexpr void reset_error_state(const PatternMatrix<Pattern, T>& G) {
+    constexpr void reset_error_state(const detail::PatternMatrix<Pattern, T>& G) {
         delta_x_ = ColVec<NDX, T>{};
         quadratic_form_in_place(G, P_);
     }

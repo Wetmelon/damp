@@ -134,7 +134,8 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - An LQ law's runtime, `StateFeedbackCore`, composes parts, each a dimension of its own with its members and its functions (`detail::LqIntegrators`). A new option of an LQ law is a part, or goes into one, never new `if constexpr` arms through the core. The core takes its sizes as one `LqShape`, and a filter its sizes as one `ObserverShape`: a new size or part is a field of the shape, never a new template parameter ([docs/design/runtime_shapes.md](docs/design/runtime_shapes.md)).
 - `Law` is written once, in `damp/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`detail/law_family.hpp`):
   - a family of matrices names its runtime on each store, `dense`, `tunable`, and `constant`;
-  - a family of scalar gains derives from `detail::gain_set_family` and gives `runtime<Res, T, Gains>` and the checked `gain_set<Res, T>()` on the design's structure, which its runtime reads through the store, `k_->Kp`.
+  - a family of scalar gains derives from `detail::gain_set_family` and gives `runtime<Res, T, Gains>` and the checked `gain_set<Res, T>()` on the design's structure, which its runtime reads through the store, `k_->Kp`;
+  - `Law` hands the family the design under a name that holds its type and its numbers (`detail::named`), so that g++ 14 gives two files' `kRes` two names (#774). A new public template on a user's `const auto&` does the same, as `PatternMatrix` and `ConstMatrix` do, and gets a line in `checks/law_twins/`, with each new family.
 
 ### Operating points
 

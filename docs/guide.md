@@ -50,6 +50,8 @@ static constinit Law<kRes, float> law;
 float axis_tick(float y_ref, const ColVec<2, float>& x) { return law.step(y_ref, x); } // one input: the command is a number
 ```
 
+Two files may each name their design `kRes`: each law runs its own file's. With g++ 14, that needs Damp 0.7.1 or later ([known issues](known_issues.md#two-files-constants-of-one-name)).
+
 When several files must name the same design, as an example's sketch and its SIL do, declare the design `inline constexpr` in a header and define the law in one `.cpp` file:
 
 ```cpp

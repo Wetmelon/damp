@@ -52,9 +52,9 @@ Matrix<N, N> spd(double seed) {
 }
 
 /// Fill every runtime value of a sparse matrix.
-template<const auto& P>
-void fill(PatternMatrix<P, double>& m, double seed) {
-    for (size_t k = 0; k < PatternMatrix<P, double>::NV; ++k) {
+template<typename Sparse>
+void fill(Sparse& m, double seed) {
+    for (size_t k = 0; k < Sparse::NV; ++k) {
         m.values[k] = 0.1 + (0.05 * std::sin((2.1 * static_cast<double>(k)) + seed));
     }
 }

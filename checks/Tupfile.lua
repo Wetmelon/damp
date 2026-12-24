@@ -181,3 +181,24 @@ if not string.find(CXX, 'clang', 1, true) then
     )
     run_two_file_law('build/two_file_law_clang.exe', true)
 end
+
+-- ---------------------------------------------------------------------------
+-- Two files that each name their design kRes (#774): law_twins/twins.cpp holds a design per family
+-- that deploys as a Law, and is built twice, with other numbers, then linked and run, at -O0 and at
+-- -Os. make fails when a law ticks with the other file's design, which g++ 14 gave it until a design's
+-- name in its Law held its numbers (detail::named).
+-- ---------------------------------------------------------------------------
+
+for _, opt in ipairs({ 'O0', 'Os' }) do
+    local twins = 'build/law_twins_' .. opt
+    for file = 0, 1 do
+        tup.rule(
+            'law_twins/twins.cpp',
+            CXX .. ' -std=c++20 -' .. opt .. ' -ffunction-sections -fdata-sections ' .. (string.find(CXX, 'clang', 1, true) and CXXFLAGS_CLANG or CXXFLAGS_GCC)
+                .. '-DTWIN=' .. file .. ' -I../inc ' .. WARNINGS .. ' -c %f -o %o',
+            twins .. '_' .. file .. '.o'
+        )
+    end
+    tup.rule({ twins .. '_0.o', twins .. '_1.o' }, CXX .. ' -static %f ' .. LDFLAGS .. ' -o %o', twins .. '.exe')
+    tup.rule({ twins .. '.exe', '../tools/run_example.sh' }, 'sh ../tools/run_example.sh ' .. twins .. '.exe %o', twins .. '.ok')
+end

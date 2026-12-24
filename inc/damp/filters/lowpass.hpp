@@ -79,6 +79,9 @@ struct [[nodiscard]] LowPassResult : SecondOrderSectionsResult<(N + 1) / 2, T> {
         return LowPassResult<N, U>{SecondOrderSectionsResult<(N + 1) / 2, T>::template as<U>()};
     }
 
+    /** @brief Its sections, for the design's name in its Law (detail::feed_constants), which binds no member of a base. */
+    [[nodiscard]] constexpr const SecondOrderSectionsResult<(N + 1) / 2, T>& law_values() const { return *this; }
+
     /** @brief Returns the filter as a discrete state-space model of order N: the sections in series, one state for a first-order section. */
     [[nodiscard]] constexpr StateSpace<N, 1, 1, T> to_state_space() const {
         auto out = chain<((N + 1) / 2) - 1>();

@@ -43,6 +43,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/named_constant.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
 
@@ -325,12 +326,8 @@ inline constexpr bool is_constant_values = false;
 template<const auto& V>
 inline constexpr bool is_constant_values<ConstantValues<V>> = true;
 
-} // namespace detail
-
-template<const auto& P, typename T = float, typename Values = detail::PatternValues<P, T>>
+template<const auto& P, typename T = float, typename Values = PatternValues<P, T>>
 struct PatternMatrix;
-
-namespace detail {
 
 /**
  * @brief Entry @p C of `x`: x[C] of a vector, or x.at<C>() of a reader that forms the entry from
@@ -538,32 +535,13 @@ constexpr void sandwich(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S, con
     (sandwich_row<I>(F, S, w, damp::make_index_sequence<N>{}), ...);
 }
 
-} // namespace detail
-
 /**
- * @brief Holds a matrix on a sparsity pattern, storing its values alone, so a product has no term for a 0 and no multiply for a 1.
+ * @brief The store that a damp::PatternMatrix is, on the pattern @p P: a user's by the name that holds
+ *        its entries (named), and one of the library's own by its own name
  *
- * For a matrix whose numbers change every tick but whose shape does not: an error-state Jacobian
- * that depends on the attitude, or a measurement Jacobian. Set a value with `F.at<i, j>() = v`, or
- * a block of them with `set_block`; an entry the pattern knows has no storage to set. A matrix
- * whose numbers are known at compile time as well is a `ConstMatrix`. It is not a `Matrix`: it
- * multiplies a `ColVec` or a `Matrix` (`F * x`, `F * M`), and `dense()` gives the dense matrix
- * for anything else.
- *
- * @code
- * inline constexpr auto kF = SparsityPattern<2, 2>::identity().value_diagonal(0, 1, 1);
- * PatternMatrix<kF, float> F;
- * F.at<0, 1>() = dt;
- * const auto y = F * x; // y₀ = x₀ + dt·x₁, y₁ = x₁
- * @endcode
- *
- * A `constexpr` design's `Law` stores its matrices this way: the `Law` holds the design's nonzeros
- * as constants of its type, which every product reads as literals, and its `::Tunable` holds them
- * as members, which `set_gains` retunes.
- *
- * @tparam P      The pattern, with static storage and usable in constant expressions
- * @tparam T      Scalar, float by default
- * @tparam Values Where the values live: members, the default, or constants of the type, as a `Law` holds them
+ * @tparam P      The pattern
+ * @tparam T      Scalar
+ * @tparam Values Where the values live: members, the default, or constants of the type (ConstantValues), as a `Law` holds them
  */
 template<const auto& P, typename T, typename Values>
 struct PatternMatrix {
@@ -743,11 +721,40 @@ private:
     }
 };
 
+} // namespace detail
+
+/**
+ * @brief Holds a matrix on a sparsity pattern, storing its values alone, so a product has no term for a 0 and no multiply for a 1.
+ *
+ * For a matrix whose numbers change every tick but whose shape does not: an error-state Jacobian
+ * that depends on the attitude, or a measurement Jacobian. Set a value with `F.at<i, j>() = v`, or
+ * a block of them with `set_block`; an entry the pattern knows has no storage to set. A matrix
+ * whose numbers are known at compile time as well is a `ConstMatrix`. It is not a `Matrix`: it
+ * multiplies a `ColVec` or a `Matrix` (`F * x`, `F * M`), and `dense()` gives the dense matrix
+ * for anything else.
+ *
+ * @code
+ * inline constexpr auto kF = SparsityPattern<2, 2>::identity().value_diagonal(0, 1, 1);
+ * PatternMatrix<kF, float> F;
+ * F.at<0, 1>() = dt;
+ * const auto y = F * x; // y₀ = x₀ + dt·x₁, y₁ = x₁
+ * @endcode
+ *
+ * A `constexpr` design's `Law` stores its matrices this way: the `Law` holds the design's nonzeros
+ * as constants of its type, which every product reads as literals, and its `::Tunable` holds them
+ * as members, which `set_gains` retunes.
+ *
+ * @tparam P The pattern, with static storage and usable in constant expressions
+ * @tparam T Scalar, float by default
+ */
+template<const auto& P, typename T = float>
+using PatternMatrix = detail::PatternMatrix<detail::named<P>(), T>;
+
 /** @brief Returns A Hᵀ for a dense A and a `PatternMatrix` H, with H's terms alone. */
 template<const auto& P, typename T, typename V, size_t K, size_t NC>
-constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
-    static_assert(NC == PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
-    constexpr size_t NR = PatternMatrix<P, T, V>::NR;
+constexpr Matrix<K, detail::PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const detail::PatternMatrix<P, T, V>& h) {
+    static_assert(NC == detail::PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
+    constexpr size_t NR = detail::PatternMatrix<P, T, V>::NR;
     Matrix<K, NR, T> out{detail::unfilled}; // every entry written
     for (size_t i = 0; i < K; ++i) {
         detail::pattern_rows_times<1>(h, a.data() + (i * NC), out.data() + (i * NR), damp::make_index_sequence<NR>{});
@@ -771,7 +778,7 @@ constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<
  * @tparam P F's pattern, square
  */
 template<const auto& P, typename V, size_t N, typename T>
-constexpr void quadratic_form_in_place(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S) {
+constexpr void quadratic_form_in_place(const detail::PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S) {
     static_assert(P.rows() == N && P.cols() == N, "F S Fᵀ takes a square F of S's size.");
     T w[N][N]; // written before it is read, only where the result reads it
     detail::sandwich_left(F, S, w, damp::make_index_sequence<N>{});
@@ -854,7 +861,7 @@ concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::
 
 /** @brief Returns F S Fᵀ for a symmetric S, exactly symmetric, as `quadratic_form_in_place` makes it on a copy. */
 template<const auto& P, typename V, size_t N, typename T>
-constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
+constexpr Matrix<N, N, T> quadratic_form(const detail::PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     Matrix<N, N, T> out = S;
     quadratic_form_in_place(F, out);
     return out;

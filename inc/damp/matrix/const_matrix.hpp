@@ -19,6 +19,14 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief The store that a damp::ConstMatrix is, of the matrix @p M: a user's by the name that holds its entries (named), and one of a design's Law by its own name. */
+template<const auto& M>
+using ConstMatrix = PatternMatrix<pattern_of<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantValues<constant_values<M>>>;
+
+} // namespace detail
+
 /**
  * @brief Holds a matrix known at compile time as constants of its type, so a product has no term for a 0 and no multiply for a 1.
  *
@@ -43,6 +51,6 @@ namespace damp {
  * @tparam M The matrix
  */
 template<const auto& M>
-using ConstMatrix = PatternMatrix<detail::pattern_of<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, detail::ConstantValues<detail::constant_values<M>>>;
+using ConstMatrix = detail::ConstMatrix<detail::named<M>()>;
 
 } // namespace damp
