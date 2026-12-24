@@ -302,6 +302,9 @@ inline constexpr size_t repetitive_taps = [] {
  *   scaled by the spec's `q`. The lead in samples plus M must be below N, and `N + M` within a
  *   `MaxPeriod` named.
  *
+ * Its result has no `to_state_space()`, as its model would have a state for each sample of the period, so
+ * `design::loop_margins` takes no loop with it. The condition on its loop is under Algorithm.
+ *
  * It takes no limits, `OperatingPoint`, or `Handover`, as it adds a correction to a law and never drives the plant alone.
  * Give the point and the `Handover` to that law's design, and the `ActuatorLimits` and `ActuatorRateLimits` to
  * `design::augment(law, rep, opts...)`, which clamps the sum and holds both against it.

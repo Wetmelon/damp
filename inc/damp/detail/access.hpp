@@ -30,6 +30,7 @@
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
  * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
  * | `actuator_move()` | the composites, on a law's move limit |
+ * | `added_command()` | a sum's to_state_space(), on the design of a law with a filter or a model in it: what its block's states take of the terms' command |
  * | `reference_cut()` | Cascade, on an inner law that a limit inside it kept from its reference: an LQ law with integrators, an MPC, or a cascade |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
@@ -104,6 +105,16 @@ struct Access {
     template<typename S>
     static constexpr void take_prepared(S& solver, const S& other) {
         solver.take_prepared(other);
+    }
+
+    /** @brief Whether the design @p R says what its block's states take of a command added to its own, added_command(): one without a filter or a model takes nothing. */
+    template<typename R>
+    static constexpr bool takes_added_command = requires(const R& r) { r.added_command(); };
+
+    /** @brief What the states of a design's to_state_space() take per unit of a command added to its own ahead of the plant (takes_added_command). */
+    template<typename R>
+    [[nodiscard]] static constexpr auto added_command(const R& r) {
+        return r.added_command();
     }
 
     /** @brief Whether the solver @p S says which rows its last solve had active, active_row(first, last). */
@@ -219,3 +230,9 @@ struct Access {
 };
 
 } // namespace damp::detail
+
+namespace damp::design::detail {
+
+using ::damp::detail::Access; // a sum's block reads its law's result through it
+
+} // namespace damp::design::detail

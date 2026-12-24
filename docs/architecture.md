@@ -511,7 +511,9 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 
 ## Closed inner loops and cascades
 
-- A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, and a digital filter's from its input to its output.
+- A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, a disturbance observer's to d̂, and a digital filter's from its input to its output.
+- A sum's (`design::augment`, `design::feedforward`) has the inputs of its law, and its parts' states one after the other. Each part's block is on its own command, with a column for the command the others add, which a filter in it predicts with (`detail::SummedPart`), so `close_loop`, `loop_margins`, and `cascade` take a sum as they take its law. Beside a law on the measured state the terms' y is C·x, and a plant with a feedthrough there is refused (#432).
+- These have none: a repetitive controller, whose states are its period's samples; `design::innovation_dob`, which corrects a prediction of your own; and a model inverse, which reads no y and is outside every loop.
 - The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, and lead-lag; a Smith predictor's is its `primary_pid()`'s.
 - A failed design's block is the zero system.
 - `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).

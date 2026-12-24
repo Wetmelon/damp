@@ -134,6 +134,9 @@ struct [[nodiscard]] WithMargins : Result {
  * measures it, as on a loop with one input and one output a filter on the command and one on the reading
  * have the same margins.
  *
+ * A `design::augment` has its terms in the loop, and its own design gives the margins with them: `loop_margins(plant, res)`.
+ * A sum with a repetitive controller is refused, as its model would have a state for each sample of the period.
+ *
  * @par Algorithm
  * At each of 256 frequencies log-spaced over eight decades, up to the Nyquist frequency π/Ts (on a
  * continuous loop, up to ten times a bound on the closed loop's poles, its largest row sum), and at
@@ -167,7 +170,7 @@ struct [[nodiscard]] WithMargins : Result {
  * Hamiltonian's eigenvalues.
  *
  * @param plant The plant the law closes on, a `StateSpace` or a linearization, continuous or at the law's period.
- * @param res   The law's design, any linear law's result: design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback, or mpc's (its unconstrained law).
+ * @param res   The law's design, any linear law's result: design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback, or mpc's (its unconstrained law), or design::augment's or feedforward's on one of them.
  * @param opts  Trailing options, in any order, at most one of each kind: the design's InputDelay, OutputDelay, and MeasurementFilter.
  * @return The margins at each plant input and the worst of them (@ref LoopMarginsResult).
  *
@@ -175,7 +178,7 @@ struct [[nodiscard]] WithMargins : Result {
  * - The design's own status, where it failed.
  * - `invalid_sample_time`: the plant is discrete at another period than the law's, or a continuous law is given a discrete plant, a delay, or a filter. Also a `MeasurementFilter` at another period, or a continuous one on a discrete plant.
  * - `not_stabilizable`: the law does not hold the plant: the closed loop has a pole outside the stability boundary.
- * - `invalid_parameter`: a continuous law reads an output with a feedthrough, an algebraic loop.
+ * - `invalid_parameter`: a continuous law reads an output with a feedthrough, an algebraic loop, or a term of a `design::augment` reads one beside a law on the measured state, which does not show it.
  *
  * @note Compare with MATLAB®'s allmargin(L) and diskmargin(L), and python-control's
  *       stability_margins(L), on the loop L at the plant's input.
@@ -229,7 +232,7 @@ template<PlantModel P, typename R, typename... Opts>
  * time of more than 2²⁰ periods is refused.
  *
  * @param model The FOPDT the law closes on, a step test's fit: its K, its L, and its τ.
- * @param res   The law's design, a SISO law that reads the plant's output: design::pid, pr, lead_lag, adrc, or smith_predictor's.
+ * @param res   The law's design, a SISO law that reads the plant's output: design::pid, pr, lead_lag, adrc, or smith_predictor's, or design::augment's or feedforward's on one of them.
  * @param opts  Trailing options, in any order, at most one of each kind: an InputDelay or an OutputDelay the loop adds to L, and the MeasurementFilter it reads through.
  * @return The margins of the loop (@ref LoopMarginsResult).
  *

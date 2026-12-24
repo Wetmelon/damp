@@ -127,7 +127,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - `repetitive` adds its correction to a law, which has the point and the `Handover`; `augment` clamps the two together.
 - `smc` takes no `Handover`, as the offset that fades would be a disturbance to it, and `stsmc` none, as its integral holds all of the input tracked.
 - `adrc` takes no `MeasurementFilter`, as its observer filters the reading: `loop_margins(plant, res, MeasurementFilter{filter})` measures it behind one.
-- `series`, `augment`, `feedforward`, and `actuator_map` have no plant to check a `Require` on. One on the law's own design covers the loop that runs under a `feedforward`, and under an `actuator_map` whose curve is the actuator's. It does not cover a `series`' filter, unless the law's design has it as its `MeasurementFilter`, nor the terms of an `augment`. `loop_margins(plant, res.law, MeasurementFilter{res.filter})` measures a `series`.
+- `series`, `augment`, `feedforward`, and `actuator_map` have no plant to check a `Require` on. One on the law's own design covers the loop that runs under a `feedforward`, and under an `actuator_map` whose curve is the actuator's. It does not cover a `series`' filter, unless the law's design has it as its `MeasurementFilter`, nor the terms of an `augment`. `loop_margins(plant, res.law, MeasurementFilter{res.filter})` measures a `series`, and `loop_margins(plant, res)` an `augment` without a repetitive controller.
 
 ### LQ and MPC
 

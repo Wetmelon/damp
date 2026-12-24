@@ -16,9 +16,11 @@
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
@@ -28,10 +30,93 @@
 #include "damp/filters/fir.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/law_block.hpp"
+#include "damp/systems/state_space.hpp"
 
 namespace damp {
 
 namespace design {
+
+namespace detail {
+
+/** @brief The design @p R has a block, to_state_space(): a linear law's, a filter's, or a disturbance observer's. A repetitive controller has none, as its states are its period's samples. */
+template<typename R>
+concept has_block = requires(const R& r) { r.to_state_space(); };
+
+/**
+ * @brief The map from what the law of the design @p r reads, @p NZ readings, to the output the terms beside it
+ *        read: the reading of a SISO law, or the output an LQ law tracks (tracked_map), without the feedthrough
+ *        on a measured state
+ */
+template<size_t NZ, typename R>
+[[nodiscard]] constexpr auto output_read_by_terms(const R& r) {
+    if constexpr (requires { r.tracked_map(0, 0); }) {
+        constexpr size_t                                                   NX = R::kEstimated ? NZ : R::kStates; // the delay states after the plant's give no output
+        Matrix<1, NZ, damp::remove_cvref_t<decltype(r.tracked_map(0, 0))>> out{};
+        for (size_t i = 0; i < NX; ++i) {
+            out(0, i) = r.tracked_map(0, i);
+        }
+        return out;
+    } else {
+        static_assert(NZ == 1, "A SISO law has one reading.");
+        return Matrix<1, 1, design_scalar_t<R>>::identity();
+    }
+}
+
+/** @brief The law of the design @p r as a part of a sum, on its own inputs. */
+template<typename R>
+[[nodiscard]] constexpr auto summed_law(const R& r) {
+    const auto                                      law = r.to_state_space();
+    SummedPart<damp::remove_cvref_t<decltype(law)>> out{.law = law};
+    if constexpr (Access::takes_added_command<R>) {
+        out.others = Access::added_command(r);
+    }
+    return out;
+}
+
+/**
+ * @brief The term of the design @p r as a part of the sum on [r; z], @p y the map from z to the output: a term on
+ *        the error, a feedforward of r, or a disturbance observer, which takes off its estimate and is told
+ *        the plant's input, its own command among it
+ */
+template<size_t NZ, typename R, typename T>
+[[nodiscard]] constexpr auto summed_term(const R& r, const Matrix<1, NZ, T>& y) {
+    const auto       block = damp::as<T>(r.to_state_space());
+    constexpr size_t NX = decltype(block)::states;
+
+    SummedPart<StateSpace<NX, 1 + NZ, 1, T>> out{.law = {.A = block.A, .C = block.C, .Ts = block.Ts}};
+    if constexpr (observer_design<R>) {
+        const Matrix<NX, 1, T> Bu = mat::block<NX, 1>(block.B, 0, 0);
+        out.others = Bu;
+        out.law.A = Matrix<NX, NX, T>(block.A - (Bu * block.C));
+        mat::block<NX, NZ>(out.law.B, 0, 1) = Matrix<NX, NZ, T>(Matrix<NX, 1, T>(mat::block<NX, 1>(block.B, 0, 1) - (Bu * block.D(0, 1))) * y);
+        out.law.C = -block.C;
+        mat::block<1, NZ>(out.law.D, 0, 1) = Matrix<1, NZ, T>(y * -block.D(0, 1));
+    } else {
+        mat::block<NX, 1>(out.law.B, 0, 0) = mat::block<NX, 1>(block.B, 0, 0);
+        out.law.D(0, 0) = block.D(0, 0);
+        if constexpr (decltype(block)::inputs == 2) {
+            mat::block<NX, NZ>(out.law.B, 0, 1) = Matrix<NX, NZ, T>(mat::block<NX, 1>(block.B, 0, 1) * y);
+            mat::block<1, NZ>(out.law.D, 0, 1) = Matrix<1, NZ, T>(y * block.D(0, 1));
+        }
+    }
+    return out;
+}
+
+/** @brief The part @p so_far with the terms added to it, one after the other: none left. */
+template<typename Part, size_t NZ, typename T>
+[[nodiscard]] constexpr Part with_terms(const Part& so_far, const Matrix<1, NZ, T>& /*y*/) {
+    return so_far;
+}
+
+/** @brief The next one added, then the rest. */
+template<typename Part, size_t NZ, typename T, typename Term, typename... Rest>
+[[nodiscard]] constexpr auto with_terms(const Part& so_far, const Matrix<1, NZ, T>& y, const Term& term, const Rest&... rest) {
+    return with_terms(summed(so_far, summed_term(term, y)), y, rest...);
+}
+
+} // namespace detail
 
 /**
  * @brief Holds a law's design, the designs of the terms added to its command, and the limits on the sum, checked together.
@@ -81,6 +166,39 @@ struct [[nodiscard]] SumResult {
             return detail::set_composite_status(out, status); // a filter may lose its poles in U
         }(damp::make_index_sequence<sizeof...(Terms)>{});
     }
+
+    /**
+     * @brief Returns the law and its terms as one discrete state-space block from [r; y] to u, what `design::close_loop`
+     *        and `design::loop_margins` close on the plant.
+     *
+     * The runtime's tick with no limit active. y is what the law reads, as in its own block: the state on a
+     * law that measures it, and the output its terms read is then C·x. The states are the law's, then each
+     * term's in the call's order. A failed design's is the zero system. A sum with a repetitive controller has no block.
+     */
+    [[nodiscard]] constexpr auto to_state_space() const
+        requires(detail::has_block<Inner> && (detail::has_block<Terms> && ...))
+    {
+        auto out = parts_together().law;
+        if (!success) {
+            out = {.Ts = Ts};
+        }
+        return out;
+    }
+
+private:
+    friend struct detail::Access; // added_command()
+
+    /** @brief The parts' blocks as one (detail::summed). */
+    [[nodiscard]] constexpr auto parts_together() const {
+        const auto own = detail::summed_law(law);
+        const auto y = detail::output_read_by_terms<decltype(own.law)::inputs - 1>(detail::loop_design(law));
+        return [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+            return detail::with_terms(own, y, damp::get<I>(terms)...);
+        }(damp::make_index_sequence<sizeof...(Terms)>{});
+    }
+
+    /** @brief What the block's states take per unit of a command added to the sum, where the sum is the law of another. */
+    [[nodiscard]] constexpr auto added_command() const { return parts_together().others; }
 };
 
 namespace detail {
@@ -214,9 +332,9 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * - `ActuatorLimits`: the actuator's, on the sum. Give them here and not to the parts.
  * - `ActuatorRateLimits`: the actuator's, on the sum.
  *
- * It takes no `Require`, and one on the law's design does not cover the terms, nor does `design::loop_margins` take a
- * sum. Where the loop has to hold a margin, reject a load inside the law: `design::adrc` and `design::state_feedback`
- * with an `InputDisturbance` take a `Require` on the whole loop.
+ * It takes no `Require`, and one on the law's design does not cover the terms. `design::loop_margins(plant, kDrive)`
+ * measures the loop that runs, terms included. It takes no sum with a repetitive controller, whose model would have a
+ * state for each sample of its period: see `design::repetitive` for the condition its loop has to meet.
  *
  * @par Errors
  * - `invalid_sample_time`: a term is designed at another sample period than the law.

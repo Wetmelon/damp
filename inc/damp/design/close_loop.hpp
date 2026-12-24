@@ -206,7 +206,9 @@ struct [[nodiscard]] ClosedLoopModel {
  * `to_state_space()`) with the sampled plant and its delays. Its inputs are the inner references
  * the outer command drives, and its outputs are the plant outputs the outer law reads. Pass it to
  * the outer design as a discrete plant, with no `Ts`. An inner `MPC` enters as its unconstrained
- * law, which is exact while no constraint is active.
+ * law, which is exact while no constraint is active. A law with terms added to its command
+ * (`design::augment`, `design::feedforward`) enters with them, but for one with a repetitive
+ * controller, whose model would have a state for each sample of its period.
  *
  * A single-loop inner law (PID, PR, lead-lag, ADRC, or Smith predictor) reads one output. On a plant
  * with several, name that output with `InnerOutputs`. One designed about an operating point (a
@@ -259,7 +261,8 @@ struct [[nodiscard]] ClosedLoopModel {
  * - `invalid_parameter`: one of three cases. (1) `InnerTicks` is 0. (2) An output that the inner or
  *   the outer law reads has a feedthrough (`D ≠ 0`). A reading is taken before the tick's command,
  *   so it holds `D` times the previous command: give the plant that command as a state, with `D` in
- *   its `C`. (3) The inner law was designed about a different point than the plant's, with another
+ *   its `C`. The terms of a `design::augment` read an output too, also beside a law on the measured
+ *   state. (3) The inner law was designed about a different point than the plant's, with another
  *   `u` or other values of what the law reads.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium.
  * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the

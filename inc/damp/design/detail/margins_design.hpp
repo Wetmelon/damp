@@ -841,11 +841,14 @@ margins_of_loop(const Sys& sys, const R& res, const LoopLaw<Law, Own>& loop_bloc
     using Cplx = damp::complex<T>;
     constexpr size_t NR = InnerLaw<R>::references;
     constexpr size_t NZ = Law::inputs - NR;
-    const auto       readings = loop_readings<R, NZ>(sys);
-    const auto&      S = readings.S;
-    const auto&      F = readings.F;
-    const auto&      law = loop_block.block;
-    const bool       continuous = law.Ts == T{0};
+    if (misses_feedthrough<R>(sys)) {
+        return refused<Out>(DesignStatus::invalid_parameter);
+    }
+    const auto  readings = loop_readings<R, NZ>(sys);
+    const auto& S = readings.S;
+    const auto& F = readings.F;
+    const auto& law = loop_block.block;
+    const bool  continuous = law.Ts == T{0};
 
     const InputLoop<NX, NU, NZ, NC, T, Own> loop{
         .A = sys.A,
@@ -1088,7 +1091,7 @@ consteval bool check_loop_margins() {
         static_assert(
             !damp::is_same_v<R, R>,
             "loop_margins(plant, res, opts...) takes a linear law's design: the result of design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback or "
-            "mpc, which has a to_state_space(). The loop of design::series is its law's behind its filter: loop_margins(plant, res.law, MeasurementFilter{res.filter})."
+            "mpc, or of design::augment or feedforward on one without a repetitive controller, which has a to_state_space(). The loop of design::series is its law's behind its filter: loop_margins(plant, res.law, MeasurementFilter{res.filter})."
         );
         return false;
     } else {
@@ -1131,7 +1134,7 @@ consteval bool check_fopdt_margins() {
         static_assert(
             !damp::is_same_v<R, R>,
             "loop_margins(FOPDT, res, opts...) takes a SISO law's design that reads the plant's output: the result of design::pid, pr, lead_lag, adrc, or "
-            "smith_predictor."
+            "smith_predictor, or of design::augment or feedforward on one without a repetitive controller."
         );
         return false;
     } else {
