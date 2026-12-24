@@ -110,98 +110,42 @@ constexpr DesignStatus filter_model_status(const StateSpace<NX, NU, NY, T, NW, N
 }
 
 /**
- * @brief The steady-state predicted covariance of the filter with the predictor gain @p L, on factors
- *        (factored_sum()). Empty when a noise does not factor or the filter does not settle.
- *
- * The error moves as @f$ e_{k+1} = F e_k + G w_k - L v_k @f$, with @f$ F = A - L C @f$, so
- * @f[
- *   P = \sum_{j \ge 0} F^j W W^\top (F^j)^\top, \qquad W = [\, L R^{1/2} \;\; G Q^{1/2} \,] .
- * @f]
- * At the gain of a DARE solution X this is a step of Hewer's iteration (riccati_newton_polish()) from X:
- * the error left is of second order in X's.
- *
- * @param near An approximation of P
- * @see "An iterative technique for the computation of the steady state gains for the discrete
- *      optimal regulator" (Hewer, 1971)
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> covariance_with_gain(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const Matrix<NW, NW, T>&                 Q,
-    const Matrix<NY, NY, T>&                 R_eff,
-    const Matrix<NX, NY, T>&                 L,
-    const Matrix<NX, NX, T>&                 near
-) {
-    Matrix<NW, NW, T> Lq{};
-    Matrix<NY, NY, T> Lr{};
-    if (!factor_covariance(Q, Lq) || !factor_covariance(R_eff, Lr)) {
-        return damp::nullopt;
-    }
-    Matrix<NX, NY + NW, T> W{};
-    mat::block<NX, NY>(W, 0, 0) = L * Lr;
-    mat::block<NX, NW>(W, 0, NY) = sys.G * Lq;
-    return factored_sum(Matrix<NX, NX, T>(sys.A - (L * sys.C)), W, near);
-}
-
-/**
- * @brief Gives a filter's result the predicted covariance @p P and the gains M and L that follow from it
- *
- * M = P Cᵀ S⁻¹ by the solve S Mᵀ = C P, and L = A M.
- * @return How far M moved, squared: its largest entry in standard deviations of the state per one of the
- *         innovation. Empty, with the result as it was, for a singular S.
+ * @brief Takes a filter's gains from its P: M = P Cᵀ S⁻¹ by the solve S Mᵀ = C P, and L = A M
+ * @return false, with the gains as they were, for a singular S
  */
 template<ObserverShape S, typename T>
-[[nodiscard]] constexpr damp::optional<T> take_covariance(KalmanResult<S, T>& result, const Matrix<S.nx, S.nx, T>& P, const Matrix<S.ny, S.ny, T>& R_eff) {
-    const Matrix<S.ny, S.nx, T> CP = result.sys.C * P;
-    const Matrix<S.ny, S.ny, T> innovation = CP * result.sys.C.t() + R_eff;
-    const auto                  Mt = mat::solve(innovation, CP);
+[[nodiscard]] constexpr bool take_gains(KalmanResult<S, T>& result, const Matrix<S.ny, S.ny, T>& R_eff) {
+    const Matrix<S.ny, S.nx, T> CP = result.sys.C * result.P;
+    const auto                  Mt = mat::solve(Matrix<S.ny, S.ny, T>(CP * result.sys.C.t() + R_eff), CP);
     if (!Mt) {
-        return damp::nullopt;
+        return false;
     }
-    T moved{0};
-    for (size_t i = 0; i < S.nx; ++i) {
-        for (size_t j = 0; j < S.ny && P(i, i) > T{0}; ++j) {
-            const T step = (*Mt)(j, i) - result.M(i, j);
-            moved = damp::max(moved, step * step * innovation(j, j) / P(i, i));
-        }
-    }
-    result.P = P;
     result.M = Mt->transpose();
     result.L = result.sys.A * result.M; // the predictor gain: x̂[k+1|k] = A x̂[k|k]
-    return moved;
+    return true;
 }
 
 /**
- * @brief Refines a filter's P and gains on factors (covariance_with_gain()) until the gain settles
+ * @brief Refines a filter's P and gains (settle_riccati()): P as the covariance of the filter with its gain, then the
+ *        gains of that P
  *
- * The DARE's X is right relative to its largest entry. That can be every digit of a variance much smaller, or of a
- * combination of states known far better than each, and a gain that reads one is then far off as well. Each step here
- * is one of Hewer's iteration: from close by, the error left is about the square of the gain's move, so a move within
- * √ε is the last, and from far off a step halves the error. Rounding can keep a gain moving by a little more, which
- * ends it too. One step is enough for nearly every design.
- *
- * @return ok, singular for an S that is, or not_converged where a step gives no covariance or the gain does not settle
+ * The error moves as @f$ e_{k+1} = F e_k + G w_k - L v_k @f$, with @f$ F = A - L C @f$, so
+ * @f$ P = F P F^\top + W W^\top @f$ with @f$ W = [\, L R^{1/2} \;\; G Q^{1/2} \,] @f$.
  */
 template<ObserverShape S, typename T>
-constexpr DesignStatus settle_covariance(KalmanResult<S, T>& result, const Matrix<S.ny, S.ny, T>& R_eff) {
-    constexpr int kSteps = 16;
-    constexpr T   kRounding = static_cast<T>(0.01); // a tenth of a standard deviation, squared
-    T             last = damp::numeric_limits<T>::max();
-    for (int k = 0; k < kSteps; ++k) {
-        const auto P = covariance_with_gain(result.sys, result.Q, R_eff, result.L, result.P);
-        if (!P || !factorable_covariance(*P)) {
-            return DesignStatus::not_converged;
-        }
-        const auto moved = take_covariance(result, *P, R_eff);
-        if (!moved) {
-            return DesignStatus::singular;
-        }
-        if (*moved <= eps<T>() || *moved >= last) {
-            return (*moved <= kRounding) ? DesignStatus::ok : DesignStatus::not_converged;
-        }
-        last = *moved;
+constexpr DesignStatus settle_filter(KalmanResult<S, T>& result, const Matrix<S.ny, S.ny, T>& R_eff) {
+    Matrix<S.nw, S.nw, T> Lq{};
+    Matrix<S.ny, S.ny, T> Lr{};
+    if (!factor_covariance(result.Q, Lq) || !factor_covariance(R_eff, Lr)) {
+        return DesignStatus::bad_weights;
     }
-    return DesignStatus::not_converged;
+    Matrix<S.nx, S.ny + S.nw, T> W{};
+    mat::block<S.nx, S.nw>(W, 0, S.ny) = result.sys.G * Lq;
+    return settle_riccati<T>([&]() -> damp::optional<T> {
+        mat::block<S.nx, S.ny>(W, 0, 0) = result.L * Lr;
+        const auto moved = settle_covariance(result.P, Matrix<S.nx, S.nx, T>(result.sys.A - (result.L * result.sys.C)), W);
+        return (moved && take_gains(result, R_eff)) ? moved : damp::nullopt;
+    });
 }
 
 /** @brief The filter DARE on a discrete model: the plain steady-state Kalman design (see kalman). */
@@ -240,16 +184,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         return set_status(result, dual_status(sol.status));
     }
     // Without the DARE's round-off asymmetry: S = CPCᵀ + R must stay SPD.
-    if (!take_covariance(result, Matrix<NX, NX, T>(static_cast<T>(0.5) * (sol.X + sol.X.transpose())), Matrix<NY, NY, T>(R_eff))) {
+    result.P = static_cast<T>(0.5) * (sol.X + sol.X.transpose());
+    if (!take_gains(result, Matrix<NY, NY, T>(R_eff))) {
         return set_status(result, DesignStatus::singular); // singular innovation covariance S
     }
 
     // The recursive KalmanFilter runs on factors of P, Q, and R, so each has to be a covariance. The DARE takes
     // a Q and an R that are one to rounding relative to their largest entry, which can be all of a smaller one.
-    if (!factorable_covariance(Q) || !factorable_covariance(R) || !factorable_covariance(R_eff)) {
+    if (!factorable_covariance(R)) { // Q and R_eff are factored next
         return set_status(result, DesignStatus::bad_weights);
     }
-    if (const DesignStatus st = settle_covariance(result, Matrix<NY, NY, T>(R_eff)); st != DesignStatus::ok) {
+    if (const DesignStatus st = settle_filter(result, Matrix<NY, NY, T>(R_eff)); st != DesignStatus::ok) {
         return set_status(result, st);
     }
     // S must factor as L Lᵀ with W = L⁻¹ finite: every runtime of the design whitens its readings with W, for

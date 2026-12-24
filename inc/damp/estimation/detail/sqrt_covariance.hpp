@@ -1362,6 +1362,7 @@ using ::damp::detail::factor_covariance;
 using ::damp::detail::factorable_covariance; // a noise or an InitialCovariance that is not a covariance
 using ::damp::detail::FactorShape;
 using ::damp::detail::innovation_whitener;
+using ::damp::detail::semidefinite_factor;
 using ::damp::detail::times_factor_in_place;
 using ::damp::detail::triangularize;
 

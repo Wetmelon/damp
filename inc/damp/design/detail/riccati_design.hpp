@@ -1313,54 +1313,76 @@ using ::damp::detail::series_terms;
 using ::damp::detail::solve_care;
 using ::damp::detail::solve_dare;
 
+/** @brief Whether every |mᵢⱼ| of @p m is at most @p most. */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr bool entries_within(const Matrix<N, M, T>& m, T most) {
+    return mat::all_of(m, [most](T v) { return damp::abs(v) <= most; });
+}
+
 /**
- * @brief The sum P = Σ Fʲ W Wᵀ (Fᵀ)ʲ over j ≥ 0, on factors: a covariance whatever was rounded, which keeps the digits
- *        of a variance much smaller than another
+ * @brief The least standard deviation of each state that is more than rounding in A_cl P A_clᵀ: 4·N·ε times the terms that A_cl sums into it
  *
- * It is the covariance that a filter with the closed loop F and the noise W settles at. Smith's doubling sums it: with
- * S Sᵀ the first 2ᵏ terms, [S, F^(2ᵏ) S] holds twice as many. Each sum is triangularized (triangularize()) and never
- * formed, and the last one adds less than ε to every variance.
+ * All that a state no noise moves has for one, such as a late reading of a combination that stays put.
+ */
+template<size_t N, typename T>
+constexpr ColVec<N, T> least_deviations(const Matrix<N, N, T>& Acl, const Matrix<N, N, T>& P) {
+    ColVec<N, T> out{};
+    for (size_t j = 0; j < N; ++j) {
+        const T deviation = static_cast<T>(4 * N) * eps<T>() * damp::sqrt(damp::max(P(j, j), T{0}));
+        for (size_t i = 0; i < N; ++i) {
+            out[i] += damp::abs(Acl(i, j)) * deviation;
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief The largest change of an entry from the covariance @p before to @p after, in the standard deviations of its two
+ *        states: of those with more than their @p least, as the others are 0 to rounding, which changes by all of itself
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr T covariance_move(const Matrix<N, N, T>& before, const Matrix<N, N, T>& after, const ColVec<N, T>& least) {
+    const auto moves = [&](size_t i) { return after(i, i) > least[i] * least[i]; };
+    T          square{0};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j <= i && moves(i); ++j) {
+            const T step = after(i, j) - before(i, j);
+            square = moves(j) ? damp::max(square, step * step / (after(i, i) * after(j, j))) : square;
+        }
+    }
+    return damp::sqrt(square);
+}
+
+/**
+ * @brief The sum P = Σ Fʲ W Wᵀ (Fᵀ)ʲ over j ≥ 0, on factors: a covariance whatever was rounded, singular ones included
  *
- * The powers of an F far from normal grow before they fall and lose their digits, as for a filter whose reading barely
- * sees an unstable mode. In the coordinates of a factor S₀ of P, S₀⁻¹F S₀ is a contraction, since P − F P Fᵀ = W Wᵀ is
- * positive semidefinite, and the factor of a P close by does nearly as well. So the sum runs there, unless the factor
- * of @p near has a zero pivot.
+ * Smith's doubling: with S Sᵀ the first 2ᵏ terms, [S, F^(2ᵏ) S] holds twice as many. Each sum is triangularized
+ * (triangularize()) and never formed, which is where a variance much smaller than another loses its digits. The last
+ * one adds less than ε to every variance.
  *
- * @param F The closed loop
- * @param W The noise's factor
- * @param near An approximation of P, a Riccati solver's or the last one of an iteration
  * @return Empty for an F that is not stable to rounding
  * @see "Matrix Equation XA + BX = C" (Smith, 1968), SIAM Journal on Applied Mathematics 16(1)
  */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> factored_sum(Matrix<N, N, T> F, Matrix<N, M, T> W, const Matrix<N, N, T>& near) {
-    Matrix<N, N, T> S0 = Matrix<N, N, T>::identity();
-    if (Matrix<N, N, T> own{}; factor_covariance(near, own)) {
-        const auto scaled_F = mat::solve(own.lower_triangle(), Matrix<N, N, T>(F * own));
-        const auto scaled_W = mat::solve(own.lower_triangle(), W);
-        if (scaled_F && scaled_W) {
-            S0 = own;
-            F = *scaled_F;
-            W = *scaled_W;
-        }
-    }
-    Matrix<N, N, T> S{};
-    triangularize<FactorShape::dense>(S, W);
-
-    constexpr T largest = damp::sqrt(damp::numeric_limits<T>::max()) / static_cast<T>(4 * N); // a product of two, summed, is finite
-    const auto  in_range = [](T v) { return damp::abs(v) < largest; };
-    const auto  row_square = [](const Matrix<N, N, T>& m, size_t i) {
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> summed_covariance(Matrix<N, N, T> F, Matrix<N, M, T> W) {
+    const auto row_square = [](const Matrix<N, N, T>& m, size_t i) {
         T sum{0};
         for (size_t j = 0; j < N; ++j) {
             sum += m(i, j) * m(i, j);
         }
         return sum;
     };
-    constexpr int kDoublings = 64; // past the slowest pole a Riccati solver certifies, n·ε inside the unit circle
-    for (int k = 0; k < kDoublings && mat::all_of(F, in_range) && mat::all_of(S, in_range); ++k) {
+    Matrix<N, N, T> S{};
+    triangularize<FactorShape::dense>(S, W);
+
+    // A product of two entries of at most kLargest, summed, is finite. The doublings go past the slowest pole that a
+    // Riccati solver certifies, n·ε inside the unit circle.
+    constexpr T   kLargest = damp::sqrt(damp::numeric_limits<T>::max()) / static_cast<T>(4 * N);
+    constexpr int kDoublings = 64;
+    for (int k = 0; k < kDoublings && entries_within(F, kLargest) && entries_within(S, kLargest); ++k) {
         Matrix<N, N, T> sum = S; // F S, the terms from 2ᵏ on, then the factor of both
         times_factor_in_place(F, sum);
-        if (!mat::all_of(sum, in_range)) {
+        if (!entries_within(sum, kLargest)) {
             break;
         }
         bool settled = true;
@@ -1370,12 +1392,125 @@ template<size_t N, size_t M, typename T>
         triangularize<FactorShape::lower>(sum, S);
         S = sum;
         if (settled) {
-            times_factor_in_place(S0, S);
             return covariance_of_factor(S);
         }
         F = Matrix<N, N, T>(F * F);
     }
     return damp::nullopt;
+}
+
+/**
+ * @brief The factor of I + E, with E = Σ Φʲ E₀ (Φᵀ)ʲ over j ≥ 0 by Smith's doubling: what is left of a covariance
+ *        equation in the coordinates of a P near its solution (settled_covariance())
+ * @return Empty for a Φ that is not stable to rounding, or an E past −I
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> correction_factor(Matrix<N, N, T> Phi, Matrix<N, N, T> E) {
+    constexpr T   kLargest = damp::sqrt(damp::sqrt(damp::numeric_limits<T>::max())) / static_cast<T>(2 * N); // four factors, summed, are finite
+    constexpr int kDoublings = 64;
+    for (int k = 0; k < kDoublings && entries_within(Phi, kLargest) && entries_within(E, kLargest); ++k) {
+        const Matrix<N, N, T> later = Phi * E * Phi.t(); // the terms from 2ᵏ on
+        E += (later + later.t()) * T{0.5};
+        if (entries_within(later, eps<T>())) {
+            Matrix<N, N, T> S{};
+            if (!semidefinite_factor(Matrix<N, N, T>(E + Matrix<N, N, T>::identity()), S)) {
+                return damp::nullopt;
+            }
+            return S;
+        }
+        Phi = Matrix<N, N, T>(Phi * Phi);
+    }
+    return damp::nullopt;
+}
+
+/**
+ * @brief Moves @p P, near the solution of P = F P Fᵀ + W Wᵀ, to that solution, each variance to its own digits: the
+ *        covariance that a filter with the closed loop F and the noise W settles at
+ *
+ * In the coordinates of a factor S₀ of P, P itself is the identity, and the solution I + E (correction_factor()) with
+ * @f[
+ *   E = \sum_{j \ge 0} \Phi^j E_0 (\Phi^j)^\top, \qquad \Phi = S_0^{-1} F S_0, \qquad E_0 = \Phi \Phi^\top + S_0^{-1} W W^\top S_0^{-\top} - I .
+ * @f]
+ * A variance much smaller than another is an entry of size 1 there. The powers of Φ do not grow, as those of an F far
+ * from normal do in the plant's own coordinates (a filter whose reading barely sees an unstable mode), since
+ * I − Φ Φᵀ = S₀⁻¹ W Wᵀ S₀⁻ᵀ is positive semidefinite. Their rounding multiplies E alone, which is small.
+ *
+ * An E₀ at rounding leaves P as it is, which most designs in double do: that costs no sum. A zero pivot of S₀ is
+ * no coordinate, and the solution is then summed as it is (summed_covariance()).
+ *
+ * @return How far P moved (covariance_move()). Empty, with P as it was, for an F that is not stable to rounding.
+ */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr damp::optional<T> settle_covariance(Matrix<N, N, T>& P, const Matrix<N, N, T>& F, const Matrix<N, M, T>& W) {
+    const ColVec<N, T>              least = least_deviations(F, P);
+    damp::optional<Matrix<N, N, T>> next{};
+    if (Matrix<N, N, T> S0{}; factor_covariance(P, S0)) {
+        bool            full = true;
+        Matrix<N, N, T> basis = S0;
+        for (size_t i = 0; i < N; ++i) {
+            if (!(S0(i, i) > T{0})) {
+                const T size = damp::max(damp::sqrt(damp::max(P(i, i), T{0})), least[i]);
+                basis(i, i) = (size > T{0}) ? size : T{1};
+                full = false;
+            }
+        }
+        const auto start = mat::solve(basis.lower_triangle(), S0);
+        const auto flow = mat::solve(basis.lower_triangle(), Matrix<N, N, T>(F * S0));
+        const auto noise = mat::solve(basis.lower_triangle(), W);
+        if (!start || !flow || !noise) {
+            return damp::nullopt;
+        }
+        const Matrix<N, N, T> E = (*flow * flow->t()) + (*noise * noise->t()) - (*start * start->t());
+        if (entries_within(E, static_cast<T>(4 * N) * eps<T>())) {
+            return T{0};
+        }
+        if (full) {
+            if (auto S = correction_factor(*flow, E)) {
+                times_factor_in_place(S0, *S);
+                next = covariance_of_factor(*S);
+            }
+        }
+    }
+    if (!next) {
+        next = summed_covariance(F, W);
+    }
+    if (!next || !factorable_covariance(*next)) {
+        return damp::nullopt;
+    }
+    const T moved = covariance_move(P, *next, least);
+    P = *next;
+    return moved;
+}
+
+/**
+ * @brief Refines a Riccati solution and its gain by Hewer's iteration until it settles: @p step puts the solution right
+ *        for its gain (settle_covariance()), takes the gain of that, and returns how far the solution moved
+ *
+ * A Riccati solver's X is right relative to its largest entry. That can be every digit of an entry much smaller, or of a
+ * combination of states, and a gain that rests on it is then far off as well. From close by, the error left after a
+ * step is about the square of its move, so a move within √ε is the last, and from far off a step halves the error.
+ * Rounding can keep the solution moving by a little more, which ends it too. One step is enough for nearly every design.
+ *
+ * @return ok, or not_converged where a step fails or the solution does not settle
+ * @see "An iterative technique for the computation of the steady state gains for the discrete
+ *      optimal regulator" (Hewer, 1971)
+ */
+template<typename T, typename Step>
+constexpr DesignStatus settle_riccati(const Step& step) {
+    constexpr int kSteps = 16;
+    constexpr T   kRounding = static_cast<T>(0.1); // what rounding may keep moving, of a standard deviation
+    T             last = damp::numeric_limits<T>::max();
+    for (int k = 0; k < kSteps; ++k) {
+        const damp::optional<T> moved = step();
+        if (!moved) {
+            return DesignStatus::not_converged;
+        }
+        if (*moved * *moved <= eps<T>() || *moved >= last) {
+            return (*moved <= kRounding) ? DesignStatus::ok : DesignStatus::not_converged;
+        }
+        last = *moved;
+    }
+    return DesignStatus::not_converged;
 }
 
 /** @brief A linear system's motion over one period and the integral of a weight along it (van_loan). */
