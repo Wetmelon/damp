@@ -235,7 +235,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 
 | Runtime | Tick | Limits | When the command is clamped |
 | --- | --- | --- | --- |
-| A cascade (`design::cascade`) | `step(r, m_outer, m_inner)`, at the inner law's rate; the outer law on one tick in `InnerTicks` | The inner law's: the getters and `set_limits()` forward to it; the outer law keeps its own, on the references it drives | While an inner command is on its actuator limit or its move limit, the outer law holds where the inner loop is |
+| A cascade (`design::cascade`) | `step(r, m_outer, m_inner)`, at the inner law's rate; the outer law on one tick in `InnerTicks` | The inner law's: the getters and `set_limits()` forward to it; the outer law keeps its own, on the references it drives | While an inner command is on its actuator limit or its move limit, or a limit on a state or an output inside the inner law is active, the outer law holds where the inner loop is |
 | `SwitchedController` | `set_mode()`, `step(r, y)`, `inject(u)` | `ActuatorLimits`, `ActuatorRateLimits`: the active law's, and `set_limits()` sets them on every law | `back_calculate()` goes to the active law |
 | `ActionGovernor` | `filter(u_des)` | `A·u ≤ b` (box, affine, or CBF rows); `set_limits(b)` each tick | If the projection fails, it sends the last safe `u` |
 

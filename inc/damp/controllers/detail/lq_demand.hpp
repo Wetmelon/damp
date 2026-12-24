@@ -99,6 +99,7 @@ struct LqDemand {
     static constexpr size_t NI = S.ni;           ///< Integrators (0: none)
     static constexpr size_t NU = S.nu;           ///< Inputs
     static constexpr size_t NK = S.nk();         ///< K's columns: the law's model, then the integrators
+    static constexpr bool   kNone = false;       ///< One may be set
     static constexpr bool   kPlaced = S.nyp > 0; ///< The box it clamps into is the limit's less the operating point's x, formed where the limit or the point moves (place)
 
     using Terms = DemandTerms<NX + NI, T>;                        ///< The limit as the law's StateFeedbackLimits holds it
@@ -227,8 +228,9 @@ struct LqDemand<S, T, ConstDemand<D, B, G>> {
     static constexpr size_t NU = S.nu;     ///< Inputs
     using Limit = ConstDemand<D, B, G>;    ///< The limit, constants of the type
 
-    static constexpr size_t NK = S.nk();     ///< K's columns: the law's model, then the integrators
-    static constexpr bool   kPlaced = false; ///< Its box about the operating point is the type's
+    static constexpr size_t NK = S.nk();                ///< K's columns: the law's model, then the integrators
+    static constexpr bool   kNone = Limit::state >= NX; ///< Its design gives no limit, and set_limits takes none
+    static constexpr bool   kPlaced = false;            ///< Its box about the operating point is the type's
 
     using Terms = DemandTerms<NX + NI, T>; ///< The limit as the law's StateFeedbackLimits holds it
 

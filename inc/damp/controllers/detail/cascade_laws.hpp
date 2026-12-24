@@ -238,7 +238,7 @@ inline constexpr bool filter_reads = [] {
     }
 }();
 
-/** @brief Whether the law @p law could not follow its reference for a limit inside it, not on its command: a cascade, the one a composite holds too, whose outer law or inner law was on a limit. */
+/** @brief Whether the law @p law, the one a composite holds too, could not follow its reference for a limit inside it, not on its command: an LQ law's or an MPC's on a state or an output, or a cascade's own laws'. False for a law that does not say. */
 template<typename L>
 [[nodiscard]] constexpr bool reference_cut(const L& law) {
     if constexpr (Access::has_reference_cut<L>) {

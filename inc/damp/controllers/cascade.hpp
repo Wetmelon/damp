@@ -290,10 +290,11 @@ constexpr DesignStatus cascade_status(const Result& out) {
  * The outer law runs on one tick in N of the inner law, and the inner law on every one, on the outer
  * command held in between, which is the timing of the closed loop's model.
  *
- * While a command of the inner law is on a limit, the inner loop cannot follow its references, and the outer
- * law is told so once in its tick, by back-calculation: of each channel, that its command was where
- * the output it drives is, and no further back than the last command the inner loop could follow. With @f$c@f$ the
- * outer command, @f$c_h@f$ the last one that went out with no input on a limit, and @f$y@f$ the output,
+ * While a command of the inner law is on a limit, or a limit on a state or an output inside that law is
+ * active, the inner loop cannot follow its references. The outer law is told so once in its tick, by
+ * back-calculation: of each channel, that its command was where the output it drives is, and no further
+ * back than the last command the inner loop could follow. With @f$c@f$ the
+ * outer command, @f$c_h@f$ the last one that went out with the inner law on no limit, and @f$y@f$ the output,
  * @f[
  *   c_{told} = \mathrm{clamp}\left(y,\; \min(c, c_h),\; \max(c, c_h)\right).
  * @f]
@@ -469,8 +470,15 @@ enum class CascadeSlot : uint8_t {
  * current, a speed), and are set on it, `outer().set_limits(…)`. While the inner command is on its `ActuatorLimits` or its
  * `ActuatorRateLimits`, or a clamp was reported with `back_calculate`, the outer law is told once in its tick where the
  * inner loop is (`design::cascade`, Algorithm). In a cascade of three, the outermost law is told of the middle law's limits
- * too. An inner law that bounds an output or a state (an `OutputLimits` or a `StateLimits`) holds it there with its
- * command inside its own limits: give the outer law an `ActuatorLimits` of the same range.
+ * too.
+ *
+ * A limit inside the inner law can hold it off its reference while its command is inside its own limits. The outer law
+ * is told in the same way where the inner law can say so:
+ * - an LQ law with integrators, while its `StateLimits` clamps the reference of its state;
+ * - an MPC on its default solver, while an `OutputLimits`, a `StateLimits`, or a `CoupledLimits` is active in its plan.
+ *
+ * An LQ law without integrators, an explicit MPC, and an MPC with an `IntegerInputs` or on another solver do not say it:
+ * give the outer law an `ActuatorLimits` that keeps the reference where the inner law can hold it.
  *
  * @par Handing over
  * `track(u, …)` is the manual mode of a process cascade: the driven references follow the outputs they hold, so the
@@ -531,7 +539,7 @@ class Cascade : public detail::CompositeCore<T, Store, 2, 1> {
     // ---- members ------------------------------------------------------------------------
 
     Driven r_{};    ///< The outer law's last command: the inner references it drives
-    Driven held_{}; ///< Its last one that went out with no inner input on a limit
+    Driven held_{}; ///< Its last one that went out with the inner law on no limit
     Driven y_{};    ///< The outputs those references hold, at the last tick's measurement
     Input  u_{};    ///< The command the last step returned, or the input track recorded
 
@@ -539,7 +547,7 @@ class Cascade : public detail::CompositeCore<T, Store, 2, 1> {
     [[no_unique_address]] detail::maybe<kMoves<Inner>, Input, detail::CascadeSlot::inner_move>  from_{};       ///< The base of the inner command's next move
 
     size_t tick_{0};          ///< The inner tick within the outer one: the outer law runs at 0
-    bool   cut_{false};       ///< An inner command of this outer tick was on a limit, and the outer law told
+    bool   cut_{false};       ///< The inner law was on a limit in this outer tick, and the outer law told
     bool   outer_cut_{false}; ///< The outer command is on a limit of its own
 
 public:
@@ -574,7 +582,7 @@ public:
         }
         if (outer_tick()) {
             if (!cut_) {
-                held_ = r_; // no inner input was on a limit since: the inner loop could follow it
+                held_ = r_; // the inner law was on no limit since: the inner loop could follow it
             }
             cut_ = false;
             r_ = outer_step(OuterArguments{}, a...);
@@ -842,7 +850,7 @@ private:
         return on;
     }
 
-    /** @brief An inner input is on a limit: the outer law is told, once in its tick, where the inner loop is, no further back than its last command that loop could follow (design::cascade, Algorithm). */
+    /** @brief The inner law is on a limit: the outer law is told, once in its tick, where the inner loop is, no further back than its last command that loop could follow (design::cascade, Algorithm). */
     constexpr void hold_outer() {
         cut_ = true;
         Driven told{};

@@ -238,7 +238,10 @@ private:
         warm_.take_rows(other.warm_);
     }
 
-    friend struct detail::Access; // take_prepared()
+    /** @brief Whether one of the rows from @p first up to @p last was active in the last solve (detail::WarmStart). */
+    [[nodiscard]] constexpr bool active_row(size_t first, size_t last) const { return warm_.active_row(first, last); }
+
+    friend struct detail::Access; // take_prepared(), active_row()
 
 private:
     using Factored = detail::Validity<Factor::constant ? detail::Checked::where_declared : detail::Checked::at_run_time>;

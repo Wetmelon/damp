@@ -1099,6 +1099,21 @@ public:
         }
     }
 
+    /**
+     * @brief Whether a limit on an output or a state, or a coupled one, held the last plan off its reference: one of
+     *        their rows was active in its QP, with a positive multiplier, at any period of the horizon
+     *
+     * An active row anywhere shapes the first move, and with fewer moves than periods a plan on a limit may have it active
+     * late in the horizon alone: with 4 moves over 20 periods, at the 13th and the 14th, and at none of the first ones. It
+     * is read off the active set the solver keeps to start the next solve from, and costs the law nothing. An explicit
+     * MPC, a branch and bound (integer inputs), and another solver keep none, and do not say.
+     */
+    [[nodiscard]] constexpr bool reference_cut() const
+        requires(S.nyc + S.nxc + S.ncl > 0 && requires { requires detail::Access::has_active_rows<decltype(qp_.solver)>; })
+    {
+        return detail::Access::active_row(qp_.solver, MpcRows<S>::y, MpcRows<S>::terminal);
+    }
+
     /** @brief The box on one tick's move, the limits' rate times T_s, formed where they are set (Access). */
     [[nodiscard]] constexpr Bounds<NDU, T> actuator_move() const
         requires(NDU > 0)

@@ -206,7 +206,7 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 
 ## A cascade is a design
 
-`design::cascade` joins two designs, of any kind and any number of inputs, and deploys as one `Law`. The class `Cascade` is now its runtime, and no longer takes two runtime laws. Periods that do not fit are refused by the design, `DesignStatus::invalid_sample_time`. While the inner law is on a limit, the outer law is now told that its command was where the inner measurement is, and no further back than the last command that went out with no input on a limit, where it was told that last command.
+`design::cascade` joins two designs, of any kind and any number of inputs, and deploys as one `Law`. The class `Cascade` is now its runtime, and no longer takes two runtime laws. Periods that do not fit are refused by the design, `DesignStatus::invalid_sample_time`. While the inner law is on a limit, the outer law is now told that its command was where the inner measurement is, and no further back than the last command that went out with the inner law on no limit, where it was told that last command. A limit inside the inner law, an LQI's `StateLimits` or an MPC's `OutputLimits`, counts too.
 
 | 0.7 | 0.8 |
 | --- | --- |

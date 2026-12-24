@@ -1744,6 +1744,25 @@ private:
         return true;
     }
 
+    /**
+     * @brief Whether a clamp inside the law kept the last command from what the law asked: a StateLimits held the state's
+     *        reference, so the law does not hold its own (or the command's own limits, which last_command() shows too)
+     *
+     * It is read off what the integrators' anti-windup keeps, the command asked and the one that went
+     * out, and costs the law nothing. A law without integrators keeps no command asked, and does not say.
+     */
+    [[nodiscard]] constexpr bool reference_cut() const
+        requires(NI > 0 && kDemandTaken && !Demand::kNone)
+    {
+        bool cut = false;
+        for (size_t j = 0; j < NU; ++j) {
+            const T out = applied_.applied(j);
+            const T asked = integral.asked(j);
+            cut = cut || damp::abs(out - asked) > T{4} * eps<T>() * (damp::abs(out) + damp::abs(asked));
+        }
+        return cut;
+    }
+
     /** @brief Whether every limit the law holds is a box and its tracking time one it runs with: what a design it was built from checked. */
     [[nodiscard]] constexpr bool limits_usable() const {
         return held_actuator().valid() && held_rate().valid() && held_integral().valid() && held_disturbance().valid()

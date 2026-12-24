@@ -22,6 +22,7 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
@@ -176,6 +177,54 @@ constexpr auto kServo = design::cascade(kPosition, kDrive, design::InnerTicks{10
 constexpr auto kSpeedLoop = design::close_loop(kCurrentLoop, kSpeed, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{2});
 constexpr auto kServoOfLoops = design::cascade(kPosition, kSpeedLoop);
 static_assert(kStateCurrents && kStateLoop && kStateAxes && kPredictive && kServo && kSpeedLoop && kServoOfLoops);
+
+// ---- an inner law with a limit inside it, its command within its own ---------------------------
+
+constexpr auto kPush = design::ActuatorLimits{.lower = -20.0, .upper = 20.0};
+
+/** @brief The speed on the measured state, the current that the speed and the integral ask for within 1: an LQI. */
+constexpr auto kLimitedLqi = design::state_feedback(
+    kMotorAxis, kTs, design::BrysonWeights{.x_max = {1.0, 1.0}, .u_max = {5.0}}, design::IntegralAction{.integral_max = 0.05, .outputs = {1}},
+    design::StateLimits{.states = {0}, .outer = {1, 2}, .lower = -1.0, .upper = 1.0}, kPush
+);
+/** @brief The speed on the readings, the current of the plan within 1: an MPC. */
+constexpr auto kLimitedMpc = design::mpc<20, 4>(
+    kMotorAxis, kTs, design::MPCCost{.Qy = diag(1e-3, 1.0), .Rdu = 1e-2}, design::KalmanNoise{.Q = diag(10.0, 10.0), .R = diag(1e-4, 1e-4)}, design::InputDisturbance{.walk = 1.0},
+    design::TrackedOutputs{1}, kPush, design::OutputLimits{.outputs = {0}, .lower = {-1.0}, .upper = {1.0}}
+);
+constexpr auto kPositionPi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, 10.0 * kTs);
+constexpr auto kOnLimitedLqi = design::cascade(kPositionPi, kLimitedLqi, design::InnerTicks{10});
+constexpr auto kOnLimitedMpc = design::cascade(kPositionPi, kLimitedMpc, design::InnerTicks{10});
+static_assert(kLimitedLqi && kLimitedMpc && kOnLimitedLqi && kOnLimitedMpc);
+
+/** @brief The axis's position under a cascade: its peak, the largest voltage, and the outer integral at the end of the time the rotor was held. */
+struct Positioned {
+    double wound{0.0};
+    double voltage{0.0};
+    double peak{0.0};
+    double end{0.0};
+};
+
+/** @brief The position's reference at @p r for 12 s, the rotor held for the first @p held of them [ticks]. */
+template<typename T, typename L>
+Positioned positioned(L law, double r, int held) {
+    const auto h = *discretize(kAxis, kTs);
+    ColVec<3>  x{};
+    Positioned out{};
+    for (int k = 0; k < 12000; ++k) {
+        const double u = static_cast<double>(law.step(static_cast<T>(r), static_cast<T>(x(2)), ColVec{static_cast<T>(x(0)), static_cast<T>(x(1))}));
+        out.voltage = damp::max(out.voltage, damp::abs(u));
+        x = h.A * x + h.B * ColVec{u};
+        if (k < held) {
+            x(1) = 0.0;
+            x(2) = 0.0;
+            out.wound = static_cast<double>(law.outer().i_term());
+        }
+        out.peak = damp::max(out.peak, x(2));
+    }
+    out.end = x(2);
+    return out;
+}
 
 /** @brief The laws' record of a cascade, beside them: 3 vectors of the references driven, the command, the count, and two flags. */
 template<typename T, size_t ND, size_t NU>
@@ -488,6 +537,53 @@ TEST_SUITE("Cascade") {
         }
         CHECK(alone.i_term() != 0.0);
         CHECK(within_ulps(once.outer().i_term(), alone.i_term(), 64.0));
+    }
+
+    TEST_CASE_TEMPLATE("an inner law on a limit inside it, its command within its own, holds the outer integral: an LQI's StateLimits, an MPC's OutputLimits", T, float, double) {
+        // The rotor is held for 5 s, the current at its limit of 1: the outer integral runs to 10 where the outer law is not told, and the position to 3.1 on the LQI and 3.3 on the MPC.
+        const auto check = []<typename L>(const L& law) {
+            const Positioned stalled = positioned<T>(law, 1.0, 5000);
+            CHECK(stalled.voltage < 10.0); // the command's own limits are 20
+            CHECK(stalled.wound < 0.1);
+            CHECK(stalled.peak < 1.15);
+            CHECK(stalled.end == doctest::Approx(1.0).epsilon(0.01));
+            // A long move, on the limit while it speeds up: untold, 1.42 of it at the peak on the LQI, and 1.50 on the MPC.
+            CHECK(positioned<T>(law, 20.0, 0).peak < 1.15 * 20.0);
+        };
+        check(Law<kOnLimitedLqi, T>{});
+        check(Law<kOnLimitedMpc, T>{});
+        check(typename Law<kOnLimitedLqi, T>::Dense{kOnLimitedLqi});
+        check(typename Law<kOnLimitedMpc, T>::Dense{kOnLimitedMpc});
+        // behind a filter on the inner law's reference, the same
+        static constexpr auto kSmoothed = design::cascade(kPositionPi, design::prefilter(kLimitedLqi, design::lowpass_1st({.cutoff = 100.0}, kTs)), design::InnerTicks{10});
+        CHECK(positioned<T>(Law<kSmoothed, T>{}, 1.0, 5000).wound < 0.1);
+    }
+
+    TEST_CASE("a coupled limit of an inner MPC's plan holds the outer integral, and a law says whether a limit inside it did") {
+        static constexpr auto kBudget = design::mpc<10, 3>(
+            kWinding, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 1e-3}, design::KalmanNoise{.Q = 10.0, .R = 1e-4}, design::InputDisturbance{.walk = 1.0}, kVolts,
+            design::CoupledLimits{.Eu = Matrix{{1.0}}, .lower = {-0.5}, .upper = {0.5}}
+        );
+        static constexpr auto kRes = design::cascade(kSpeed, kBudget, design::InnerTicks{5});
+        static_assert(kRes);
+        Law<kRes, double> law;
+        double            u = 0.0;
+        for (int k = 0; k < 2000; ++k) {
+            u = law.step(1.0, 0.0, 0.0);
+        }
+        CHECK(u < 0.6);                    // within kVolts, 0.75
+        CHECK(law.outer().i_term() < 0.1); // 4 untold
+
+        using detail::Access;
+        static_assert(Access::has_reference_cut<Law<kLimitedLqi, float>> && Access::has_reference_cut<Law<kLimitedMpc, float>>);
+        static_assert(!Access::has_reference_cut<Law<kStateCurrents, float>>); // no limit inside it: no code
+        static_assert(!Access::has_reference_cut<Law<kPredictive, float>>);
+        Law<kLimitedLqi, double> lqi;
+        static_cast<void>(lqi.step(0.05, ColVec<2>{}));
+        CHECK_FALSE(Access::reference_cut(lqi));
+        static_cast<void>(lqi.step(5.0, ColVec{0.0, -2.0}));
+        CHECK(Access::reference_cut(lqi));
+        CHECK(damp::abs(lqi.last_command()) < 19.0);
     }
 
     TEST_CASE("track, then step returns u, the driven references where their outputs are") {
