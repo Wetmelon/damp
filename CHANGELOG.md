@@ -78,6 +78,7 @@ and [known limitations](docs/known_limitations.md)).
 - `LateReadings filter{ekf, Lookback<N>{}, h1, h2}` runs an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` whose readings may arrive late: `update(h, y, R, age)`, the age in seconds, applies one at the time it was taken, up to N predicts back, and gives the estimate the filter would have had with every reading on time (#534).
 - `DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
 - `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
+- `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
 
 ### Changed
 
@@ -213,6 +214,8 @@ and [known limitations](docs/known_limitations.md)).
 - An `InputDisturbance` beside an `OutputDelay` alone left out of the filter's noise what the load's walk does to the plant within a period. The gain hardly moves with an ordinary encoder, and by up to 21 % with a far more precise sensor.
 - `design::mhe` refuses (`singular`) a design whose full window its estimator could not solve, mostly in `float` with a late reading. It reported success and `valid()`, and the estimator then refused every reading once its window was full.
 - A `design::kalman` that succeeds gives a `KalmanFilter` that is `valid()`: rounding left the design's `P` indefinite in about 1.5 % of random `float` designs, with the gain right and the recursive filter dead. A singular `Q` or `R` that rounding made slightly indefinite is now taken too, by the design and the filter alike.
+- An `OperatingPoint` given to `design::series`, `augment`, `feedforward`, or `actuator_map` is refused with a message that points to the law's design, where it gave an extremum-seeking law's (#707).
+- The pages of `design::series` and `augment` say that a `Require` on the law's own design does not cover the filter or the terms, and how to check the loop with the filter in it (#707).
 
 ## [0.7.1] — 2026-12-24
 

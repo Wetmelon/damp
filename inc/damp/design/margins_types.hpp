@@ -41,9 +41,11 @@ namespace damp::design {
  * Ultimate) refuses a Require at compile time. A field that is not finite, or negative, is refused
  * with DesignStatus::invalid_parameter.
  *
- * A composite law (`design::prefilter`, `design::cascade`) and a table (`design::schedule`) hold the design
- * without its margins: read those on the design you gave them, `kPid.margins`. What a cascade asks of its two
- * loops together is a `Separation`.
+ * A composite law and a table (`design::schedule`) hold the design without its margins: read those on the design
+ * you gave them, `kPid.margins`. A `design::prefilter`, a `design::feedforward`, or a `design::actuator_map` leaves
+ * them as they are. A `design::series` or a `design::augment` does not, as its filter or its terms are in the
+ * loop: give the law's design the series' filter too, `MeasurementFilter{filter}`, and the margins are the ones of
+ * the loop that runs. What a cascade asks of its two loops together is a `Separation`.
  */
 struct Require {
     using option_kind = kind::Require;              ///< Design option kind

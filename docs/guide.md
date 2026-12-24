@@ -379,13 +379,13 @@ Whether the first `step()` after it returns `u` depends on the law. One with an 
 | `LQG` with a disturbance model | The filter predicts with `u` and learns the load | `u` at a steady state. Away from one, its own command, or `u` with a `Handover` |
 | `MPC` | `u_prev = u`. A filter predicts with `u`. No QP is solved while tracking, and the solver's warm start stays as the last solve left it | A move from `u`, weighted by `Rdu` and held to the `Δu` limits of an `ActuatorRateLimits`. With a disturbance model it is `u` at a steady state |
 | `PDController`, `PController` | The derivative memory follows the measurement | Its own command without a derivative kick, or `u` with a `Handover` |
-| `SMCController` | The last error | Its own command. It takes no `Handover` |
+| `SMCController` | The last error | Its own command, or with an `ActuatorRateLimits` a move from `u` at that rate. It takes no `Handover` |
 | `RepetitiveController` | `track(u, e)`: the internal model, held and kept in phase with the period. The error is not learned | Its correction, as before |
 | A cascade (`design::cascade`) | `track(u, r, m_outer, m_inner)`: the inner law tracks `u`, and the outer law tracks the outputs its references hold | `u` where both laws have an integral |
 | `SwitchedController` | `track(u, r, y)` goes to the active law. A law switched in first tracks the last applied command by itself | As the active law |
 
 - **`Handover`:** with a `design::Handover{.fade_time}` among the design's options, the first `step()` is `u`, and the mismatch `e = u − u_law` decays by `exp(−Ts/fade_time)` each tick (`exp(−dt/fade_time)` on a PID's `step(r, y, dt)`), within the actuator limits.
-  - `state_feedback`, `pid`, `pr`, and `adrc` take it, and a lead-lag design only where its last section's pole is at `z = 0`.
+  - `state_feedback`, `pid`, `smith_predictor`, `pr`, and `adrc` take it, and a lead-lag design only where its last section's pole is at `z = 0`.
   - A law with integrators takes `e` as a feedforward, and the option fades what their preload leaves: an integral held at its limit, or fewer integrators than inputs.
 - **Limits:** the law cannot emit a `u` outside its actuator limits, so it hands over from `u` clamped into them. The filter and the delay states of an LQ law still take the `u` that the plant received.
 - **Any law with an `InputDelay`:** the delay states hold `u`.

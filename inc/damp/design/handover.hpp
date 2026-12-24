@@ -8,7 +8,7 @@
 /**
  * @file handover.hpp
  * @brief Handover, the fade from the input a law tracked to its own command, a trailing option of
- *        the LQ designs, design::pid, design::pr, and the lead-lag designs
+ *        the LQ designs, design::adrc, design::pid, design::smith_predictor, design::pr, and the lead-lag designs
  */
 
 #include "damp/design/options.hpp"
@@ -33,15 +33,22 @@ namespace damp::design {
  * `exp(−dt / fade_time)` on a PID's `step(r, y, dt)`). The sum is clamped into the actuator limits,
  * and the integrators take `e` as a feedforward, not as saturation. An LQI, an LQGI, a PI, and a PID
  * take the option too, for what their preload leaves: the least-squares remainder with fewer
- * integrators than inputs, or an integral held at its limit. A PR takes it for what its resonators
- * cannot hold. A lead-lag design takes it only where its last section's pole is at `z = 0`, and
- * refuses it elsewhere with `DesignStatus::invalid_parameter`, since the preload leaves nothing.
+ * integrators than inputs, or an integral held at its limit. A Smith predictor gives it to its
+ * primary PID. A PR takes it for what its resonators cannot hold. A lead-lag design takes it only
+ * where its last section's pole is at `z = 0`, and refuses it elsewhere with
+ * `DesignStatus::invalid_parameter`, since the preload leaves nothing.
  *
  * Without it, the first `step()` returns the law's own command, at no cost: no storage and no work
  * per tick. With it, the law holds `NU` values, the decay factor and a flag.
- * The gain is the same either way. `design::mpc` does not take it, since an offset added outside
- * the QP would break its constraints. An MPC hands over from its held input, the base of its first
- * move.
+ * The gain is the same either way.
+ *
+ * Of the laws with a `track()`, these do not take it:
+ * - `design::mpc`, since an offset added outside the QP would break its constraints. An MPC hands over
+ *   from its held input, the base of its first move;
+ * - `design::stsmc`, whose integral holds all of `u`;
+ * - `design::smc`, to which the offset is a disturbance. An `ActuatorRateLimits` ramps its command from `u`;
+ * - `design::esc`, whose estimate of the optimum follows `u`;
+ * - `design::repetitive`, which adds a correction to a law: give the `Handover` to that law.
  *
  * A `fade_time` that is not finite and positive is refused with `DesignStatus::invalid_parameter`.
  *

@@ -109,7 +109,8 @@ namespace design {
  *
  * @tparam T     Scalar type (design default: double)
  * @tparam N     Delay states: the longest delay the runtime holds, in samples (the InputDelay's N)
- * @tparam Parts What the design holds beyond its model (damp::Holds): Holds::point, about an operating point, its primary's (an OperatingPoint option)
+ * @tparam Parts What the design holds beyond its model (damp::Holds), its primary's: Holds::point, about an operating point (an OperatingPoint option), and
+ *               Holds::handover, the fade after a track() (a Handover option)
  */
 template<typename T = double, size_t N = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] SmithPredictorResult {
@@ -279,6 +280,8 @@ struct [[nodiscard]] SmithPredictorResult {
  *   at compile time. The primary PID is about it, as on `design::pid`, with gains you have too, and
  *   the models run on the command less `u_op`: `step(r, y)`, the limits, `model_output()`, and
  *   `operating_point()` are absolute, and at rest at the point the command is `u_op`.
+ * - `Handover`: the primary's, as on `design::pid`: the first command after a `track(u, r, y)` is `u`, clamped into the
+ *   actuator limits, and what the primary's integral does not hold of it fades. A P or a PD holds none of it.
  * - `Require`: the predictor's own, never its primary's: on the loop it runs, the model K/(τs + 1)
  *   sampled at `Ts` behind the delay, exact, and read through the `MeasurementFilter`, closed with
  *   the primary and both models, as `design::loop_margins` on an `FOPDT` measures it. It can
@@ -289,8 +292,8 @@ struct [[nodiscard]] SmithPredictorResult {
  * - `invalid_sample_time`: `Ts` is not finite and positive, or a `MeasurementFilter` is designed at another period.
  * - `invalid_parameter`: `K` is zero or not finite, `tau` is not finite and positive, `L` is not 0,
  *   the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0.
- *   Also an operating point with an entry that is not finite, or a `MeasurementFilter` whose delay with θ is
- *   longer than `N * Ts`.
+ *   Also an operating point with an entry that is not finite, a `Handover` whose `fade_time` is not finite and
+ *   positive, or a `MeasurementFilter` whose delay with θ is longer than `N * Ts`.
  * - `bad_filter`: a `MeasurementFilter` that is not stable, blocks DC, or leads at low frequency, which no
  *   dead time stands for. One whose own design failed gives its status.
  * - Any status of `design::pid`, where it refuses the primary.
@@ -333,7 +336,7 @@ struct [[nodiscard]] SmithPredictorResult {
  * @see design::SIMC — delay-free SIMC tuning (the hold's half period its only dead time)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
-constexpr detail::required_t<SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)>, 1, T, Opts...> smith_predictor(
+constexpr detail::required_t<SmithPredictorResult<T, N, detail::smith_parts<Opts...>>, 1, T, Opts...> smith_predictor(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
@@ -589,7 +592,7 @@ public:
      *
      * Both models step on @p u, then the primary tracks @p u at the prediction the next `step`
      * forms from @p y. A `step` at the same @p r and @p y then returns what the primary's own
-     * `track` lands on: @p u clamped into its limits, for a primary with an integral.
+     * `track` lands on: @p u clamped into its limits, for a primary with an integral or a `Handover`.
      *
      * @param u The input applied to the plant
      * @param r Reference

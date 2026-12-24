@@ -171,6 +171,48 @@ static_assert(SisoLaw<SmithPredictor<8, double>, double>);
 static_assert(SisoLaw<SmithPredictor<8, float, PIController<float>>, float>);
 static_assert(SisoLaw<SmithPredictor<8, double, ProportionalPrimary>, double>);
 
+/// A P primary, which has no integral to preload, with a Handover and without; the first about a point, u_op = 3 and y_op = 0.5, too
+constexpr double                         kFade = 1.0; // [s]
+constexpr double                         kFadeTs = 0.05;
+constexpr design::FOPDT                  kFadeModel{.K = 1.0, .tau = 1.0};
+constexpr design::InputDelay<16, double> kFadeDelay{0.5};
+constexpr design::Parallel               kP{.Kp = 2.0};
+constexpr auto                           kFaded = design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{.fade_time = kFade});
+constexpr auto                           kUnfaded = design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP);
+constexpr auto                           kFadedAbout = design::smith_predictor(
+    kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{.fade_time = kFade}, design::OperatingPoint{.x = {}, .u = {3.0}, .y = {0.5}}
+);
+static_assert(kFaded && kUnfaded && kFadedAbout);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kUnfaded)>, design::SmithPredictorResult<double, 16>>); // without one it is the type it was
+static_assert(sizeof(Law<kFaded, float>) > sizeof(Law<kUnfaded, float>));                                         // the mismatch and its flag
+static_assert(design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, design::SIMC{.tau_c = 0.5}, design::Handover{.fade_time = kFade}));
+static_assert(design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{}).status == design::DesignStatus::invalid_parameter);
+
+/// @p smith, whose primary is kP about @p u_op, tracks an input at a fixed (r, y): its next command is that input, and what the
+/// command holds beyond the primary's own on the prediction then decays by exp(−Ts/fade_time) a tick
+template<typename T, typename Smith>
+void check_smith_fade(Smith smith, T u_op) {
+    const T r{1};
+    const T y = static_cast<T>(0.25);
+    const T tracked{4};
+    for (int k = 0; k < 40; ++k) {
+        smith.track(tracked, r, y);
+    }
+    const T decay = static_cast<T>(std::exp(-kFadeTs / kFade));
+    T       e{0};
+    for (int k = 0; k < 200; ++k) {
+        const T own = u_op + (static_cast<T>(kP.Kp) * (r - (y + (smith.model_output() - smith.delayed_model_output()))));
+        const T u = smith.step(r, y);
+        e = (k == 0) ? tracked - own : e * decay;
+        CHECK(within_ulps(u, own + e, T{64}, damp::abs(own) + damp::abs(e) + T{4}));
+        if (k == 0) {
+            CHECK(within_ulps(u, tracked, T{16}, tracked + damp::abs(own)));
+            CHECK(damp::abs(e) > static_cast<T>(0.1)); // there is something to fade
+        }
+    }
+    CHECK(damp::abs(e) < static_cast<T>(1e-3));
+}
+
 } // namespace
 
 TEST_SUITE("Smith Predictor") {
@@ -608,6 +650,21 @@ TEST_SUITE("Smith Predictor") {
         CHECK(smith.delayed_model_output() == doctest::Approx(y).epsilon(1e-12)); // the model followed the plant
         smith.track(u_op, 1.0, y);
         CHECK(smith.step(1.0, y) == doctest::Approx(u_op).epsilon(1e-12));
+    }
+
+    TEST_CASE_TEMPLATE("with a Handover a primary with no integral starts from the input tracked and fades to its own command", T, float, double) {
+        SUBCASE("its Law") {
+            check_smith_fade<T>(Law<kFaded, T>{}, T{0});
+        }
+        SUBCASE("its ::Tunable") {
+            check_smith_fade<T>(typename Law<kFaded, T>::Tunable{}, T{0});
+        }
+        SUBCASE("the runtime its result deduces") {
+            check_smith_fade<T>(SmithPredictor{kFaded.as<T>()}, T{0});
+        }
+        SUBCASE("about an operating point") {
+            check_smith_fade<T>(Law<kFadedAbout, T>{}, T{3});
+        }
     }
 
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {

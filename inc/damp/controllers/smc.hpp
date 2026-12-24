@@ -131,8 +131,7 @@ struct [[nodiscard]] SMCResult {
  *
  * SMC has no gain formula: you choose `lambda` and `k`, as below. This call checks the gains and
  * deploys them at `Ts` with the limits among the options. The
- * scalar type follows `Ts`, so braced gains need no template argument. An option other than one
- * `ActuatorLimits` and one `ActuatorRateLimits`, each on one input, does not compile.
+ * scalar type follows `Ts`, so braced gains need no template argument.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -172,6 +171,9 @@ struct [[nodiscard]] SMCResult {
  *   into ramps.
  * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The command is
  *   `u_op` plus the relay's share, and the limits are absolute.
+ *
+ * It takes no `Handover`: the offset that fades would act as a disturbance, and beside the load it can exceed `k`, which
+ * takes the loop off its surface. With an `ActuatorRateLimits` the command ramps from the input that `track()` took.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

@@ -404,6 +404,10 @@ constexpr auto adrc(const ADRCSpec<T>& spec, const Opts&... opts) {
  * - `OperatingPoint`: as without a plant, the point of the `StateSpace`; a linearization as the plant
  *   carries its own.
  *
+ * It takes no `MeasurementFilter`: the observer filters the reading itself, at `observer_bandwidth`, and knows no other
+ * filter's lag. Behind one, the loop is not the one certified, here or by a `Require`:
+ * `design::loop_margins(plant, res, MeasurementFilter{filter})` measures it.
+ *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is discrete.
  * - `non_finite_model`: an entry of the plant is not finite.
