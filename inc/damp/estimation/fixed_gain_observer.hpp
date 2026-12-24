@@ -112,6 +112,9 @@ enum class ObserverParts : uint8_t {
 template<>
 inline constexpr bool is_parts<ObserverParts> = true;
 
+/** @brief The options a FixedGainObserver built from a model and a gain takes after them: the estimate it starts from. It holds no covariance. */
+using fixed_gain_observer_options = option_set<kind::InitialEstimate>;
+
 } // namespace detail
 
 namespace design {
@@ -255,8 +258,7 @@ inline constexpr bool observer_result_for<design::ObserverResult<SR, U, Spec, In
  * plant is from zero. An MPC, or a target composed by hand, moves the anchor to its target (`anchor`), and
  * everything the observer reports is absolute. The filter inside an LQG holds no anchor: its law reads the
  * estimate as it is, about the operating point where its design took one. A DisturbanceLimits among the design's options bounds d: each update taken clamps it into the
- * box, which `disturbance_limits()` reads and `set_limits(opts...)` moves. `limit_disturbance(lim)`
- * clamps d once, into the box given.
+ * box, which `disturbance_limits()` reads and `set_limits(opts...)` moves.
  *
  * @par Delays and measured disturbances
  * A design with an InputDelay holds the delayed inputs v(k−1) … v(k−N) among its states, after the plant's.
@@ -475,34 +477,21 @@ public:
      *
      * @param model The discrete model.
      * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u), which is MATLAB®'s Mx. The predictor gain is A·M.
-     *
-     * The estimate starts from 0, and reset() returns there: give the start as a third argument,
-     * `FixedGainObserver{sys, M, x0}`, or `reset(x0)` starts it elsewhere.
+     * @param opts  An InitialEstimate, the estimate the observer starts from and reset() returns to, one entry per state (left out, 0): on an
+     *              observer with neither an operating point nor disturbance states. One with an entry that is not finite is refused as a continuous model is.
      */
-    template<size_t NW, size_t NV>
-        requires(!Store::constant)
-    constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M)
+    template<size_t NW, size_t NV, typename... Opts>
+        requires(!Store::constant && (sizeof...(Opts) == 0 || (!Store::point && ND == 0)))
+    constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M, const Opts&... opts)
         : valid_(usable(true, design::DesignStatus::ok, model.Ts)) {
-        take(model, M);
-    }
-
-    /**
-     * @brief Constructs the observer from a discrete model, an innovation gain of your own, and the estimate it
-     *        starts from and reset() returns to.
-     *
-     * As the constructor without @p x0, which starts from 0, and as `KalmanFilter{sys, noise, x0, P0}` holds its
-     * start.
-     *
-     * @param model The discrete model.
-     * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u).
-     * @param x0    The estimate the observer starts from and reset() returns to.
-     */
-    template<size_t NW, size_t NV>
-        requires(!Store::constant && !Store::point && ND == 0)
-    constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M, const ColVec<NX, T>& x0)
-        : FixedGainObserver(model, M) {
-        x0_ = x0;
-        x_ = x0;
+        if constexpr (detail::check_filter_options<detail::fixed_gain_observer_options, NX, Opts...>()) {
+            if constexpr (sizeof...(Opts) > 0) {
+                x0_ = detail::initial_estimate<NX, T>(opts...);
+                x_ = detail::initial_estimate<NX, T>(opts...);
+                valid_ = valid_ && detail::start_finite(x_);
+            }
+            take(model, M);
+        }
     }
 
     /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
@@ -550,13 +539,13 @@ public:
      * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
      * refused until a reset. Check it first, with damp::isfinite, where it can be.
      *
-     * @param u_applied The input applied, with a measured disturbance after it.
+     * @param u The input applied, with a measured disturbance after it.
      */
-    constexpr void predict(const ColVec<NU, T>& u_applied) {
+    constexpr void predict(const ColVec<NU, T>& u) {
         if constexpr (Store::feedthrough) {
-            u_prev_ = u_applied;
+            u_prev_ = u;
         }
-        ColVec<NX, T> next = (sys_.A * x_) + (sys_.B * deviation(u_applied));
+        ColVec<NX, T> next = (sys_.A * x_) + (sys_.B * deviation(u));
         if constexpr (kAnchored) {
             detail::add_entries<0, NXE>(next, anchor_.drift); // the reference point's motion over the period, in the same pass
         }
@@ -674,22 +663,6 @@ public:
         requires(!Store::constant && sizeof...(Opts) > 0)
     [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
         return detail::set_limit_options<detail::observer_limit_kinds>(*this, opts...);
-    }
-
-    /**
-     * @brief Clamps the disturbance estimate into `lim`, with the anchor kept (with a disturbance model).
-     *
-     * The box is shifted by the anchor's d here, and the stored deviation clamped into it: an estimate inside
-     * the box is left as it is, to the bit.
-     */
-    constexpr void limit_disturbance(const Bounds<ND, T>& lim)
-        requires(ND > 0)
-    {
-        if constexpr (kAnchored) {
-            clamp_disturbance(detail::bounds_less(lim, anchor_.d));
-        } else {
-            clamp_disturbance(lim); // stored as it is
-        }
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -814,35 +787,35 @@ public:
      * Use it after a tick to clamp the estimate to a physical range or to wrap an angle. To restart the
      * observer, use `reset(x0)`.
      *
-     * @param x_new The estimate, as `state()` reports it.
+     * @param x The estimate, as `state()` reports it.
      * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      */
-    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x_new) {
-        const ColVec<NX, T> x = stored(x_new);
-        if (!detail::entries_finite(x)) {
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x) {
+        const ColVec<NX, T> held = stored(x);
+        if (!detail::entries_finite(held)) {
             return false;
         }
-        x_ = x;
+        x_ = held;
         return true;
     }
 
     /**
      * @brief Overwrites entry `i` of the estimate, as `state()` reports it.
      *
-     * @param i     The entry's index.
-     * @param value Its value.
+     * @param i The entry's index.
+     * @param x Its value.
      * @return True when it is in force. False, with nothing changed, for a value that is not finite and for an
      *         index past the state.
      */
-    [[nodiscard]] constexpr bool set_state(size_t i, T value) {
+    [[nodiscard]] constexpr bool set_state(size_t i, T x) {
         if (i >= NX) {
             return false;
         }
-        const T xi = value - offset_of(i);
-        if (!damp::isfinite(xi)) {
+        const T held = x - offset_of(i);
+        if (!damp::isfinite(held)) {
             return false;
         }
-        x_[i] = xi;
+        x_[i] = held;
         return true;
     }
 
@@ -893,19 +866,19 @@ public:
      * readings with depends on the gain through P, so a gain of its own would leave nis() and a gate reading the
      * old design's S. Install a redesign with `set_gains(res)`, which brings its S.
      *
-     * @param M_new The innovation gain.
+     * @param M The innovation gain.
      * @return True when it is in force. False, with nothing changed, for an entry that is not finite, on an
      *         observer of a Kalman design (one that reports the NIS), and, on a `constexpr` design's `::Tunable`,
      *         for a nonzero where the design's gain is exactly 0 (such as the row of a delay state).
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const Matrix<NX, NY, T>& M_new)
+    [[nodiscard]] constexpr bool set_gains(const Matrix<NX, NY, T>& M)
         requires(!Store::constant)
     {
-        if (kFitted || !detail::store_admits<typename Store::Gain>(M_new)) {
+        if (kFitted || !detail::store_admits<typename Store::Gain>(M)) {
             return false; // a Kalman design's S follows its gain: set_gains(res)
         }
-        M_ = typename Store::Gain(M_new);
+        M_ = typename Store::Gain(M);
         return true;
     }
 
@@ -1395,6 +1368,20 @@ private:
         requires(ND > 0)
     {
         mat::segment<ND>(x_, NXE) = about.saturate(ColVec<ND, T>(mat::segment<ND>(x_, NXE)));
+    }
+
+    /**
+     * @brief The disturbance estimate clamped into @p lim, the box of the law that runs this filter (detail::Access),
+     *        with the anchor kept: shifted by the anchor's d here, an estimate inside it left to the bit
+     */
+    constexpr void limit_disturbance(const Bounds<ND, T>& lim)
+        requires(ND > 0)
+    {
+        if constexpr (kAnchored) {
+            clamp_disturbance(detail::bounds_less(lim, anchor_.d));
+        } else {
+            clamp_disturbance(lim); // stored as it is
+        }
     }
 
     /**
@@ -1912,13 +1899,8 @@ template<ObserverShape S, typename T, typename Spec, detail::FilterStart Init>
 FixedGainObserver(const design::ObserverResult<S, T, Spec, Init>&)
     -> FixedGainObserver<detail::fixed_gain_shape(S), T, detail::HeldObserver<detail::design_observer_parts<Spec>>>;
 
-/** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
-
-/** @brief From the model, an innovation gain, and the estimate it starts from and reset() returns to: FixedGainObserver obs{sys, M, x0}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
-
+/** @brief From the model and an innovation gain, with the estimate it starts from or not: FixedGainObserver obs{sys, M, design::InitialEstimate{x0}}; */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const Opts&...) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
 
 } // namespace damp

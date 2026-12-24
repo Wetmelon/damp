@@ -665,7 +665,7 @@ public:
                 }
             }
             if constexpr (ND > 0 && Store::disturbance_limited) {
-                estimator.limit_disturbance(held_disturbance());
+                detail::Access::limit_disturbance(estimator, held_disturbance());
             }
         } else if constexpr (NID == 0) {
             x_ = m;

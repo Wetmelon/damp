@@ -107,14 +107,14 @@ template<typename T>
     return q.normalized_safe();
 }
 
-/** @brief @p q set to @p q_new at unit norm (unit_attitude): false, @p q unchanged, where it has none. */
+/** @brief @p held set to @p q at unit norm (unit_attitude): false, @p held unchanged, where it has none. */
 template<typename T>
-[[nodiscard]] constexpr bool assign_attitude(Quaternion<T>& q, const Quaternion<T>& q_new) {
-    const auto unit = unit_attitude(q_new);
+[[nodiscard]] constexpr bool assign_attitude(Quaternion<T>& held, const Quaternion<T>& q) {
+    const auto unit = unit_attitude(q);
     if (!unit) {
         return false;
     }
-    q = *unit;
+    held = *unit;
     return true;
 }
 
@@ -777,8 +777,8 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) {
-        const auto unit = detail::unit_attitude(q_new);
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) {
+        const auto unit = detail::unit_attitude(q);
         if (!unit) {
             return false;
         }
@@ -1166,7 +1166,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) { return detail::assign_attitude(q_, q_new); }
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) { return detail::assign_attitude(q_, q); }
 
     /** @brief Returns the gain β in force. */
     [[nodiscard]] constexpr design::MadgwickGains<T> gains() const { return k_->gains; }
@@ -1412,7 +1412,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) { return detail::assign_attitude(q_, q_new); }
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) { return detail::assign_attitude(q_, q); }
 
     /**
      * @brief Overwrites the estimate of the gyroscope's bias [rad/s], which the filter takes off its rates.
@@ -1850,9 +1850,9 @@ public:
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const {
         return eskf_.covariance();
     }
-    /** @brief Returns the process-noise density on the error state's rate, which each step integrates over its dt. */
-    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const {
-        return eskf_.process_noise_density();
+    /** @brief Returns the process noise, a density on the error state's rate, which each step integrates over its dt. */
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise() const {
+        return eskf_.process_noise();
     }
     /** @brief Returns the covariance of the readings: the accelerometer's, then the magnetometer's. */
     [[nodiscard]] constexpr const Matrix<NY, NY, T>& measurement_noise() const {
@@ -1915,6 +1915,14 @@ public:
         last_status_ = UpdateStatus::ok;
         return true;
     }
+    /**
+     * @brief Replaces the process noise.
+     *
+     * @param Q A density on the error state's rate: the orientation's error [rad²/s], then the bias's [(rad/s)²/s].
+     * @return True when it is in force. False, with nothing changed, for a matrix that is not positive
+     *         semidefinite and finite.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NDX, NDX, T>& Q) { return eskf_.set_process_noise(Q); }
     /**
      * @brief Replaces the covariance of the readings.
      *

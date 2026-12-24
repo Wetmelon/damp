@@ -1026,25 +1026,28 @@ public:
     /**
      * @brief Constructs the navigator from the covariances themselves, without a design.
      *
+     * `InsNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}}`. The start is
+     * required, as no covariance of a position suits every navigator.
+     *
      * A matrix that is not positive semidefinite and finite does not compile when constant-evaluated. At run
      * time the navigator is not valid().
      *
-     * @param spec       Process-noise density Q on the rate of the error state, and its initial covariance P0.
-     * @param R_position Covariance of a position reading [m²], the default of `update_position`.
-     * @param frame      Navigation frame, which sets the direction of gravity and the heading (default: NED).
-     * @param g          Magnitude of gravity [m/s²] (default: 9.80665).
+     * @param noise The noise: Q a density on the rate of the error state, and R the covariance of a position reading [m²], the default of `update_position`.
+     * @param start The covariance of the error state at the start: the orientation's, the velocity's, the position's, and the two biases'.
+     * @param frame Navigation frame, which sets the direction of gravity and the heading (default: NED).
+     * @param g     Magnitude of gravity [m/s²] (default: 9.80665).
      */
     constexpr InsNavigator(
-        const ErrorStateKalmanFilterSpec<kInsErrorDim, T>& spec,
-        const Matrix<kInsMeasDim, kInsMeasDim, T>&         R_position,
-        NavFrame                                           frame = NavFrame::NED,
-        T                                                  g = kStandardGravity<T>
+        const design::KalmanNoise<kInsErrorDim, kInsMeasDim, T>& noise,
+        const design::InitialCovariance<kInsErrorDim, T>&        start,
+        NavFrame                                                 frame = NavFrame::NED,
+        T                                                        g = kStandardGravity<T>
     )
-        : eskf_(spec),
-          R_pos_(R_position),
+        : eskf_(design::KalmanNoise<kInsErrorDim, 0, T>{.Q = noise.Q}, start),
+          R_pos_(noise.R),
           frame_(frame),
           g_(g),
-          position_noise_valid_(detail::runnable_covariance(R_position)) {
+          position_noise_valid_(detail::runnable_covariance(noise.R)) {
         x_.q = Quaternion<T>::identity();
     }
 
@@ -1342,7 +1345,7 @@ public:
     [[nodiscard]] constexpr InsState<T>& state() { return x_; }
     /** @brief Returns the error-state filter, an `ErrorStateKalmanFilter<15, T>`, whose `covariance()` is that of the orientation's, velocity's, position's, and two biases' errors. */
     [[nodiscard]] constexpr const auto& filter() const { return eskf_; }
-    /** @brief Returns the error-state filter, writable in place. */
+    /** @brief Returns the error-state filter, writable in place: its `set_process_noise(Q)` replaces the process noise. */
     [[nodiscard]] constexpr auto& filter() { return eskf_; }
     /** @brief Returns the navigation frame, NED or ENU. */
     [[nodiscard]] constexpr NavFrame frame() const { return frame_; }

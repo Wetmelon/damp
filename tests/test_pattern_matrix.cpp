@@ -246,11 +246,10 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     /// The same run on the sparse and the dense paths, comparing the whole state after every step.
     template<const auto& HPattern, size_t NY>
     void check_run(const Matrix<N, N>& Q) {
-        const ErrorStateKalmanFilterSpec<N, double> config{.Q = Q, .P0 = spd<N>(0.7)};
-        ErrorStateKalmanFilter<N, double>           sparse{config};
-        ErrorStateKalmanFilter<N, double>           dense{config};
-        double                                      worst = 0.0;
-        double                                      scale = 1.0;
+        ErrorStateKalmanFilter            sparse{design::KalmanNoise{.Q = Q}, design::InitialCovariance{.P0 = spd<N>(0.7)}};
+        ErrorStateKalmanFilter<N, double> dense{sparse};
+        double                            worst = 0.0;
+        double                            scale = 1.0;
         for (int k = 0; k < 60; ++k) {
             const double                                         seed = 0.1 * static_cast<double>(k);
             PatternMatrix<detail::kInsTransitionPattern, double> F{};
@@ -310,19 +309,17 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
         Matrix<N, N> lopsided = Matrix<N, N>::identity() * 1e-3;
         lopsided(1, 2) = 4e-4; // stored asymmetry: the dense path scrubs it, and so does this one
-        const ErrorStateKalmanFilterSpec<N, double> config{.Q = lopsided, .P0 = Matrix<N, N>::identity()};
-        ErrorStateKalmanFilter<N, double>           f{config};
+        ErrorStateKalmanFilter f{design::KalmanNoise{.Q = lopsided}};
         f.predict(PatternMatrix<detail::kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
         CHECK(f.covariance()(1, 2) == doctest::Approx(2e-4));
         CHECK(f.covariance()(2, 1) == doctest::Approx(2e-4));
     }
 
     TEST_CASE("a measurement that cannot be solved leaves the filter as it was") {
-        static constexpr auto                 kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
-        ErrorStateKalmanFilterSpec<N, double> config{.Q = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
-        ErrorStateKalmanFilter<N, double>     f{config};
-        const ColVec<N>                       dx0{};
-        const Matrix<N, N>                    before = f.covariance();
+        static constexpr auto  kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
+        ErrorStateKalmanFilter f{design::KalmanNoise{.Q = Matrix<N, N>{}}, design::InitialCovariance{.P0 = Matrix<N, N>{}}};
+        const ColVec<N>        dx0{};
+        const Matrix<N, N>     before = f.covariance();
         f.update_innovation(ColVec{1.0}, PatternMatrix<kP, double>{}, Matrix<1, 1>{}); // S = 0
         CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
@@ -330,7 +327,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     }
 
     TEST_CASE("the δx not yet injected is carried through F and the update") {
-        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterSpec<N, double>{.Q = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
+        ErrorStateKalmanFilter<N, double> f{{.Q = Matrix<N, N>{}}, design::InitialCovariance{.P0 = Matrix<N, N>::identity()}};
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
         CHECK(f.set_error_state(dx));
@@ -361,7 +358,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     /// The same run with C on its pattern and dense, comparing the whole filter after every reading.
     template<const auto& CPattern, bool WithFeedthrough>
     void check_kalman_run() {
-        KalmanFilter       sparse{wiggled_plant(), {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}, {}, spd<NK>(0.4)};
+        KalmanFilter       sparse{wiggled_plant(), {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}, design::InitialCovariance{.P0 = spd<NK>(0.4)}};
         auto               dense = sparse;
         const Matrix       D{{0.2}, {-0.1}, {0.4}};
         const Matrix<3, 3> R = Matrix<3, 3>::identity() * 0.5;
@@ -407,7 +404,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     }
 
     TEST_CASE("KalmanFilter: a reading on its pattern that cannot be solved leaves the filter as it was") {
-        KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, {}, Matrix<NK, NK>{}};
+        KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, design::InitialCovariance{.P0 = Matrix<NK, NK>{}}};
         const Matrix<NK, NK> before = f.covariance();
         f.update(ColVec{1.0, 1.0, 1.0}, PatternMatrix<kSelector, double>{}, Matrix<3, 3>{}); // S = 0
         CHECK(f.last_status() == UpdateStatus::refused);
@@ -461,8 +458,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
 
     TEST_CASE("EKF: a measurement whose Jacobian is on its pattern is the dense filter's") {
         const ColVec         x0{0.3, 0.0, 1.0, 0.2};
-        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
-        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = spd<4>(0.9)}};
+        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = spd<4>(0.9)}};
         const Matrix         R{{1e-2, 0.0}, {0.0, 4e-2}};
         double               worst = 0.0;
         for (int k = 0; k < 50; ++k) {

@@ -203,8 +203,8 @@ TEST_SUITE("KalmanFilter with a time-varying model") {
         const auto P0 = damp::as<T>(kMotorP0);
         const T    R = static_cast<T>(kAngleVariance);
 
-        ExtendedKalmanFilter ekf{Motor<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kMotorDensity)}, x0, P0};
-        KalmanFilter         masked{damp::as<T>(motor_model(0.0)), {.Q = Matrix<4, 4, T>(Qh * T{2}), .R = Matrix{{R}}}, x0, P0};
+        ExtendedKalmanFilter ekf{Motor<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kMotorDensity)}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
+        KalmanFilter         masked{damp::as<T>(motor_model(0.0)), {.Q = Matrix<4, 4, T>(Qh * T{2}), .R = Matrix{{R}}}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         auto                 dense = masked;
         auto                 fixed_noise = masked;
 
@@ -378,7 +378,7 @@ TEST_SUITE("KalmanFilter with a time-varying model") {
 
     TEST_CASE("A time-varying tick runs in a constant expression") {
         constexpr auto x = [] {
-            KalmanFilter kf{motor_model(0.0), {.Q = kMotorDensity * kTs, .R = kAngleVariance}, kMotorX0, kMotorP0};
+            KalmanFilter kf{motor_model(0.0), {.Q = kMotorDensity * kTs, .R = kAngleVariance}, design::InitialEstimate{kMotorX0}, design::InitialCovariance{.P0 = kMotorP0}};
             kf.predict({}, motor_transition(2.0));
             return kf.state();
         }();

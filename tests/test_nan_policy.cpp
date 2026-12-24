@@ -176,7 +176,7 @@ TEST_SUITE("NaN/Inf policy") {
     }
 
     TEST_CASE("UKF with alpha = 0 falls back to the plain unscented transform") {
-        UnscentedSpec<float> p{};
+        design::SigmaPoints<float> p{};
         p.alpha = 0.0f;
         struct Still {
             ColVec<2, float> operator()(const ColVec<2, float>& /*x*/, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{}; }
@@ -184,7 +184,7 @@ TEST_SUITE("NaN/Inf policy") {
         struct First {
             ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
+        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, design::InitialEstimate{1.0f, 2.0f}, design::InitialCovariance{.P0 = Matrix<2, 2, float>::identity()}, p};
         ukf.predict({});
         CHECK(ukf.valid());
         ukf.update(First{}, ColVec{1.5f}, 0.1f);

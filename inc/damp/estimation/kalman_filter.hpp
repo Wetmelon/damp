@@ -341,6 +341,9 @@ struct KalmanNoise {
 /** @brief Sizes from the fields: Q and R matrices. */
 template<size_t NW, size_t NV, typename T>
 KalmanNoise(Matrix<NW, NW, T>, Matrix<NV, NV, T>) -> KalmanNoise<NW, NV, T>;
+/** @brief Sizes from the field: a Q matrix alone, the process noise of a filter whose readings each bring their own R (ExtendedKalmanFilter). */
+template<size_t NW, typename T>
+KalmanNoise(Matrix<NW, NW, T>) -> KalmanNoise<NW, 0, T>;
 /** @brief Sizes from the fields: a Q matrix, one reading. */
 template<size_t NW, typename T>
     requires damp::is_floating_point_v<T>
@@ -365,7 +368,12 @@ KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
  * semidefinite and finite is refused with `DesignStatus::invalid_parameter`. Left out, P₀ is the
  * design's steady-state P.
  *
- * Only the recursive filter reads it. The fixed-gain observer (`FixedGainObserver`, an observer's
+ * A filter built from its model takes it in its constructor: a `KalmanFilter`, an `ExtendedKalmanFilter`, and an
+ * `UnscentedKalmanFilter`, and an `ErrorStateKalmanFilter` built from its noise, whose P₀ is that of the error state.
+ * Left out there, P₀ is the identity. One that is not a covariance does not compile there when constant-evaluated,
+ * and at run time the filter is not `valid()`.
+ *
+ * Only a recursive filter reads it. The fixed-gain observer (`FixedGainObserver`, an observer's
  * `Law<kRes, T>`, and the filter of an LQG or an MPC) runs the steady-state gain and holds no
  * covariance, so P₀ costs it nothing. The recursive filter on members holds P₀'s factor for
  * `reset()`, NX × NX entries; on a `constexpr` design's `Law<kRes, T>::Recursive` it is a constant
@@ -422,6 +430,79 @@ consteval void refuse_misfit_noise() {
         "The filter's process noise .Q is NX x NX, a row and a column per state of the model, in the model's scalar: {.Q = diag(q1, ..., qNX)}, "
         "with .as<float>() on a matrix of doubles for a model in float."
     );
+}
+
+/** @brief The options a KalmanFilter built from its model takes after its noise: where it starts. */
+using kalman_filter_options = option_set<kind::InitialEstimate, kind::InitialCovariance>;
+
+/** @brief Each of @p Opts, what a filter's constructor takes after its model and its noise, is an option, which names what it is: a start as a bare ColVec and Matrix is none. */
+template<typename... Opts>
+inline constexpr bool filter_options_named = (design_option<Opts> && ...);
+
+/** @brief The InitialEstimate and the InitialCovariance among @p Opts have one entry and one row per state of a filter's model, @p NX: one left out fits. */
+template<size_t NX, typename... Opts>
+inline constexpr bool filter_start_fits = [] {
+    using Estimate = option_t<kind::InitialEstimate, design::InitialEstimate<NX>, Opts...>;
+    using Covariance = option_t<kind::InitialCovariance, design::InitialCovariance<NX>, Opts...>;
+    return Estimate::parameters == NX && Covariance::states == NX;
+}();
+
+/**
+ * @brief The compile-time check of the options @p Opts of a filter built from its model of @p NX states:
+ *        options, of the kinds of its option_set @p Set, at most one of each, and a start of the model's size
+ * @return They are: false refuses, with one message
+ */
+template<typename Set, size_t NX, typename... Opts>
+consteval bool check_filter_options() {
+    static_assert(
+        filter_options_named<Opts...>,
+        "What follows a filter's model and noise are options, in any order, and each names what it is: design::InitialEstimate{x0} for the estimate it starts from, "
+        "design::InitialCovariance{.P0 = P0} for its covariance, and on an UnscentedKalmanFilter design::SigmaPoints{.alpha = ...}."
+    );
+    if constexpr (filter_options_named<Opts...>) {
+        Set::template check<Opts...>();
+        if constexpr (Set::template known<Opts...> && Set::template unique<Opts...>) {
+            static_assert(
+                filter_start_fits<NX, Opts...>,
+                "A filter's start has the size of its model: an InitialEstimate one entry per state, as reset(x0) takes it, and an InitialCovariance's .P0 is "
+                "NX x NX, a row and a column per state."
+            );
+            return filter_start_fits<NX, Opts...>;
+        }
+    }
+    return false;
+}
+
+/** @brief The estimate a filter of @p NX states starts from: that of the InitialEstimate among @p opts, else 0. */
+template<size_t NX, typename T, typename... Opts>
+constexpr ColVec<NX, T> initial_estimate(const Opts&... opts) {
+    ColVec<NX, T> x0{};
+    if constexpr (option_count<kind::InitialEstimate, Opts...> > 0) {
+        const auto given = the<kind::InitialEstimate>(opts...);
+        for (size_t i = 0; i < NX; ++i) {
+            x0[i] = static_cast<T>(given.values[i]);
+        }
+    } else {
+        (static_cast<void>(opts), ...);
+    }
+    return x0;
+}
+
+/** @brief The covariance a filter of @p NX states built from its model starts from: that of the InitialCovariance among @p opts, else the identity. */
+template<size_t NX, typename T, typename... Opts>
+constexpr Matrix<NX, NX, T> initial_covariance(const Opts&... opts) {
+    if constexpr (option_count<kind::InitialCovariance, Opts...> > 0) {
+        return damp::as<T>(the<kind::InitialCovariance>(opts...).P0);
+    } else {
+        (static_cast<void>(opts), ...);
+        return Matrix<NX, NX, T>::identity();
+    }
+}
+
+/** @brief Whether the estimate @p x0 is one to start from: finite. Otherwise it does not compile when constant-evaluated, as an InitialEstimate a design refuses. */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr bool start_finite(const ColVec<NX, T>& x0) {
+    return design_runs(entries_finite(x0), design::DesignStatus::invalid_parameter);
 }
 
 /** @brief The noise inputs a Kalman design reads: @p N (one per state, or per reading) when the plant declares none (@p NW = 0). */
@@ -822,8 +903,8 @@ struct ConstantKalman {
     static constexpr auto kReadingFactor = damp::as<T>(reading_noise_factor(quadratic_form(Res.sys.H, Res.R)));
 
     static constexpr auto model = design.sys;       ///< What model() reads
-    static constexpr auto process_noise = design.Q; ///< What process_noise_covariance() reads
-    static constexpr auto reading_noise = design.R; ///< What measurement_noise_covariance() reads
+    static constexpr auto process_noise = design.Q; ///< What process_noise() reads
+    static constexpr auto reading_noise = design.R; ///< What measurement_noise() reads
 
     /** @brief The factor at construction and reset(): of the design's P₀, its steady-state P without an InitialCovariance. */
     static constexpr auto initial_factor = damp::as<T>(covariance_factor_or_identity(start_covariance_of(Res)));
@@ -921,7 +1002,8 @@ struct ConstantKalman {
  *
  * `step(y, u)` is both in one call: predict with the input applied over the last period, then update.
  * Without a design, build the filter from a discrete model and its noise:
- * `KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}`.
+ * `KalmanFilter kf{sys, {.Q = Q, .R = R}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}`, a start
+ * left out being 0 and the identity.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -933,7 +1015,8 @@ struct ConstantKalman {
  * | state(), state_estimate(), disturbance_estimate() | the estimate of every state, of the model's states, and of the disturbance |
  * | covariance(), covariance_factor() | the error covariance P, and its triangular factor S, P = S·Sᵀ |
  * | innovation(), nis(), log_likelihood(), last_status() | the last reading's innovation, its NIS and log-likelihood, and whether it was taken, refused, or rejected |
- * | model(), sample_time(), process_noise_covariance(), measurement_noise_covariance(), set_process_noise(Q) | the discrete model, its Ts, Q, and R; Q replaced at run time |
+ * | model(), sample_time() | the discrete model and its Ts |
+ * | process_noise(), set_process_noise(Q), measurement_noise(), set_measurement_noise(R) | Q per step and the R of the model's own reading, and each replaced at run time |
  * | set_state(x), reset(x0), reset(x0, P0) | the estimate overwritten; a restart from an estimate, with the start's P₀ or a covariance of its own. Each returns false, with nothing changed, for a value that is not finite or not a covariance |
  * | reset() | a return to the design's start, x̂₀ and P₀ (its InitialEstimate and InitialCovariance, else 0 and P∞) |
  * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
@@ -948,7 +1031,7 @@ struct ConstantKalman {
  * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S = C·P·Cᵀ + R, and
  * `log_likelihood()` its Gaussian log-likelihood. Every update takes an InnovationGate after its R,
  * `kf.update(y, C, R, {.max_nis = 11.34F})`, and rejects a reading whose NIS passes it (`rejected`, nothing
- * changed). `set_process_noise(Q)` replaces Q at run time, except on `Law<kRes, T>::Recursive`. A design's
+ * changed). `set_process_noise(Q)` and `set_measurement_noise(R)` replace the noise at run time, except on `Law<kRes, T>::Recursive`. A design's
  * DisturbanceLimits clamps the disturbance estimate after each update taken, and leaves the covariance as it is.
  *
  * The initial covariance, Q, and R may be singular: a state known exactly, or a noise input with no variance.
@@ -1144,31 +1227,29 @@ public:
     /**
      * @brief Constructs the filter from a discrete model and its noise, `KalmanFilter kf{sys, {.Q = Q, .R = R}}`.
      *
-     * The model's own reading, which `update(y)` takes, has the covariance H·R·Hᵀ. A continuous model, or a noise
-     * or a covariance that is not positive semidefinite and finite, does not compile when constant-evaluated. At
-     * run time `valid()` is false and the filter changes nothing.
+     * The model's own reading, which `update(y)` takes, has the covariance H·R·Hᵀ. A continuous model, a noise
+     * or a covariance that is not positive semidefinite and finite, or a start that is not finite, does not compile when
+     * constant-evaluated. At run time `valid()` is false and the filter changes nothing.
      *
      * @param model The discrete model (Ts > 0).
      * @param noise The noise: Q the covariance added per step on the inputs of G, R the covariance of each reading on the inputs of H.
-     * @param x0    Initial estimate, which reset() returns to (default: 0).
-     * @param P0    Initial covariance, positive semidefinite, which reset() returns to (default: the identity).
+     * @param opts  The start, which reset() returns to: an InitialEstimate (left out, 0) and an InitialCovariance (left out, the identity), in any order, at most one of each kind.
      */
-    constexpr KalmanFilter(
-        const StateSpace<NX, NU, NY, T, NW, NV>& model,
-        const design::KalmanNoise<NW, NV, T>&    noise,
-        const ColVec<NX, T>&                     x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&                 P0 = Matrix<NX, NX, T>::identity()
-    )
+    template<typename... Opts>
         requires(!Store::constant)
+    constexpr KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>& model, const design::KalmanNoise<NW, NV, T>& noise, const Opts&... opts)
         : sys_(model),
-          x_(x0),
           Q_(noise.Q),
           R_(noise.R),
           Gamma_(detail::process_noise_factor(model.G, noise.Q)),
           Lr_(detail::reading_noise_factor(quadratic_form(model.H, noise.R))),
           model_valid_(usable(true, design::DesignStatus::ok, model, noise.Q, noise.R)) {
-        start_covariance(P0);
-        hold_start();
+        if constexpr (detail::check_filter_options<detail::kalman_filter_options, NX, Opts...>()) {
+            x_ = detail::initial_estimate<NX, T>(opts...);
+            start_covariance(detail::initial_covariance<NX, T>(opts...));
+            covariance_valid_ = detail::start_finite(x_) && covariance_valid_;
+            hold_start();
+        }
     }
 
     /**
@@ -1179,18 +1260,12 @@ public:
      *
      * @param model The discrete model (Ts > 0).
      * @param noise The noise: Q the covariance added per step, R the covariance of each reading.
-     * @param x0    Initial estimate (default: 0).
-     * @param P0    Initial covariance, positive semidefinite (default: the identity).
+     * @param opts  The start: an InitialEstimate and an InitialCovariance, in any order, at most one of each kind.
      */
-    template<size_t NWP, size_t NVP>
+    template<size_t NWP, size_t NVP, typename... Opts>
         requires(!Store::constant && (NWP != NW || NVP != NV) && detail::noise_inputs<NX, NWP> == NW && detail::noise_inputs<NY, NVP> == NV)
-    constexpr KalmanFilter(
-        const StateSpace<NX, NU, NY, T, NWP, NVP>& model,
-        const design::KalmanNoise<NW, NV, T>&      noise,
-        const ColVec<NX, T>&                       x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&                   P0 = Matrix<NX, NX, T>::identity()
-    )
-        : KalmanFilter(detail::noise_model(model), noise, x0, P0) {}
+    constexpr KalmanFilter(const StateSpace<NX, NU, NY, T, NWP, NVP>& model, const design::KalmanNoise<NW, NV, T>& noise, const Opts&... opts)
+        : KalmanFilter(detail::noise_model(model), noise, opts...) {}
 
     /** @brief Constructs the same filter in another scalar, with its estimate and covariance. */
     template<typename U>
@@ -1293,7 +1368,7 @@ public:
      *        and the process noise Q.
      *
      * It is the form for a linear time-varying plant whose input gain changes too. To keep the model's noise, pass
-     * `process_noise_covariance()`. It is refused as the form without B is, and for a B that is not finite.
+     * `process_noise()`. It is refused as the form without B is, and for a B that is not finite.
      *
      * @param u   The input the plant receives over the period.
      * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix.
@@ -1497,15 +1572,15 @@ public:
      *
      * Use it between updates to clamp the estimate to a physical bound or to wrap an angle.
      *
-     * @param x_new The estimate, as `state()` reports it.
+     * @param x The estimate, as `state()` reports it.
      * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      */
-    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x_new) {
-        const ColVec<NX, T> x = stored(x_new);
-        if (!detail::entries_finite(x)) {
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x) {
+        const ColVec<NX, T> held = stored(x);
+        if (!detail::entries_finite(held)) {
             return false;
         }
-        x_ = x;
+        x_ = held;
         return true;
     }
 
@@ -1513,7 +1588,7 @@ public:
      * @brief Returns the filter to its start: the estimate to x̂₀ and the covariance to P₀, with the noise kept.
      *
      * x̂₀ is the design's InitialEstimate, else 0, or the operating point; P₀ its InitialCovariance, else its
-     * steady-state P. A filter built from a model returns to the x0 and P0 it was built with. The last input
+     * steady-state P. A filter built from a model returns to its own, else to 0 and the identity. The last input
      * (0, or the point's u), the innovation, the last status, and the last reading's NIS are forgotten.
      */
     constexpr void reset() {
@@ -1618,12 +1693,12 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return model().Ts; }
 
     /** @brief Returns the covariance Q of the process noise per step, on the inputs of G. */
-    [[nodiscard]] constexpr const Matrix<NW, NW, T>& process_noise_covariance() const {
+    [[nodiscard]] constexpr const Matrix<NW, NW, T>& process_noise() const {
         return Q_.value();
     }
 
     /** @brief Returns the covariance R of the model's own reading, on the inputs of H. */
-    [[nodiscard]] constexpr const Matrix<NV, NV, T>& measurement_noise_covariance() const {
+    [[nodiscard]] constexpr const Matrix<NV, NV, T>& measurement_noise() const {
         return R_.value();
     }
 
@@ -1646,6 +1721,28 @@ public:
         }
         Gamma_.set(gamma);
         Q_.set(Q);
+        return true;
+    }
+
+    /**
+     * @brief Replaces the covariance R of the model's own reading, on the inputs of H, for an adaptive R or tuning on the device.
+     *
+     * H·R·Hᵀ is factored once, here. An R that is not positive semidefinite and finite is refused: false, and nothing
+     * changed. The estimate, the covariance, and `valid()` are kept. A reading with a C of its own brings its R to each
+     * update. It does not compile on `Law<kRes, T>::Recursive`, whose noise is a constant of the type.
+     *
+     * @param R The covariance of each reading on the inputs of H, NV × NV, positive semidefinite.
+     * @return true when the covariance was taken.
+     */
+    [[nodiscard]] constexpr bool set_measurement_noise(const Matrix<NV, NV, T>& R)
+        requires(!Store::constant)
+    {
+        const auto factor = detail::reading_noise_factor(quadratic_form(sys_.H, R));
+        if (!detail::factorable_covariance(R) || !factor.valid) {
+            return false;
+        }
+        Lr_.set(factor);
+        R_.set(R);
         return true;
     }
 
@@ -2051,25 +2148,11 @@ template<ObserverShape S, typename T>
 KalmanFilter(const KalmanFilter<S, T, detail::HeldKalman>&) -> KalmanFilter<S, T, detail::HeldKalman>;
 
 /**
- * @brief Deduce the filter from its model, the noise in braces: KalmanFilter kf{sys, {.Q = Q, .R = R}}.
+ * @brief Deduce the filter from its model, the noise in braces and the start among the options: KalmanFilter kf{sys, {.Q = Q, .R = R}, design::InitialEstimate{x0}}.
  *        The noise is sized as the designs size it: a plant that names no G (or H) has noise on every state (reading).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&)
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&, const Opts&...)
     -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
-
-/** @brief Deduce the filter from its model, with the initial estimate: KalmanFilter kf{sys, {.Q = Q, .R = R}, x0}. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&, const damp::type_identity_t<ColVec<NX, T>>&)
-    -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
-
-/** @brief Deduce the filter from its model, with the initial estimate and covariance: KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(
-    const StateSpace<NX, NU, NY, T, NW, NV>&,
-    const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&,
-    const damp::type_identity_t<ColVec<NX, T>>&,
-    const damp::type_identity_t<Matrix<NX, NX, T>>&
-) -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
 
 } // namespace damp

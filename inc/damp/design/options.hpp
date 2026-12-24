@@ -107,6 +107,7 @@ struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight,
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter starts from
+struct SigmaPoints {};           ///< SigmaPoints: where an unscented Kalman filter's sigma points lie, and their weights
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< OrientationEstimate or ScalarEstimate: what a complementary filter estimates
 struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
@@ -147,12 +148,17 @@ struct Times {};                 ///< Times: when a planned move passes each of 
  * @struct InitialEstimate
  * @brief Starts a recursive estimator from the estimate given, one entry per state or parameter.
  *
- * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`, or with a number
- * for one entry, `InitialEstimate{1.25}` or `InitialEstimate{.values = 1.25}`. The count comes
- * from the list, and the scalar from its first entry (`double` for an integer). Left out, the
+ * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`, with a number
+ * for one entry, `InitialEstimate{1.25}` or `InitialEstimate{.values = 1.25}`, or with a `ColVec` you
+ * have, `InitialEstimate{x0}`. The count comes
+ * from the list or the column, and the scalar from its first entry (`double` for an integer in a list). Left out, the
  * estimate starts from 0, or from the plant's point on a design about one. The runtime starts from
  * x̂₀, and its `reset()` returns to it. A count other than the design's states or parameters does
  * not compile, and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
+ *
+ * A filter built from its model takes it in its constructor: a `KalmanFilter`, an `ExtendedKalmanFilter`, an
+ * `UnscentedKalmanFilter`, and a `FixedGainObserver`, one entry per state of the model. An entry that is not
+ * finite does not compile there when constant-evaluated, and at run time the filter is not `valid()`.
  *
  * On a filter (a Kalman filter, an observer, an MHE, and the filter of an LQG, an LQGI, or an MPC)
  * the entries are the `x0` of the runtime's `reset(x0)`, in the same frame: absolute, as
@@ -163,12 +169,16 @@ struct Times {};                 ///< Times: when a planned move passes each of 
  * `set_operating_point(op)` moves the point, as the estimate and the limits do; without it the filter
  * starts from the point, wherever it is. A design that leaves it out costs its `Law` no code and no
  * memory.
+ *
+ * @tparam NP     The entries, one per state or parameter
+ * @tparam T      The scalar, which the design converts to its own
+ * @tparam Values What the entries are written as, a list or a `ColVec` (deduced)
  */
-template<size_t NP = 1, typename T = double>
+template<size_t NP = 1, typename T = double, typename Values = detail::ListField<NP, T>>
 struct InitialEstimate {
     static constexpr size_t parameters = NP;   ///< Number of initial values
     using option_kind = kind::InitialEstimate; ///< Design option kind
-    detail::ListField<NP, T> values{};         ///< Starting estimate, one entry per state or parameter (default 0)
+    Values values{};                           ///< Starting estimate, one entry per state or parameter (default 0)
 };
 
 /** @brief InitialEstimate{1.25, -0.5}: NP from the list, the scalar from its first entry (double for an integer), as Poles{…}'s. */
@@ -178,6 +188,10 @@ InitialEstimate(P, Rest...) -> InitialEstimate<1 + sizeof...(Rest), damp::condit
 /** @brief InitialEstimate{{1.25, -0.5}} and InitialEstimate{.values = {…}}: NP and the scalar from the braces. */
 template<size_t NP, typename T>
 InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
+/** @brief InitialEstimate{x0}: NP and the scalar from a column in hand. */
+template<MatrixLike V>
+    requires(V::cols() == 1)
+InitialEstimate(V) -> InitialEstimate<V::rows(), typename V::value_type, ColVec<V::rows(), typename V::value_type>>;
 
 /**
  * @brief Stands for the type of a field left out, in an option or a cost whose template parameters are its fields' types.
@@ -413,9 +427,11 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::ParameterLimits>) {
         static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
-        static_assert(N <= 1, "One InitialEstimate gives every parameter its starting value: InitialEstimate{{theta1, ...}}.");
+        static_assert(N <= 1, "One InitialEstimate gives every state or parameter its starting value: InitialEstimate{{x1, ...}}, or InitialEstimate{x0} from a ColVec.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialCovariance>) {
         static_assert(N <= 1, "One InitialCovariance gives the whole starting covariance: InitialCovariance{.P0 = ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::SigmaPoints>) {
+        static_assert(N <= 1, "One SigmaPoints carries the spread and both weights: SigmaPoints{.alpha = ..., .beta = ..., .kappa = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OperatingPoint>) {
         static_assert(N <= 1, "One OperatingPoint holds the whole point: OperatingPoint{.x = {...}, .u = {...}, .y = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::FixedStates>) {
@@ -818,14 +834,22 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InitialEstimate>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, and encoder_tracker, and of state_feedback and "
-            "mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, and encoder_tracker, of state_feedback and "
+            "mpc with a filter, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and a FixedGainObserver built from a model, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InitialCovariance>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "InitialCovariance is an option of design::kalman and of design::observer with a KalmanNoise, the covariance the recursive KalmanFilter starts "
-            "from, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "from, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and an ErrorStateKalmanFilter built from a model or a noise, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::SigmaPoints>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "SigmaPoints is an option of an UnscentedKalmanFilter, the only filter that draws sigma points, not of this one "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InnovationDeadband>) {
         static_assert(

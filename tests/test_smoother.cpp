@@ -201,7 +201,7 @@ TEST_SUITE("RTS smoother") {
         const auto         sys = cart<double>();
         const ColVec<2>    x0{0.5, -0.2};
         const Matrix<2, 2> P0 = Matrix<2, 2>::diagonal({1.0, 1.0});
-        KalmanFilter       kf{sys, design::KalmanNoise<2, 1, double>{.Q = cart_noise<double>(), .R = Matrix<1, 1>{{kCartR}}}, x0, P0};
+        KalmanFilter       kf{sys, design::KalmanNoise<2, 1, double>{.Q = cart_noise<double>(), .R = Matrix<1, 1>{{kCartR}}}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const auto         res = sim::smooth(kf, log.u, [&](auto& f, size_t k) { f.update(log.y[k]); });
         REQUIRE(res.success);
         REQUIRE(res.x.size() == kSteps);
@@ -221,7 +221,7 @@ TEST_SUITE("RTS smoother") {
         const auto                    sys = cart<float>();
         const ColVec<2, float>        x0{0.5F, -0.2F};
         const Matrix<2, 2, float>     P0 = Matrix<2, 2, float>::identity();
-        KalmanFilter                  kf{sys, design::KalmanNoise<2, 1, float>{.Q = cart_noise<float>(), .R = Matrix<1, 1, float>{{static_cast<float>(kCartR)}}}, x0, P0};
+        KalmanFilter                  kf{sys, design::KalmanNoise<2, 1, float>{.Q = cart_noise<float>(), .R = Matrix<1, 1, float>{{static_cast<float>(kCartR)}}}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         std::vector<ColVec<1, float>> u;
         std::vector<ColVec<1, float>> y;
         for (size_t k = 0; k < kSteps; ++k) {
@@ -254,10 +254,10 @@ TEST_SUITE("RTS smoother") {
         const Matrix<2, 2> Qc = Matrix<2, 2>::diagonal({1e-6, kPendulumQ});
         const auto         read = [&](auto& f, size_t k) { f.update(Angle<double>{}, log.y[k], Matrix<1, 1>{{kAngleR}}); };
 
-        ExtendedKalmanFilter ekf{Pendulum<double>{}, kTs, {.Q = Qc}, x0, P0};
+        ExtendedKalmanFilter ekf{Pendulum<double>{}, kTs, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const auto           e = sim::smooth(ekf, log.u, read);
         REQUIRE(e.success);
-        UnscentedKalmanFilter ukf{Pendulum<double>{}, kTs, {.Q = Qc}, x0, P0};
+        UnscentedKalmanFilter ukf{Pendulum<double>{}, kTs, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const auto            s = sim::smooth(ukf, log.u, read);
         REQUIRE(s.success);
         for (size_t i = 0; i < 2; ++i) {
@@ -309,14 +309,14 @@ TEST_SUITE("RTS smoother") {
         const ColVec<2>    x0{0.5, -0.2};
         const Matrix<2, 2> P0 = Matrix<2, 2>::identity();
         const Matrix<2, 2> Qd = cart_noise<double>();
-        KalmanFilter       kf{cart<double>(), design::KalmanNoise<2, 1, double>{.Q = Qd, .R = Matrix<1, 1>{{kCartR}}}, x0, P0};
+        KalmanFilter       kf{cart<double>(), design::KalmanNoise<2, 1, double>{.Q = Qd, .R = Matrix<1, 1>{{kCartR}}}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const auto         ref = sim::smooth(kf, log.u, [&](auto& f, size_t k) { f.update(log.y[k]); });
         REQUIRE(ref.success);
         const auto read = [&](auto& f, size_t k) { f.update(Angle<double>{}, log.y[k], Matrix<1, 1>{{kCartR}}); };
         const auto step = [](const ColVec<2>& x, const ColVec<1>& u) { return CartStep{}(x, u); };
-        const auto exact = sim::smooth(ExtendedKalmanFilter{CartStep{}, {.Q = Qd}, x0, P0}, log.u, read);               // Φ from the model's jacobian
-        const auto diffs = sim::smooth(ExtendedKalmanFilter{DiscreteModel{step, kTs}, {.Q = Qd}, x0, P0}, log.u, read); // Φ by central differences
-        const auto sigma = sim::smooth(UnscentedKalmanFilter{CartStep{}, {.Q = Qd}, x0, P0}, log.u, read);
+        const auto exact = sim::smooth(ExtendedKalmanFilter{CartStep{}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, log.u, read);               // Φ from the model's jacobian
+        const auto diffs = sim::smooth(ExtendedKalmanFilter{DiscreteModel{step, kTs}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, log.u, read); // Φ by central differences
+        const auto sigma = sim::smooth(UnscentedKalmanFilter{CartStep{}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, log.u, read);
         REQUIRE(exact.success);
         REQUIRE(diffs.success);
         REQUIRE(sigma.success);
@@ -395,9 +395,9 @@ TEST_SUITE("RTS smoother") {
             };
             const auto sensor = [i](const ColVec<2>& x, const ColVec<1>&) { return ColVec{x[i]}; };
             const auto nonlinear = [&](auto& f, const ColVec<1>& yk) { f.update(sensor, yk, R); };
-            check(KalmanFilter{sys, design::KalmanNoise<2, 1, double>{.Q = Q, .R = R}, ColVec<2>{}, P0}, i, [](auto& f, const ColVec<1>& yk) { f.update(yk); });
-            check(ExtendedKalmanFilter{DiscreteModel{step, 0.1}, {.Q = Q}, ColVec<2>{}, P0}, i, nonlinear);
-            check(UnscentedKalmanFilter{DiscreteModel{step, 0.1}, {.Q = Q}, ColVec<2>{}, P0}, i, nonlinear);
+            check(KalmanFilter{sys, design::KalmanNoise<2, 1, double>{.Q = Q, .R = R}, design::InitialCovariance{.P0 = P0}}, i, [](auto& f, const ColVec<1>& yk) { f.update(yk); });
+            check(ExtendedKalmanFilter{DiscreteModel{step, 0.1}, {.Q = Q}, design::InitialCovariance{.P0 = P0}}, i, nonlinear);
+            check(UnscentedKalmanFilter{DiscreteModel{step, 0.1}, {.Q = Q}, design::InitialCovariance{.P0 = P0}}, i, nonlinear);
         }
     }
 

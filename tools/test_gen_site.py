@@ -608,6 +608,22 @@ class BuiltFrom(unittest.TestCase):
         page = gen_site.type_page(c.records["BandSpec"][0], "", c, {}, {}, "Specs")[0].split('<h2 id="runtimes">')[1]
         self.assertEqual([gen_site.plain_text(li) for li in re.findall(r"<li>(.*?)</li>", page)], ["Runner its constructor", "Setter its set_gains and retune"])
 
+    def test_runtimes_of_an_option(self) -> None:
+        """An option's page and its row of the index list the runtimes built from a model that take it, with no design that does."""
+        x = library()
+        x.record("Runner", fields=(), scope="damp")
+        c = x.corpus()
+        c.type_pages = {"Runner": "runtime.Runner.html"}
+        with mock.patch.object(gen_site.option_table, "RUNTIMES", {"runner": "Runner"}):
+            c.spec_runtimes = gen_site.options_of_runtimes({"runner": Listed("kind::Limits")}, LABELS, c)
+        self.assertEqual(c.spec_runtimes, {"Limits": {"Runner": [""]}})
+        page = gen_site.type_page(c.records["Limits"][0], "Limits", c, {}, {}, "Options")[0]
+        self.assertNotIn('<h2 id="designs">', page)
+        self.assertIn("Runner its constructor", gen_site.plain_text(page.split('<h2 id="runtimes">')[1]))
+        with mock.patch.object(gen_site, "CATEGORIES", {"option": [("Own", ["Limits"])]}), mock.patch.object(gen_site, "TYPE_NOTES", {"option": {"Own": "Its own."}}):
+            index = gen_site.types_index("option", [("Limits", c.records["Limits"][0])], c, {})[0]
+        self.assertIn('href="runtime.Runner.html"', index)
+
     def test_runtime_of_a_result(self) -> None:
         """A runtime runs the results its constructors take, but one of another size."""
         x = library()

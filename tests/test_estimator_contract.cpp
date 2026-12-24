@@ -1122,9 +1122,9 @@ struct FromModel {
         template<typename T>
         static Filter<T> make(const ColVec<2, T>& x0, const Matrix<2, 2, T>& P0) {
             if constexpr (A.discrete) {
-                return Filter<T>{DiscreteModel{SwingStep<T>{}, static_cast<T>(kTs)}, {.Q = damp::as<T>(kSwingStepNoise)}, x0, P0};
+                return Filter<T>{DiscreteModel{SwingStep<T>{}, static_cast<T>(kTs)}, {.Q = damp::as<T>(kSwingStepNoise)}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
             } else {
-                return Filter<T>{Swing<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kSwingDensity)}, x0, P0};
+                return Filter<T>{Swing<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kSwingDensity)}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
             }
         }
 
@@ -1535,7 +1535,7 @@ TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on 
     const auto close = [](const auto& a, const auto& b) { return within_ulps(a, b, T{4}, T{1}); };
 
     SUBCASE("ErrorStateKalmanFilter") {
-        ErrorStateKalmanFilter<2, T> eskf{ErrorStateKalmanFilterSpec<2, T>{.Q = Matrix<2, 2, T>::identity(), .P0 = Matrix<2, 2, T>::identity()}};
+        ErrorStateKalmanFilter<2, T> eskf{{.Q = Matrix<2, 2, T>::identity()}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity()}};
         const auto                   tick = [](auto& f) {
             f.predict(Matrix<2, 2, T>{}, static_cast<T>(0.01));
             f.update_innovation(ColVec{handed_over(static_cast<T>(0.5))}, Matrix{{T{1}, T{0}}}, Matrix{{T{1}}});

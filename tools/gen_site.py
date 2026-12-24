@@ -73,7 +73,7 @@ import option_table  # noqa: E402
 
 # Every design option_table.py knows: each lists its options in one place, so each gets a page.
 # The sampled simulations' list is no design's: its options' pages list the simulations under Analysis and simulation.
-DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"})
+DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"} - set(option_table.RUNTIMES))
 
 # The design calls that check their options against another design's list, by the design whose
 # list they share: each gets a page too, its options that design's. A public design:: function
@@ -298,7 +298,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Classical SISO", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
         ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations", "SwitchHysteresis"]),
-        ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
+        ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Identification and adaptation", ["LimitCycle", "Timeout"]),
@@ -802,7 +802,7 @@ class Corpus:
         self.type_pages: dict[str, str] = {}  # an option's or a spec's name -> its page file
         self.labels: dict[str, str] = {}  # option_table's line on each kind, whose code spans order its types
         self.runs: dict[str, list[str]] = {}  # a design -> the runtimes its result builds
-        self.spec_runtimes: dict[str, dict[str, list[str]]] = {}  # a spec -> the runtimes that take it, each with the functions that do
+        self.spec_runtimes: dict[str, dict[str, list[str]]] = {}  # a spec, or an option -> the runtimes that take it, each with the functions that do
         self.lists: dict[str, option_table.Listed] = {}  # a design -> its options
         self.law_results = law_results()
         self.rows: dict[str, str] = {}  # a function, a constant, or an alias as code spells it (mat::solve, fractional_delay) -> its row on a page (index_rows)
@@ -1770,7 +1770,7 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
                 if len({GROUP_OF[t] for t in topics}) == 1:  # one group's topics alone take it (CutoffSpec: first order and biquads): on each of their pages
                     on = sorted(topics)
                 else:
-                    on = [cat] if cat in topics else []
+                    on = [cat] if cat in topics or (kind == "option" and not topics) else []  # no design takes it: a runtime does (SigmaPoints)
                 for t in on:
                     own.setdefault(t, {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
 
@@ -2558,6 +2558,15 @@ def runtimes_taking(names: set[str], runtimes: list[str], c: Corpus) -> dict[str
                     hows = out.setdefault(t, {}).setdefault(n, [])
                     if how not in hows:
                         hows.append(how)
+    return out
+
+
+def options_of_runtimes(lists: dict[str, option_table.Listed], labels: dict[str, str], c: Corpus) -> dict[str, dict[str, list[str]]]:
+    """The runtimes built from a model whose constructor takes each option (option_table.RUNTIMES), as runtimes_taking gives a spec's."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for d, runtime in option_table.RUNTIMES.items():
+        for r in (r for k in lists[d].kinds for r in kind_types(k, c, labels)):
+            out.setdefault(r.findtext("name") or "", {})[runtime] = [""]
     return out
 
 
@@ -3416,7 +3425,7 @@ def types_index(kind: str, recs: list[tuple[str, ET.Element]], c: Corpus, takers
     toc: list[tuple[str, str]] = []
     by_name = {r.findtext("name"): r for _, r in recs}
     for cat, names in CATEGORIES[kind]:
-        rows = [[f'<a href="{page_file(kind, n)}"><code>{esc(n)}</code></a>', brief(by_name[n], c), ", ".join(x for x in (taken_by(n, takers), simulations_taking(by_name[n], c)) if x)] for n in names]
+        rows = [[f'<a href="{page_file(kind, n)}"><code>{esc(n)}</code></a>', brief(by_name[n], c), ", ".join(x for x in (taken_by(n, takers), ", ".join(type_link(r, c) for r in sorted(c.spec_runtimes.get(n, {}))) if kind == "option" else "", simulations_taking(by_name[n], c)) if x)] for n in names]
         section(slug(cat), cat, f'<p class="catnote">{esc(TYPE_NOTES[kind][cat])}</p>' + table([SECTION_TITLES[kind][:-1], "What it is", "Taken by"], rows, "cat opts"), toc, body)
     return "\n".join(body), toc
 
@@ -3475,7 +3484,7 @@ def main() -> int:
     labels, meanings = option_table.kinds()
     c.labels, c.lists = labels, lists
 
-    kinds = list(dict.fromkeys([*(k for d in DESIGNS for k in lists[d].kinds), *simulation_kinds()]))
+    kinds = list(dict.fromkeys([*(k for d in [*DESIGNS, *option_table.RUNTIMES] for k in lists[d].kinds), *simulation_kinds()]))
     option_recs = [(k, r) for k in kinds for r in kind_types(k, c, labels)]
     spec_recs = spec_types(c, {r.findtext("name") or "" for _, r in option_recs}, set(kinds), labels)
     runtimes = runtime_types(c)
@@ -3509,7 +3518,7 @@ def main() -> int:
     for n, d in designs.items():
         c.runs[n] = [m for m in runtimes if any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
     check_runs(designs, c)
-    c.spec_runtimes = runtimes_taking({r.findtext("name") or "" for _, r in spec_recs}, runtimes, c)
+    c.spec_runtimes = runtimes_taking({r.findtext("name") or "" for _, r in spec_recs}, runtimes, c) | options_of_runtimes(lists, labels, c)
     takers = takers_of(designs, lists, labels)
     tree = nav_tree(designs, takers, c)
 

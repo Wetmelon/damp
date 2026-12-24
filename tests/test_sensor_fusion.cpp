@@ -412,6 +412,14 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK_FALSE(filter.set_measurement_noise(R));
         CHECK(filter.valid());
 
+        auto Q = filter.process_noise() * 4.0f;
+        CHECK(filter.set_process_noise(Q));
+        CHECK(filter.process_noise() == Q);
+        const auto kept = filter.process_noise();
+        Q(2, 2) = nan;
+        CHECK_FALSE(filter.set_process_noise(Q));
+        CHECK(filter.process_noise() == kept);
+
         auto P = filter.covariance();
         P(0, 0) = nan;
         CHECK_FALSE(filter.set_covariance(P)); // refused, nothing changed

@@ -53,10 +53,14 @@
 #include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
+#include "damp/estimation/ekf.hpp"
+#include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
+#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/ukf.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
@@ -287,8 +291,13 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // ---------------------------------------------------------------------------------------------
 
 static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits, kind::InitialEstimate, kind::InitialCovariance>);
-static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
-static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
+static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>);                  // a group is a design's: the disturbance model alone here
+static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                                   // design::observer with a KalmanNoise
+static_assert(takes_exactly<damp::detail::kalman_filter_options, kind::InitialEstimate, kind::InitialCovariance>); // the filters built from a model: where they start
+static_assert(std::is_same_v<damp::detail::extended_kalman_filter_options, damp::detail::kalman_filter_options>);
+static_assert(takes_exactly<damp::detail::unscented_kalman_filter_options, kind::InitialEstimate, kind::InitialCovariance, kind::SigmaPoints>);
+static_assert(takes_exactly<damp::detail::error_state_kalman_filter_options, kind::InitialCovariance>); // its error state starts from 0
+static_assert(takes_exactly<damp::detail::fixed_gain_observer_options, kind::InitialEstimate>);         // it holds no covariance
 static_assert(takes_exactly<
               detail::mhe_options,
               kind::StateLimits,

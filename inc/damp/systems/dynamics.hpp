@@ -245,7 +245,7 @@ constexpr Matrix<NX, NX, T> rk4_transition(const Matrix<NX, NX, T>& A, T Ts) {
  * constexpr auto f = [](const ColVec<2, float>& x, const ColVec<1, float>& u) {
  *     return ColVec{x[0] + (kTs * x[1]), (0.98F * x[1]) + (0.02F * u[0])};
  * };
- * static constinit ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0};
+ * static constinit ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
  * @endcode
  *
  * @tparam F The step xₖ₊₁ = f(xₖ, uₖ): a struct with a call operator, or a lambda's type.
