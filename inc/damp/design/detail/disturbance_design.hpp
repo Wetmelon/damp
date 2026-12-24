@@ -315,7 +315,7 @@ using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY,
  *
  * | Disturbance model | B_d | C_d |
  * | --- | --- | --- |
- * | InputDisturbance | the model's B: d adds to u, through any delay states, so on a model with them none of its walk acts within the period (B_d,c = 0) | the model's D |
+ * | InputDisturbance | the model's B: d adds to u, through the input's delay states where it has any, and then none of its walk acts on the plant within the period (B_d,c = 0, C_d,c = 0) | the model's D |
  * | OutputDisturbance | 0 | I: a bias on each reading |
  * | PlantDisturbance | the plant's G | the plant's H |
  * | CustomDisturbance | its B_d on the plant's states | its C_d (zero left out) |
@@ -338,8 +338,9 @@ template<Domain D, typename Spec, size_t NX, size_t NU, size_t NY, typename T, s
     }
     if constexpr (instance_of<Spec, InputDisturbance>) {
         Channels out{.Bd = m.law.B, .Cd = m.law.D};
-        if constexpr (delay_states<Delay, NU, NY> == 0) {
+        if constexpr (input_delay_states<Delay> == 0) { // a late reading holds nothing back from the plant
             out.Bd_c = sys.B;
+            out.Cd_c = sys.D;
         }
         return out;
     } else if constexpr (instance_of<Spec, OutputDisturbance>) {

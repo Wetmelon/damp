@@ -527,7 +527,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             }
         } else {
             //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
-            //! readings on x, and on d through C_d (none for an InputDisturbance, whose d rides u).
+            //! readings on x, and on d through C_d (none where an InputDisturbance rides a delayed u).
             const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
             if (!outputs) {
                 return Model{.status = DesignStatus::invalid_parameter};

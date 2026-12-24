@@ -261,6 +261,56 @@ double held_model_gap(const StateSpace<N, 1, 1, double, NW, NV>& filter, const S
     return gap;
 }
 
+/// The noise of one period on [x; d; the late reading], q on the force and @p walk on d, both forces on
+/// the plant @p p of 2 states: ẋ = Ax + B(d + w), ḋ = w_d, and the reading Cx + Dd taken @p s into the
+/// period. An integral by Simpson's rule on the impulse responses, beside the design's Van Loan.
+Matrix<4, 4> walked_noise(const StateSpace<2, 1, 1, double, 1, 1>& p, double q, double walk, double Ts, double s) {
+    constexpr int n = 400;
+    Matrix<3, 3>  Ac{};
+    Ac.block<2, 2>(0, 0) = p.A;
+    Ac.block<2, 1>(0, 2) = p.B;
+    const Matrix<3, 1> w{{p.G(0, 0)}, {p.G(1, 0)}, {0.0}};
+    const Matrix<3, 1> wd{{0.0}, {0.0}, {1.0}};
+    const Matrix<1, 3> R{{p.C(0, 0), p.C(0, 1), p.D(0, 0)}};
+    const auto         arrived = [&](double t, const Matrix<3, 1>& from) { return mat::expm(Ac * t).value() * from; };
+    Matrix<4, 4>       Q{};
+    const auto         add = [&](double from, double to) { // the impulses of that part of the period
+        const double h = (to - from) / n;
+        for (int i = 0; i <= n; ++i) {
+            const double at = from + (h * i);
+            const double rule = ((i == 0 || i == n) ? 1.0 : ((i % 2 == 1) ? 4.0 : 2.0)) * h / 3.0;
+            const auto   response = [&](const Matrix<3, 1>& push, double density) {
+                const Matrix<3, 1> end = arrived(Ts - at, push);
+                const double       read = (to <= s) ? (R * arrived(s - at, push))(0, 0) : 0.0;
+                const Matrix<4, 1> all{{end(0, 0)}, {end(1, 0)}, {end(2, 0)}, {read}};
+                Q = Q + (all * all.t() * (density * rule));
+            };
+            response(w, q);
+            response(wd, walk);
+        }
+    };
+    if (s > 0.0) {
+        add(0.0, s);
+    }
+    add(s, Ts);
+    return Q;
+}
+
+/// The largest gap between the noise of a filter's model on [x; delay states; d], its late reading's first
+/// delay state at @p late (0: none), and @p by_hand (walked_noise), each entry in the deviations of its two.
+template<size_t N>
+double noise_gap(const Matrix<N, N>& Q, const Matrix<4, 4>& by_hand, size_t late) {
+    const size_t at[4] = {0, 1, N - 1, late};
+    double       gap = 0.0;
+    for (size_t i = 0; i < ((late > 0) ? 4U : 3U); ++i) {
+        for (size_t j = 0; j < ((late > 0) ? 4U : 3U); ++j) {
+            const double unit = std::sqrt(by_hand(i, i) * by_hand(j, j));
+            gap = std::max(gap, (unit > 0.0) ? std::abs(Q(at[i], at[j]) - by_hand(i, j)) / unit : std::abs(Q(at[i], at[j])));
+        }
+    }
+    return gap;
+}
+
 /// A force on the mass that the reading also sees, and the noise of a filter estimating it: the plant's and the reading's, and the force's walk.
 const Matrix                    kForce{{0.0}, {1.0}};
 const Matrix                    kBias{{0.5}};
@@ -802,6 +852,58 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(std::abs(tg.target_d(2, 0)) < 1e-12);
         CHECK(std::abs(tg.target_d(3, 0)) < 1e-12);
         CHECK(tg.target_y_ref(2, 0) == doctest::Approx(1.0).epsilon(1e-12));
+    }
+
+    TEST_CASE("the walk of an InputDisturbance moves the plant within the period, whether the reading is late or not") {
+        // The load on a motor's torque, estimated from its angle. A late reading holds nothing back from
+        // the plant, so the noise on [x; d] is the one without a delay.
+        constexpr double               Ts = 1e-3;
+        const design::KalmanNoise      noise{.Q = 1e-4, .R = 1e-8};
+        const design::InputDisturbance load{.walk = 1.0};
+        const design::OutputDelay<1>   late{0.4 * Ts};
+        for (const double through : {0.0, 0.5}) { // a reading that sees the torque too holds d itself as it was when taken
+            CAPTURE(through);
+            const StateSpace<2, 1, 1, double, 1, 1> motor{
+                .A = Matrix{{0.0, 1.0}, {0.0, -5.0}},
+                .B = Matrix{{0.0}, {5000.0}},
+                .C = Matrix{{1.0, 0.0}},
+                .D = Matrix{{through}},
+                .G = Matrix{{0.0}, {5000.0}}
+            };
+            const auto now = design::kalman(motor, Ts, noise, load);
+            const auto whole = design::kalman(motor, Ts, noise, load, design::OutputDelay<1>{Ts});
+            const auto part = design::kalman(motor, Ts, noise, load, late);
+            const auto more = design::kalman(motor, Ts, noise, load, design::OutputDelay<2>{1.4 * Ts});
+            REQUIRE(now.success);
+            REQUIRE(whole.success);
+            REQUIRE(part.success);
+            REQUIRE(more.success);
+            CHECK(noise_gap(now.Q, walked_noise(motor, 1e-4, 1.0, Ts, 0.0), 0) < 1e-9);
+            CHECK(noise_gap(whole.Q, walked_noise(motor, 1e-4, 1.0, Ts, 0.0), 2) < 1e-9); // taken at the sample: no new noise in it
+            CHECK(noise_gap(part.Q, walked_noise(motor, 1e-4, 1.0, Ts, 0.6 * Ts), 2) < 1e-9);
+            CHECK(noise_gap(more.Q, walked_noise(motor, 1e-4, 1.0, Ts, 0.6 * Ts), 2) < 1e-9);
+            CHECK(more.Q(3, 3) == 0.0);
+
+            //! The same load given as a CustomDisturbance, B_d = B and C_d = D, is the same filter.
+            const auto custom = design::kalman(motor, Ts, noise, design::CustomDisturbance{.Bd = motor.B, .Cd = motor.D, .walk = 1.0}, late);
+            REQUIRE(custom.success);
+            CHECK((part.M - custom.M).norm() <= 1e-9 * custom.M.norm());
+
+            //! Behind an InputDelay d rides u through the delay states, and its walk reaches the plant through them alone.
+            const auto rides = design::kalman(motor, Ts, noise, load, design::InputDelay<1>{Ts}, late);
+            REQUIRE(rides.success);
+            CHECK(noise_gap(rides.Q, walked_noise({.A = motor.A, .C = motor.C, .G = motor.G}, 1e-4, 1.0, Ts, 0.6 * Ts), 3) < 1e-9);
+
+            //! The filter of an LQG is that one, and an MPC's, which takes no feedthrough on a weighed output.
+            const auto lqg = design::state_feedback(motor, Ts, design::LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 0.0}}, .R = 1.0}, noise, load, late);
+            REQUIRE(lqg.success);
+            CHECK((lqg.observer.M - part.M).norm() <= 1e-12 * part.M.norm());
+            if (through == 0.0) {
+                const auto mpc = design::mpc<20, 5>(motor, Ts, design::MPCCost{.Qy = 1.0, .Rdu = 1.0}, noise, load, late);
+                REQUIRE(mpc.success);
+                CHECK((mpc.observer.M - part.M).norm() <= 1e-12 * part.M.norm());
+            }
+        }
     }
 
     TEST_CASE("after a step in an estimated d, an LQG with a disturbance model on a late reading predicts every reading exactly, and its d̂ settles at d") {
