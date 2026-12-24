@@ -107,7 +107,7 @@ These names changed and nothing else did: the units and the values are the same,
 
 | 0.7 | 0.8 |
 | --- | --- |
-| `auto l = pid.limits(); l.actuator = {.lower = {-1.0f}, .upper = {1.0f}}; pid.set_limits(l);`, and on a `PRController`, a lead-lag, an SMC, an STSMC, an ESC, a relay test, a `SwitchedController`, a `Cascade`, a `SmithPredictor`, an LQ law, and an `ADRC` | `pid.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f});` |
+| `auto l = pid.limits(); l.actuator = {.lower = {-1.0f}, .upper = {1.0f}}; pid.set_limits(l);`, and on a `PRController`, a lead-lag, an SMC, an STSMC, an ESC, a relay test, a `SwitchedController`, a `SmithPredictor`, an LQ law, and an `ADRC` | `pid.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f});` |
 | `l.actuator_rate = …` | `set_limits(design::ActuatorRateLimits{…})` |
 | `l.integral = …` on a PID, `l.resonant = …` on a PR | `set_limits(design::IntegralLimits{…})` |
 | **Unit:** `l.integral = …` on an LQI or an LQGI | `set_limits(design::IntegralLimits{…})`, in `u`'s units, one entry per input ([below](#an-integrals-options-are-the-same-on-every-law)) |
@@ -197,12 +197,24 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 
 ## A composite has one scalar
 
-`Cascade` and `SwitchedController` take the scalar of their laws, so the last template argument, which named it, is not needed. Two laws in two scalars do not compile.
+`SwitchedController` takes the scalar of its laws, so the last template argument, which named it, is not needed. Laws in two scalars do not compile.
 
 | 0.7 | 0.8 |
 | --- | --- |
-| `Cascade<Outer, Inner, double>` | `Cascade<Outer, Inner>`, or `Cascade cascade{outer, inner};` |
+| `SwitchedController<Normal, Test, Backup, double>` | `SwitchedController<Normal, Test, Backup>`, or `SwitchedController ctrl{normal, test, backup};` |
 | `design::series(law, filter)`, the law in `double` and the filter in `float` | `design::series(law.as<float>(), filter)`, and so `prefilter`, `feedforward`, and `augment` |
+
+## A cascade is a design
+
+`design::cascade` joins two designs, of any kind and any number of inputs, and deploys as one `Law`. The class `Cascade` is now its runtime, and no longer takes two runtime laws. Periods that do not fit are refused by the design, `DesignStatus::invalid_sample_time`. While the inner law is on a limit, the outer law is now told that its command was where the inner measurement is, and no further back than the last command that went out with no input on a limit, where it was told that last command.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade;` | `constexpr auto kDrive = design::cascade(kSpeed, kCurrent);` and `Law<kDrive, float> cascade;` |
+| `Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};` | `design::cascade(kSpeed, kCurrent, design::InnerTicks{10})`, or `design::cascade(kSpeed, kInner)` with the `design::close_loop` result the speed law was designed on |
+| `Cascade cascade{outer, inner};` of two laws designed at start-up | `Cascade cascade{design::cascade(outer_res, inner_res)};`, from the two results |
+| `Cascade<Outer, Inner>` of a runtime of your own, or of a `SwitchedController` | `u = inner.step(outer.step(r, y_outer), y_inner)`, and report the inner law's clamp with `outer.back_calculate(…)` |
+| `cascade.step(r, y_outer, y_inner)`, `track`, `back_calculate`, `outer()`, `inner()`, and `inner_ticks()` | The same |
 
 ## A result that holds a model is named by the model's type
 

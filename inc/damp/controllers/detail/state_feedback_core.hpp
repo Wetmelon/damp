@@ -1647,7 +1647,7 @@ private:
             return (u);
         } else {
             ColVec<NU, T>       out = u;
-            const Bounds<NU, T> box = move_limits(); // the rate times T_s, formed when the limit or the period was set
+            const Bounds<NU, T> box = actuator_move(); // the rate times T_s, formed when the limit or the period was set
             for (size_t j = 0; j < NU; ++j) {
                 T base{};
                 if constexpr (kRecord) {
@@ -1796,7 +1796,7 @@ private:
     }
 
     /** @brief The box on one tick's move at T_s (NDU > 0): formed where the limit or the period was set, a member or a `constexpr` design's Law's constant. */
-    [[nodiscard]] constexpr Bounds<NDU, T> move_limits() const
+    [[nodiscard]] constexpr Bounds<NDU, T> actuator_move() const
         requires(NDU > 0)
     {
         return rate_lim_.value().move;

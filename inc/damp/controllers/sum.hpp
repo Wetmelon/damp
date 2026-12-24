@@ -91,9 +91,9 @@ using augment_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimit
 /** @brief The options design::feedforward takes. */
 using feedforward_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 
-/** @brief Whether a sum takes the law @p R: one command and one reference, and neither an MPC, which plans over the actuator's range, nor an observer, whose step(y, u) is no law's. */
+/** @brief Whether a sum takes the law @p R: one command and one reference, and neither an MPC, which plans over the actuator's range, nor a cascade, which has no one reading to give the terms, nor an observer, whose step(y, u) is no law's. */
 template<typename R>
-inline constexpr bool sum_takes_law = one_command<R> && references_of<R> == 1 && !requires(const R& r) { point_design(r).mpc; };
+inline constexpr bool sum_takes_law = one_command<R> && references_of<R> == 1 && !cascade_design<R> && !requires(const R& r) { point_design(r).mpc; };
 
 /** @brief A design that runs on the error, by step(e) and track(u, e), and about no operating point: a repetitive controller, a PR, or a lead-lag. */
 template<typename R>
@@ -152,7 +152,7 @@ template<typename Inner, typename... Terms, typename... Opts>
     static_assert(
         kLaw || has_actuator_map<Inner>,
         "design::augment(law, terms..., opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
-        "with one input and one tracked output. An MPC plans its inputs without the terms' share."
+        "with one input and one tracked output. An MPC plans its inputs without the terms' share, and a cascade takes the terms on its outer or its inner law."
     );
     static_assert(
         kTerms,
@@ -310,7 +310,7 @@ template<typename Inner, typename Forward, typename... Opts>
     static_assert(
         kLaw || detail::has_actuator_map<Inner>,
         "design::feedforward(law, ff, opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
-        "with one input and one tracked output. An MPC plans its inputs without the feedforward's share."
+        "with one input and one tracked output. An MPC plans its inputs without the feedforward's share, and a cascade takes it on its outer or its inner law."
     );
     static_assert(
         kForward,

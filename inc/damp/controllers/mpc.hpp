@@ -1163,8 +1163,9 @@ public:
 
 private:
     friend Forms;
-    friend struct detail::Access; // the limits as it holds them, regime(), take_regime(), refit_filter()
+    friend struct detail::Access; // the limits as it holds them, actuator_move(), regime(), take_regime(), refit_filter()
 
+    using Core::actuator_move;
     using Core::holds_limit;
     using Core::limits;
     using Core::refit_filter;

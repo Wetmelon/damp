@@ -8,7 +8,7 @@ Classical SISO is where a first loop gets closed: one input, one reading, and a 
 | A plant you know only by its order and its input's gain | [`design::adrc`](design.adrc.html), whose observer estimates the rest and cancels it |
 | A dead time longer than the plant's lag, on a stable plant | [`design::smith_predictor`](design.smith_predictor.html), which takes the dead time out of the feedback |
 | A periodic disturbance and its harmonics | [`design::repetitive`](design.repetitive.html), added to any of these laws |
-| An outer loop around an inner one | [`Cascade`](runtime.Cascade.html) |
+| An outer loop around an inner one | [`design::cascade`](design.cascade.html) |
 | One actuator shared by a normal law, an experiment, and a backup | [`SwitchedController`](runtime.SwitchedController.html) |
 
 A PID starts from a model and a rule. The model is what a test gives you, and the rule turns it into gains:

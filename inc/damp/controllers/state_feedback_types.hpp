@@ -754,6 +754,8 @@ public:
     static constexpr bool kEstimated = Filter::present; ///< A filter estimates the state
 
     // the sizes
+    static constexpr LqShape shape = Shape; ///< The law's sizes and parts
+
     static constexpr size_t kStates = NX;                         ///< Plant states
     static constexpr size_t kInputs = NU;                         ///< Inputs
     static constexpr size_t kInputDelays = NID;                   ///< Input delay states per input
@@ -783,6 +785,7 @@ public:
     using FadeTime = detail::maybe<kHandover, T, detail::LqSlot::design_fade_time>;
     using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NYP, T>, detail::LqSlot::design_point>;
     using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::LqSlot::design_point_map>;
+    using Tracked = detail::maybe<(kReferences > 0), Matrix<kReferences, (kEstimated ? NY : NX + NU), T>, detail::LqSlot::design_tracked>;
     using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::LqSlot::design_integrated>;
     using AdrcSpec = detail::maybe<Shape.family == LqFamily::adrc, ADRCSpec<T>, detail::LqSlot::design_adrc_spec>;
 
@@ -802,6 +805,7 @@ public:
     [[no_unique_address]] FadeTime     fade_time{};          ///< Handover fade time constant [s] from Handover::fade_time (when Handover is provided)
     [[no_unique_address]] Point        operating_point{};    ///< Operating point (x, u, y) of a design about one (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
     [[no_unique_address]] PointMap     reference_map{};      ///< Map from y to y_ref's outputs (the target's, or the integrated ones on a measured state): y_ref at the point, on a law with y_ref
+    [[no_unique_address]] Tracked      tracked_map{};        ///< Map from what the law reads to the outputs y_ref holds: from y through a filter, or from [x; u] on a measured state (E·C and E·D); on a law with y_ref
     [[no_unique_address]] Integrated   integrated_entries{}; ///< Index into y_ref read by each integrator in order (present when IntegralAction covers a strict subset of tracked outputs)
     [[no_unique_address]] AdrcSpec     adrc_spec{};          ///< design::adrc's ωc, ωo, and b₀ as designed, b₀ the plant's where it was left at 0 (an ADRC's result alone)
 

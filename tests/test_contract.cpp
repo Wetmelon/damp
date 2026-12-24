@@ -41,6 +41,7 @@
 #include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/esc.hpp"
@@ -109,7 +110,11 @@ using namespace damp;
 namespace {
 
 using PI = PIController<float>;
-using CascadePI = Cascade<PI, PI, float>;
+inline constexpr auto kCascaded = design::cascade(
+    design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01),
+    design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = -1.0, .upper = 1.0}, design::ActuatorRateLimits{.lower = -20.0, .upper = 20.0})
+); // design::cascade (#88)
+using CascadePI = Law<kCascaded, float>::Dense;
 using SwitchedPI = SwitchedController<PI, PI, PI, float>;
 
 /** @brief A table of PIs over one scheduling variable (design::schedule) and its spellings. */
@@ -312,6 +317,7 @@ static_assert(ram_ordered<kForward> && all_on_contract<kForward> && HoldsMoveLim
 static_assert(ram_ordered<kForwardPoint> && all_on_contract<kForwardPoint>);
 static_assert(ram_ordered<kMapped> && all_on_contract<kMapped> && HoldsMoveLimit<Law<kMapped, float>::Tunable, float>);
 static_assert(ram_ordered<kMappedPoint> && all_on_contract<kMappedPoint>);
+static_assert(ram_ordered<kCascaded> && HoldsMoveLimit<Law<kCascaded, float>::Tunable, float> && CascadeTracking<Law<kCascaded, float>, float> && ReportsCommand<Law<kCascaded, float>, float> && ReportsValidity<Law<kCascaded, float>>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -854,7 +860,7 @@ TEST_SUITE("Runtime contract") {
         check_limits(typename Law<kLeadLag, T>::Dense{kLeadLag}, u, du);
         check_limits(typename Law<kEsc, T>::Dense{kEsc}, u, design::OptimumLimits{.lower = T{-0.5}, .upper = T{0.25}});
         check_limits(SwitchedController<Loop, Loop, Loop, T>{loop, loop, loop}, u, du);
-        check_limits(Cascade<Loop, Loop, T>{loop, loop}, u, du, i);
+        check_limits(typename Law<kCascaded, T>::Dense{kCascaded}, u, du, i);
         check_limits(SmithPredictor{damp::as<T>(kSmith)}, u, du, i);
         check_limits(typename Law<kSeries, T>::Dense{kSeries}, u, du);
         check_limits(typename Law<kSum, T>::Dense{kSum}, u, du);
@@ -1048,7 +1054,7 @@ inline constexpr bool has_no_status = !ReportsUpdateStatus<Law<Res, float>> && !
 static_assert(has_status<kLqgSpring> && has_status<kLqgiSpring> && has_status<kLqgDistSpring> && has_status<kAdrc>);
 static_assert(has_no_status<kLqrSpring> && has_no_status<kLqiSpring>);
 static_assert(has_no_status<kPid> && has_no_status<kPr> && has_no_status<kLeadLag> && has_no_status<kSmc> && has_no_status<kStsmc> && has_no_status<kEsc> && has_no_status<kRepetitive> && has_no_status<kSmith>);
-static_assert(has_no_status<kPrefiltered> && has_no_status<kSeries> && has_no_status<kSum> && has_no_status<kForward> && has_no_status<kMapped>);
+static_assert(has_no_status<kPrefiltered> && has_no_status<kSeries> && has_no_status<kSum> && has_no_status<kForward> && has_no_status<kMapped> && has_no_status<kCascaded>);
 
 // Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
 static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
@@ -1693,11 +1699,11 @@ TEST_SUITE("Runtime contract") {
         CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
         CHECK(all_siso_idle<T, typename Law<kPid, T>::Dense, typename Law<kPiLoop, T>::Dense, typename Law<kPr, T>::Dense, typename Law<kLeadLag, T>::Dense, typename Law<kSmc, T>::Dense>());
         CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kAdrc1, T>::Dense, typename Law<kSmith, T>::Dense>());
-        RepetitiveController<64, T>                  repetitive{};
-        typename Law<kRepetitive, T>::Dense          repetitive_dense{};
-        ExtremumSeekingController<T>                 esc{};
-        typename Law<kEsc, T>::Dense                 esc_dense{};
-        Cascade<PIController<T>, PIController<T>, T> cascade{};
+        RepetitiveController<64, T>         repetitive{};
+        typename Law<kRepetitive, T>::Dense repetitive_dense{};
+        ExtremumSeekingController<T>        esc{};
+        typename Law<kEsc, T>::Dense        esc_dense{};
+        typename Law<kCascaded, T>::Dense   cascade{};
         CHECK_FALSE(repetitive.valid());
         CHECK_FALSE(repetitive_dense.valid());
         CHECK_FALSE(esc.valid());

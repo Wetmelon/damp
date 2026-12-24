@@ -20,7 +20,6 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
-#include "damp/controllers/composition.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqg.hpp"
@@ -486,21 +485,13 @@ TEST_SUITE("Pay for what you use") {
         }
     }
 
-    TEST_CASE("a Cascade reads its inner law's move a tick, and over an inner law without limits checks none") {
+    TEST_CASE("a law gives the box on its move a tick, formed where its limit was set, and a Law without a limit holds none") {
         using PI = PIController<double>;
         static_assert(!detail::Access::holds_limit<Law<kPidBare, double>::Tunable, design::kind::ActuatorRateLimits> && !detail::Access::holds_limit<Law<kPidBare, double>::Tunable, design::kind::ActuatorLimits>);
         static_assert(detail::Access::holds_limit<PI, design::kind::ActuatorRateLimits> && detail::Access::holds_limit<PI, design::kind::ActuatorLimits>);
-        //! The inner law's move a tick is the one formed where its limit was set.
         const PI slewed{design::pid(design::Parallel{.Kp = 10.0}, 0.01, design::ActuatorRateLimits{.lower = {-1.0}, .upper = {1.0}})};
         CHECK(within_ulps(detail::Access::actuator_move(slewed).upper(0), 0.01));
         CHECK(detail::Access::actuator_move(slewed).lower(0) == -detail::Access::actuator_move(slewed).upper(0));
-        //! An outer PI over an inner Law with no limit: the cascade checks none, and nothing holds the outer law.
-        const PI                                            outer{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01)};
-        Cascade<PI, Law<kPidBare, double>::Tunable, double> free{outer, Law<kPidBare, double>::Tunable{}};
-        for (int k = 0; k < 20; ++k) {
-            static_cast<void>(free.step(1.0, 0.0, 0.0));
-        }
-        CHECK(free.outer().i_term() > 1.0); // 20 ticks of Kᵢ·T_s·1, never held
     }
 
     TEST_CASE("PIDController: a back_calculate after a measured tick that did not run gives nothing back") {

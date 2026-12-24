@@ -130,6 +130,10 @@ namespace actuator_map {
 static constexpr auto kRes = design::actuator_map(kPi, design::ActuatorCurve{.command = {-10.0, 0.0, 10.0}, .output = {-20.0, 0.0, pick(30.0, 300.0)}}, design::DeadZone{.lower = -0.1, .upper = 0.2}, design::ActuatorLimits{.lower = -10.0, .upper = 10.0});
 }
 
+namespace cascade {
+static constexpr auto kRes = design::cascade(design::pid(design::Parallel{.Kp = pick(2.0, 6.0), .Ki = 1.0}, 2.0 * kTs), kPi, design::InnerTicks{2});
+}
+
 // ---- the estimators and the filters ---------------------------------------------------------
 
 namespace kalman {
@@ -291,6 +295,7 @@ TwinRun run_all() {
 
     TWIN_CASE(prefilter, loop);
     TWIN_CASE(series, loop);
+    TWIN_CASE(cascade, ([](auto& law, int k) { return law.step(wave(k), wave(k + 3), wave(k + 7)); }));
     TWIN_CASE(augment, loop);
     TWIN_CASE(sum, loop);
     TWIN_CASE(actuator_map, loop);

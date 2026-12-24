@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/lqr.hpp"
@@ -14,8 +13,11 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/design/detail/limit_options.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
@@ -59,30 +61,8 @@ struct GainController {
 
 } // namespace
 
-TEST_SUITE("Cascade and SwitchedController") {
-    TEST_CASE("Cascade outer then inner") {
-        GainController<double>                                          outer{2.0};
-        GainController<double>                                          inner{3.0};
-        Cascade<GainController<double>, GainController<double>, double> cas{outer, inner};
-        // r=1, y_o=0 → u_o = 2; y_i=0 → u = 3*2 = 6
-        CHECK(cas.step(1.0, 0.0, 0.0) == doctest::Approx(6.0));
-        cas.reset();
-        // Two measurements: not a SisoController (that contract is one y).
-        static_assert(!SisoController<decltype(cas), double>);
-    }
-
-    TEST_CASE("Cascade and SwitchedController tick under constant evaluation") {
-        static_assert([] {
-            using P = PController<double>;
-            const P               outer{design::pid(design::Parallel{.Kp = 2.0}, 0.01)};
-            const P               inner{design::pid(design::Parallel{.Kp = 3.0}, 0.01)};
-            Cascade<P, P, double> cas{outer, inner};
-            double                u = cas.step(1.0, 0.0, 0.0); // u_o = 2, u = 6
-            cas.back_calculate(1.0);
-            cas.track(1.0, 1.0, 0.0, 0.0);
-            u += cas.step(1.0, 0.5, 0.25); // u_o = 1, u = 3·0.75
-            return damp::abs(u - 8.25) < 1e-12;
-        }());
+TEST_SUITE("SwitchedController") {
+    TEST_CASE("SwitchedController ticks under constant evaluation") {
         static_assert([] {
             using PI = PIController<double>;
             const PI                               pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01)};
@@ -95,48 +75,26 @@ TEST_SUITE("Cascade and SwitchedController") {
         }());
     }
 
-    TEST_CASE_TEMPLATE("Cascade and SwitchedController run in the scalar of their laws, deduced or named", T, float, double) {
+    TEST_CASE_TEMPLATE("SwitchedController runs in the scalar of its laws, deduced or named", T, float, double) {
         using PI = PIController<T>;
-        constexpr auto res = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, 0.01).as<T>();
-
-        Cascade cascade{PI{res}, PI{res}};
-        static_assert(damp::is_same_v<decltype(cascade), Cascade<PI, PI, T>> && damp::is_same_v<Cascade<PI, PI>, Cascade<PI, PI, T>>);
-        static_assert(damp::is_same_v<decltype(cascade.step(T{1}, T{0}, T{0})), T>);
-        static_assert(damp::is_same_v<decltype(Cascade{PI{res}, PI{res}, design::InnerTicks{1}}), Cascade<PI, PI, T>>);
-        PI      outer{res};
-        PI      inner{res};
-        const T third = T{1} / T{3}; // rounds, and not alike in the two scalars
-        CHECK(damp::test::within_ulps(cascade.step(T{1}, third, third), inner.step(outer.step(T{1}, third), third)));
-
+        constexpr auto     res = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, 0.01).as<T>();
+        const T            third = T{1} / T{3}; // rounds, and not alike in the two scalars
         SwitchedController sw{PI{res}, PI{res}, PI{res}};
         static_assert(damp::is_same_v<decltype(sw), SwitchedController<PI, PI, PI, T>> && damp::is_same_v<SwitchedController<PI, PI, PI>, SwitchedController<PI, PI, PI, T>>);
         PI alone{res};
         CHECK(damp::test::within_ulps(sw.step(T{1}, third), alone.step(T{1}, third)));
 
-        // a switch of laws nests in a cascade, and a controller of the user's own gives its scalar too
-        Cascade nested{sw, GainController<T>{}};
-        static_assert(damp::is_same_v<decltype(nested.step(T{1}, T{0}, T{0})), T>);
+        // a switch nests in another, and a controller of the user's own gives its scalar too
+        SwitchedController nested{sw, GainController<T>{}, PI{res}};
+        static_assert(damp::is_same_v<decltype(nested.step(T{1}, T{0})), T>);
     }
 
-    TEST_CASE("Cascade and SwitchedController of laws about an operating point start from its u") {
+    TEST_CASE("SwitchedController of laws about an operating point starts from its u") {
         constexpr double                 Ts = 1e-3;
         constexpr design::OperatingPoint op{.x = {20.0}, .u = {20.0}, .y = {20.0}};
-        constexpr StateSpace             fast{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
         constexpr StateSpace             slow{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
-        // The inner command rests on its upper limit, so the first tick tells the outer law that it was held.
-        const auto inner = design::pid(fast, Ts, design::PolePlacement{.omega_n = 100.0}, op, design::ActuatorLimits{.lower = {-40.0}, .upper = {20.0}});
-        const auto outer = design::pid(slow, Ts, design::PolePlacement{.omega_n = 10.0}, op, design::AntiWindup{.tracking_time = 0.01});
-        REQUIRE(inner.success);
+        const auto                       outer = design::pid(slow, Ts, design::PolePlacement{.omega_n = 10.0}, op, design::AntiWindup{.tracking_time = 0.01});
         REQUIRE(outer.success);
-        Cascade<PIDController<double, PIDMode::PID, void, Holds::point>, PIDController<double, PIDMode::PID, void, Holds::point>, double> cas{outer, inner};
-        for (int run = 0; run < 2; ++run) {
-            CHECK(cas.last_command() == 20.0);
-            for (int k = 0; k < 5; ++k) { // at rest at the point: the command stays there
-                CHECK(cas.step(20.0, 20.0, 20.0) == doctest::Approx(20.0));
-            }
-            cas.reset();
-        }
-
         SwitchedController<PIDController<double, PIDMode::PID, void, Holds::point>, GainController<double>, PIDController<double, PIDMode::PID, void, Holds::point>, double> sw{outer, GainController<double>{}, outer};
         CHECK(sw.last_command() == 20.0);
         sw.set_mode(SwitchMode::Backup); // before the first tick
@@ -186,28 +144,6 @@ TEST_SUITE("Cascade and SwitchedController") {
         sw.back_calculate(0.5); // to the active law only
         CHECK(sw.normal().reports == 1);
         CHECK(sw.experiment().reports == 0);
-    }
-
-    TEST_CASE("Cascade holds the outer integral while the inner command is clamped") {
-        const auto                                                 outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01);
-        const auto                                                 inner_gains = design::pid(design::Parallel{.Kp = 2.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-        Cascade<PIController<double>, PController<double>, double> cas{PIController<double>{outer_gains}, PController<double>{inner_gains}};
-        for (int k = 0; k < 100; ++k) {
-            CHECK(cas.step(5.0, 0.0, 0.0) == 1.0); // the inner loop sits on its limit
-        }
-        CHECK(cas.outer().i_term() == 0.0); // was 100·Ki·Ts·5 = 50: it ran on while the inner loop could not follow
-
-        // The same through a clamp after the cascade, reported with back_calculate.
-        const auto                                                 open_inner = design::pid(design::Parallel{.Kp = 2.0}, 0.01);
-        Cascade<PIController<double>, PController<double>, double> told{PIController<double>{outer_gains}, PController<double>{open_inner}};
-        for (int k = 0; k < 100; ++k) {
-            told.back_calculate(damp::min(told.step(5.0, 0.0, 0.0), 1.0));
-        }
-        CHECK(told.outer().i_term() == 0.0);
-
-        // Once the inner loop follows again, the outer integral moves.
-        static_cast<void>(cas.step(0.4, 0.0, 0.5)); // r_inner = 0.44: inner 2·(0.44 − 0.5) inside ±1
-        CHECK(cas.outer().i_term() > 0.0);
     }
 
     TEST_CASE("SwitchedController starts a PID switched in from the command the plant last received") {
@@ -329,125 +265,6 @@ TEST_SUITE("Cascade and SwitchedController") {
         SwitchedController<PI, PI, PI, double> broken{PI{gains}, PI{design::PIDResult<double>{}}, PI{gains}};
         CHECK_FALSE(broken.valid()); // a law it refuses in any slot
     }
-
-    TEST_CASE("Cascade track: the inner reference follows the inner measurement, and the next step returns u") {
-        //! Cascade had no handover: an outer PI and an inner PI switched in from manual started
-        //! from their last integrals.
-        const auto outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01);
-        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0, .Ki = 20.0}, 0.01, design::ActuatorLimits{.lower = {-4.0}, .upper = {4.0}});
-        using PI = PIController<double>;
-        Cascade<PI, PI, double> cas{PI{outer_gains}, PI{inner_gains}};
-        for (int k = 0; k < 30; ++k) {
-            (void)cas.step(1.0, 0.0, 0.0);
-        }
-        for (int k = 0; k < 30; ++k) {
-            cas.track(1.25, 2.0, 0.6, 0.3); // an operator holds the actuator at 1.25
-        }
-        CHECK(cas.last_command() == 1.25);
-        CHECK(cas.step(2.0, 0.6, 0.3) == doctest::Approx(1.25).epsilon(1e-12));
-        CHECK(cas.outer().last_command() == doctest::Approx(0.3).epsilon(1e-12)); // the inner reference started at the inner measurement
-        cas.track(9.0, 2.0, 0.6, 0.3);                                            // past the inner law's limit: lands on it
-        CHECK(cas.step(2.0, 0.6, 0.3) == doctest::Approx(4.0).epsilon(1e-12));
-    }
-
-    TEST_CASE("Cascade limits are the inner law's; valid() asks both laws") {
-        const auto outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01, design::ActuatorLimits{.lower = {-8.0}, .upper = {8.0}});
-        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0}, 0.01, design::ActuatorLimits{.lower = {-4.0}, .upper = {4.0}});
-        using PI = PIController<double>;
-        using P = PController<double>;
-        Cascade<PI, P, double> cas{PI{outer_gains}, P{inner_gains}};
-        CHECK(cas.valid());
-        CHECK(cas.actuator_limits().upper[0] == 4.0);
-        auto lim = cas.actuator_limits();
-        lim = {.lower = -1.0, .upper = 1.0};
-        REQUIRE(cas.set_limits(lim));
-        CHECK(cas.inner().actuator_limits().upper[0] == 1.0);
-        CHECK(cas.outer().actuator_limits().upper[0] == 8.0); // the outer law's are its own
-        CHECK(cas.step(5.0, 0.0, 0.0) == 1.0);
-        lim.upper = runtime_nan();
-        CHECK_FALSE(cas.set_limits(lim));
-        CHECK(cas.actuator_limits().upper[0] == 1.0);
-        Cascade<PI, P, double> broken{PI{outer_gains}, P{design::PIDResult<double>{}}};
-        CHECK_FALSE(broken.valid());
-    }
-
-    TEST_CASE("Cascade with InnerTicks runs the outer law on one tick in N, on the inner law's count (#546)") {
-        //! A Cascade ran both laws at one rate, so an outer law designed on design::close_loop with
-        //! InnerTicks{N} ran N times faster than its design. The outer law now runs on ticks 0, N, 2N, …
-        //! and the inner law on every tick, on the outer command held in between.
-        Cascade<GainController<double>, GainController<double>, double> cas{GainController<double>{2.0}, GainController<double>{1.0}, design::InnerTicks{4}};
-        CHECK(cas.inner_ticks() == 4);
-        CHECK(cas.valid()); // neither law reports a period
-        for (int k = 0; k < 12; ++k) {
-            const double y_outer = 0.1 * k;
-            static_cast<void>(cas.step(1.0, y_outer, 0.0));
-            const int at = k - (k % 4); // the outer law's last tick
-            CHECK(cas.inner().last_r == doctest::Approx(2.0 * (1.0 - (0.1 * at))));
-            CHECK(cas.outer().last_y == doctest::Approx(0.1 * at));
-        }
-        static_cast<void>(cas.step(1.0, 7.0, 0.0)); // tick 12: the outer law's
-        static_cast<void>(cas.step(1.0, 9.0, 0.0)); // tick 13: not the outer law's
-        CHECK(cas.outer().last_y == 7.0);
-        cas.reset(); // the next step is the outer law's
-        static_cast<void>(cas.step(1.0, 0.5, 0.0));
-        CHECK(cas.outer().last_y == 0.5);
-
-        Cascade<GainController<double>, GainController<double>, double> once{GainController<double>{2.0}, GainController<double>{1.0}, design::InnerTicks{1}};
-        static_cast<void>(once.step(1.0, 0.25, 0.0));
-        static_cast<void>(once.step(1.0, 0.5, 0.0));
-        CHECK(once.outer().last_y == 0.5); // InnerTicks{1}: both laws on every tick, as without it
-        CHECK_FALSE((Cascade<GainController<double>, GainController<double>, double>{GainController<double>{}, GainController<double>{}, design::InnerTicks{0}}.valid()));
-    }
-
-    TEST_CASE("Cascade with InnerTicks: the outer law's period is N times the inner law's, and a clamp holds it once per outer tick") {
-        using PI = PIController<double>;
-        const auto outer_at = [](double Ts) { return PI{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, Ts, design::AntiWindup{.tracking_time = 0.05})}; };
-        const auto inner = PI{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}})};
-        CHECK((Cascade<PI, PI, double>{outer_at(0.04), inner, design::InnerTicks{4}}.valid()));
-        CHECK_FALSE((Cascade<PI, PI, double>{outer_at(0.04), inner, design::InnerTicks{3}}.valid()));
-        CHECK_FALSE((Cascade<PI, PI, double>{outer_at(0.04), inner}.valid())); // InnerTicks{1}: the outer law's period is not the inner law's
-
-        //! Held with a tracking time, the outer law unwinds by min(h/T_t, 1) of the excess: once for
-        //! its tick, not once for each of the N inner ticks the clamp lasts.
-        Cascade<PI, PI, double> slow{outer_at(0.04), inner, design::InnerTicks{4}};
-        PI                      alone = outer_at(0.04);
-        for (int k = 0; k < 8; ++k) {
-            CHECK(slow.step(5.0, 0.0, 0.0) == 1.0); // the inner loop sits on its limit
-        }
-        for (int k = 0; k < 2; ++k) { // the outer law alone, held at the first reference, 0, once per tick
-            static_cast<void>(alone.step(5.0, 0.0));
-            alone.back_calculate(0.0);
-        }
-        CHECK(alone.i_term() != 0.0);
-        CHECK(slow.outer().i_term() == doctest::Approx(alone.i_term()).epsilon(1e-12));
-    }
-
-    TEST_CASE("Cascade with InnerTicks of two Laws: constinit, the periods in the ratio") {
-        static constexpr auto                                            kOuter = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, 1e-3);
-        static constexpr auto                                            kInner = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, 1e-4);
-        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> cascade{design::InnerTicks{10}};
-        CHECK(cascade.valid());
-        float u = 0.0f;
-        for (int k = 0; k < 20; ++k) {
-            u = cascade.step(1.0f, 0.0f, 0.0f);
-        }
-        CHECK(u > 0.0f);
-        CHECK(cascade.outer().last_command() == doctest::Approx(4.0f + (2.0f * 2.0f * 1e-3f)));
-    }
-
-    TEST_CASE("Cascade without InnerTicks of two Laws: constinit at one period, both on every tick") {
-        // Laws at 1e-3 and 1e-4 without InnerTicks{10} do not compile here, as with InnerTicks{3}: no compile-fail test holds it
-        static constexpr auto                                            kOuter = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, 1e-3);
-        static constexpr auto                                            kInner = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, 1e-3);
-        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> cascade;
-        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> given{Law<kOuter, float>{}, Law<kInner, float>{}};
-        CHECK(cascade.valid());
-        CHECK(given.valid());
-        CHECK(cascade.inner_ticks() == 1);
-        static_cast<void>(cascade.step(1.0f, 0.0f, 0.0f));
-        static_cast<void>(cascade.step(1.0f, 0.0f, 0.0f));
-        CHECK(cascade.outer().last_command() == doctest::Approx(4.0f + (2.0f * 2.0f * 1e-3f))); // the outer law on both ticks
-    }
 }
 
 // =============================================================================================
@@ -507,7 +324,7 @@ static_assert(damp::is_same_v<outer_of<Law<kOnMpc, float>::Dense>, Law<kOuterMpc
 static_assert(sizeof(outer_of<Law<kOnMpc, float>>) < sizeof(Law<kOuterMpc, float>::Dense)); // its QP in flash, and no rows for the limit it leaves out, inside a composite too
 
 // An operator with a clamp of its own has no output part: it holds a limit unless it says otherwise,
-// whatever its first part holds, so a Cascade around it looks for saturation.
+// whatever its first part holds, so a cascade around it looks for saturation.
 constexpr auto kUnlimitedFirst = chain(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, kTs), design::pid(design::Parallel{.Kp = 1.0}, kTs), 0.5);
 template<typename Runtime>
 struct store_of;

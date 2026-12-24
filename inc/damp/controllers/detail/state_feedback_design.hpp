@@ -529,6 +529,9 @@ template<
         }
     }();
     status = (status == DesignStatus::ok) ? share.status : status;
+    if constexpr (Result::kReferences > 0) {
+        out.tracked_map = tracked_map_of<kEstimated ? LawFilter::held : LawFilter::none>(held, sys);
+    }
     if constexpr (Result::kSelected) {
         out.integrated_entries = share.integrated;
     }

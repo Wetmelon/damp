@@ -176,21 +176,22 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 - The form is `schedule(points, design_fn, opts...)`: no plant and no `Ts`, which each point's design takes. The option is for a table of `design::mpc` designs, whose law switches from one to the next: with a table whose gains are interpolated it does not compile.
 
-### Closed inner loops
+### Closed inner loops and cascades
 
-<!-- option-matrix: close_loop -->
-| Option | `close_loop` |
-| --- | --- |
-| `InputDelay` | ✓ |
-| `OutputDelay` | ✓ |
-| `DrivenReferences` | ✓ |
-| `InnerOutputs` | ✓ |
-| `OuterOutputs` | ✓ |
-| `InnerTicks` | ✓ |
+<!-- option-matrix: close_loop cascade -->
+| Option | `close_loop` | `cascade` |
+| --- | --- | --- |
+| `InputDelay` | ✓ |  |
+| `OutputDelay` | ✓ |  |
+| `DrivenReferences` | ✓ | ✓ |
+| `InnerOutputs` | ✓ |  |
+| `OuterOutputs` | ✓ |  |
+| `InnerTicks` | ✓ | ✓ |
 <!-- /option-matrix -->
 
 - `close_loop(plant, inner, opts...)` takes no `Ts`: the period is the inner law's, and the model's that times the `InnerTicks`, a count.
 - The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)`, or `mpc<NP, NC>(model, cost, opts...)`.
+- `cascade(outer, inner, opts...)` takes no `Ts` either, and its two options only with the inner law's own design: with the model `close_loop` returns, `cascade(outer, model)`, the inner law, the references driven, and the ticks come from it, and an option does not compile.
 - `TrackedOutputs` names the output a single-loop inner law (a PID, a PR, a lead-lag, an ADRC, a Smith predictor) reads on a plant with several. A law on the measured state takes none.
 
 ### Loop margins
@@ -348,6 +349,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::augment`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `augment(law, terms..., opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
 | [`design::feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `feedforward(law, ff, opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
 | [`design::actuator_map`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `actuator_map(law, opts...)` | `ActuatorMap` | [controllers/actuator_map.hpp](../inc/damp/controllers/actuator_map.hpp) |
+| [`design::cascade`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `cascade(outer, inner, opts...)` | `Cascade` | [controllers/cascade.hpp](../inc/damp/controllers/cascade.hpp) |
 | [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::close_loop`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `close_loop(plant, inner, opts...)` | none: a `ClosedLoopModel`, the plant of an outer design | [design/close_loop.hpp](../inc/damp/design/close_loop.hpp) |

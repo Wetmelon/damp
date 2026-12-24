@@ -84,7 +84,7 @@
  *       tracking controller, and intentionally does not satisfy
  *       SisoController. Its `step(T y)` returns a struct
  *       `{u, status, Ku, Tu}` and runs a lifecycle state machine, so it
- *       cannot drop into `Cascade<Outer, Inner>` -- it temporarily
+ *       cannot be a law of `design::cascade` -- it temporarily
  *       *replaces* the controller for the duration of the experiment.
  */
 
@@ -464,8 +464,8 @@ struct RelayAutotuneOutput {
  * failed design does not compile when constant-evaluated. At run time its status is `Failed` from the
  * start.
  *
- * It drives a test and has no reference, so it is not a `SisoController` and does not go inside a
- * `Cascade`.
+ * It drives a test and has no reference, so it is not a `SisoController`, and `design::cascade` does
+ * not take it.
  *
  * @tparam T Scalar type (float for embedded deployment)
  *

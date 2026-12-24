@@ -30,6 +30,7 @@
 
 #include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/lead_lag.hpp"
@@ -149,6 +150,7 @@ static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::Act
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::series_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::augment_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::cascade_options, kind::DrivenReferences, kind::InnerTicks>); // with the inner law's own design: a closed loop has them
 static_assert(takes_exactly<detail::feedforward_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::actuator_map_options, kind::ActuatorCurve, kind::DeadZone, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<

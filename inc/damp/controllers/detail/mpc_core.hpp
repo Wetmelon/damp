@@ -1099,6 +1099,13 @@ public:
         }
     }
 
+    /** @brief The box on one tick's move, the limits' rate times T_s, formed where they are set (Access). */
+    [[nodiscard]] constexpr Bounds<NDU, T> actuator_move() const
+        requires(NDU > 0)
+    {
+        return move_.value();
+    }
+
     /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
     [[nodiscard]] constexpr bool take_limits(const Limits& lim) {
         if (!lim.disturbance.valid() || (ND > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !limits_into(art_, lim, point_)) {

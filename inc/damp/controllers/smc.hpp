@@ -312,7 +312,7 @@ class SMCController {
     template<typename, typename, Holds>
     friend class SMCController; // cross-precision converting ctor
 
-    friend struct detail::Access; // the hooks Cascade and the composites read
+    friend struct detail::Access; // the hooks the composites read
 
     /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
     template<typename Kind>
