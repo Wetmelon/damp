@@ -1007,16 +1007,16 @@ public:
      * A failed design does not compile when constant-evaluated, and the error names its status. At run time
      * the navigator is not valid().
      *
-     * @param design The design, from `design::ins_eskf`.
+     * @param result The design, from `design::ins_eskf`.
      * @param frame  Navigation frame, which sets the direction of gravity and the heading (default: NED).
      * @param g      Magnitude of gravity [m/s²] (default: 9.80665).
      */
     template<typename U>
     constexpr InsNavigator( // NOLINT(google-explicit-constructor): assign-from-design
-        const design::ESKFResult<kInsErrorDim, kInsMeasDim, U>& design, NavFrame frame = NavFrame::NED, T g = kStandardGravity<T>
+        const design::ESKFResult<kInsErrorDim, kInsMeasDim, U>& result, NavFrame frame = NavFrame::NED, T g = kStandardGravity<T>
     )
-        : eskf_(design),
-          R_pos_(damp::as<T>(design.R)),
+        : eskf_(result),
+          R_pos_(damp::as<T>(result.R)),
           frame_(frame),
           g_(g),
           position_noise_valid_(detail::runnable_covariance(R_pos_)) {

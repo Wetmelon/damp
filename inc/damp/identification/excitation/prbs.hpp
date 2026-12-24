@@ -235,10 +235,10 @@ public:
         : PRBS(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : spec_(design.spec), inv_clock_(inverse_clock(design.spec)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr PRBS(const design::PRBSResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : spec_(result.spec), inv_clock_(inverse_clock(result.spec)), Ts_(result.Ts), valid_(result.success && damp::finite_positive(result.Ts)) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         reset();
     }

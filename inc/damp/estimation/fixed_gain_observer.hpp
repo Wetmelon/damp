@@ -1651,15 +1651,15 @@ inline constexpr bool law_anchors_filter = true;
  *        for the constant one, their values
  *
  * @tparam Res A design with static storage, `constexpr`: an observer's (ObserverResult, any kind)
- *             or a law's, its `.observer`
+ *             or a law's, its `.estimator`
  * @tparam T   The runtime scalar
  */
 template<const auto& Res, typename T>
 struct ObserverMatrices {
     static constexpr auto design = damp::as<T>(Res); ///< The design, in the runtime's scalar
     static constexpr auto filter = [] {
-        if constexpr (requires { design.observer; }) {
-            return design.observer;
+        if constexpr (requires { design.estimator; }) {
+            return design.estimator;
         } else {
             return design;
         }
@@ -1719,10 +1719,10 @@ struct ObserverStore : ObserverMatrices<Res, T> {
     template<ObserverShape, typename>
     using of = ObserverStore;
 
-    static constexpr bool    constant = Where == Storage::constants;                ///< The matrices are constants of the type
-    static constexpr Checked checked = Checked::where_declared;                     ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool    standalone = !requires { Matrices::design.observer; }; ///< The observer's own design, not a law's filter
-    static constexpr bool    boxed = standalone && Matrices::disturbance_limited;   ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
+    static constexpr bool    constant = Where == Storage::constants;                 ///< The matrices are constants of the type
+    static constexpr Checked checked = Checked::where_declared;                      ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool    standalone = !requires { Matrices::design.estimator; }; ///< The observer's own design, not a law's filter
+    static constexpr bool    boxed = standalone && Matrices::disturbance_limited;    ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
 
     /** @brief The estimate is stored relative to an anchor (law_anchors_filter): not an LQ law's filter. */
     static constexpr bool anchored = law_anchors_filter<damp::remove_cvref_t<decltype(Res)>>;

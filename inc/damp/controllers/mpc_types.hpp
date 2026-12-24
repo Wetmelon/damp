@@ -870,7 +870,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief What the plan reads of a measured disturbance over the horizon, where a DisturbancePreview lets a tick give it. */
     [[no_unique_address]] detail::maybe<(S.nmp > 0), detail::MPCDisturbancePreview<detail::mpc_bounded_shape<S, S.nu>, T>, detail::LqSlot::mpc_preview> preview{};
 
-    size_t max_qp_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
+    size_t max_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
 
     Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
     Matrix<S.nu, NXL + S.nu, T>       K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
@@ -910,7 +910,7 @@ struct [[nodiscard]] MPCArtifacts {
             .integer_inputs = integer_inputs,
             .move_starts = move_starts,
             .preview = detail::member_as<T, U>(preview),
-            .max_qp_iterations = max_qp_iterations,
+            .max_iterations = max_iterations,
             .P = damp::as<U>(P),
             .K_terminal = damp::as<U>(K_terminal),
             .G_terminal = damp::as<U>(G_terminal),
@@ -1343,7 +1343,7 @@ struct [[nodiscard]] MPCResult {
     using PointMap = detail::maybe<kPoint && (NZ > 0), Matrix<NZ, shape.ny, T>, detail::LqSlot::mpc_point_map>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
-    [[no_unique_address]] Estimator observer{};                          ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
+    [[no_unique_address]] Estimator estimator{};                         ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
     Target                          target{};                            ///< Steady-state target maps from y_ref and d to (x_t, u_t), absolute about an operating point through its offset
     Limits                          limits{};                            ///< The limits the law starts with, in physical units: actuator, actuator_rate, output, state, coupled, and disturbance (unbounded on a failed design)
     bool                            success{false};                      ///< True when status == DesignStatus::ok
@@ -1362,7 +1362,7 @@ struct [[nodiscard]] MPCResult {
         const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
 
         MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>> out{
-            law, damp::as<U>(observer), damp::as<U>(target), damp::as<U>(limits), st == DesignStatus::ok, st
+            law, damp::as<U>(estimator), damp::as<U>(target), damp::as<U>(limits), st == DesignStatus::ok, st
         };
         if constexpr (kPoint) {
             out.operating_point = damp::as<U>(operating_point);
@@ -1488,7 +1488,7 @@ struct [[nodiscard]] MPCResult {
             out.D = out.B;
             return out;
         } else {
-            const auto        sys = detail::commanded_model<NU>(observer.sys);
+            const auto        sys = detail::commanded_model<NU>(estimator.sys);
             constexpr size_t  NF = damp::remove_cvref_t<decltype(sys.A)>::rows();
             constexpr size_t  NY = damp::remove_cvref_t<decltype(sys.C)>::rows();
             Matrix<NU, NF, T> G{}; // on [x; late readings; d̂]
@@ -1496,7 +1496,7 @@ struct [[nodiscard]] MPCResult {
             if constexpr (ND > 0) {
                 mat::block<NU, ND>(G, 0, NF - ND) = mat::block<NU, ND>(law.B, 0, NZ);
             }
-            return detail::estimator_law<NY>(detail::current_estimator(sys.A, sys.B, sys.C, sys.D, observer.M, law.Ts), G, F, law.A);
+            return detail::estimator_law<NY>(detail::current_estimator(sys.A, sys.B, sys.C, sys.D, estimator.M, law.Ts), G, F, law.A);
         }
     }
 };
@@ -1524,7 +1524,7 @@ struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estima
         const bool           bounded = bounds_anything(res.limits.actuator);
         const bool           ok = res.success && !bounded;
         design::DesignStatus status = (res.success && bounded) ? design::DesignStatus::invalid_parameter : res.status;
-        Result               out{rows_of(res.mpc), res.observer, res.target, res.limits, ok, status, res.operating_point, res.reference_map};
+        Result               out{rows_of(res.mpc), res.estimator, res.target, res.limits, ok, status, res.operating_point, res.reference_map};
         if (!ok && out.mpc.success) {
             out.mpc.success = false;
             out.mpc.status = status;
@@ -1564,7 +1564,7 @@ private:
             .integer_inputs = art.integer_inputs,
             .move_starts = art.move_starts,
             .preview = art.preview,
-            .max_qp_iterations = art.max_qp_iterations,
+            .max_iterations = art.max_iterations,
             .P = art.P,
             .K_terminal = art.K_terminal,
             .G_terminal = art.G_terminal,

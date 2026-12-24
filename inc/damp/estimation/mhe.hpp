@@ -1298,9 +1298,9 @@ private:
             const Bounds<NI, T> b = bounds_from(free);
             if constexpr (kHoldsFactor) {
                 prepare();
-                return qp_.solve(detail::WindowSolve<NXW, NH, NZ1, T, Result::kWeight>{art().window, start_factor(), empty_}, gradient(free), detail::two_sided(art().A_con, b), art().max_qp_iterations);
+                return qp_.solve(detail::WindowSolve<NXW, NH, NZ1, T, Result::kWeight>{art().window, start_factor(), empty_}, gradient(free), detail::two_sided(art().A_con, b), art().max_iterations);
             } else {
-                return qp_.solve(H_, gradient(free), art().A_con, b, art().max_qp_iterations);
+                return qp_.solve(H_, gradient(free), art().A_con, b, art().max_iterations);
             }
         };
         if constexpr (kFactorsStart) {
@@ -1865,10 +1865,10 @@ struct MheConstants {
         static constexpr T    Ts = kQp.Ts;                   ///< The sample time
 
         // the limits and the solve
-        static constexpr auto   states = kQp.states;                       ///< The states with limits
-        static constexpr auto   softness = kQp.softness;                   ///< Their softness
-        static constexpr T      scale_slack = kQp.scale_slack;             ///< The slack's unit
-        static constexpr size_t max_qp_iterations = kQp.max_qp_iterations; ///< The iteration budget
+        static constexpr auto   states = kQp.states;                 ///< The states with limits
+        static constexpr auto   softness = kQp.softness;             ///< Their softness
+        static constexpr T      scale_slack = kQp.scale_slack;       ///< The slack's unit
+        static constexpr size_t max_iterations = kQp.max_iterations; ///< The iteration budget
 
         // the point and the start
         static constexpr auto operating_point = kQp.operating_point;   ///< The point

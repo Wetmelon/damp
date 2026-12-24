@@ -178,13 +178,13 @@ public:
         : Chirp(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : amplitude_(design.spec.amplitude), duration_(design.spec.duration), Ts_(design.Ts), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr Chirp(const design::ChirpResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : amplitude_(result.spec.amplitude), duration_(result.spec.duration), Ts_(result.Ts), valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         if (valid_) {
-            sweep(design.spec);
+            sweep(result.spec);
         }
     }
 

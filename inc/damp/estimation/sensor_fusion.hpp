@@ -709,11 +709,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity. */
     template<typename U>
-    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::OrientationEstimate>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::OrientationEstimate>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.tau)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -869,10 +869,10 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at 0. */
     template<typename U>
-    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::ScalarEstimate>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::ScalarEstimate>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.tau)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
+            k_.set.gains = damp::as<T>(result.gains);
         }
     }
 
@@ -1098,11 +1098,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity. */
     template<typename U>
-    constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.beta)))) {
+    constexpr MadgwickFilter(const design::MadgwickResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.beta)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -1335,11 +1335,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity with no bias. */
     template<typename U>
-    constexpr MahonyFilter(const design::MahonyResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::mahony_gains_usable(damp::as<T>(design.gains)))) {
+    constexpr MahonyFilter(const design::MahonyResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, detail::mahony_gains_usable(damp::as<T>(result.gains)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -1798,11 +1798,11 @@ public:
      * A failed design does not compile when constant-evaluated, and the error names its status. At run time
      * `valid()` is false and a step changes nothing.
      *
-     * @param design The design, from `design::eskf_imu` or `design::eskf_marg`.
+     * @param result The design, from `design::eskf_imu` or `design::eskf_marg`.
      */
     template<typename U>
-    constexpr ESKFOrientationFilter(const design::ESKFResult<NDX, NY, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : eskf_(design), R_(damp::as<T>(design.R)), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
+    constexpr ESKFOrientationFilter(const design::ESKFResult<NDX, NY, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : eskf_(result), R_(damp::as<T>(result.R)), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
     /** @brief Constructs the same filter in another scalar, with its state, accelerometer gate, last status, and innovation. */
     template<typename U>

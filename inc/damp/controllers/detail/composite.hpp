@@ -777,10 +777,13 @@ constexpr void check_map_last() {
 template<typename R>
 using design_scalar_t = damp::remove_cvref_t<decltype(law_period(damp::declval<const R&>()))>;
 
-/** @brief Whether the periods @p a and @p b [s] are one, to rounding. */
-template<typename T>
-[[nodiscard]] constexpr bool same_period(T a, damp::type_identity_t<T> b) {
-    return damp::abs(a - b) <= T{8} * eps<T>() * b;
+/** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the scalar with fewer digits: a filter may be designed in float beside a law in double. */
+template<typename A, typename B>
+[[nodiscard]] constexpr bool same_period(A a, B b) {
+    using T = damp::conditional_t<(sizeof(A) < sizeof(B)), A, B>;
+    const T first = static_cast<T>(a);
+    const T second = static_cast<T>(b);
+    return damp::abs(first - second) <= T{8} * eps<T>() * second;
 }
 } // namespace design::detail
 

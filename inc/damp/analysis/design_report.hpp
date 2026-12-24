@@ -239,8 +239,8 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
             value(os, in, "target per y_ref [x_t; u_t]", r.target.target_y_ref);
             value(os, in, "target per d [x_t; u_t]", r.target.target_d);
         }
-        if constexpr (requires { r.observer.L; }) {
-            gains(os, indent, r.observer);
+        if constexpr (requires { r.estimator.L; }) {
+            gains(os, indent, r.estimator);
         }
     } else if constexpr (ObserverReport<R>) {
         os << indent << "filter:\n";
@@ -254,15 +254,15 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
         const auto& qp = r.mpc;
         using A = damp::remove_cvref_t<decltype(qp)>;
         os << indent << "QP: " << A::shape.np << " steps predicted, " << A::shape.nc << " moves, " << A::NZ1 << " decision variables, " << A::NI1
-           << " two-sided rows, at most " << qp.max_qp_iterations << " iterations a tick\n";
+           << " two-sided rows, at most " << qp.max_iterations << " iterations a tick\n";
         os << indent << "unconstrained law (no limit active), from [y_ref; readings] to u:\n";
         const auto law = r.to_state_space();
         value(os, in, "A", law.A);
         value(os, in, "B", law.B);
         value(os, in, "C", law.C);
         value(os, in, "D", law.D);
-        if constexpr (requires { r.observer.L; }) {
-            gains(os, indent, r.observer);
+        if constexpr (requires { r.estimator.L; }) {
+            gains(os, indent, r.estimator);
         }
     } else if constexpr (requires { r.b0; r.a1; }) {
         os << indent << "coefficients:\n";

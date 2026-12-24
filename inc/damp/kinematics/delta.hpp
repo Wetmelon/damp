@@ -133,8 +133,8 @@ public:
     constexpr RotaryDelta() = default;
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
-    constexpr explicit RotaryDelta(const design::RotaryDeltaResult<T>& design)
-        : g_(design.geometry), inset_(detail::delta_inset(design.geometry.base_side, design.geometry.effector_side)), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
+    constexpr explicit RotaryDelta(const design::RotaryDeltaResult<T>& result)
+        : g_(result.geometry), inset_(detail::delta_inset(result.geometry.base_side, result.geometry.effector_side)), valid_(detail::design_runs(result.success, result.status, result.geometry.valid())) {}
 
     /** @brief Returns true when the robot was built from a successful design. Checked once, at construction. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -301,8 +301,8 @@ public:
     constexpr LinearDelta() = default;
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
-    constexpr explicit LinearDelta(const design::LinearDeltaResult<T>& design)
-        : g_(design.geometry), radius_(design.geometry.base_radius - design.geometry.effector_radius), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
+    constexpr explicit LinearDelta(const design::LinearDeltaResult<T>& result)
+        : g_(result.geometry), radius_(result.geometry.base_radius - result.geometry.effector_radius), valid_(detail::design_runs(result.success, result.status, result.geometry.valid())) {}
 
     /** @brief Returns true when the robot was built from a successful design. Checked once, at construction. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }

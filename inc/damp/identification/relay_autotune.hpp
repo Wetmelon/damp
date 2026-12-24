@@ -531,18 +531,18 @@ public:
         : RelayAutotuner(damp::as<T>(result)) {}
 
     /** @brief Constructs the tuner from its design: a failed one does not compile when constant-evaluated, and at run time status() is Failed. */
-    constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : relay_(design.relay),
-          setpoint_(design.operating_point.y[0]),
-          bias_(design.operating_point.u[0]),
-          cycle_(design.cycle),
-          timeout_(design.timeout),
-          limits_(design.limits),
-          Ts_(design.Ts),
-          valid_design_(design.success && damp::finite_positive(design.Ts)),
+    constexpr RelayAutotuner(const design::RelayTestResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : relay_(result.relay),
+          setpoint_(result.operating_point.y[0]),
+          bias_(result.operating_point.u[0]),
+          cycle_(result.cycle),
+          timeout_(result.timeout),
+          limits_(result.limits),
+          Ts_(result.Ts),
+          valid_design_(result.success && damp::finite_positive(result.Ts)),
           status_(valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
     }
 

@@ -377,9 +377,9 @@ TEST_SUITE("Law of a constexpr design") {
         for (size_t j = 0; j < 3; ++j) {
             CHECK(law.K(0, j) == kLqgDelayed.K(0, j));
             CHECK(law.gains()(0, j) == kLqgDelayed.K(0, j));
-            CHECK(law.estimator.gains()(j, 0) == kLqgDelayed.observer.M(j, 0));
+            CHECK(law.estimator.gains()(j, 0) == kLqgDelayed.estimator.M(j, 0));
         }
-        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.observer.sys.A(0, 1));
+        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.estimator.sys.A(0, 1));
         CHECK(law.estimator.valid());
     }
 

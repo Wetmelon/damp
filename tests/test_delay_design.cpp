@@ -832,8 +832,8 @@ TEST_SUITE("Design on the delayed model") {
         const auto            ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
-        CHECK(held_model_gap(of.observer.sys, held_both) < 1e-12);
-        CHECK(held_model_gap(ofm.observer.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(of.estimator.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(ofm.estimator.sys, held_both) < 1e-12);
 
         //! The reading's noise holds d's walk up to when it was taken: [C, C_d]·Q(s)·[C, C_d]ᵀ on [x; d].
         Matrix<3, 3> Qc{};
@@ -897,11 +897,11 @@ TEST_SUITE("Design on the delayed model") {
             //! The filter of an LQG is that one, and an MPC's, which takes no feedthrough on a weighed output.
             const auto lqg = design::state_feedback(motor, Ts, design::LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 0.0}}, .R = 1.0}, noise, load, late);
             REQUIRE(lqg.success);
-            CHECK((lqg.observer.M - part.M).norm() <= 1e-12 * part.M.norm());
+            CHECK((lqg.estimator.M - part.M).norm() <= 1e-12 * part.M.norm());
             if (through == 0.0) {
                 const auto mpc = design::mpc<20, 5>(motor, Ts, design::MPCCost{.Qy = 1.0, .Rdu = 1.0}, noise, load, late);
                 REQUIRE(mpc.success);
-                CHECK((mpc.observer.M - part.M).norm() <= 1e-12 * part.M.norm());
+                CHECK((mpc.estimator.M - part.M).norm() <= 1e-12 * part.M.norm());
             }
         }
     }

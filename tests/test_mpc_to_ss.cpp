@@ -618,7 +618,7 @@ TEST_SUITE("MPC unconstrained law") {
         }
 
         //! Closed through its filter around the plant: the runtime's loop, the r step held and the load rejected.
-        const auto cl = through_filter<1, 2, 1>(c, res.observer, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
+        const auto cl = through_filter<1, 2, 1>(c, res.estimator, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
         MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(
@@ -644,7 +644,7 @@ TEST_SUITE("MPC unconstrained law") {
         damp::array<damp::complex<double>, 6> both{};
         for (size_t i = 0; i < 3; ++i) {
             both[i] = law_poles[i];
-            both[3 + i] = res.observer.e[i];
+            both[3 + i] = res.estimator.e[i];
         }
         CHECK(same_poles(poles_of(cl.A), both, 1e-10));
     }
@@ -658,10 +658,10 @@ TEST_SUITE("MPC unconstrained law") {
         const auto   truth = discretize(kDampedMass, kTs, late).value(); // [x; the readings on their way]
         const auto   c = res.unconstrained_law();                        // in [r; d̂; x̂]: the law's model, none of the readings
         static_assert(inputs<decltype(c)> == 4);
-        static_assert(std::remove_cvref_t<decltype(res.observer.M)>::rows() == 5);                                       // the filter: x, the two readings, d
+        static_assert(std::remove_cvref_t<decltype(res.estimator.M)>::rows() == 5);                                      // the filter: x, the two readings, d
         const Matrix<4, 2> load{{0.0, truth.B(0, 0)}, {0.0, truth.B(1, 0)}, {0.0, truth.B(2, 0)}, {0.0, truth.B(3, 0)}}; // [r; w]: a load at the input
 
-        const auto cl = through_filter<1, 2, 1>(c, res.observer, truth.A, truth.B, truth.C, truth.B);
+        const auto cl = through_filter<1, 2, 1>(c, res.estimator, truth.A, truth.B, truth.C, truth.B);
         MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(

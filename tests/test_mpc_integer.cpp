@@ -223,7 +223,7 @@ constexpr auto       kHeater = design::mpc<12, 4>(
     kTank, kPeriod, design::MPCCost{.Qy = 1.0, .Rdu = diag(1.0, 2000.0), .Ru = diag(1.0, 0.0)}, design::ActuatorLimits{.lower = {0.0, 0.0}, .upper = {1.0, 3.0}},
     design::IntegerInputs{1}, design::TrackedOutputs{}
 );
-static_assert(kHeater.mpc.max_qp_iterations * damp::detail::relaxation_iterations<8, 8> == 25600); // the worst case IntegerInputs' page gives this design
+static_assert(kHeater.mpc.max_iterations * damp::detail::relaxation_iterations<8, 8> == 25600); // the worst case IntegerInputs' page gives this design
 static_assert(decltype(kHeater.mpc)::NZ1 == 8 && decltype(kHeater.mpc)::NI1 == 8);
 
 /// Its law on an operating point off the integers, far from 0: Law<kRes, T> needs the design at namespace scope.
@@ -344,7 +344,7 @@ TEST_SUITE("MPC with integer inputs") {
         static_assert(std::is_same_v<decltype(design::IntegerInputs{{0, 2}}), design::IntegerInputs<2>>);
         static_assert(design::IntegerInputs{.inputs = {0, 2}}.inputs[1] == 2);
         static_assert(kBinary.mpc.shape.nui == 1 && kBinary.mpc.scale_u(0) == 4.0 && kBinary.mpc.scale_u(1) == 1.0); // unit scale on the integer input alone
-        static_assert(kBinary.mpc.max_qp_iterations == 16 * kNC);
+        static_assert(kBinary.mpc.max_iterations == 16 * kNC);
     }
 
     TEST_CASE_TEMPLATE("an input applied that was no integer: the next command is one, its moves counted from the nearest", T, double, float) {

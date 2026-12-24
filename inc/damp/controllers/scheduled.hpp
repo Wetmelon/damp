@@ -274,9 +274,9 @@ public:
      */
     template<typename D, typename U>
         requires damp::is_same_v<detail::design_in<D, T>, Design>
-    constexpr Scheduled(const design::ScheduleResult<D, NP, U>& res) // NOLINT(google-explicit-constructor): assign-from-design
-        : Live(start(res)), table_(table_of(res)), p_(static_cast<T>(res.points(0))) {
-        const design::DesignStatus status = detail::table_status_in<T>(res);
+    constexpr Scheduled(const design::ScheduleResult<D, NP, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : Live(start(result)), table_(table_of(result)), p_(static_cast<T>(result.points(0))) {
+        const design::DesignStatus status = detail::table_status_in<T>(result);
         if (status != design::DesignStatus::ok && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(status); // constant-evaluated (constinit / constexpr): a failed table does not compile
         }
@@ -348,20 +348,20 @@ public:
      */
     template<typename D, typename U>
         requires(!Table::constant && !kSelects && damp::is_same_v<detail::design_in<D, T>, Design>)
-    [[nodiscard]] constexpr bool set_gains(const design::ScheduleResult<D, NP, U>& res) {
-        if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
+    [[nodiscard]] constexpr bool set_gains(const design::ScheduleResult<D, NP, U>& result) {
+        if (detail::table_status_in<T>(result) != design::DesignStatus::ok) {
             return false;
         }
         if (!Live::valid()) {
-            *this = Scheduled(res);
+            *this = Scheduled(result);
             return Live::valid();
         }
-        if (detail::design_period<T>(res.designs[0]) != Live::sample_time()) {
+        if (detail::design_period<T>(result.designs[0]) != Live::sample_time()) {
             return false; // the points agree in theirs (same_rest)
         }
         const Held before = table_.value();
         const T    p = p_;
-        table_.set(detail::gain_table_of<T>(res));
+        table_.set(detail::gain_table_of<T>(result));
         if (!set_schedule(p)) {
             table_.set(before);
             return false;
@@ -372,25 +372,25 @@ public:
 private:
     /** @brief The live law at the table's first point: built from its design, or not valid() for a table that does not run in T. */
     template<typename D, typename U>
-    [[nodiscard]] static constexpr Live start(const design::ScheduleResult<D, NP, U>& res) {
-        if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
+    [[nodiscard]] static constexpr Live start(const design::ScheduleResult<D, NP, U>& result) {
+        if (detail::table_status_in<T>(result) != design::DesignStatus::ok) {
             return Live{};
         }
         if constexpr (kSelects) {
-            return Live(detail::design_for<Live, T>(res.designs[0])); // an MPC's Law holds no rows for a limit on u its designs leave out
+            return Live(detail::design_for<Live, T>(result.designs[0])); // an MPC's Law holds no rows for a limit on u its designs leave out
         } else {
-            return Live(damp::as<T>(res.designs[0]));
+            return Live(damp::as<T>(result.designs[0]));
         }
     }
 
-    /** @brief The table's slot from @p res: the points and gains in T as members, or nothing where they are constants of the type. */
+    /** @brief The table's slot from @p result: the points and gains in T as members, or nothing where they are constants of the type. */
     template<typename D, typename U>
-    [[nodiscard]] static constexpr Table table_of(const design::ScheduleResult<D, NP, U>& res) {
+    [[nodiscard]] static constexpr Table table_of(const design::ScheduleResult<D, NP, U>& result) {
         if constexpr (Table::constant) {
-            static_cast<void>(res);
+            static_cast<void>(result);
             return Table{};
         } else {
-            return Table(detail::schedule_table_of<Live, T>(res));
+            return Table(detail::schedule_table_of<Live, T>(result));
         }
     }
 };

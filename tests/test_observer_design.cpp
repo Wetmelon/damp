@@ -149,11 +149,11 @@ TEST_SUITE("design::observer: the placed filter") {
         REQUIRE(res.success);
         const auto law = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
         REQUIRE(law.success);
-        static_assert(same_type<decltype(res), decltype(law.observer)>);
-        CHECK((res.M - law.observer.M).norm() <= 1e-10 * law.observer.M.norm()); // M reaches 250: the placement's rounding grows with it
-        CHECK((res.L - law.observer.L).norm() <= 1e-10 * law.observer.L.norm());
-        CHECK((res.sys.A - law.observer.sys.A).norm() <= 1e-15 * res.sys.A.norm());
-        CHECK((res.sys.C - law.observer.sys.C).norm() <= 1e-15 * res.sys.C.norm());
+        static_assert(same_type<decltype(res), decltype(law.estimator)>);
+        CHECK((res.M - law.estimator.M).norm() <= 1e-10 * law.estimator.M.norm()); // M reaches 250: the placement's rounding grows with it
+        CHECK((res.L - law.estimator.L).norm() <= 1e-10 * law.estimator.L.norm());
+        CHECK((res.sys.A - law.estimator.sys.A).norm() <= 1e-15 * res.sys.A.norm());
+        CHECK((res.sys.C - law.estimator.sys.C).norm() <= 1e-15 * res.sys.C.norm());
         const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         static_assert(same_type<decltype(res.sys), decltype(kf.sys)>);   // design::kalman's model
         static_assert(!decltype(res)::kKalman && decltype(kf)::kKalman); // the kinds apart
@@ -230,8 +230,8 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK(in.M(2, 0) == 0.0);
         CHECK(in.M(3, 0) == 0.0);
         const auto in_law = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<2>{0.015});
-        static_assert(same_type<decltype(in), decltype(in_law.observer)>);
-        CHECK((in.M - in_law.observer.M).norm() <= 1e-12 * in.M.norm());
+        static_assert(same_type<decltype(in), decltype(in_law.estimator)>);
+        CHECK((in.M - in_law.estimator.M).norm() <= 1e-12 * in.M.norm());
 
         //! With an InputDisturbance d rides through the delay states: they take d's correction.
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
@@ -262,8 +262,8 @@ TEST_SUITE("design::observer: the placed filter") {
         //! A law's placed filter is on the same model.
         const auto late_bias_law = design::state_feedback(kLags, kTs, kWeights, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.005});
         REQUIRE(late_bias_law.success);
-        CHECK((late_bias_law.observer.sys.A - late_bias_kf.sys.A).norm() <= 1e-15 * late_bias.sys.A.norm());
-        CHECK((late_bias_law.observer.M - late_bias.M).norm() <= 1e-12 * late_bias.M.norm());
+        CHECK((late_bias_law.estimator.sys.A - late_bias_kf.sys.A).norm() <= 1e-15 * late_bias.sys.A.norm());
+        CHECK((late_bias_law.estimator.M - late_bias.M).norm() <= 1e-12 * late_bias.M.norm());
     }
 
     TEST_CASE("a measured disturbance: known inputs after u, the gain the same, the estimate exact under it") {
@@ -490,9 +490,9 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         const auto placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         const auto given = design::state_feedback(kCart, kTs, kWeights, design::ObserverGain{.M = kPlacedCart.M});
         REQUIRE(given.success);
-        static_assert(same_type<decltype(given.observer), decltype(kGivenCart)>);
+        static_assert(same_type<decltype(given.estimator), decltype(kGivenCart)>);
         CHECK((given.K - placed.K).norm() <= 1e-12 * placed.K.norm());
-        CHECK(given.observer.M == kPlacedCart.M);
+        CHECK(given.estimator.M == kPlacedCart.M);
         LQG lqg{given};
         CHECK(lqg.valid());
         CHECK(lqg.estimator.gains() == kPlacedCart.M);
@@ -507,7 +507,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         //! An MPC's filter.
         const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
         REQUIRE(mpc.success);
-        CHECK(mpc.observer.M == kPlacedCart.M);
+        CHECK(mpc.estimator.M == kPlacedCart.M);
         MPC law{mpc};
         CHECK(law.valid());
 

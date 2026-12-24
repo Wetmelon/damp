@@ -274,11 +274,11 @@ public:
         : FirstOrderPlantEstimator(damp::as<T>(result)) {}
 
     /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated. */
-    constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : rls_(design.success ? Estimator{design.rls} : Estimator{}),
-          valid_(detail::design_runs(design.success, design.status, damp::finite_positive(design.confidence_scale))) {
+    constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : rls_(result.success ? Estimator{result.rls} : Estimator{}),
+          valid_(detail::design_runs(result.success, result.status, damp::finite_positive(result.confidence_scale))) {
         if constexpr (kHeld) {
-            k_.set.confidence_scale = design.confidence_scale;
+            k_.set.confidence_scale = result.confidence_scale;
         }
     }
 
@@ -696,12 +696,12 @@ public:
         : ParameterDriftMonitor(damp::as<T>(result)) {}
 
     /** @brief Constructs the monitor from its design: a failed one does not compile when constant-evaluated. */
-    constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::drift_monitor_rates(design.gains, design.Ts).has_value())) {
+    constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, detail::drift_monitor_rates(result.gains, result.Ts).has_value())) {
         if constexpr (kHeld) {
-            k_.set.gains = design.gains;
-            k_.set.rates = {.fast = design.fast_weight, .slow = design.slow_weight, .warmup = design.warmup};
-            k_.set.Ts = design.Ts;
+            k_.set.gains = result.gains;
+            k_.set.rates = {.fast = result.fast_weight, .slow = result.slow_weight, .warmup = result.warmup};
+            k_.set.Ts = result.Ts;
         }
     }
 
@@ -927,7 +927,7 @@ struct law_family<design::FirstOrderPlantEstimatorResult<U>> : gain_set_family {
     /** @brief Returns the RLS's design. */
     template<size_t I>
         requires(I == 0)
-    [[nodiscard]] static constexpr auto part(const design::FirstOrderPlantEstimatorResult<U>& res) { return res.rls; }
+    [[nodiscard]] static constexpr auto part(const design::FirstOrderPlantEstimatorResult<U>& result) { return result.rls; }
 };
 
 /** @brief design::parameter_drift_monitor's deploys as ParameterDriftMonitor; ::Tunable's set_gains retunes its times and threshold, its averages kept. */

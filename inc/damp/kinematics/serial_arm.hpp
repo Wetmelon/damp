@@ -247,8 +247,8 @@ public:
     constexpr SerialArm() = default;
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
-    constexpr explicit SerialArm(const design::SerialArmResult<N, T>& design)
-        : chain_(design.chain), reach_(design.chain.reach()), valid_(detail::design_runs(design.success, design.status, design.chain.valid())) {
+    constexpr explicit SerialArm(const design::SerialArmResult<N, T>& result)
+        : chain_(result.chain), reach_(result.chain.reach()), valid_(detail::design_runs(result.success, result.status, result.chain.valid())) {
         for (size_t i = 0; i < N; ++i) {
             at_zero_[i] = pose_at_zero(chain_.joints[i]);
         }

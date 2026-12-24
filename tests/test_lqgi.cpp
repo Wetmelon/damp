@@ -59,7 +59,7 @@ TEST_SUITE("LQGI") {
 
         constexpr auto result = design::state_feedback(sys, design::LQRCost{.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         static_assert(result.success);
-        static_assert(result.observer.success);
+        static_assert(result.estimator.success);
 
         // Gain has a column per augmented state: [x(2) ; xi(1)] = 3.
         CHECK(result.K(0, 0) != 0.0);
@@ -75,7 +75,7 @@ TEST_SUITE("LQGI") {
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         REQUIRE(result.success);
 
-        auto controller = LQGI{result}; // exercises kf(result.observer)
+        auto controller = LQGI{result}; // exercises kf(result.estimator)
 
         const double r = 1.0;     // position setpoint
         ColVec       x{0.0, 0.0}; // true plant state
@@ -163,7 +163,7 @@ TEST_SUITE("LQGI") {
         const auto rf = result.as<float>();
         CHECK(rf.success);
         CHECK(rf.K(0, 0) == doctest::Approx(static_cast<float>(result.K(0, 0))));
-        CHECK(rf.observer.M(0, 0) == doctest::Approx(static_cast<float>(result.observer.M(0, 0))));
+        CHECK(rf.estimator.M(0, 0) == doctest::Approx(static_cast<float>(result.estimator.M(0, 0))));
     }
 
     TEST_CASE("integrating a subset of the sensors: same argument shape as lqi") {
@@ -254,7 +254,7 @@ TEST_SUITE("LQGI status") {
         const auto refused = design::state_feedback(continuous, kW, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, kIntegral);
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-        CHECK(refused.observer.status == design::DesignStatus::invalid_sample_time);
+        CHECK(refused.estimator.status == design::DesignStatus::invalid_sample_time);
 
         constexpr auto ok = design::state_feedback(make_plant(), kW, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, kIntegral);
         static_assert(ok.success && ok.status == design::DesignStatus::ok && ok.Ts == 0.1);
@@ -282,11 +282,11 @@ constexpr double                    kTs = 1e-3;
 TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
     TEST_CASE("each half is its own sampled-data design; the measurement variance goes in unscaled") {
         static constexpr auto res = design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, kContinuousIntegral);
-        static_assert(res.success && res.Ts == kTs && res.observer.sys.Ts == kTs);
+        static_assert(res.success && res.Ts == kTs && res.estimator.sys.Ts == kTs);
         static_assert(res.integral.step == kTs);
         static_assert(res.K == design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kContinuousIntegral).K);
-        static_assert(res.observer.M == design::kalman(make_continuous_plant(), kTs, kNoise).M);
-        static_assert(res.observer.R == kNoise.R);
+        static_assert(res.estimator.M == design::kalman(make_continuous_plant(), kTs, kNoise).M);
+        static_assert(res.estimator.R == kNoise.R);
 
         //! Braced aggregates deduce at the call, and the index form matches.
         const auto braced = design::state_feedback(make_continuous_plant(), kTs, design::LQRCost{.Q = kContinuousWeights.Q, .R = kContinuousWeights.R}, design::KalmanNoise{.Q = kNoise.Q, .R = kNoise.R}, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {0}});
@@ -295,7 +295,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
             CHECK(braced.K(0, j) == doctest::Approx(res.K(0, j)).epsilon(1e-9)); // run time vs constant-evaluated
         }
         for (size_t i = 0; i < 2; ++i) {
-            CHECK(braced.observer.M(i, 0) == doctest::Approx(res.observer.M(i, 0)).epsilon(1e-9));
+            CHECK(braced.estimator.M(i, 0) == doctest::Approx(res.estimator.M(i, 0)).epsilon(1e-9));
         }
     }
 
@@ -304,7 +304,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         static constinit auto law = LQGI{res.as<float>()};
         CHECK(law.integral.step.value() == static_cast<float>(kTs));
 
-        const auto   plant_d = res.observer.sys; // the ZOH plant: the continuous plant sampled exactly
+        const auto   plant_d = res.estimator.sys; // the ZOH plant: the continuous plant sampled exactly
         const ColVec r{1.0};
         ColVec<2>    x{};
         for (int k = 0; k < 20000; ++k) {
@@ -321,7 +321,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         REQUIRE(result.success);
         const auto   ss = result.to_state_space();
         auto         runtime = LQGI{result};
-        const auto&  sys = result.observer.sys;
+        const auto&  sys = result.estimator.sys;
         ColVec<4>    xc{};
         ColVec<2>    xp{};
         ColVec<2>    xp_rt{};
@@ -344,7 +344,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         discrete.Ts = kTs;
         const auto twice = design::state_feedback(discrete, kTs, kContinuousWeights, kNoise, kContinuousIntegral);
         CHECK(twice.status == design::DesignStatus::invalid_sample_time);
-        CHECK(twice.observer.status == design::DesignStatus::invalid_sample_time);
+        CHECK(twice.estimator.status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), 0.0, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), -kTs, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {2}}).status == design::DesignStatus::bad_index_lists);

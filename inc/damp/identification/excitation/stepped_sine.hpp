@@ -235,13 +235,13 @@ public:
         : SteppedSine(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : samples_(design.samples), amplitude_(design.spec.amplitude), phase_(damp::deg2rad(design.spec.phase)), Ts_(design.Ts), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : samples_(result.samples), amplitude_(result.spec.amplitude), phase_(damp::deg2rad(result.spec.phase)), Ts_(result.Ts), valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         for (size_t i = 0; i < NFreq; ++i) {
-            frequencies_[i] = design.spec.frequencies[i];
+            frequencies_[i] = result.spec.frequencies[i];
         }
         if (valid_) {
             start_frequency(0);

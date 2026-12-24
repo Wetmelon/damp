@@ -852,8 +852,8 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         static_assert(std::is_same_v<decltype(track), decltype(track_direct)>);
         REQUIRE(track.success);
         CHECK((track.K - track_direct.K).norm() <= 1e-12 * track_direct.K.norm());
-        CHECK((track.observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
-        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+        CHECK((track.estimator.M - track_direct.estimator.M).norm() <= 1e-12 * track_direct.estimator.M.norm());
+        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).estimator.M - track_direct.estimator.M).norm() <= 1e-12 * track_direct.estimator.M.norm());
 
         //! A Ci that does not pick one output per row is not an IntegralAction's list.
         CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_index_lists);
@@ -927,7 +927,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         constexpr auto one = design::state_feedback(sys, w, bound, noise);
         constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
         static_assert(std::is_same_v<decltype(one), decltype(halves)>);
-        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.observer.M == one.observer.M);
+        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.estimator.M == one.estimator.M);
         static_assert(halves.limits.actuator.upper(0) == 2.0); // the regulator's limits
         LQG    a{one};
         LQG    b{halves};
@@ -965,7 +965,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         constexpr auto kest = design::kalman(sys, noise);
         constexpr auto bare = matlab::lqgreg(kest, one.K);
         static_assert(std::is_same_v<decltype(one), decltype(bare)>);
-        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.observer.M == one.observer.M);
+        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.estimator.M == one.estimator.M);
         CHECK(bare.S.norm() == 0.0); // no Riccati equation
         const auto given = design::state_feedback(sys, design::Gain{.K = one.K}, noise);
         REQUIRE(given.success);

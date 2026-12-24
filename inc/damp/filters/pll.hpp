@@ -514,12 +514,12 @@ public:
     constexpr PLLLoop() = default;
 
     /** @brief From its design, at its nominal frequency clamped into the band, as reset() starts it. */
-    constexpr explicit PLLLoop(const design::PLLResult<T, Input>& design)
-        : loop_(design.loop_filter),
+    constexpr explicit PLLLoop(const design::PLLResult<T, Input>& result)
+        : loop_(result.loop_filter),
           // not one this scalar cannot hold
-          valid_(design_runs(design.success, design.status) && pll_offset_box(design.gains, design.limits, design.input, design.Ts).has_value()) {
+          valid_(design_runs(result.success, result.status) && pll_offset_box(result.gains, result.limits, result.input, result.Ts).has_value()) {
         if constexpr (kHeld) {
-            k_.set = {.gains = design.gains, .limits = design.limits, .input = design.input};
+            k_.set = {.gains = result.gains, .limits = result.limits, .input = result.input};
         }
         frequency_ = start_frequency();
     }
@@ -770,8 +770,8 @@ public:
 
     /** @brief Constructs the PLL from a design with a SinglePhase, in any scalar, at its nominal frequency. A failed design does not compile when constant-evaluated. */
     template<typename U>
-    constexpr SinglePhasePLL(const design::PLLResult<U, design::SinglePhase>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : detail::PLLLoop<T, design::SinglePhase, Gains>(damp::as<T>(design)) {}
+    constexpr SinglePhasePLL(const design::PLLResult<U, design::SinglePhase>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : detail::PLLLoop<T, design::SinglePhase, Gains>(damp::as<T>(result)) {}
 
     /**
      * @brief Advances the PLL one sample at the design's Ts and returns the phase estimate θ̂ of that sample.
@@ -891,8 +891,8 @@ public:
 
     /** @brief Constructs the PLL from a design for a balanced three-phase input, in any scalar, at its nominal frequency. A failed design does not compile when constant-evaluated. */
     template<typename U>
-    constexpr ThreePhasePLL(const design::PLLResult<U, design::ThreePhase>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : detail::PLLLoop<T, design::ThreePhase, Gains>(damp::as<T>(design)) {}
+    constexpr ThreePhasePLL(const design::PLLResult<U, design::ThreePhase>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : detail::PLLLoop<T, design::ThreePhase, Gains>(damp::as<T>(result)) {}
 
     /**
      * @brief Advances the PLL one sample at the design's Ts and returns the phase estimate θ̂ of that sample.
@@ -1052,8 +1052,8 @@ public:
 
     /** @brief Constructs the PLL from a design with a PositiveSequence, in any scalar, at its nominal frequency. A failed design does not compile when constant-evaluated. */
     template<typename U>
-    constexpr DSOGIPLL(const design::PLLResult<U, design::PositiveSequence>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : Loop(damp::as<T>(design)) {}
+    constexpr DSOGIPLL(const design::PLLResult<U, design::PositiveSequence>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : Loop(damp::as<T>(result)) {}
 
     /**
      * @brief Advances the PLL one sample at the design's Ts and returns the phase estimate θ̂ of that sample.
@@ -1176,7 +1176,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     /** @brief The loop filter's design. */
     template<size_t I>
         requires(I == 0)
-    [[nodiscard]] static constexpr auto part(const design::PLLResult<U, Input>& res) { return res.loop_filter; }
+    [[nodiscard]] static constexpr auto part(const design::PLLResult<U, Input>& result) { return result.loop_filter; }
 };
 
 } // namespace detail

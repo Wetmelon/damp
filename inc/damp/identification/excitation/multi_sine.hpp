@@ -291,17 +291,17 @@ public:
         : MultiSine(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr MultiSine(const design::MultiSineResult<NTones, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         for (size_t i = 0; i < NTones; ++i) {
-            const auto& tone = design.spec.tones[i];
+            const auto& tone = result.spec.tones[i];
             amplitude_[i] = tone.amplitude;
             omega_[i] = T{2} * damp::numbers::pi_v<T> * tone.frequency;
             start_[i] = damp::wrap_pi(damp::deg2rad(tone.phase));
-            step_[i] = damp::wrap_pi(omega_[i] * design.Ts);
+            step_[i] = damp::wrap_pi(omega_[i] * result.Ts);
         }
         reset();
     }

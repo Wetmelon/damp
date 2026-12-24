@@ -510,7 +510,7 @@ template<
     if (status == DesignStatus::ok && !out.limits.disturbance.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter); // not a box: an end NaN or ±Inf, or a lower end above its upper one
     }
-    out.observer = estimator;
+    out.estimator = estimator;
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;
     }

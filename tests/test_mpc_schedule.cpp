@@ -444,8 +444,8 @@ TEST_SUITE("Gain-scheduled MPC") {
     TEST_CASE_TEMPLATE("A switch keeps the motion and the reading the last model predicted, in motion too", T, double, float) {
         // before the switch the next prediction less the estimate, and the reading at both; after it the same
         const auto keeps = [](auto& law, const auto& table, const auto& input) {
-            const auto now = table.designs[0].observer.sys;
-            const auto next = table.designs[1].observer.sys;
+            const auto now = table.designs[0].estimator.sys;
+            const auto next = table.designs[1].estimator.sys;
             const auto predicted = [&](const auto& model) {
                 const auto z = damp::as<double>(law.estimator.state());
                 const auto z_next = model.A * z + model.B * damp::as<double>(input);
@@ -493,7 +493,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         const T      tol = T{4000} * eps<T>();
         ColVec<2, T> x{}; // the speed and the current, on the friction of the first design
         T            held{0};
-        const auto   sys = damp::as<T>(table.designs[0].observer.sys);
+        const auto   sys = damp::as<T>(table.designs[0].estimator.sys);
         const auto   move = [&](T u) {
             const ColVec<2, T> next{(sys.A(0, 0) * x(0)) + (sys.A(0, 1) * x(1)) + (sys.A(0, 2) * held), (sys.A(1, 0) * x(0)) + (sys.A(1, 1) * x(1)) + (sys.A(1, 2) * held)};
             x = next;

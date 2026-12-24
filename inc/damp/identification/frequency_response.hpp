@@ -370,10 +370,10 @@ public:
         : FrequencyResponseEstimator(damp::as<T>(result)) {}
 
     /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and at run time push() returns false and done() is true. */
-    constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : design_(design), valid_(design.success && damp::finite_positive(design.Ts)) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : design_(result), valid_(result.success && damp::finite_positive(result.Ts)) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         reset();
     }

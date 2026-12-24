@@ -1239,7 +1239,7 @@ inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bou
  *        maps as constants of the type (MpcConstants), and ::Tunable as members. Both hold the limits in
  *        force as members, which set_limits rewrites, and the filter, when there is one, on the design's
  *        nonzeros: constants of the type on the Law, members on ::Tunable, retuned through
- *        `law.estimator.set_gains(M)` and `law.estimator.set_gains(res.observer)`
+ *        `law.estimator.set_gains(M)` and `law.estimator.set_gains(res.estimator)`
  *
  * With an InvariantSet, which is built for the design's limits, the Law's limits are constants too. On
  * both, a `constexpr` design without an ActuatorLimits has no u rows and no clamp on u, as one

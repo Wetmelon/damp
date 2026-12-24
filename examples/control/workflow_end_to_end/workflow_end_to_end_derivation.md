@@ -109,7 +109,7 @@ filter, integrator and limits constants of the type; one tick is `law.step(y_ref
 ## Margins (host)
 
 `kLqgi.to_state_space()` is the law as a discrete block from $`[y_{\mathrm{ref}};\,y]`$ to $`u`$. Its $`y \to u`$ channel
-$`K_y`$ (`select(…, 0, 1)`), negated, after the plant the design discretized (`kLqgi.observer.sys`),
+$`K_y`$ (`select(…, 0, 1)`), negated, after the plant the design discretized (`kLqgi.estimator.sys`),
 is the loop broken at the plant's input, $`L = -K_y P`$ under unity negative feedback.
 `analysis::loop_response` and `summarize_loop_response` give its gain and phase margins,
 `analysis::disk_margin` the gain interval it holds with phase varying at the same time:

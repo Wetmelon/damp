@@ -414,7 +414,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
         const auto                aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs});
         REQUIRE(aware.success);
-        CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(aware.estimator.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(aware.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, design::InputDelay{kTs}).target_d, 64.0));
         MPC           ca{aware};
         Truth<3>      a{kTrue1};
@@ -441,7 +441,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
         REQUIRE(both.success);
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
-        CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(both.estimator.M, kf.M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(both.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
         MPC           cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};

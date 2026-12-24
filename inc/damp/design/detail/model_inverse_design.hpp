@@ -176,21 +176,21 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief The feedforward @p res about the point @p plant carries or an OperatingPoint among @p opts
+ * @brief The feedforward @p result about the point @p plant carries or an OperatingPoint among @p opts
  *        gives (point_of): the point on its model (each delay state at u_op, filter_point), which
  *        its runtime works about, so x* and u* are absolute; refused with a linearization's status
  *        (model_status), and with invalid_parameter for a point that is not finite. Itself without
  *        a point.
  */
 template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr auto feedforward_about(const P& plant, const StateFeedforwardResult<NX, NU, T, false>& res, const Opts&... opts) {
+[[nodiscard]] constexpr auto feedforward_about(const P& plant, const StateFeedforwardResult<NX, NU, T, false>& result, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
         using Given = damp::remove_cvref_t<decltype(point)>;
         using Out = StateFeedforwardResult<
             NX, NU, T, InversePlant{.states = Given::states, .inputs = NU, .input_delays = input_delay_states<decltype(delays_of(opts...))>, .outputs = Given::outputs}>;
-        Out out{res.B_pinv, res.drift, res.success, res.status};
+        Out out{result.B_pinv, result.drift, result.success, result.status};
         out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
         out.operating_point.u = point.u;
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
@@ -200,7 +200,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
     } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<StateFeedforwardResult<NX, NU, T, false>>(model);
     } else {
-        return res;
+        return result;
     }
 }
 
@@ -711,12 +711,12 @@ template<size_t NX, size_t NU, typename T>
     return miss;
 }
 
-/** @brief True when every entry of the maps the runtime of @p res multiplies by is finite. */
+/** @brief True when every entry of the maps the runtime of @p result multiplies by is finite. */
 template<size_t NX, size_t NU, size_t NP, typename T>
-[[nodiscard]] constexpr bool maps_finite(const OutputInverseResult<NX, NU, NP, T, false>& res) {
+[[nodiscard]] constexpr bool maps_finite(const OutputInverseResult<NX, NU, NP, T, false>& result) {
     const auto finite = [](T v) { return damp::isfinite(v); };
-    return mat::all_of(res.x_hold, finite) && mat::all_of(res.u_hold, finite) && mat::all_of(res.x_preview, finite) && mat::all_of(res.u_preview, finite)
-        && mat::all_of(res.zero_dynamics, finite) && mat::all_of(res.zero_preview, finite) && mat::all_of(res.u_zero, finite);
+    return mat::all_of(result.x_hold, finite) && mat::all_of(result.u_hold, finite) && mat::all_of(result.x_preview, finite) && mat::all_of(result.u_preview, finite)
+        && mat::all_of(result.zero_dynamics, finite) && mat::all_of(result.zero_preview, finite) && mat::all_of(result.u_zero, finite);
 }
 
 /** @brief The inverse's maps on one preview step l, per unit y*ₖ₊ₗ (assemble_inverse). */
@@ -952,14 +952,14 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
 }
 
 /**
- * @brief The inverse @p res about the point @p plant carries or an OperatingPoint among @p opts gives
+ * @brief The inverse @p result about the point @p plant carries or an OperatingPoint among @p opts gives
  *        (point_of): the point on its model (filter_point) with y_op on the controlled outputs,
  *        which its runtime works about, so y*, x*, and u* are absolute; refused with a
  *        linearization's status (model_status), and with invalid_parameter for a point that is
  *        not finite. Itself without a point.
  */
 template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typename T>
-[[nodiscard]] constexpr auto inverse_about(const P& plant, const OutputInverseResult<NX, NU, NP, T, false>& res, const Opts&... opts) {
+[[nodiscard]] constexpr auto inverse_about(const P& plant, const OutputInverseResult<NX, NU, NP, T, false>& result, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
@@ -967,8 +967,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
         using Out = OutputInverseResult<
             NX, NU, NP, T, InversePlant{.states = Given::states, .inputs = NU, .input_delays = input_delay_states<decltype(delays_of(opts...))>, .outputs = Given::outputs}>;
         Out out{
-            res.x_hold, res.u_hold, res.x_preview, res.u_preview, res.zero_dynamics, res.zero_preview,
-            res.u_zero, res.relative_degree, res.unstable_zeros, res.output_miss, res.success, res.status
+            result.x_hold, result.u_hold, result.x_preview, result.u_preview, result.zero_dynamics, result.zero_preview,
+            result.u_zero, result.relative_degree, result.unstable_zeros, result.output_miss, result.success, result.status
         };
         const auto held = held_selector<plant_outputs<P>, T>(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)); // the controlled outputs, as a map of y
         if constexpr (damp::remove_cvref_t<decltype(held)>::rows() == NU) {
@@ -988,7 +988,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
     } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<OutputInverseResult<NX, NU, NP, T, false>>(model);
     } else {
-        return res;
+        return result;
     }
 }
 

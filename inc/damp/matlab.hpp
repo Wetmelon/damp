@@ -995,15 +995,15 @@ template<size_t NI, size_t NY, typename T>
 /** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain of a plant in @p domain (lqgreg takes the filter's Ts). */
 template<LqShape S, typename T>
     requires(S == LqShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
-constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, ::damp::detail::TimeDomain domain) {
+constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& result, ::damp::detail::TimeDomain domain) {
     return design::LQRResult<S.nx, S.nu, T>{
-        .K = res.K,
-        .S = res.S,
-        .e = res.e,
-        .success = res.success,
-        .status = res.status,
+        .K = result.K,
+        .S = result.S,
+        .e = result.e,
+        .success = result.success,
+        .status = result.status,
         .discrete = domain == ::damp::detail::TimeDomain::discrete,
-        .limits = res.limits
+        .limits = result.limits
     };
 }
 
@@ -1357,7 +1357,7 @@ template<ObserverShape SK, typename T = double, typename Reg>
     }
     out = design::detail::with_limits(out, reg.limits, T{0}, design::Unset{});
     out.Ts = kest.sys.Ts;
-    out.observer = kest;
+    out.estimator = kest;
     return ::damp::detail::set_status(out, out.success ? kest.status : out.status);
 }
 

@@ -155,8 +155,8 @@ public:
     constexpr StewartPlatform() = default;
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
-    constexpr explicit StewartPlatform(const design::StewartResult<T>& design)
-        : g_(design.geometry), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
+    constexpr explicit StewartPlatform(const design::StewartResult<T>& result)
+        : g_(result.geometry), valid_(detail::design_runs(result.success, result.status, result.geometry.valid())) {}
 
     /** @brief Returns true when the platform was built from a successful design. Checked once, at construction. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }

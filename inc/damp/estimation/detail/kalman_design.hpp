@@ -693,9 +693,9 @@ constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T
 }
 
 /**
- * @brief A filter design @p res that starts where the InitialEstimate and the InitialCovariance among
+ * @brief A filter design @p result that starts where the InitialEstimate and the InitialCovariance among
  *        @p opts say: the result holds x̂₀ less its operating point's x (x0) and P₀ (P0), its type naming
- *        which it holds (detail::FilterStart, an enum); @p res itself with neither.
+ *        which it holds (detail::FilterStart, an enum); @p result itself with neither.
  *
  * The InitialEstimate has one entry per state of the model before d, as `reset(x0)` takes them, or one
  * per state, d̂₀ last; any other count does not compile. Its offset from the point is formed here, once,
@@ -704,7 +704,7 @@ constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T
  * finite (the refusal of KalmanFilter::reset(x0, P0)).
  */
 template<typename... Opts, ObserverShape S, typename T, typename Spec>
-[[nodiscard]] constexpr auto with_start(const ObserverResult<S, T, Spec>& res, const Opts&... opts) {
+[[nodiscard]] constexpr auto with_start(const ObserverResult<S, T, Spec>& result, const Opts&... opts) {
     using Estimate = option_t<kind::InitialEstimate, Unset, Opts...>;
     using Covariance = option_t<kind::InitialCovariance, Unset, Opts...>;
     constexpr bool   kEstimate = !is_unset<Estimate>;
@@ -743,12 +743,12 @@ template<typename... Opts, ObserverShape S, typename T, typename Spec>
     );
     using Out = ObserverResult<S, T, Spec, part_if(kEstimate, FilterStart::estimate) | part_if(kCovariance && kKalmanStart, FilterStart::covariance)>;
     if constexpr (!kEstimate && !kCovariance) {
-        return res;
+        return result;
     } else if constexpr (!kCount || !kKalmanStart || !kSized) {
         (static_cast<void>(opts), ...);
         return refused<Out>(DesignStatus::invalid_parameter); // the message says why: nothing further
     } else {
-        Out  out{res.sys, res.Q, res.R, res.L, res.M, res.P, res.e, res.success, res.status, res.operating_point, res.limits};
+        Out  out{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.success, result.status, result.operating_point, result.limits};
         bool fine = true;
         if constexpr (kEstimate) {
             const auto o = option<kind::InitialEstimate>(Unset{}, opts...);
@@ -759,7 +759,7 @@ template<typename... Opts, ObserverShape S, typename T, typename Spec>
             }
             if constexpr (Out::kPoint) {
                 for (size_t i = 0; i < NXE; ++i) {
-                    out.x0(i) = formed(out.x0(i) - res.operating_point.x(i)); // x̂₀ − x_op, formed once: reset() subtracts the anchor from it
+                    out.x0(i) = formed(out.x0(i) - result.operating_point.x(i)); // x̂₀ − x_op, formed once: reset() subtracts the anchor from it
                 }
             }
         }
@@ -767,7 +767,7 @@ template<typename... Opts, ObserverShape S, typename T, typename Spec>
             out.P0 = damp::as<T>(option<kind::InitialCovariance>(Unset{}, opts...).P0);
             fine = fine && factorable_covariance(out.P0);
         }
-        return (res.success && !fine) ? refused<Out>(DesignStatus::invalid_parameter) : out;
+        return (result.success && !fine) ? refused<Out>(DesignStatus::invalid_parameter) : out;
     }
 }
 

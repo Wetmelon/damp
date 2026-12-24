@@ -758,16 +758,16 @@ public:
         : SOGIFLL(damp::as<T>(result)) {}
 
     /** @brief Constructs the tracker from its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
-    constexpr SOGIFLL(const design::SOGIFLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status)) {
+    constexpr SOGIFLL(const design::SOGIFLLResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status)) {
         if constexpr (kHeld) {
-            const auto set = detail::sogi_fll_set<Store::Set::checked>(design.gains, design.limits, design.Ts);
-            valid_ = detail::design_runs(design.success, design.status, set.has_value()); // not one whose band is empty in this scalar
+            const auto set = detail::sogi_fll_set<Store::Set::checked>(result.gains, result.limits, result.Ts);
+            valid_ = detail::design_runs(result.success, result.status, set.has_value()); // not one whose band is empty in this scalar
             if (set) {
                 k_.set = *set;
             }
         }
-        static_cast<void>(reset(design.gains.frequency)); // a failed design may have none
+        static_cast<void>(reset(result.gains.frequency)); // a failed result may have none
     }
 
     // ---- the tick -----------------------------------------------------------------------

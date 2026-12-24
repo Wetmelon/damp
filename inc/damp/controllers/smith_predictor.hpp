@@ -891,7 +891,7 @@ struct law_family<design::SmithPredictorResult<U, N, Parts>> : gain_set_family {
     /** @brief The primary's design. */
     template<size_t I>
         requires(I == 0)
-    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N, Parts>& res) { return res.pid; }
+    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N, Parts>& result) { return result.pid; }
     /** @brief The primary beside a model on @p Gains: on the same spelling. */
     template<const auto& Res, typename T, typename Gains>
     struct primary {

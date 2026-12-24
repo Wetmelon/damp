@@ -282,18 +282,18 @@ struct FirstOrderSet {
 };
 
 /**
- * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ * @brief The coefficients of the design @p result in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
  *
  * The sums are the design's, b_dc and a_dc, rounded to T once. Refused, too, where T loses the margin
  * 1 − a1 = 2 − a_dc that the set holds (margin_kept).
  */
 template<typename T, Checked C = Checked::at_run_time, typename U>
-[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const auto                sums = kept_sums(design);
-    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
+[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& result) {
+    const auto                sums = kept_sums(result);
+    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(result.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(result.Ts)};
     const U                   nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
     const bool                finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
-    const bool                runs = damp::as<T>(design).success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
+    const bool                runs = damp::as<T>(result).success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(result.a1, U{0}).nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 

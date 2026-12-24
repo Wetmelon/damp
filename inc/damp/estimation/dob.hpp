@@ -618,15 +618,15 @@ public:
         : InnovationDOB(damp::as<T>(result)) {}
 
     /** @brief Constructs the observer from its design, at an estimate of 0. */
-    constexpr InnovationDOB(const design::InnovationDOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::innovation_dob_rates(design.gains, design.Ts).has_value())) {
+    constexpr InnovationDOB(const design::InnovationDOBResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, detail::innovation_dob_rates(result.gains, result.Ts).has_value())) {
         if constexpr (kHeld) {
-            k_.set.gains = design.gains;
-            k_.set.weight = design.innovation_weight;
-            k_.set.leak = design.leak;
-            k_.set.Ts = design.Ts;
-            k_.set.deadband = design.deadband;
-            static_cast<void>(detail::take_estimate_box(k_.set.limits, design.limits.disturbance)); // a design's box is one
+            k_.set.gains = result.gains;
+            k_.set.weight = result.innovation_weight;
+            k_.set.leak = result.leak;
+            k_.set.Ts = result.Ts;
+            k_.set.deadband = result.deadband;
+            static_cast<void>(detail::take_estimate_box(k_.set.limits, result.limits.disturbance)); // a result's box is one
         }
     }
 
@@ -872,8 +872,8 @@ public:
     /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr DOB(const design::DOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : DOB(damp::as<T>(design)) {}
+    constexpr DOB(const design::DOBResult<NBn, NAn, NQn, NQd, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : DOB(damp::as<T>(result)) {}
 
     /**
      * @brief Constructs the observer from its design, at an estimate of 0.

@@ -104,12 +104,12 @@ TEST_SUITE("Extended State Observer (ESO)") {
         REQUIRE(a.success);
         REQUIRE(e.success);
         for (size_t i = 0; i < 2; ++i) {
-            CHECK(a.observer.M(i, 0) == doctest::Approx(e.L[i]).epsilon(1e-9));
+            CHECK(a.estimator.M(i, 0) == doctest::Approx(e.L[i]).epsilon(1e-9));
             for (size_t j = 0; j < 2; ++j) {
-                CHECK(a.observer.sys.A(i, j) == doctest::Approx(e.Phi(i, j)).epsilon(1e-15));
+                CHECK(a.estimator.sys.A(i, j) == doctest::Approx(e.Phi(i, j)).epsilon(1e-15));
             }
         }
-        CHECK(a.observer.M(2, 0) * b0 == doctest::Approx(e.L[2]).epsilon(1e-9)); // d = f / b0
+        CHECK(a.estimator.M(2, 0) * b0 == doctest::Approx(e.L[2]).epsilon(1e-9)); // d = f / b0
     }
 
     TEST_CASE("an exact ZOH plant with u ≠ 0: every state converges, for both orders") {

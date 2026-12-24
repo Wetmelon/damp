@@ -313,7 +313,7 @@ template<size_t NU, size_t NY, typename T, typename... Opts>
 template<typename... Opts>
 [[nodiscard]] constexpr damp::optional<size_t> qp_budget_of(const Opts&... opts) {
     if constexpr (option_count<kind::QPIterations, Opts...> > 0) {
-        return the<kind::QPIterations>(opts...).budget;
+        return the<kind::QPIterations>(opts...).max_iterations;
     } else {
         (static_cast<void>(opts), ...);
         return damp::nullopt;
@@ -1091,7 +1091,7 @@ constexpr DesignStatus mpc_data_status(
     const damp::array<size_t, S.nui>&                            integers,
     const damp::array<size_t, S.nh>&                             holds,
     const MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>&             coupling,
-    size_t                                                       max_qp_iterations
+    size_t                                                       max_iterations
 ) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
@@ -1130,7 +1130,7 @@ constexpr DesignStatus mpc_data_status(
     if (!holds_cover_horizon<S.np>(holds)) {
         return DesignStatus::invalid_parameter; // a move held for no period, or holds that are not NP together
     }
-    if (max_qp_iterations == 0) {
+    if (max_iterations == 0) {
         return DesignStatus::invalid_parameter; // QPIterations{0}: not one active-set step
     }
     return DesignStatus::ok;
@@ -1803,15 +1803,15 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     art.terminal = terminal_option.kind;
     if constexpr (S.nui > 0) {
         art.integer_inputs = integers;
-        art.max_qp_iterations = budget.value_or(16 * NC * S.nui); // relaxations of the branch and bound, 16 for each integer move, as solve_miqp's for a variable
+        art.max_iterations = budget.value_or(16 * NC * S.nui); // relaxations of the branch and bound, 16 for each integer move, as solve_miqp's for a variable
     } else {
         // the moves and the slack, then each limit's two sides, the terminal rows and ε ≥ 0
-        art.max_qp_iterations = budget.value_or(10 * (Art::NZ1 + (2 * Art::NI_box) + NT_max + Art::NS));
+        art.max_iterations = budget.value_or(10 * (Art::NZ1 + (2 * Art::NI_box) + NT_max + Art::NS));
     }
     for (size_t i = 0; i < NT_max; ++i) {
         art.h_terminal(i) = unbounded_bound<T>();
     }
-    if (const DesignStatus data = mpc_data_status<S>(sys, cost, terminal_option.Qy, constraints, integers, holds, coupling, art.max_qp_iterations); data != DesignStatus::ok) {
+    if (const DesignStatus data = mpc_data_status<S>(sys, cost, terminal_option.Qy, constraints, integers, holds, coupling, art.max_iterations); data != DesignStatus::ok) {
         return set_status(art, data);
     }
     if constexpr (S.ncl > 0) {
@@ -2320,7 +2320,7 @@ template<
     };
     using Law = MPCArtifacts<S, T>;
     using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target>;
-    Result out{.observer = kf};
+    Result out{.estimator = kf};
     if (m.status != DesignStatus::ok || !Bm) {
         return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::non_finite_model)); // a delay refused, a non-finite B_d
     }

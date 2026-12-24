@@ -366,7 +366,7 @@ TEST_SUITE("LQ limits") {
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.actuator.upper(0) == kLimit);
         CHECK(within_ulps(lqg_bound.K, design::state_feedback(plant(), kTs, kFree, kBound).K, 64.0)); // two instantiations of one design: to rounding
-        CHECK(within_ulps(lqg_bound.observer.M, design::kalman(plant(), kTs, kNoise).M, 64.0));
+        CHECK(within_ulps(lqg_bound.estimator.M, design::kalman(plant(), kTs, kNoise).M, 64.0));
     }
 
     TEST_CASE_TEMPLATE("IntegralLimits hold the integrator at the hand formula, ξ = s/|K_ξ| for a share s of u, and move at run time", T, float, double) {

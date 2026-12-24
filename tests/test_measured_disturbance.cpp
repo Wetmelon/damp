@@ -233,10 +233,10 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(md.success);
         REQUIRE(plain.success);
         //! The filter's model: B = [B, B_d], D = [D, 0]; its gain the one without d, which is not noise.
-        static_assert(std::is_same_v<decltype(md.observer.sys.B), Matrix<2, 2>>);
-        CHECK(same_map(md.observer.M, plain.observer.M));
-        CHECK(md.observer.sys.B(1, 1) == kLoadOnX2(1, 0));
-        CHECK(md.observer.sys.B(0, 0) == plain.observer.sys.B(0, 0));
+        static_assert(std::is_same_v<decltype(md.estimator.sys.B), Matrix<2, 2>>);
+        CHECK(same_map(md.estimator.M, plain.estimator.M));
+        CHECK(md.estimator.sys.B(1, 1) == kLoadOnX2(1, 0));
+        CHECK(md.estimator.sys.B(0, 0) == plain.estimator.sys.B(0, 0));
         LQG          law{md};
         LQG          blind{plain};
         ColVec<2>    x{};
@@ -350,7 +350,7 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(md.success);
         LQG                                                                 law{md};
         LQG                                                                 split{md};
-        FixedGainObserver<ObserverShape{.nx = 2, .nu = 2, .ny = 2}, double> obs{md.observer};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 2, .ny = 2}, double> obs{md.estimator};
         ColVec                                                              x{0.2, -0.1};
         double                                                              u_prev = 0.0;
         double                                                              d_prev = 0.0;
@@ -425,11 +425,11 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto       d = discretize(StateSpace<2, 1, 1>{.A = kLagsC.A, .B = load_c}, kTs).value();
         const auto       lqg = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, design::InputDelay<2>{0.15});
         REQUIRE(lqg.success);
-        static_assert(std::is_same_v<decltype(lqg.observer.sys.B), Matrix<4, 2>>); // [x; v(k−1); v(k−2)], then [u, d]
-        CHECK(lqg.observer.sys.B(0, 1) == doctest::Approx(d.B(0, 0)).epsilon(1e-14));
-        CHECK(lqg.observer.sys.B(1, 1) == doctest::Approx(d.B(1, 0)).epsilon(1e-14));
-        CHECK(lqg.observer.sys.B(2, 1) == 0.0);
-        CHECK(lqg.observer.sys.B(3, 1) == 0.0);
+        static_assert(std::is_same_v<decltype(lqg.estimator.sys.B), Matrix<4, 2>>); // [x; v(k−1); v(k−2)], then [u, d]
+        CHECK(lqg.estimator.sys.B(0, 1) == doctest::Approx(d.B(0, 0)).epsilon(1e-14));
+        CHECK(lqg.estimator.sys.B(1, 1) == doctest::Approx(d.B(1, 0)).epsilon(1e-14));
+        CHECK(lqg.estimator.sys.B(2, 1) == 0.0);
+        CHECK(lqg.estimator.sys.B(3, 1) == 0.0);
         //! At the target under d each delay state holds u_t.
         CHECK(lqg.target.target_d(2, 0) == doctest::Approx(lqg.target.target_d(4, 0)).epsilon(1e-12));
         CHECK(lqg.target.target_d(3, 0) == doctest::Approx(lqg.target.target_d(4, 0)).epsilon(1e-12));
@@ -521,7 +521,7 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
         static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<LqShape{.nx = 2, .nu = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>); // no input column for d
-        static_assert(std::is_same_v<decltype(lqg_dist.observer), design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 2, .nd = 1}, double>>);
+        static_assert(std::is_same_v<decltype(lqg_dist.estimator), design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 2, .nd = 1}, double>>);
         static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<LqShape{.nx = 2, .nu = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
         static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);

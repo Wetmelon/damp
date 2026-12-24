@@ -272,7 +272,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         constexpr auto model = *discretize(heater_block(), kTs, design::InputDelay{kFrac});
         constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.Q = 0.02, .R = 0.01});
         static_assert(res.success);
-        CHECK(damp::abs(res.observer.M(1, 0)) <= 1e-12 * damp::abs(res.observer.M(0, 0)));
+        CHECK(damp::abs(res.estimator.M(1, 0)) <= 1e-12 * damp::abs(res.estimator.M(0, 0)));
 
         for (const bool record : {true, false}) {
             CAPTURE(record);
@@ -349,17 +349,17 @@ TEST_SUITE("Input delay: a model of the plant") {
         const double g = b / a;
         const double xx = (q * e2 / (2.0 * a)) + (qd * g * g * ((e2 / (2.0 * a)) - (2.0 * e1 / a) + kTs));
         const double xd = qd * g * ((e1 / a) - kTs);
-        CHECK(res.observer.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
-        CHECK(res.observer.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.observer.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.observer.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
-        CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
+        CHECK(res.estimator.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
+        CHECK(res.estimator.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.estimator.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.estimator.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
+        CHECK(res.estimator.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
         const auto mpc_dist = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
         REQUIRE(mpc_dist.success);
-        CHECK(within_ulps(mpc_dist.observer.Q, res.observer.Q, 64.0));
-        CHECK(mpc_dist.observer.R(0, 0) == 0.01);
+        CHECK(within_ulps(mpc_dist.estimator.Q, res.estimator.Q, 64.0));
+        CHECK(mpc_dist.estimator.R(0, 0) == 0.01);
     }
 }
 
