@@ -1,0 +1,124 @@
+# Concepts: laws and estimators
+
+Names the shapes Damp's runtimes follow: the tick every controller, estimator, and signal source has.
+
+Header <damp/concepts.hpp>, Category Laws and limits
+
+## Overview
+
+First-principles roles, by signal signature (reference r, measurement y, command u, state x — reference-first argument order everywhere):
+
+| Role | Per-tick shape | Examples |
+| --- | --- | --- |
+| `SisoController` | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR |
+| `SisoLaw` | `SisoController` + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, `SwitchedController` |
+| `FeedbackRuntime` | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
+| `FeedbackLaw` | `FeedbackRuntime` + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with `TrackedOutputs`, LQG/MPC with a disturbance model |
+| `StateEstimator` | `x̂ = step(y, u)`, `state()` | `FixedGainObserver` (fixed gain), `KalmanFilter` (recursive), MHE, ESO |
+| `RecursiveEstimator` | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | `KalmanFilter`, `ExtendedKalmanFilter`, `UnscentedKalmanFilter` |
+| `SignalSource` | `u = step()`, `done()` | Chirp, PRBS, `StepTrain`, Ramp, `MultiSine`, `SteppedSine`, Impulse, Step |
+| `ParameterEstimator` | `parameters()`, `valid()`, `confidence()` | `FirstOrderPlantEstimator` |
+
+Naming convention the concepts encode: estimators say `predict` (time update) and `update` (measurement update), an LQ or MPC law says `control` for its command, and `step` combines one runtime's per-tick calls into one tick. Every estimator's ticks return one thing each: `predict` and `update` return nothing, and what the last update did is `last_status()`; `step` returns the estimate it holds (x̂, q̂, θ̂, …), by const reference, a scalar by value. A query for the model's output is not a time update and is named for what it returns (`RLS::output(φ)`). A DOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused estimator tick (time update + measurement update + readout), so generic code cannot silently skip the prediction step; the explicit `predict`/`update` split remains available for multirate use. A SISO law (PID, PR, lead-lag, SMC, ADRC, …) has no split: `step(r, y)` is its whole tick. Sources and experiments say `step`.
+
+Every LQ and MPC runtime (LQR, LQI, LQG, LQGI, MPC) has the same verbs. `update(m)` takes the measurement at sample k (the state itself without a filter). `control(…)` takes only the references and returns u_k. `step(…, m)` is predict, then update, then control. The low-latency ISR order is update → control → write → `back_calculate` → predict: the trailing predict is the next tick's time update. For a measured-state LQR, predict is empty, so `step(x)` equals update then control. `back_calculate(u_sat, u_ff)` records the input the plant received; without it the next predict assumes the last command went out unchanged.
+
+Outside the taxonomy, on purpose:
+
+- Experiments (`RelayAutotuner`): controllers with a lifecycle and a product; they get a concept when a generic controller-switch consumer exists.
+
+- EKF/UKF/ESKF: predict(u) and one update per reading (update(h, y, R), `update_innovation`(ν, H, R)), with no fused step(y, u): one filter fuses readings of several sizes, so there is no single y. The EKF and UKF are RecursiveEstimators all the same; the ESKF's predict takes the error transition.
+
+A nonlinear model's shapes, Dynamics ẋ = f(x, u) and Measurement y = h(x, u), are in systems/`model_concepts`.hpp.
+
+## SisoController
+
+Scalar output-feedback controller: u = step(r, y), fixed rate.
+
+One call is one complete tick. Sample time comes from the design result the runtime was built from, never a constructor or `step()` argument; this is the common denominator that dt-baked laws can satisfy, so it is the concept contract.
+
+A 3-arg variable-rate step(r, y, dt) overload stays outside the concept and is allowed only where the sample time enters the law in closed form at runtime (`PIDController::step(r, y, dt)`: `I += Ki * e * dt` with I the integral term, the filtered derivative's coefficients from one reciprocal 1/(dt + Tf)), so a measured dt is exact and cheap. A fixed-rate controller holds the Ts of its design (`PIDController`'s `step(r, y)` at `design::pid`'s Ts, a Kalman filter's F and Q, an LQG, a PR) and takes no Ts at run time: its coefficients would have to be discretized again on every tick. Multirate = several blocks each storing their own fixed Ts, not one block driven at two rates.
+
+`back_calculate(u_sat, u_ff)` reports the input the plant received after a clamp downstream, and `u_ff` what was added to this law's command before it. Every law has it, a no-op where nothing winds up (P, PD, SMC), so a composite (Cascade, `SwitchedController`, `SmithPredictor`) passes a clamp on to the law it holds.
+
+## ReadsLimits
+
+A law whose limits are read with `limits()`: every law's, a `constexpr` design's Law<kRes, T>'s too, whose limits are constants of the type.
+
+## HoldsLimits
+
+A law whose run-time limits are read with `limits()` and set with `set_limits`(lim).
+
+`set_limits` refuses limits that are not a box (an end NaN or ±Inf, a lower end above its upper one): it returns false and changes nothing. A public limit member can't refuse, which is why every law holds its limits behind the pair. A `constexpr` design's Law<kRes, T> reads them and has no `set_limits`: its limits are constants of the type, as its gains are.
+
+## SisoTracking
+
+A SISO law that hands over without a bump: track(u, r, y) in place of step(r, y) while another source drives the plant, u the input it applies.
+
+No mode flag: the law tracks for as long as the caller calls track, and the next step(r, y) at that r and y starts from u. A law with nothing to preload keeps its memory current.
+
+## ReportsCommand
+
+A law that reports the command its last tick returned: `last_command()`.
+
+## ReportsValidity
+
+A law that says whether it runs: `valid()` is false when it was built from a design it refuses.
+
+## SisoLaw
+
+The whole SISO runtime contract: a `SisoController` that reads its limits, tracks, reports its command, and says whether it runs.
+
+Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too (`HoldsLimits`), and its Law reads them as constants of the type. tests/`test_contract`.cpp checks every SISO runtime against it, and lists each gap a law still has. Two runtimes are outside it, checked there on the parts they have: `ExtremumSeekingController`, an optimizer with no reference, tracks with track(u), and `RepetitiveController`, an add-on clamped with the law it adds to, holds no limits.
+
+## ReportsUpdateStatus
+
+An estimator that reports what its last measurement update did: `last_status()`.
+
+An `UpdateStatus`: taken, or refused with the estimate unchanged. It is the one place an update's outcome is read: every update returns nothing, and a step(y, u) that ran one leaves it there too.
+
+## ResetsEstimate
+
+An estimator restarted from an estimate and its covariance: reset(x0, P0), the covariance checked as at construction (`valid()` false until one that is a covariance).
+
+## RecursiveEstimator
+
+The recursive filter contract: `KalmanFilter`'s surface.
+
+The filter says whether it runs (`valid()`: false for a failed design, or a model, noise, or P₀ that cannot run, and an invalid filter changes nothing), reports its last update (`last_status()`), carries its estimate and covariance (`state()`, `covariance()`), takes the input applied now in its time update (predict(u)), and restarts with reset(x0, P0), or returns to its start with `reset()`. Its measurement update returns nothing, and `last_status()` says whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on `KalmanFilter`, update(h, y, R) with a Measurement h on the EKF and UKF), so tests/`test_contract`.cpp checks it per filter.
+
+`KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` are on it. The error-state filters share its `valid()`, `last_status()`, covariance, and reset(δx₀, P₀), with a predict that takes the error transition F and the step's dt; tests/`test_contract`.cpp lists each estimator and its gaps.
+
+## FeedbackRuntime
+
+Shared lifecycle of an LQ or MPC runtime: measurement, time update, applied input.
+
+This is the state-management surface, not the full law. `control()` and `step()` take different references per design (none for a regulator, `y_ref` for tracking / integral / MPC), so they are `FeedbackLaw`. NIn is the measurement: y with a filter, x without one.
+
+Discrete-time index: m is the reading at sample k. `predict()` uses the input the plant held over [k−1, k). The low-latency order update → control → write → `back_calculate` → predict is the same cycle with the time update at the end of the ISR.
+
+## FeedbackLaw
+
+An LQ or MPC law that holds outputs at `y_ref`: control(`y_ref`), step(`y_ref`, m), and track(u, `y_ref`, m) in place of step while another source drives the plant (u the input applied).
+
+LQI, LQGI, LQR/LQG/MPC with `TrackedOutputs`, and LQG/MPC with a disturbance model. A regulator (LQR/LQG/MPC with no tracked outputs or disturbance model) is `FeedbackRuntime` only: `control()`, step(m), track(u, m).
+
+## StateEstimator
+
+State estimator: x̂ = step(y, u) — the fused per-tick form.
+
+`step()` runs the complete filter tick (time update with the applied input u, measurement update with y) and returns the estimate, x̂ in the units the readings and inputs are in; `state()` reads it back without advancing. About an operating point y, u, and x̂ are absolute: the deviations an estimator works in are inside it.
+
+The estimate is a `ColVec`, by const reference where the estimator holds it as it reports it, and by value where it stores a deviation (about an operating point, or from a disturbance anchor) and forms the estimate on the call.
+
+## SignalSource
+
+Self-clocked signal source: u = `step()`, finished when `done()`.
+
+The excitation generators' shape; also the natural fit for trajectory playback and test stimuli.
+
+## ParameterEstimator
+
+Online grey-box parameter estimator: physical parameters + gating.
+
+`parameters()` reports the identified physical quantities (gains, time constants, inertias — physical units, not regression coefficients); `valid()` is the physical-plausibility acceptance check; `confidence()` a monotone excitation/convergence indicator in [0, 1] for adaptation gating.
