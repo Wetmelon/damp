@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -20,11 +21,13 @@
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "jordan_blocks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -841,6 +844,90 @@ TEST_CASE_TEMPLATE("the noise per step keeps a fast stable mode", T, float, doub
     CHECK(static_cast<double>((*Qd)(0, 0)) == doctest::Approx(0.432592747514223).epsilon(tol));
     CHECK(static_cast<double>((*Qd)(0, 1)) == doctest::Approx(0.000304878048780494).epsilon(tol));
     CHECK(static_cast<double>((*Qd)(1, 1)) == doctest::Approx(0.0125).epsilon(tol));
+}
+
+namespace {
+/** @brief Whether @p got is @p want rounded to float: each entry within 2 ulps of the two states' standard deviations. */
+template<size_t N>
+bool is_rounded(const Matrix<N, N, float>& got, const Matrix<N, N>& want) {
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const double size = std::sqrt(want(i, i) * want(j, j));
+            if (!damp::isfinite(got(i, j)) || !(std::abs(static_cast<double>(got(i, j)) - want(i, j)) <= 2.0 * static_cast<double>(damp::eps<float>()) * size)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Random plants whose fastest mode is 50 to 50,000 times 1/Ts and the others slow, their states mixed, with
+ *        one noise that drives all of them: the noise per step in float is a covariance, and the one in double
+ *        rounded, without a delay and with a late reading
+ */
+template<size_t N>
+void check_fast_plants(int count) {
+    std::mt19937 gen(778);
+    const auto   uniform = [&gen] { return static_cast<double>(gen() % 100000U) / 100000.0; };
+    int          covariances = 0;
+    int          rounded = 0;
+    int          late = 0;
+    for (int k = 0; k < count; ++k) {
+        const double Ts = 0.01;
+        Matrix<N, N> modes{};
+        Matrix<N, 1> G{};
+        const Matrix V = test::diagonally_heavy<N>(gen);
+        const auto   Vi = mat::solve(V, Matrix<N, N>::identity());
+        REQUIRE(Vi.has_value());
+        for (size_t i = 0; i < N; ++i) {
+            modes(i, i) = -((i == 0) ? std::pow(10.0, 1.7 + (3.0 * uniform())) : std::pow(10.0, -2.0 + (2.0 * uniform()))) / Ts;
+            G(i, 0) = (2.0 * uniform()) - 1.0;
+        }
+        const auto A = damp::as<float>(Matrix<N, N>(V * modes * *Vi));
+        const auto Gf = damp::as<float>(G);
+        const auto Q = Matrix<1, 1, float>{{1.0F}};
+
+        const auto Qd = design::detail::noise_per_step(A, Gf, Q, static_cast<float>(Ts));
+        const auto want = design::detail::noise_per_step(damp::as<double>(A), damp::as<double>(Gf), Matrix{{1.0}}, static_cast<double>(static_cast<float>(Ts)));
+        REQUIRE(Qd.has_value());
+        REQUIRE(want.has_value());
+        covariances += damp::detail::factorable_covariance(*Qd) ? 1 : 0;
+        rounded += is_rounded(*Qd, *want) ? 1 : 0;
+
+        Matrix<1, N, float> C{};
+        C(0, N - 1) = 1.0F;
+        const StateSpace<N, 1, 1, float, 1, 1> plant{.A = A, .B = Gf, .C = C, .G = Gf, .H = Matrix<1, 1, float>{{1.0F}}};
+        const auto                             res = design::kalman(plant, static_cast<float>(Ts), design::KalmanNoise<1, 1, float>{.Q = Q, .R = Q}, design::OutputDelay<1, float>{0.004F});
+        late += damp::detail::factorable_covariance(res.Q) ? 1 : 0; // the noise per step, which the result holds
+    }
+    CHECK(covariances == count);
+    CHECK(rounded == count);
+    CHECK(late == count);
+}
+} // namespace
+
+TEST_CASE("the noise per step of a plant fast against its period is a covariance in float (#778)") {
+    check_fast_plants<2>(200);
+    check_fast_plants<3>(200);
+    check_fast_plants<4>(200);
+}
+
+TEST_CASE("a Kalman design in float on a motor whose current settles within the period (#778)") {
+    //! The speed and the current, R/L = 20,000 and 28,000 1/s, under one disturbance that moves both, on a slow
+    //! loop. The design refused each: its noise per step was no covariance.
+    const auto check = [](const Matrix<2, 2>& A, const Matrix<2, 1>& G, double Ts) {
+        const StateSpace plant{.A = A, .B = Matrix{{0.0}, {1000.0}}, .C = Matrix{{1.0, 0.0}}, .G = G, .H = Matrix{{1.0}}};
+        const auto       want = design::kalman(plant, Ts, design::KalmanNoise{.Q = 1.0, .R = 0.01});
+        const auto       res = design::kalman(plant.as<float>(), static_cast<float>(Ts), design::KalmanNoise{.Q = 1.0F, .R = 0.01F});
+        REQUIRE(want.success);
+        REQUIRE(res.status == design::DesignStatus::ok);
+        CHECK(KalmanFilter{res}.valid());
+        CHECK(res.M(0, 0) == doctest::Approx(want.M(0, 0)).epsilon(1e-4));
+        CHECK(res.M(1, 0) == doctest::Approx(want.M(1, 0)).epsilon(1e-4));
+    };
+    check(Matrix{{-0.1, 100.0}, {-70.0, -20000.0}}, Matrix{{2.0}, {-400.0}}, 0.2);
+    check(Matrix{{-2.0, 280.0}, {-100.0, -28000.0}}, Matrix{{-7.0}, {700.0}}, 0.7);
 }
 
 TEST_CASE_TEMPLATE("reading_variance: a reading's variance from its noise density and its filter's noise bandwidth", T, float, double) {

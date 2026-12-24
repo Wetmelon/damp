@@ -185,6 +185,12 @@ using unscented_kalman_filter_options = option_set<kind::InitialEstimate, kind::
  * covariance. `last_status()` says so, and the filter runs on. An R with a zero variance is a perfect
  * measurement.
  *
+ * An R given to an update should be positive definite, but for a reading with no noise of its own, whose row is
+ * 0. One that is singular because the readings' noises depend on each other, such as V·Vᵀ with fewer columns
+ * than readings, is indefinite to rounding about once in a hundred, and that update is refused. Raise each
+ * variance of such an R by 1e-4 of itself in `float`, or by 1e-12 in `double`: an update does not do it, as it
+ * would cost every tick code.
+ *
  * `valid()` is false for a filter whose Ts is not finite and positive, whose Q or P₀ is not positive
  * semidefinite and finite, or whose x₀ is not finite. None of these compiles when constant-evaluated. It also becomes false when f is not
  * finite at a sigma point in `predict`. The estimate then stays as it was, `predict` changes nothing and every
@@ -450,7 +456,7 @@ public:
      *
      * @param h Callable h(x, u) that returns the predicted reading, with an optional `residual(y, y_hat)` for a reading that wraps.
      * @param y The reading, NY entries.
-     * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
+     * @param R Covariance of the reading's noise, positive definite. A row with no variance is taken too, as a perfect measurement.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
@@ -466,7 +472,7 @@ public:
      *
      * @param h    Callable h(x, u) that returns the predicted reading, as `update(h, y, R)` takes it.
      * @param y    The reading, NY entries.
-     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param R    Covariance of the reading's noise, positive definite, as an update takes it.
      * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
      */
     template<typename H, size_t NY>
@@ -483,7 +489,7 @@ public:
      *
      * @param h The function that predicts the reading, as `update(h, y, R)` takes it.
      * @param y The reading taken now.
-     * @param R Covariance of the reading's noise, positive semidefinite.
+     * @param R Covariance of the reading's noise, positive definite, as an update takes it.
      * @param u The input applied over the period before the reading.
      * @return The estimate, as `state()` gives it.
      */
@@ -503,7 +509,7 @@ public:
      *
      * @param h    The function that predicts the reading, as `update(h, y, R)` takes it.
      * @param y    The reading taken now.
-     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param R    Covariance of the reading's noise, positive definite, as an update takes it.
      * @param u    The input applied over the period before the reading.
      * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(h, y, R, gate)` takes it.
      * @return The estimate, as `state()` gives it.

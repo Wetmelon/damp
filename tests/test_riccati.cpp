@@ -1328,6 +1328,8 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
     TEST_CASE("the series' cap: the first count whose remainder is under ε/2 of ‖W‖") {
         static_assert(design::detail::van_loan_terms<float>() == 10);
         static_assert(design::detail::van_loan_terms<double>() == 17);
+        static_assert(design::detail::van_loan_terms<float>(6) == 16); // and past the first term of a chain's far end, 10
+        static_assert(design::detail::van_loan_terms<double>(6) == 23);
     }
 
     TEST_CASE_TEMPLATE("a dense F, over several doublings", T, float, double) {
@@ -1383,6 +1385,48 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
             CHECK(within_ulps(r->Phi(1, 0), h));
             CHECK(r->Phi(0, 1) == T{0});
         }
+    }
+
+    TEST_CASE("the far end of a chain of six lags has every digit in float") {
+        // Its first term is the series' tenth, where the count that converges ‖W‖ ends: W₀₀ was 26 % off.
+        Matrix<6, 6> A{};
+        for (size_t i = 0; i < 6; ++i) {
+            A(i, i) = -0.125;
+            if (i < 5) {
+                A(i, i + 1) = 0.125;
+            }
+        }
+        const Matrix<6, 6> S = Matrix<6, 6>::diagonal({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+        const auto         W = van_loan_integral(Matrix<6, 6, float>(damp::as<float>(A).t()), damp::as<float>(S), 1.0F);
+        const auto         want = van_loan_integral(Matrix<6, 6>(A.t()), S, 1.0);
+        REQUIRE(W.has_value());
+        REQUIRE(want.has_value());
+        for (size_t i = 0; i < 6; ++i) {
+            CHECK(within_ulps((*W)(i, i), static_cast<float>((*want)(i, i))));
+        }
+    }
+
+    TEST_CASE("in float, slow modes mixed with a fast one keep their digits (#778)") {
+        // Modes at 24,576 and 3 1/s and an integrator, in mixed states. Each entry of F holds the fast mode, whose
+        // rounding the fourteen doublings doubled in the slow ones: W and Phi were off by 500 and 270 ulps.
+        const Matrix V{{1.0, 1.0, 0.0}, {-1.0, 1.0, 1.0}, {0.0, 1.0, 2.0}};
+        const Matrix Vi{{1.0, -2.0, 1.0}, {2.0, 2.0, -1.0}, {-1.0, -1.0, 2.0}};
+        REQUIRE(Matrix<3, 3>(V * Vi) == Matrix<3, 3>(Matrix<3, 3>::identity() * 3.0));
+        const Matrix<3, 3> F = V * Matrix<3, 3>::diagonal({-8192.0, -1.0, 0.0}) * Vi; // 3 times the modes, exact in float
+        const Matrix<3, 3> S = Matrix<3, 3>::diagonal({1.0, 0.25, 0.0625});
+        const auto         r = van_loan(damp::as<float>(F), damp::as<float>(S), 0.25F);
+        const auto         want = van_loan(F, S, 0.25);
+        REQUIRE(r.has_value());
+        REQUIRE(want.has_value());
+        CHECK(within_ulps(r->W, want->W.as<float>(), 1.0F));
+        CHECK(within_ulps(r->Phi, want->Phi.as<float>(), 1.0F));
+        CHECK(want->Phi(0, 0) == doctest::Approx(2.0 / 3.0 * std::exp(-0.75)).epsilon(1e-10)); // V·e^{ΛTs}·V⁻¹, the integrator's share 0 there
+    }
+
+    TEST_CASE("in float, a result past float's range is refused where double holds it") {
+        volatile float rate = 60.0F; // e^{120}/120 = 1.1e50
+        CHECK_FALSE(van_loan(Matrix<1, 1, float>{{static_cast<float>(rate)}}, Matrix<1, 1, float>{{1.0F}}, 1.0F).has_value());
+        CHECK(van_loan(Matrix<1, 1>{{static_cast<double>(rate)}}, Matrix{{1.0}}, 1.0).has_value());
     }
 
     TEST_CASE_TEMPLATE("F = 0 and S = 0", T, float, double) {
