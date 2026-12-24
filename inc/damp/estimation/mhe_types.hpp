@@ -109,7 +109,7 @@ enum class ArrivalWeight : uint8_t {
  * is the factor of Mₐ + Πₖ, the one block that a window that grows, or an arrival weight that a
  * RecursiveArrival moves, changes (WindowSolve). Every Πₖ is the same whichever state is the first. With
  * the steady-state weight these blocks are the design's too, one for each state the window can start at, and
- * no tick factors anything. A RecursiveArrival's tick factors the block, from the Πₖ held here.
+ * no tick factors anything. A RecursiveArrival's tick factors the block, from the factor of Πₖ held here.
  *
  * What it guards against. AᵀWA − FᵀF, the elimination as it is usually written, leaves Π's digits in
  * the rounding of W where Q⁻¹ is far above R⁻¹, and a window of a few samples then did not factor in
@@ -123,12 +123,12 @@ enum class ArrivalWeight : uint8_t {
  */
 template<size_t N, size_t NH, typename T, ArrivalWeight Weight = ArrivalWeight::of_design>
 struct WindowFactor {
-    /** @brief What is held of the first state's block: its factor, or the Πₖ that a tick adds its weight to. */
+    /** @brief What is held of the first state's block: its factor, or the lower-triangular factor of the Πₖ that a tick adds its weight to. */
     using First = damp::conditional_t<Weight == ArrivalWeight::of_design, HessianFactor<N, T>, Matrix<N, N, T>>;
 
     damp::array<HessianFactor<N, T>, NH> later{};  ///< Lₖ of window states k = 1 … NH, at k − 1
     damp::array<Matrix<N, N, T>, NH>     step{};   ///< Fₖ of window states k = 1 … NH, at k − 1
-    damp::array<First, NH + 1>           first{};  ///< Of each state k = 0 … NH as the first with a sample: the factor of Mₐ + Πₖ, or with a RecursiveArrival Πₖ, what the readings of states k … NH say of it
+    damp::array<First, NH + 1>           first{};  ///< Of each state k = 0 … NH as the first with a sample: the factor of Mₐ + Πₖ, or with a RecursiveArrival that of Πₖ alone, what the readings of states k … NH say of it
     T                                    slack{1}; ///< The reciprocal of the slack's pivot, 1/√(2ρ_ε·scale_slack²) (unused without a StateLimits)
 
     /** @brief The factor in another scalar. */
@@ -206,16 +206,22 @@ private:
     }
 };
 
-/** @brief Vₖ = 2CᵀR⁻¹C on the readings of window state @p k that have arrived: all of them but on the last states, whose late readings are still on their way. */
+/** @brief The window's C on the readings of window state @p k that have arrived: all of them but on the last states, whose late readings are still on their way. */
 template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
-constexpr Matrix<N, N, T> mhe_readings_weight(const Result& art, size_t k) {
+constexpr Matrix<Result::shape.ny, N, T> mhe_arrived_readings(const Result& art, size_t k) {
     auto arrived = art.C;
     for (size_t i = 0; i < Result::shape.ny; ++i) {
         for (size_t c = 0; c < N; ++c) {
             arrived(i, c) = (k + art.reading_lag[i] <= Result::shape.nh) ? arrived(i, c) : T{0}; // R couples no two readings of different lags
         }
     }
-    return art.M_cy * arrived;
+    return arrived;
+}
+
+/** @brief Vₖ = 2CᵀR⁻¹C on the readings of window state @p k that have arrived (mhe_arrived_readings). */
+template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
+constexpr Matrix<N, N, T> mhe_readings_weight(const Result& art, size_t k) {
+    return art.M_cy * mhe_arrived_readings(art, k);
 }
 
 /**
@@ -250,7 +256,7 @@ constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, con
 template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
 constexpr Matrix<N, N, T> mhe_first_block(const Result& art) {
     if constexpr (Result::shape.recursive_arrival()) {
-        return art.M_a + art.window.first[0];
+        return art.M_a + (art.window.first[0] * art.window.first[0].transpose());
     } else {
         Matrix<N, N, T> L = art.window.first[0].L;
         for (size_t i = 0; i < N; ++i) {
@@ -304,6 +310,7 @@ template<typename Deployed>
 namespace design::detail {
 
 using ::damp::detail::ArrivalWeight;
+using ::damp::detail::mhe_arrived_readings;
 using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
@@ -331,8 +338,10 @@ namespace design {
  * the same gain, and the new weight is (S Sᵀ)⁻¹.
  *
  * The weight enters one block of the window Hessian's factor, n × n for the n states the window
- * estimates at each sample. A tick factors that one block, whatever the window's length, and spends
- * 2·n³ multiply-adds on the covariance step. A steady-state weight costs neither. Every loop is
+ * estimates at each sample. A tick factors that one block, whatever the window's length, in about n³
+ * multiply-adds: a triangularization of the weight's factor beside the readings', so that no sum of the
+ * two is formed and states close to dependent keep their digits in `float`. It spends 2·n³ more on the
+ * covariance step. A steady-state weight costs neither. Every loop is
  * bounded by the template sizes.
  *
  * On a linear model this is the Riccati recursion of the Kalman filter. It reads no data and
@@ -349,7 +358,8 @@ namespace design {
  *
  * - A departing reading that is not finite, or that the update refuses: the prediction stands.
  * - A departing input that is not finite: the arrival stays as it was.
- * - A weight that is not finite, or whose Hessian does not factor: the previous weight stays.
+ * - A weight that is not finite, or so far below what the readings say that their rounding would pass for
+ *   an estimate (below ε of it, for a mix of states that they leave open): the previous weight stays.
  *
  * The default solver keeps its warm start through a change of the weight. Any other solver policy is
  * reset and factors the whole Hessian on its next call.

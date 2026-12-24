@@ -91,7 +91,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `law = res.as<float>()` on the `Law<kRes, float>` of an MHE | `Law<kRes, float>::Dense law{kRes.as<float>()};`, which a design of the same shape is assigned to |
 | `Law<kRes, float>` and `Law<kRes, float>::Tunable` of an MHE are one type | Two: the `Law` keeps the QP's data in flash |
 | `Law<kRes, float>` of a `design::mhe` made at start-up | `Law<kRes, float>::Dense law{kRes.as<float>()};`, as on every other design. The `Law` does not compile |
-| `res.window.information[k]` | `res.window.first[k]`: the factor of the block, or with a `RecursiveArrival` the information as before |
+| `res.window.information[k]` | `res.window.first[k]`: the factor of the block, or with a `RecursiveArrival` the lower-triangular factor `G` of the information, `G Gᵀ` |
 
 ## An MHE's type says whether it has a `RecursiveArrival`
 

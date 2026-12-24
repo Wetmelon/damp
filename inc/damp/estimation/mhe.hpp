@@ -570,7 +570,7 @@ private:
 
     /** @brief The arrival covariance a RecursiveArrival propagates, and its weight. */
     struct HeldArrival {
-        Matrix<NXW, NXW, T>              Ma{};         ///< The arrival gradient map in force, 2P⁻¹
+        Matrix<NXW, NXW, T>              weight{};     ///< The factor √2·S⁻ᵀ of the weight 2P⁻¹ in force, upper triangular
         Matrix<NXW, NXW, T>              S{};          ///< The covariance's factor, P = S Sᵀ
         detail::ReadingNoiseScale<NY, T> scale{};      ///< The reciprocals of the reading factor's pivots, taken once: what the measurement update multiplies by
         bool                             given{false}; ///< The seed has a covariance of its own: P₀ (reset(x0, P0)), or the estimate's (set_state)
@@ -893,7 +893,9 @@ public:
      * @param P0 Its covariance.
      * @return True when the estimator restarted. False, with nothing changed, on an estimator that is not
      *         valid(), for an x0 with an entry that is not finite, and for a P0 that is not finite, is not
-     *         symmetric, or does not factor.
+     *         symmetric, does not factor, or is so large that its weight is lost in the rounding of what the
+     *         first reading says (above about 1/ε of that reading's variance, 10⁷ in `float`, where it reads
+     *         a mix of states).
      */
     [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0, const Matrix<NXK, NXK, T>& P0)
         requires kRecursive
@@ -1118,7 +1120,7 @@ private:
     [[nodiscard]] static constexpr HeldArrival arrival_of(const Data& result)
         requires kRecursive
     {
-        return {.Ma = result.M_a, .S = result.arrival_factor, .scale = detail::reading_noise_scale(result.reading_factor)};
+        return {.weight = weight_factor(result.arrival_factor), .S = result.arrival_factor, .scale = detail::reading_noise_scale(result.reading_factor)};
     }
 
     // ---- the solver ---------------------------------------------------------------------
@@ -1237,9 +1239,28 @@ private:
     }
 
     /**
-     * @brief The arrival weight 2(S Sᵀ)⁻¹ of the factor @p S, into the gradient map and the block of
-     *        H's factor for window state @p first, the first with a sample: false, and the weight in
-     *        force kept, when it is not finite or H does not factor with it
+     * @brief The factor √2·S⁻ᵀ of the arrival weight 2(S Sᵀ)⁻¹, upper triangular: @p S the covariance's
+     *        factor, each S(i, i) finite and positive
+     */
+    static constexpr Matrix<NXW, NXW, T> weight_factor(const Matrix<NXW, NXW, T>& S) {
+        Matrix<NXW, NXW, T> W{};
+        for (size_t j = 0; j < NXW; ++j) { // row j of √2·S⁻¹, from the rows above it
+            const T inv = T{1} / S(j, j);
+            for (size_t i = 0; i <= j; ++i) {
+                T s = (i == j) ? damp::numbers::sqrt2_v<T> : T{0};
+                for (size_t k = i; k < j; ++k) {
+                    s -= S(j, k) * W(i, k);
+                }
+                W(i, j) = s * inv;
+            }
+        }
+        return W;
+    }
+
+    /**
+     * @brief The arrival weight of the factor @p S into force, with the block of H's factor for window
+     *        state @p first, the first with a sample: false, and the weight in force kept, when it is not
+     *        finite or refactor() refuses it
      */
     [[nodiscard]] constexpr bool weigh_arrival(const Matrix<NXW, NXW, T>& S, size_t first)
         requires kRecursive
@@ -1249,38 +1270,11 @@ private:
                 return false; // a direction of no variance: no weight
             }
         }
-        T inv[NXW]; // 1/S(i, i), once each: finite, as the test above found S(i, i) finite and positive
-        for (size_t i = 0; i < NXW; ++i) {
-            inv[i] = T{1} / S(i, i);
-        }
-        Matrix<NXW, NXW, T> Si{detail::unfilled}; // S⁻¹, lower triangular: its strict upper triangle is neither written nor read
-        for (size_t j = 0; j < NXW; ++j) {
-            for (size_t i = j; i < NXW; ++i) {
-                T s = (i == j) ? T{1} : T{0};
-                for (size_t k = j; k < i; ++k) {
-                    s -= S(i, k) * Si(k, j);
-                }
-                Si(i, j) = s * inv[i];
-            }
-        }
-        Matrix<NXW, NXW, T> Ma{detail::unfilled}; // 2 S⁻ᵀ S⁻¹, exactly symmetric: every entry written
-        for (size_t i = 0; i < NXW; ++i) {
-            for (size_t j = 0; j <= i; ++j) {
-                T s{0};
-                for (size_t k = i; k < NXW; ++k) {
-                    s += Si(k, i) * Si(k, j);
-                }
-                Ma(i, j) = T{2} * s;
-                Ma(j, i) = Ma(i, j);
-            }
-        }
-        if (!mat::all_of(Ma, [](T v) { return damp::isfinite(v); })) {
+        const Matrix<NXW, NXW, T> weight = weight_factor(S);
+        if (!mat::all_of(weight, [](T v) { return damp::isfinite(v); }) || !refactor(weight, first)) {
             return false;
         }
-        if (!refactor(Ma, first)) {
-            return false;
-        }
-        arrival_.Ma = Ma;
+        arrival_.weight = weight;
         if constexpr (kFactorsStart) {
             start_.factors = true;
         }
@@ -1314,38 +1308,65 @@ private:
     }
 
     /**
-     * @brief H with the weight @p Ma on window state @p first, the first with a sample: the factor of
-     *        that state's block, the one that changes (detail::WindowFactor), or for a solver that
-     *        factors H itself H, that solver reset
-     * @return false, nothing changed, if H does not factor (known before the solve only on the window's
-     *         own factor): the updates then solve nothing until it does (solve_window)
+     * @brief H with the arrival weight of factor @p weight on window state @p first, the first with a
+     *        sample: the factor of that state's block, the one that changes (detail::WindowFactor), or
+     *        for a solver that factors H itself H
+     *
+     * The factor is [@p weight, G] triangularized, G Gᵀ = Πₖ what the readings say of the state. The sum
+     * weight + Πₖ is never formed: in float it lost a pivot where the states are close to dependent, and
+     * the window then refused its first readings (#778). An error of rounding is relative to a row of
+     * [@p weight, G], so the weight keeps the digits that P has.
+     *
+     * The gradient is another matter. It holds what the readings say as a sum, rounded at ε of it, and a
+     * pivot below that lets the rounding through as an estimate: a P₀ far above what one reading leaves
+     * gave estimates out by orders of magnitude. So a pivot has to stand above √ε of the state's row of G.
+     *
+     * @return false, nothing changed, where one does not (known before the solve only on the window's own
+     *         factor): the updates then solve nothing until it does (solve_window)
      */
-    [[nodiscard]] constexpr bool refactor(const Matrix<NXW, NXW, T>& Ma, size_t first)
-        requires(kFactorsStart || !kHoldsFactor)
+    [[nodiscard]] constexpr bool refactor(const Matrix<NXW, NXW, T>& weight, size_t first)
+        requires kRecursive
     {
         if constexpr (kFactorsStart) {
-            auto start = detail::factor_hessian(Matrix<NXW, NXW, T>(Ma + art().window.first[first]));
-            if (!start) {
-                return false;
+            const Matrix<NXW, NXW, T>&    readings = art().window.first[first];
+            detail::HessianFactor<NXW, T> start{.L = weight};
+            detail::sqrt_add_noise(start.L, readings);
+            for (size_t i = 0; i < NXW; ++i) {
+                T said{0}; // Πₖ(i, i)
+                for (size_t j = 0; j <= i; ++j) {
+                    said += readings(i, j) * readings(i, j);
+                }
+                const T pivot = start.L(i, i);
+                if (!damp::finite_positive(pivot) || pivot * pivot <= eps<T>() * said) {
+                    return false;
+                }
+                start.L(i, i) = T{1} / pivot;
             }
-            start_.factor = damp::move(*start);
+            start_.factor = start;
         } else {
-            H_ = detail::mhe_hessian(art(), Ma, first);
-            if constexpr (requires { qp_.solver.reset(); }) {
-                qp_.solver.reset();
-            }
+            form_hessian(weight * weight.transpose(), first);
         }
         return true;
+    }
+
+    /** @brief H with the weight @p Ma on window state @p first, the first with a sample, for a solver that factors H itself, that solver reset. */
+    constexpr void form_hessian(const Matrix<NXW, NXW, T>& Ma, size_t first)
+        requires(!kHoldsFactor)
+    {
+        H_ = detail::mhe_hessian(art(), Ma, first);
+        if constexpr (requires { qp_.solver.reset(); }) {
+            qp_.solver.reset();
+        }
     }
 
     /** @brief H on the samples the window holds now, with the arrival's weight in force. The design holds its factors where the weight is its own. */
     constexpr void refactor_window() {
         if constexpr (kFactorsStart) {
-            start_.factors = refactor(arrival_.Ma, empty_);
+            start_.factors = refactor(arrival_.weight, empty_);
         } else if constexpr (kRecursive) {
-            static_cast<void>(refactor(arrival_.Ma, empty_));
+            static_cast<void>(refactor(arrival_.weight, empty_));
         } else if constexpr (!kHoldsFactor) {
-            static_cast<void>(refactor(art().M_a, empty_));
+            form_hessian(art().M_a, empty_);
         }
     }
 
@@ -1616,7 +1637,7 @@ private:
         forget_window();
         if constexpr (kRecursive) {
             arrival_.S = art().arrival_factor;
-            arrival_.Ma = art().M_a; // H is factored with the next sample, the first of the window
+            arrival_.weight = weight_factor(art().arrival_factor); // H is factored with the next sample, the first of the window
         }
     }
 
@@ -1851,7 +1872,6 @@ struct MheConstants {
         // the rows and the factors
         static constexpr auto A_con = kQp.A_con;                   ///< The constraint rows
         static constexpr auto window = kQp.window;                 ///< The factor of the window's Hessian
-        static constexpr auto M_a = kQp.M_a;                       ///< The arrival weight, which a RecursiveArrival starts from
         static constexpr auto arrival_factor = kQp.arrival_factor; ///< The factor of P∞
         static constexpr auto process_factor = kQp.process_factor; ///< The factor of Q (with a RecursiveArrival)
         static constexpr auto reading_factor = kQp.reading_factor; ///< The factor of R (with a RecursiveArrival)

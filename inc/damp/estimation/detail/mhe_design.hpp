@@ -286,6 +286,65 @@ constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>&
     return m;
 }
 
+/** @brief L⁻¹·@p B, by columns: @p L lower triangular. */
+template<size_t N, size_t M, typename T>
+constexpr Matrix<N, M, T> lower_solve(const Matrix<N, N, T>& L, const Matrix<N, M, T>& B) {
+    Matrix<N, M, T> out{};
+    for (size_t c = 0; c < M; ++c) {
+        ColVec<N, T> b{};
+        for (size_t r = 0; r < N; ++r) {
+            b(r) = B(r, c);
+        }
+        const ColVec<N, T> x = mat::forward_substitute(L, b);
+        for (size_t r = 0; r < N; ++r) {
+            out(r, c) = x(r);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief The factors of what the readings say of each window state as the first with a sample, Πₖ = GₖGₖᵀ
+ *        (WindowFactor::first with a RecursiveArrival): one backward pass, on factors alone
+ *
+ * The recursion of Πₖ with ΠS⁻¹W = Π(W + Π)⁻¹W = G(I + GᵀW⁻¹G)⁻¹Gᵀ in it is
+ * @f[
+ *   T T^\top = I + (L_W^{-1} G_k)^\top L_W^{-1} G_k , \qquad
+ *   G_{k-1} G_{k-1}^\top = K K^\top + V_{k-1} , \quad K = A^\top G_k T^{-\top} ,
+ * @f]
+ * W = L_W L_Wᵀ, each factor from orthogonal reflections (triangularize). Πₖ of a window with few samples is
+ * singular, and it does not always factor once it is formed.
+ *
+ * @see "Factorization Methods for Discrete Sequential Estimation" (Bierman, 1977): the square-root information
+ *      filter, which carries G
+ * @return false if the weight W does not factor
+ */
+template<typename Result>
+[[nodiscard]] constexpr bool form_reading_factors(Result& art) {
+    using T = Result::scalar;
+    constexpr size_t N = Result::NXW;
+    constexpr size_t NY = Result::shape.ny;
+    const auto       LW = mat::cholesky(art.M_q);
+    if (!LW) {
+        return false;
+    }
+    Matrix<N, N, T> G{};
+    for (size_t k = Result::shape.nh + 1; k-- > 0;) {
+        // G comes in as K, from the readings after state k, and V is Vₖ's factor
+        Matrix<N, NY, T> V = (damp::numbers::sqrt2_v<T> * lower_solve(art.reading_factor, mhe_arrived_readings(art, k))).transpose();
+        triangularize<FactorShape::dense>(G, V);
+        art.window.first[k] = G;
+        if (k == 0) {
+            break;
+        }
+        Matrix<N, N, T> S = Matrix<N, N, T>::identity(); // T, its pivots ≥ 1
+        Matrix<N, N, T> X = lower_solve(*LW, G).transpose();
+        triangularize<FactorShape::dense>(S, X);
+        G = lower_solve(S, Matrix<N, N, T>(G.transpose() * art.A)).transpose();
+    }
+    return true;
+}
+
 /**
  * @brief The window's factor (WindowFactor), from the weights and the maps @p art holds: one backward
  *        pass over its states.
@@ -298,10 +357,14 @@ template<typename Result>
     using Block = Matrix<Result::NXW, Result::NXW, T>;
     const Block WA = art.M_q * art.A;
     Block       info = mhe_readings_weight(art, Result::shape.nh);
-    const auto  hold_first = [&art](size_t k, const Block& information) { // the block of state k as the window's first
+    if constexpr (Result::shape.recursive_arrival()) {
+        if (!form_reading_factors(art)) {
+            return false;
+        }
+    }
+    const auto hold_first = [&art](size_t k, const Block& information) { // the block of state k as the window's first
         if constexpr (Result::shape.recursive_arrival()) {
-            art.window.first[k] = information; // its tick adds the weight and factors, a full window's first with the design's
-            return k > 0 || factor_hessian(Block(art.M_a + information)).has_value();
+            return k > 0 || factor_hessian(Block(art.M_a + information)).has_value(); // its tick factors with the weight in force, a full window's first with the design's
         } else {
             const auto first = factor_hessian(Block(art.M_a + information));
             if (!first) {
