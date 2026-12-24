@@ -192,6 +192,11 @@ TEST_SUITE("Filter Design") {
         static_assert(damp::is_same_v<decltype(design::pade_delay_2nd({.delay = 0.01}, {0.001})), design::TransferFunctionResult<3, 3, double>>);
         static_assert(damp::is_same_v<decltype(design::pade_delay_1st({.delay = 0.01})), design::TransferFunctionResult<2, 2, double>>);
         CHECK(design::pade_delay_1st({.delay = 0.01}, {0.001}).success);
+
+        constexpr auto first = design::pade_delay_1st({.delay = 5e-4}, 1e-4);  // H(z) = (1 − 2z/3)/(z − 2/3)
+        constexpr auto second = design::pade_delay_2nd({.delay = 1e-4}, 1e-4); // H(z) = (z²/7 + 4z/7 + 1)/(z² + 4z/7 + 1/7)
+        static_assert(first.success && damp::abs(first.tf.num[0] + (2.0 / 3.0)) < 1e-12 && damp::abs(first.tf.den[1] + (2.0 / 3.0)) < 1e-12);
+        static_assert(second.success && damp::abs(second.tf.num[0] - (1.0 / 7.0)) < 1e-12 && damp::abs(second.tf.den[2] - (1.0 / 7.0)) < 1e-12);
     }
 
     TEST_CASE("Continuous first-order low-pass TF is 1/(τs+1)") {
@@ -1279,7 +1284,9 @@ TEST_SUITE("Coeff <-> StateSpace conversion") {
     TEST_CASE("Second-order coeffs round-trip with D != 0") {
         // notch has b0 != 0, so the D-dependent numerator terms (b1's −D·trace and
         // the full b2) must be correct — the case the old to_coeffs got wrong.
-        const auto c = design::notch<double>({.center = 50.0, .Q = 5.0}, 1.0 / 1000.0);
+        constexpr auto c = design::notch<double>({.center = 50.0, .Q = 5.0}, 1.0 / 1000.0);
+        constexpr auto back = design::to_coeffs(c.to_state_space());
+        static_assert(back.success && damp::abs(back.b1 - c.b1) < 1e-12 && damp::abs(back.b2 - c.b2) < 1e-12 && damp::abs(back.a2 - c.a2) < 1e-12);
         REQUIRE(c.b0 != doctest::Approx(0.0));
 
         const auto sys = c.to_state_space();
@@ -1289,6 +1296,14 @@ TEST_SUITE("Coeff <-> StateSpace conversion") {
         CHECK(c2.b2 == doctest::Approx(c.b2));
         CHECK(c2.a1 == doctest::Approx(c.a1));
         CHECK(c2.a2 == doctest::Approx(c.a2));
+    }
+
+    TEST_CASE("to_coeffs of a transfer function in s is constexpr: Tustin's coefficients") {
+        // At Ts = 1, s + 2 = 4/(1 + z⁻¹): 1/(s + 2) is (1 + z⁻¹)/4, and 4/(s + 2)² is (1 + z⁻¹)²/4.
+        constexpr auto first = design::to_coeffs(TransferFunction<1, 2, double>{.num = {1.0}, .den = {1.0, 2.0}}, 1.0);
+        static_assert(first.success && damp::abs(first.b0 - 0.25) < 1e-15 && damp::abs(first.b1 - 0.25) < 1e-15 && damp::abs(first.a1) < 1e-15);
+        constexpr auto second = design::to_coeffs(TransferFunction<3, 3, double>{.num = {0.0, 0.0, 4.0}, .den = {1.0, 4.0, 4.0}}, 1.0);
+        static_assert(second.success && damp::abs(second.b0 - 0.25) < 1e-15 && damp::abs(second.b1 - 0.5) < 1e-15 && damp::abs(second.b2 - 0.25) < 1e-15 && damp::abs(second.a2) < 1e-15);
     }
 
     TEST_CASE("Biquad coeffs and their state-space realization share an impulse response") {

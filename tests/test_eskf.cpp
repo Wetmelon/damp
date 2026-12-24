@@ -351,6 +351,17 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         CHECK(std::abs(static_cast<double>(err_state[1])) > 0.001); // Should detect pitch/roll error
     }
 
+    TEST_CASE("ESKF ticks under constant evaluation") {
+        static_assert([] {
+            ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = diag(1e-2, 1e-2)}, design::InitialCovariance{.P0 = diag(1.0, 1.0)}};
+            for (int k = 0; k < 3; ++k) {
+                eskf.predict([](double dt) -> ErrorStateJacobian<double, 2> { return {.F = Matrix{{1.0, dt}, {0.0, 1.0}}, .G = Matrix<2, 2>::identity()}; }, 0.1);
+                eskf.update_innovation(ColVec{0.5}, Matrix{{1.0, 0.0}}, Matrix{{1e-4}}); // δx₀ = 0.5 read
+            }
+            return eskf.last_status() == UpdateStatus::ok && damp::abs(eskf.error_state()[0] - 0.5) < 1e-3 && eskf.covariance()(0, 0) < 1e-3;
+        }());
+    }
+
     TEST_CASE("ESKF cycle: predict then update") {
         auto P0 = Mat6d::identity() * 0.1;
         auto Q = Mat6d::identity() * 1e-7;

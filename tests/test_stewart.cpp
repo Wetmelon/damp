@@ -74,6 +74,8 @@ TEST_SUITE("stewart") {
     TEST_CASE("synthesize: valid symmetric rig reports success, home is reachable") {
         constexpr auto cfg = make_rig();
         static_assert(cfg.success, "symmetric home pose must be reachable at compile time");
+        static_assert(design::stewart_symmetric(SymmetricStewartGeometry<double>{.base_radius = 1.0, .platform_radius = 0.5, .base_half_angle = 0.2, .platform_half_angle = 0.6, .home_height = 1.2, .limits = {.lower = 0.8, .upper = 1.8}}).success);
+        static_assert(design::stewart(cfg.geometry).success && !design::stewart(StewartGeometry<double>{}).success); // the same six legs, given as a geometry
         CHECK(cfg.success);
 
         const StewartPlatform<double> rig(cfg);

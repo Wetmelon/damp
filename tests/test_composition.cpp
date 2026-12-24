@@ -70,6 +70,30 @@ TEST_SUITE("Cascade and SwitchedController") {
         static_assert(!SisoController<decltype(cas), double>);
     }
 
+    TEST_CASE("Cascade and SwitchedController tick under constant evaluation") {
+        static_assert([] {
+            using P = PController<double>;
+            const P               outer{design::pid(design::Parallel{.Kp = 2.0}, 0.01)};
+            const P               inner{design::pid(design::Parallel{.Kp = 3.0}, 0.01)};
+            Cascade<P, P, double> cas{outer, inner};
+            double                u = cas.step(1.0, 0.0, 0.0); // u_o = 2, u = 6
+            cas.back_calculate(1.0);
+            cas.track(1.0, 1.0, 0.0, 0.0);
+            u += cas.step(1.0, 0.5, 0.25); // u_o = 1, u = 3·0.75
+            return damp::abs(u - 8.25) < 1e-12;
+        }());
+        static_assert([] {
+            using PI = PIController<double>;
+            const PI                               pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01)};
+            SwitchedController<PI, PI, PI, double> sw{pi, pi, pi};
+            static_cast<void>(sw.step(1.0, 0.0));
+            sw.back_calculate(0.5);
+            sw.track(0.75, 0.5, 0.25);
+            sw.set_mode(SwitchMode::Backup);
+            return damp::abs(sw.step(0.5, 0.25) - 0.75) < 0.01; // the law switched in starts from the input tracked
+        }());
+    }
+
     TEST_CASE("Cascade and SwitchedController of laws about an operating point start from its u") {
         constexpr double                 Ts = 1e-3;
         constexpr design::OperatingPoint op{.x = {20.0}, .u = {20.0}, .y = {20.0}};

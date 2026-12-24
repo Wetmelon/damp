@@ -518,6 +518,19 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(moved.navigator().filter().covariance() != kDesign.P0);
     }
 
+    TEST_CASE("it ticks under constant evaluation, a late reading among the samples") {
+        static_assert([] {
+            DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<4>{}, 0.002};
+            for (int k = 0; k < 14; ++k) { // past the lookback, 8 ms, where the reading is taken
+                nav.predict({.gyro = {}, .accel = {0.0, 0.0, -kStandardGravity<double>}}, kDt);
+                if (k == 3) {
+                    nav.update_position(Vec3<double>{0.5, 0.0, 0.0}, 2.0 * kDt);
+                }
+            }
+            return nav.last_status() == UpdateStatus::ok && nav.state().p[0] > 0.1 && nav.state().p[0] < 0.5;
+        }());
+    }
+
     TEST_CASE("the header's example, constant-initialized, costs less RAM than a second navigator") {
         static constinit DelayedInsNavigator nav{InsNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
         static_assert(sizeof(nav) < 2 * sizeof(InsNavigator<float>));

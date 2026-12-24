@@ -155,6 +155,11 @@ TEST_SUITE("PatternMatrix") {
         CHECK(m(0, 0) == 1.0); // the pattern's one, not the block's 9
         CHECK(m(0, 1) == 1.0);
         CHECK(m(2, 1) == 6.0);
+        static_assert([] {
+            PatternMatrix<p, double> q{};
+            mat::set_block<0, 1>(q, Matrix{{1.5}, {2.5}});
+            return q(0, 1) == 1.5 && q(1, 1) == 1.0;
+        }());
     }
 
     TEST_CASE("its products are the dense ones") {

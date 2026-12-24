@@ -451,6 +451,21 @@ TEST_SUITE("Loop margins") {
         CHECK(checked.margins.Ms < static_cast<T>(1.4)); // AMIGO's constraint, Ms ≈ 1.4 at most
     }
 
+    TEST_CASE("a lead, a lag, and a lead-lag on a plant are constexpr, at Ts and on a discrete plant, and loop_margins measures them there") {
+        constexpr double              kTs = 1e-3;
+        constexpr StateSpace          motor{.A = Matrix{{-5.0}}, .B = Matrix{{50.0}}, .C = Matrix{{1.0}}};
+        constexpr StateSpace          held{.A = Matrix{{0.995}}, .B = Matrix{{0.05}}, .C = Matrix{{1.0}}, .Ts = kTs};
+        constexpr design::LeadSpec    lead{.phase_boost = 30.0, .crossover = 20.0};
+        constexpr design::LagSpec     lag{.crossover = 20.0, .dc_gain_boost = 5.0};
+        constexpr design::LeadLagSpec both{.phase_boost = 30.0, .crossover = 20.0, .dc_gain_boost = 5.0};
+        constexpr design::Require     req{.phase_margin = 45};
+        constexpr auto                crosses = [](const auto& m) { return m.success && damp::abs(m.gain_crossover - 20.0) < 1e-6; }; // rad/s, the spec's
+        static_assert(crosses(design::loop_margins(motor, design::lead(motor, kTs, lead))) && crosses(design::loop_margins(held, design::lead(held, lead))));
+        static_assert(crosses(design::loop_margins(motor, design::lag(motor, kTs, lag))) && crosses(design::loop_margins(held, design::lag(held, lag))));
+        static_assert(crosses(design::loop_margins(motor, design::lead_lag(motor, kTs, both))) && crosses(design::loop_margins(held, design::lead_lag(held, both))));
+        static_assert(design::lead(motor, kTs, lead, req).margins.phase_margin > 45.0);
+    }
+
     TEST_CASE_TEMPLATE("Require on a lead, a lag, a lead-lag, and a Smith predictor: each the free function's margins on its plant", T, float, double) {
         constexpr T                  kTs = static_cast<T>(1e-3);
         const design::Require        req{.phase_margin = 30, .gain_margin_db = 6};

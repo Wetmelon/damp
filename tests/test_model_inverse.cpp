@@ -128,7 +128,7 @@ damp::array<ColVec<NY>, NP> preview_at(const damp::array<ColVec<NY>, N>& y, size
 }
 
 template<size_t N>
-double max_abs(const ColVec<N>& v) {
+constexpr double max_abs(const ColVec<N>& v) {
     double m = 0.0;
     for (size_t i = 0; i < N; ++i) {
         m = damp::max(m, damp::abs(v(i)));
@@ -137,7 +137,7 @@ double max_abs(const ColVec<N>& v) {
 }
 
 template<size_t R, size_t C>
-double max_abs(const Matrix<R, C>& M) {
+constexpr double max_abs(const Matrix<R, C>& M) {
     double m = 0.0;
     for (size_t i = 0; i < R; ++i) {
         for (size_t j = 0; j < C; ++j) {
@@ -313,6 +313,22 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         }
         CHECK(worst <= 64.0 * kEps * bound);
         CHECK(worst > 0.0); // the products round: the check is not vacuous
+    }
+
+    TEST_CASE("the model inverses tick under constant evaluation") {
+        static_assert([] { // B's input back from a step of the model
+            const auto             sys = mimo_minimum_phase();
+            const StateFeedforward ff{kMimoFeedforward};
+            const ColVec           x{0.2, -0.1, 0.4, 0.3, -0.2};
+            const ColVec           u{0.7, -1.1};
+            return max_abs(ff.control(x, (sys.A * x) + (sys.B * u)) - u) < 1e-12;
+        }());
+        static_assert([] { // the state that holds the outputs asked for
+            OutputInverse inv{kMimoInverse};
+            const ColVec  y{0.5, -0.25};
+            const auto    p = inv.step({y, y, y});
+            return max_abs(mimo_minimum_phase().C * p.x - y) < 1e-12;
+        }());
     }
 
     TEST_CASE("state_feedforward is the least-squares input off the model's range") {

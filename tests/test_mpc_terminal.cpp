@@ -390,6 +390,12 @@ TEST_CASE("maximal_invariant_set adds the first propagated cut of a shear map") 
     CHECK(has_facet(set.G, set.h, set.n_rows, -0.8, -0.5, 1.0));
 }
 
+TEST_CASE("maximal_invariant_set is constexpr: |x| ≤ 1 under a shear, its first propagated cut kept") {
+    constexpr auto set = design::maximal_invariant_set<16>(Matrix{{0.5, 0.5}, {0.0, 0.5}}, Matrix{{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}}, ColVec{1.0, 1.0, 1.5, 1.5});
+    static_assert(set.success);
+    static_assert(set.n_rows == 6); // the box's four, and ±(0.5·x₀ + 0.5·x₁) ≤ 1, which the corner (1, 1.5) breaks
+}
+
 TEST_CASE("maximal_invariant_set reports empty on inconsistent G0 h0") {
     const Matrix A{{0.5}};
     const Matrix G0{{1.0}, {-1.0}};

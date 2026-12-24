@@ -1192,6 +1192,11 @@ TEST_SUITE("compute_eigenvalues on a companion matrix of slow or fast poles (#67
 }
 
 TEST_SUITE("symmetric_eigen") {
+    TEST_CASE("symmetric_eigenvalues is constexpr: 1 and 3 of [2 1; 1 2]") {
+        constexpr auto r = mat::symmetric_eigenvalues(Matrix{{2.0, 1.0}, {1.0, 2.0}});
+        static_assert(r.success && damp::abs(r.values[0] - 1.0) < 1e-14 && damp::abs(r.values[1] - 3.0) < 1e-14);
+    }
+
     /** ‖VᴴV − I‖_F and ‖V·diag(λ)·Vᴴ − A‖_F/‖A‖_F, formed in the matrix's own scalar. */
     template<size_t N, typename T>
     void check_decomposition(const Matrix<N, N, T>& A, double tol) {

@@ -172,6 +172,26 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK(std::abs(bias[2]) < 0.1f);
     }
 
+    TEST_CASE("the attitude filters tick under constant evaluation: level and turning, they hold the turn") {
+        constexpr auto turned = [](auto filter) {
+            const Vec3<double> accel = -1.0 * kGravityEnu<double>; // level at rest
+            const Vec3<double> gyro{0.0, 0.0, 0.5};
+            for (int k = 0; k < 4; ++k) {
+                if constexpr (requires { filter.step(accel, gyro, 0.01, kGravityEnu<double>); }) {
+                    filter.step(accel, gyro, 0.01, kGravityEnu<double>);
+                } else {
+                    filter.step(accel, gyro, 0.01);
+                }
+            }
+            const auto q = filter.orientation();
+            return filter.last_status() == UpdateStatus::ok && damp::abs((2.0 * q.z()) - 0.02) < 1e-4 && damp::abs(q.norm() - 1.0) < 1e-12;
+        };
+        static_assert(turned(ComplementaryFilter<double>{design::complementary({.tau = 0.49}, kEnu)}));
+        static_assert(turned(MadgwickFilter<double>{kEnuMadgwick}));
+        static_assert(turned(MahonyFilter<double>{design::mahony({.Kp = 0.5}, kEnu)}));
+        static_assert(turned(ESKFOrientationFilter<double, 3>{kImu}));
+    }
+
     TEST_CASE("ESKFOrientationFilter IMU (NY=3) levels tilt without mag") {
         ESKFOrientationFilter<float, 3> filter{kImu};
         REQUIRE(filter.set_accel_gate(0.2f));

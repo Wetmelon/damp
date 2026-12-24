@@ -258,8 +258,11 @@ TEST_SUITE("cam") {
     TEST_CASE("sample cycloidal rise into a periodic-friendly table") {
         // Rise 0→1 on [0, 0.5], dwell at 1 until 0.75, fall 1→0 on [0.75, 1], close.
         // Simpler: sample rise only and check endpoints.
-        auto       law = [](double u, double h) { return cycloidal_rise(u, h); };
-        const auto samples = design::sample_rise_law<9>(law, 1.0, 1.0);
+        constexpr auto law = [](double u, double h) { return cycloidal_rise(u, h); };
+        constexpr auto samples = design::sample_rise_law<9>(law, 1.0, 1.0);
+        static_assert(damp::abs(samples.follower[4] - 0.5) < 1e-12);                  // odd about mid-rise
+        constexpr auto cycle = design::sample_rise_law<9>(law, {1.0, 1.0, 1.0, 1.0}); // up, a dwell, back, and a dwell
+        static_assert(damp::abs(cycle.follower[1] - 0.5) < 1e-12 && cycle.follower[3] == 1.0 && damp::abs(cycle.follower[5] - 0.5) < 1e-12 && cycle.follower[7] == 0.0);
         CHECK(samples.leader[0] == doctest::Approx(0.0));
         CHECK(samples.leader[8] == doctest::Approx(1.0));
         CHECK(samples.follower[0] == doctest::Approx(0.0));

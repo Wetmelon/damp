@@ -532,6 +532,15 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         CHECK(damp::abs(nav.heading() - heading(truth.q, frame)) < 0.15);
     }
 
+    TEST_CASE("InsNavigator ticks under constant evaluation") {
+        static_assert([] {
+            InsNavigator<double> nav(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}), NavFrame::ENU);
+            nav.predict({.gyro = {}, .accel = specific_force_at_rest(nav.state().q, NavFrame::ENU)}, 0.01);
+            nav.update_position(Vec3<double>{0.5, 0.0, 0.0});
+            return nav.last_status() == UpdateStatus::ok && nav.state().p[0] > 0.0 && nav.state().p[0] < 0.5 && damp::abs(nav.state().q.norm() - 1.0) < 1e-12;
+        }());
+    }
+
     TEST_CASE("InsNavigator as<float> and constinit-shaped design path") {
         constexpr auto design_d = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3});
         static_assert(design_d.success);
