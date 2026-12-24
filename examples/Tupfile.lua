@@ -33,6 +33,7 @@ local product_dirs = {
     'control/lqi',
     'control/lpf',
     'control/signal_chain',
+    'control/proportional_valve',
     'control/workflow_end_to_end',
     'control/adrc',
     'control/heater_mpc',
