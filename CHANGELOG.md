@@ -148,14 +148,12 @@ and [known limitations](docs/known_limitations.md)).
 - The option matrices say which options need others, and the call builder on a design's page offers an option once what it needs is chosen (#730).
 - `DAMP_MATH_BACKEND_DAMP`'s `float` sin is within 1.4e-7, six times closer than before, and keeps a small angle's digits; cos, asin, and acos are closer too ([#668](https://github.com/Wetmelon/damp/issues/668), [#677](https://github.com/Wetmelon/damp/issues/677)).
 - `DAMP_MATH_BACKEND_DAMP`'s `double` sin and cos are within 2.2e-16 and 3.4e-16, four and eight times closer than before, and cos(0) is exactly 1 ([#677](https://github.com/Wetmelon/damp/issues/677)).
-- A function of your own that takes a `PatternMatrix` takes its type, `template<typename F>`, where it deduced the pattern, `template<const auto& P>` (#774).
 - An `MHE` without a `RecursiveArrival` has none of its code or RAM: the tick of one on two states is about half the size on a Cortex-M7. **Breaking:** `MHE::reset(x0, P0)` does not compile without the option, where it returned false, and `MHEResult::recursive_arrival` is `shape.recursive_arrival()` (#487).
 
 ### Fixed
 
 - `SwitchedController` runs in the scalar of its laws, where it took `float` and laws in `double` did not compile. Laws in two scalars are refused with a message.
 - `design::schedule` holds its points in its designs' scalar: a table of designs in `float` deduces a law in `float`, and integer points, `{0, 500, 1000}`, compile.
-- On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0` (#774).
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
 - `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).
 - A loop at rest under a table of `design::mpc` designs with a disturbance model stays there when the law switches design: the estimate moves onto the next model with the motion it predicts kept, where the old d̂ took the output off by 3 % on a lag whose gain the table brackets (#718).
@@ -208,6 +206,18 @@ and [known limitations](docs/known_limitations.md)).
 - An `InputDisturbance` beside an `OutputDelay` alone left out of the filter's noise what the load's walk does to the plant within a period. The gain hardly moves with an ordinary encoder, and by up to 21 % with a far more precise sensor.
 - `design::mhe` refuses (`singular`) a design whose full window its estimator could not solve, mostly in `float` with a late reading. It reported success and `valid()`, and the estimator then refused every reading once its window was full.
 - A `design::kalman` that succeeds gives a `KalmanFilter` that is `valid()`: rounding left the design's `P` indefinite in about 1.5 % of random `float` designs, with the gain right and the recursive filter dead. A singular `Q` or `R` that rounding made slightly indefinite is now taken too, by the design and the filter alike.
+
+## [0.7.1] — 2026-12-24
+
+0.7.1 fixes one bug: a program built with GCC 14 could run one file's gains in another file's law. Update if you build with GCC 14 and more than one file names its design `kRes`, or any other name they share.
+
+### Changed
+
+- A function of your own that takes a `PatternMatrix` takes its type, `template<typename F>`, where it deduced the pattern, `template<const auto& P>` ([#774](https://github.com/Wetmelon/damp/issues/774)).
+
+### Fixed
+
+- On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0`. The other g++ versions and clang were right ([#774](https://github.com/Wetmelon/damp/issues/774), [known issues](docs/known_issues.md#two-files-constants-of-one-name)).
 
 ## [0.7.0] — 2026-12-21
 

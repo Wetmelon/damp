@@ -129,7 +129,7 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 ```cmake
 include(FetchContent)
 FetchContent_Declare(damp  # 0.x: pin a version; the API can move
-    URL https://github.com/Wetmelon/damp/releases/download/v0.7.0/damp-library.tar.gz
+    URL https://github.com/Wetmelon/damp/releases/download/v0.7.1/damp-library.tar.gz
 )
 FetchContent_MakeAvailable(damp)
 target_link_libraries(your_fw PRIVATE wetmelon::damp)
@@ -139,7 +139,7 @@ With `cmake_minimum_required` below 3.24, newer CMake versions warn about policy
 
 ### PlatformIO
 
-Adding `lib_deps = wetmelon/damp@0.7.0` installs Damp from the registry and puts `inc/` on the include path. Pin an exact version just as with CMake: during 0.x, even patch releases may break the API, and a version range like `@^0.6.0` would pull them in automatically. The registry package includes the headers, docs, and license, with no submodules. Enable C++20 for C++ sources only, because adding `-std=gnu++20` to `build_flags` also passes it to the framework's C files: append it to `CXXFLAGS` via a `pre:` script (see [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py)) and remove the platform's older `-std` flag with `build_unflags`. On platforms whose default toolchain predates GCC 13.3, override it via `platform_packages` (for ARM, use `toolchain-gccarmnoneeabi@~1.140201.0`, which provides GCC 14.2).
+Adding `lib_deps = wetmelon/damp@0.7.1` installs Damp from the registry and puts `inc/` on the include path. Pin an exact version just as with CMake: during 0.x, even patch releases may break the API, and a version range like `@^0.6.0` would pull them in automatically. The registry package includes the headers, docs, and license, with no submodules. Enable C++20 for C++ sources only, because adding `-std=gnu++20` to `build_flags` also passes it to the framework's C files: append it to `CXXFLAGS` via a `pre:` script (see [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py)) and remove the platform's older `-std` flag with `build_unflags`. On platforms whose default toolchain predates GCC 13.3, override it via `platform_packages` (for ARM, use `toolchain-gccarmnoneeabi@~1.140201.0`, which provides GCC 14.2).
 
 ### Compilers
 

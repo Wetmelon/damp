@@ -2,7 +2,7 @@
 
 Design MIMO controllers and estimators in the same C++ that runs them. Compile-time, header-only, C++20.
 
-v0.7.0 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.6](docs/migrating_0.7.md) · BSL-1.0 ([LICENSE](LICENSE))
+v0.7.1 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.6](docs/migrating_0.7.md) · BSL-1.0 ([LICENSE](LICENSE))
 
 Design functions such as `design::state_feedback` run at compile time or at startup. The MCU keeps a small runtime object and calls its `step()` on every tick, and the host SIL runs that same object. Hardware variants are `constexpr` parameters in the same headers.
 
