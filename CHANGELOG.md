@@ -68,6 +68,7 @@ and [known limitations](docs/known_limitations.md)).
 - `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
 - `KalmanFilter::set_measurement_noise(R)`, and `set_process_noise(Q)` on `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and `DelayedInsNavigator`, replace the noise at run time, false with nothing changed for one that is not a covariance.
 - `design::InitialEstimate{x0}` takes a `ColVec`, on every design and filter that takes the option.
+- `design::mhe` with a `RecursiveArrival` takes an `InitialCovariance`, the P₀ it starts from and `reset()` returns to, as `reset(x0, P0)` does at run time (#707).
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
 - A filter's tick takes a `ConstMatrix` wherever it takes a matrix it multiplies by: `eskf.predict(F, dt)`, its H and its reset's G, and a `KalmanFilter`'s Φ, B, C, and D. An `ErrorStateKalmanFilter` of 6 states then predicts in about a quarter of the instructions.
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).

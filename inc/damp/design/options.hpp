@@ -108,7 +108,7 @@ struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's 
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
-struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter starts from
+struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter or an MHE's arrival starts from
 struct SigmaPoints {};           ///< SigmaPoints: where an unscented Kalman filter's sigma points lie, and their weights
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< OrientationEstimate or ScalarEstimate: what a complementary filter estimates
@@ -546,6 +546,12 @@ consteval void refuse_unmet() {
             "IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators, and an LQ law has none without an IntegralAction: "
             "give IntegralAction{.Q = ...} beside them. An ActuatorLimits bounds the whole command."
         );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::InitialCovariance, kind::ArrivalCost>>) {
+        static_assert(
+            kMet,
+            "InitialCovariance starts an MHE's arrival covariance, which only a RecursiveArrival propagates: give design::RecursiveArrival{} beside it. Without one the "
+            "steady-state covariance weights the arrival on every tick."
+        );
     } else if constexpr (damp::is_same_v<Need, needs<kind::DisturbancePreview, kind::MeasuredDisturbance>>) {
         static_assert(
             kMet,
@@ -980,7 +986,7 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "InitialCovariance is an option of design::kalman and of design::observer with a KalmanNoise, the covariance the recursive KalmanFilter starts "
-            "from, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and an ErrorStateKalmanFilter built from a model or a noise, not of this design "
+            "from, of design::mhe with a RecursiveArrival, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and an ErrorStateKalmanFilter built from a model or a noise, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::SigmaPoints>) {

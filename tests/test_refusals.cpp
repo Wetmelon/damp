@@ -648,6 +648,15 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::mhe_horizon<0>);
     }
 
+    TEST_CASE("an MHE's InitialCovariance has one row per state of its model, its delay and disturbance states included") {
+        constexpr damp::MheShape kPlain{.nx = 2, .nu = 1, .ny = 1, .nh = 4};
+        constexpr damp::MheShape kDelayed{.nx = 2, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1};
+        CHECK(detail::mhe_covariance_fits<kPlain, InitialCovariance<2>>);
+        CHECK(!detail::mhe_covariance_fits<kPlain, InitialCovariance<1>>);
+        CHECK(detail::mhe_covariance_fits<kDelayed, InitialCovariance<4>>);
+        CHECK(!detail::mhe_covariance_fits<kDelayed, InitialCovariance<2>>);
+    }
+
     TEST_CASE("a nonlinear filter's process noise is NX x NX in the model's scalar") {
         CHECK(damp::detail::process_noise_fits<Matrix<2, 2>, 2, double>);
         CHECK(damp::detail::process_noise_fits<double, 1, double>); // one state: a number
