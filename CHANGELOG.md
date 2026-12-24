@@ -152,6 +152,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `design::kalman` in `float` keeps the digits of a variance much smaller than the others, which could leave `res.P`, and now and then the gain, well off with the design a success. A filter that does not settle in `float` is refused with `not_converged` (#797).
 - `discretize` keeps the digits of an entry far below the others, in `double` as in `float`: on a servo with a lag in its drive, the input's effect on the position came out with the wrong sign in `float`. Called on the device, it takes a fifth of the flash (#795).
 - `SwitchedController` runs in the scalar of its laws, where it took `float` and laws in `double` did not compile. Laws in two scalars are refused with a message.
 - An `MHE` with a `RecursiveArrival` deployed in `float` no longer refuses the first readings of a window on states close to dependent, and a design in `float` with several late readings of states in units far apart is no longer refused with `bad_weights` (#778).

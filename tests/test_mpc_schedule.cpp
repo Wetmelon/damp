@@ -72,6 +72,9 @@ static constexpr auto kLoadOne = offset_free_at(1.0);
 // A lag whose gain is the scheduling variable, x⁺ = 0.9·x + 0.1·p·(u + d), through a Kalman filter on [x; d]
 constexpr StateSpace<1, 1, 1> lag_at(double p) { return {.A = Matrix{{0.9}}, .B = Matrix{{0.1 * p}}, .C = Matrix{{1.0}}, .Ts = kTs}; }
 
+static constexpr auto kLagPolesTable = design::schedule({1.0, 3.0}, [](double p) {
+    return design::mpc<10, 3>(lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::ObserverPoles{0.4, 0.5}, design::InputDisturbance{});
+});
 static constexpr auto kLagTable = design::schedule({1.0, 3.0}, [](double p) {
     return design::mpc<10, 3>(lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3}, design::InputDisturbance{.walk = 0.1});
 });
@@ -517,6 +520,21 @@ TEST_SUITE("Gain-scheduled MPC") {
             move(u);
             CHECK(damp::abs(x(0) - T{1}) < tol);
         }
+    }
+
+    TEST_CASE_TEMPLATE("A switch moves an estimate whose readings all agreed with the model, d̂ and the innovation at exactly 0", T, double, float) {
+        // from rest at 0, one reading of 0: the filter has read, and has nothing to correct
+        const auto keeps = [](auto law) {
+            const T u = law.step(T{1}, T{0});
+            REQUIRE(u > static_cast<T>(0.1));
+            REQUIRE(law.state_estimate()(0) == T{0});
+            REQUIRE(law.disturbance_estimate() == T{0});
+            REQUIRE(law.set_schedule(T{3}));
+            CHECK(damp::abs(law.state_estimate()(0)) < T{100} * eps<T>());
+            CHECK(damp::abs(law.disturbance_estimate() - (u * static_cast<T>(-2.0 / 3.0))) < T{100} * eps<T>()); // 0.3·(u + d̂) is 0.1·u
+        };
+        keeps(Law<kLagTable, T>{});
+        keeps(Law<kLagPolesTable, T>{});
     }
 
     TEST_CASE_TEMPLATE("A switch before the first reading leaves the estimate the application gave, and d̂ at 0", T, double, float) {
