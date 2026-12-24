@@ -687,13 +687,13 @@ template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay>
  *        refuses it on a gain placed or given). A gain spec among them is refused with check_filter_options' own message.
  */
 using observer_options = option_set<
-    kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits, kind::InitialEstimate,
-    kind::InitialCovariance>;
+    kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, needs<kind::DisturbanceLimits, kind::Disturbance>,
+    kind::InitialEstimate, kind::InitialCovariance>;
 
 /**
  * @brief A filter design @p res with the box of the DisturbanceLimits among @p opts on its ND
- *        disturbance states (disturbance_limits_of: one without a disturbance model, or of another
- *        count, does not compile), refused with invalid_parameter for a box that is not one
+ *        disturbance states (disturbance_limits_of: one of another count does not compile), refused
+ *        with invalid_parameter for a box that is not one
  */
 template<typename... Opts, ObserverShape S, typename T, typename Spec>
 constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T, Spec> res, const Opts&... opts) {
@@ -840,7 +840,7 @@ consteval bool check_filter_options() {
     if constexpr (kNoSpec) {
         observer_options::check<Opts...>();
     }
-    return kNoSpec && observer_options::known<Opts...> && observer_options::unique<Opts...>;
+    return kNoSpec && observer_options::known<Opts...> && observer_options::unique<Opts...> && observer_options::met<Opts...>;
 }
 
 /** @brief A filter design @p kf on @p sys with the measured disturbance @p measured as known inputs after u (with_measured_inputs); itself without one (NM = 0). */

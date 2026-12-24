@@ -27,6 +27,12 @@ kind (an MPC's TrackedOutputs and disturbance model are the LQ law's group witho
 IntegralAction), and a design that takes two kinds of a merged group outside one group of its own
 stops the script: a row's marker would not hold for every column.
 
+A kind that needs others is listed with them, `needs<kind::A, kind::B, one_of<kind::C, kind::D>>`:
+the list takes A, and a call that gives an A gives a B too, and a C or a D. A line under the table
+says so, one for the kinds that need the same, and names the designs where another of the table's
+takes the kind without the need. A group may hold a kind with its needs. A group that several lists name has one name in design/options.hpp,
+`using one_filter = one_of<…>;`, which the script reads as the group.
+
 Every option is spelled design::X (#363), so the matrices name the types bare, and the script fails
 on a `using option_kind = …;` declared in any namespace but damp::design.
 
@@ -57,6 +63,8 @@ KIND = re.compile(r"^struct (\w+) \{\};\s*///< (.*)$", re.M)
 LIST = re.compile(r"^[ \t]*using (\w+)_options = (?:option_set<([^;]*)>|(\w+)_options);", re.M)
 DECLARED = re.compile(r"^[ \t]*using (\w+)_options\s*=", re.M)
 GROUP = re.compile(r"one_of<([^<>]*)>")
+NAMED_GROUP = re.compile(r"^using (\w+) = (one_of<[^;]*>);", re.M)
+NEED = re.compile(r"needs<\s*kind::(\w+)\s*,((?:[^<>]|<[^<>]*>)*)>")
 MATRIX = re.compile(r"(<!-- option-matrix: ([\w ]+) -->\n)(.*?)(<!-- /option-matrix -->)", re.S)
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
 RUNTIMES = {  # the runtimes whose constructor takes options, a filter built from its model: each one's list, `<name>_options`, and its type
@@ -68,10 +76,19 @@ RUNTIMES = {  # the runtimes whose constructor takes options, a filter built fro
 }
 
 
-class Listed:
-    """A design's list: the kinds it takes, in order, and its groups of kinds that exclude each other."""
+def named_groups() -> dict[str, str]:
+    """The groups design/options.hpp names, `using one_filter = one_of<…>;`, by their name."""
+    return dict(NAMED_GROUP.findall(OPTIONS.read_text(encoding="utf-8")))
 
-    def __init__(self, listed: str):
+
+class Listed:
+    """A design's list: the kinds it takes, in order, its groups of kinds that exclude each other, and what a kind needs: for
+    each such kind, a list of the kinds that would do for each thing it needs."""
+
+    def __init__(self, listed: str, named: dict[str, str] = {}):
+        listed = re.sub(r"\w+", lambda m: named.get(m.group(0), m.group(0)), listed)
+        self.needs = {kind: [re.findall(r"kind::(\w+)", one) for one in re.findall(r"one_of<[^<>]*>|kind::\w+", needed)] for kind, needed in NEED.findall(listed)}
+        listed = NEED.sub(r"kind::\1", listed)
         self.kinds = re.findall(r"kind::(\w+)", listed)
         self.groups = [re.findall(r"kind::(\w+)", group) for group in GROUP.findall(listed)]
 
@@ -98,6 +115,7 @@ def kinds() -> tuple[dict[str, str], dict[str, str]]:
 def lists() -> dict[str, Listed]:
     """Each design's list of kinds, by design name, an alias resolved to the list it names."""
     found: dict[str, Listed | str] = {}
+    named = named_groups()
     for header in sorted(HEADERS.rglob("*.hpp")):
         text = header.read_text(encoding="utf-8")
         unread = sorted(set(DECLARED.findall(text)) - {design for design, _, _ in LIST.findall(text)})
@@ -105,9 +123,11 @@ def lists() -> dict[str, Listed]:
             sys.exit(f"option_table: {header.relative_to(ROOT)} declares {', '.join(d + '_options' for d in unread)} in a form "
                      "this script does not read: write `using <design>_options = option_set<kind::…>;` or `= <other>_options;`")
         for design, listed, alias in LIST.findall(text):
+            if words := set(re.findall(r"\w+", re.sub(r"//.*|\bkind::\w+", "", listed))) - {"design", "detail", "one_of", "needs", *named}:
+                sys.exit(f"option_table: {design}_options has {', '.join(sorted(words))}, which this script does not read: list kinds, needs<…>, one_of<…>, or a group design/options.hpp names")
             if design in found:
                 sys.exit(f"option_table: {design}_options is declared twice ({header.relative_to(ROOT)})")
-            found[design] = alias if alias else Listed(listed)
+            found[design] = alias if alias else Listed(listed, named)
     resolved = {}
     for design, value in found.items():
         seen = [design]
@@ -220,13 +240,26 @@ def legend_name(kind: str, labels: dict[str, str], meanings: dict[str, str]) -> 
     return meanings[kind] if " or " in labels[kind] else labels[kind]
 
 
-def listing(names: list[str]) -> str:
-    """A and B; A, B, and C."""
-    return ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
+def listing(names: list[str], word: str = "and") -> str:
+    """A; A and B; A, B, and C."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + (f", {word} " if len(names) > 2 else f" {word} ") + names[-1]
+
+
+def needs_lines(designs: list[str], taken: dict[str, Listed], rows: list[str], labels: dict[str, str], meanings: dict[str, str]) -> list[str]:
+    """What the kinds of @p designs' table need: a line for the kinds that need the same on the same designs, which it names where not every design that takes the kind has the need."""
+    lines: dict[tuple[str, str], list[str]] = {}
+    for kind in rows:
+        takers = [d for d in designs if kind in taken[d]]
+        for need in dict.fromkeys(tuple(map(tuple, taken[d].needs[kind])) for d in takers if kind in taken[d].needs):
+            having = [d for d in takers if tuple(map(tuple, taken[d].needs.get(kind, []))) == need]
+            where = "" if having == takers else "On " + listing([f"`{RUNTIMES.get(d, d)}`" for d in having]) + ", "
+            what = listing([listing([legend_name(k, labels, meanings) for k in one], "or") for one in need])
+            lines.setdefault((where, what), []).append(legend_name(kind, labels, meanings))
+    return [f"- {(s := where + listing(kinds))[0].upper() + s[1:]} {'needs' if len(kinds) == 1 else 'each need'} {what}." for (where, what), kinds in lines.items()]
 
 
 def matrix(designs: list[str], taken: dict[str, Listed], labels: dict[str, str], meanings: dict[str, str]) -> str:
-    """The table of @p designs: a column each, a row per kind any of them takes, a group's rows marked and named under it."""
+    """The table of @p designs: a column each, a row per kind any of them takes, a group's rows marked and named under it, and what a kind needs."""
     rows = [kind for kind in labels if any(kind in taken[d] for d in designs)]
     grouped = groups(designs, taken, rows)
     marker = {kind: MARKS[i] for i, group in enumerate(grouped) for kind in group}
@@ -236,21 +269,25 @@ def matrix(designs: list[str], taken: dict[str, Listed], labels: dict[str, str],
         cells = ["✓" if kind in taken[d] else "" for d in designs]
         label = f"{labels[kind]} {marker[kind]}" if kind in marker else labels[kind]
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
-    if grouped:
-        lines.append("")
-        for i, group in enumerate(grouped):
-            lines.append(f"- {MARKS[i]} At most one of {listing([legend_name(k, labels, meanings) for k in group])} per call.")
+    under = [f"- {MARKS[i]} At most one of {listing([legend_name(k, labels, meanings) for k in group])} per call." for i, group in enumerate(grouped)]
+    under += needs_lines(designs, taken, rows, labels, meanings)
+    if under:
+        lines += ["", *under]
     return "\n".join(lines) + "\n"
 
 
 def main() -> int:
     write = "--write" in sys.argv[1:]
+    sys.stdout.reconfigure(encoding="utf-8")  # a stale matrix's difference has its ✓, which a Windows pipe's code page has not
     labels, meanings = kinds()
     taken = lists()
     for design, listed in taken.items():
         unknown = [k for k in listed.kinds if k not in labels]
         if unknown:
             sys.exit(f"option_table: {design}_options lists {', '.join(unknown)}, not a kind of design/options.hpp")
+        for kind, needed in listed.needs.items():
+            if missing := [k for one in needed for k in one if k not in listed]:
+                sys.exit(f"option_table: {design}_options says that {kind} needs {', '.join(missing)}, which the design does not take")
     misplaced = outside_design()
     if misplaced:
         print("option_table: an option type is spelled design::X, so it is declared in namespace damp::design; these are not:\n  " + "\n  ".join(misplaced))

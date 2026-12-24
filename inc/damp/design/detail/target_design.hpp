@@ -359,7 +359,7 @@ using steady_state_target_kinds = option_set<
     kind::Disturbance,
     kind::TrackedOutputs,
     kind::MeasuredDisturbance,
-    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
+    one_filter,
     kind::ActuatorLimits,
     kind::ActuatorRateLimits,
     kind::DisturbanceLimits,

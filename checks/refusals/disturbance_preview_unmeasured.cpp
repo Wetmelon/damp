@@ -1,7 +1,7 @@
 // expect-error: DisturbancePreview lets a tick take the measured disturbance d over the horizon
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A DisturbancePreview on an MPC that measures no disturbance (controllers/detail/mpc_design.hpp, check_mpc_options).
+// A DisturbancePreview on an MPC that measures no disturbance (design/options.hpp, refuse_unmet).
 #include "plants.hpp"
 
 #ifdef FIXED

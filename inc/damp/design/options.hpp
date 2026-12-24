@@ -17,10 +17,12 @@
  * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
  * against that list: option_set<Kinds...>::check<Opts...>() refuses at compile time an option of
  * no listed kind, the error naming the kinds listed, a kind given twice, with that kind's
- * message, and two options of a group of kinds that exclude each other, listed as
- * `one_of<kind::A, kind::B>`, with the pair's message. tests/test_option_table.cpp pins the lists,
- * and tools/option_table.py prints them as the option matrices of docs/design_calls.md, a group's
- * rows marked. A kind a design refuses with a message of its own (its spec or its rule given among
+ * message, two options of a group of kinds that exclude each other, listed as
+ * `one_of<kind::A, kind::B>`, with the pair's message, and an option without another that it needs,
+ * listed as `needs<kind::A, kind::B>`, with a message that says why and what to add.
+ * tests/test_option_table.cpp pins the lists, and tools/option_table.py prints them as the option
+ * matrices of docs/design_calls.md, a group's rows marked and what a kind needs under them. A kind
+ * a design refuses with a message of its own (its spec or its rule given among
  * the options) is not listed: the design refuses it first and checks the rest only without it,
  * one error per misuse.
  *
@@ -470,6 +472,28 @@ struct one_of {
     static_assert(sizeof...(Kinds) >= 2, "A group of options that exclude each other has two kinds or more: one_of<kind::A, kind::B, ...>.");
 };
 
+/** @brief A law's filter: one of its gain specs at most, the group design::state_feedback and design::mpc list, and what their options on a filter need. */
+using one_filter = one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>;
+
+/**
+ * @brief A kind of option that needs others, an entry of a design's option_set: the design takes the
+ *        kind @p Kind, and a call that gives an option of it gives one of each of @p Needed too
+ *
+ * `option_set<kind::InputDelay, one_filter, needs<kind::OutputDelay, one_filter>>` takes an
+ * OutputDelay beside a filter spec: a kind after the first is needed itself, and a group (one_of)
+ * any one of its kinds. The check refuses an option without one that it needs with the message of
+ * the relation (refuse_unmet), once per call. As a group is, a need is a design's, not a kind's: a
+ * DisturbanceLimits needs a disturbance model in design::kalman, and design::adrc, whose observer
+ * always holds one, lists the kind alone. Two kinds may need each other, and a group may hold a
+ * kind with its needs, `one_of<kind::A, needs<kind::B, kind::C>>`. tools/option_table.py
+ * prints the needs under the option matrices, and the site's call builder offers an option once
+ * what it needs is chosen.
+ */
+template<typename Kind, typename... Needed>
+struct needs {
+    static_assert(sizeof...(Needed) >= 1, "An option that needs others names them after its own kind: needs<kind::A, kind::B, one_of<kind::C, kind::D>>.");
+};
+
 /**
  * @brief Refuses, at compile time, an option of the kind @p A beside one of the kind @p B, two of a
  *        group (one_of), when @p Opts hold both, with the pair's message: what each does, and
@@ -480,8 +504,73 @@ consteval void refuse_together() {
     constexpr bool kApart = given_count<A, Opts...> == 0 || given_count<B, Opts...> == 0;
     if constexpr (filter_kind<A> && filter_kind<B>) {
         static_assert(kApart, "One filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, or an ObserverGain for one given, not two.");
+    } else if constexpr (damp::is_same_v<A, kind::Times> && damp::is_same_v<B, kind::VelocityLimit>) {
+        static_assert(kApart, "design::trajectory takes limits, for the least time, or Times, and not both.");
     } else {
         static_assert(kApart, "Two options that exclude each other: a design takes one option of each group, one_of<kind::...> in its option_set.");
+    }
+}
+
+template<typename Entry>
+struct set_entry;
+
+/**
+ * @brief Refuses, at compile time, an option without one that it needs, @p Need the entry that says so
+ *        (needs), when @p Opts leave it out, with the relation's message: why it is needed, and what to add.
+ */
+template<typename Need, typename... Opts>
+consteval void refuse_unmet() {
+    constexpr bool kMet = set_entry<Need>::template met<Opts...>;
+    if constexpr (damp::is_same_v<Need, needs<kind::Disturbance, one_filter>>) {
+        static_assert(kMet, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles, or an ObserverGain.");
+    } else if constexpr (damp::is_same_v<Need, needs<kind::OutputDelay, one_filter>>) {
+        static_assert(kMet, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles, or an ObserverGain.");
+    } else if constexpr (damp::is_same_v<Need, needs<kind::InitialEstimate, one_filter>>) {
+        static_assert(
+            kMet,
+            "InitialEstimate starts the law's filter: give one among the options, a KalmanNoise, ObserverPoles, or an ObserverGain. A law on the measured state "
+            "estimates nothing."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::DisturbanceLimits, kind::Disturbance>>) {
+        static_assert(
+            kMet,
+            "DisturbanceLimits bounds a disturbance model's estimate d̂: give the model among the options, an InputDisturbance, OutputDisturbance, PlantDisturbance, "
+            "or CustomDisturbance."
+        );
+    } else if constexpr (
+        damp::is_same_v<Need, needs<kind::IntegralLimits, kind::IntegralAction>> || damp::is_same_v<Need, needs<kind::AntiWindup, kind::IntegralAction>>
+        || damp::is_same_v<Need, needs<kind::SetpointWeights, kind::IntegralAction>>
+    ) {
+        static_assert(
+            kMet,
+            "IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators, and an LQ law has none without an IntegralAction: "
+            "give IntegralAction{.Q = ...} beside them. An ActuatorLimits bounds the whole command."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::DisturbancePreview, kind::MeasuredDisturbance>>) {
+        static_assert(
+            kMet,
+            "DisturbancePreview lets a tick take the measured disturbance d over the horizon: give the design a MeasuredDisturbance{.Bd = Bd} beside it, which says where d enters."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::Waypoints, kind::Times>>) {
+        static_assert(
+            kMet, "design::trajectory: Waypoints go with Times, one for each and then the end's. Under limits, plan a move to each point, or give design::topp the path."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::VelocityLimit, kind::AccelerationLimit>> || damp::is_same_v<Need, needs<kind::AccelerationLimit, kind::VelocityLimit>>) {
+        static_assert(kMet, "design::trajectory takes a VelocityLimit and an AccelerationLimit together, or Times in place of both: one left out would be no limit at all.");
+    } else if constexpr (
+        damp::is_same_v<Need, needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>>
+        || damp::is_same_v<Need, needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>>
+    ) {
+        static_assert(
+            kMet, "design::trajectory: a DecelerationLimit or a JerkLimit needs a VelocityLimit and an AccelerationLimit beside it, as one left out would be no limit at all, and takes no Times."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::SnapLimit, kind::JerkLimit>>) {
+        static_assert(kMet, "design::trajectory: a SnapLimit needs a JerkLimit beside it, as one left out would be no limit at all.");
+    } else {
+        static_assert(
+            set_entry<Need>::template met<Opts...>,
+            "An option without one that it needs: needs<the option's kind, kind::...> names what to give beside it, one option of each, or of a one_of<...> any one."
+        );
     }
 }
 
@@ -513,11 +602,23 @@ struct GivenOptions {
             }
         }
     }
+
+    /** @brief Refuses the first of the entries @p Entry, @p Rest of a design's list given without what it needs: one error, as several may need the one left out. */
+    template<typename Entry, typename... Rest>
+    static consteval void refuse_first_unmet() {
+        if constexpr (!set_entry<Entry>::template met<Opts...>) {
+            set_entry<Entry>::template refuse<Opts...>();
+        } else if constexpr (sizeof...(Rest) > 0) {
+            refuse_first_unmet<Rest...>();
+        }
+    }
 };
 
 /** @brief An entry of an option_set, a kind: the kinds it stands for, itself, and its check, at most one option of it. */
 template<typename Entry>
 struct set_entry {
+    using kind_type = Entry; ///< Its kind
+
     static constexpr size_t size = 1; ///< The kinds it stands for
 
     /** @brief It stands for the kind @p Kind. */
@@ -536,6 +637,14 @@ struct set_entry {
     template<typename... Opts>
     static constexpr bool apart = true;
 
+    /** @brief An option of its kind is given. */
+    template<typename... Opts>
+    static constexpr bool given = given_count<Entry, Opts...> > 0;
+
+    /** @brief Its option, given, has what it needs: a kind listed alone needs nothing. */
+    template<typename... Opts>
+    static constexpr bool met = true;
+
     /** @brief The kinds @p A and @p B exclude each other here: a kind alone excludes none. */
     template<typename A, typename B>
     static constexpr bool excludes = false;
@@ -547,26 +656,34 @@ struct set_entry {
     }
 };
 
-/** @brief A group (one_of): its kinds, each given once at most, and one of them at most. */
-template<typename... Kinds>
-struct set_entry<one_of<Kinds...>> {
-    static constexpr size_t size = sizeof...(Kinds); ///< The kinds it stands for
+/** @brief A group (one_of): the kinds of its entries, each alone or with what it needs, each given once at most, and one of them at most. */
+template<typename... Entries>
+struct set_entry<one_of<Entries...>> {
+    static constexpr size_t size = sizeof...(Entries); ///< The kinds it stands for
 
     /** @brief It stands for the kind @p Kind. */
     template<typename Kind>
-    static constexpr bool has = (damp::is_same_v<Kind, Kinds> || ...);
+    static constexpr bool has = (set_entry<Entries>::template has<Kind> || ...);
 
     /** @brief @p Opt is of one of its kinds. */
     template<typename Opt>
-    static constexpr bool lists = (OptionOf<Opt, Kinds> || ...);
+    static constexpr bool lists = (set_entry<Entries>::template lists<Opt> || ...);
 
     /** @brief Each of its kinds is given once at most. */
     template<typename... Opts>
-    static constexpr bool unique = ((option_count<Kinds, Opts...> <= 1) && ...);
+    static constexpr bool unique = (set_entry<Entries>::template unique<Opts...> && ...);
 
     /** @brief One of its kinds is given at most. */
     template<typename... Opts>
-    static constexpr bool apart = (size_t{0} + ... + ((given_count<Kinds, Opts...> > 0) ? size_t{1} : size_t{0})) <= 1;
+    static constexpr bool apart = (size_t{0} + ... + (set_entry<Entries>::template given<Opts...> ? size_t{1} : size_t{0})) <= 1;
+
+    /** @brief An option of one of its kinds is given. */
+    template<typename... Opts>
+    static constexpr bool given = (set_entry<Entries>::template given<Opts...> || ...);
+
+    /** @brief Its option, given, has what it needs. */
+    template<typename... Opts>
+    static constexpr bool met = (set_entry<Entries>::template met<Opts...> && ...);
 
     /** @brief The kinds @p A and @p B, two of its kinds, exclude each other. */
     template<typename A, typename B>
@@ -575,10 +692,30 @@ struct set_entry<one_of<Kinds...>> {
     /** @brief The compile-time check of a call's options @p Opts: each kind at most once, then one kind at most, with the message of the first two given. */
     template<typename... Opts>
     static consteval void check() {
-        (at_most_one<Kinds, option_count<Kinds, Opts...>>(), ...);
+        (set_entry<Entries>::template check<Opts...>(), ...);
         if constexpr (unique<Opts...>) { // a kind given twice has its own message: one error per misuse
-            GivenOptions<Opts...>::template refuse_first_two<Kinds...>();
+            GivenOptions<Opts...>::template refuse_first_two<typename set_entry<Entries>::kind_type...>();
         }
+    }
+
+    /** @brief Refuses its option given without what it needs. */
+    template<typename... Opts>
+    static consteval void refuse() {
+        GivenOptions<Opts...>::template refuse_first_unmet<Entries...>();
+    }
+};
+
+/** @brief A kind that needs others (needs): the kind, as one listed alone, and what is given beside it. */
+template<typename Kind, typename... Needed>
+struct set_entry<needs<Kind, Needed...>> : set_entry<Kind> {
+    /** @brief No option of its kind is given, or one of each entry that it needs is too. */
+    template<typename... Opts>
+    static constexpr bool met = !set_entry<Kind>::template given<Opts...> || (set_entry<Needed>::template given<Opts...> && ...);
+
+    /** @brief Refuses its option given without what it needs. */
+    template<typename... Opts>
+    static consteval void refuse() {
+        refuse_unmet<needs<Kind, Needed...>, Opts...>();
     }
 };
 
@@ -623,7 +760,7 @@ consteval void refuse_without_ts() {
     );
 }
 
-/** @brief @p Opt is of one of the kinds @p Kinds, an option_set's entries: a kind, or a group's kinds (one_of). */
+/** @brief @p Opt is of one of the kinds @p Kinds, an option_set's entries: a kind, alone or with what it needs (needs), or a group's kinds (one_of). */
 template<typename Opt, typename... Kinds>
 inline constexpr bool option_of_kinds = (set_entry<Kinds>::template lists<Opt> || ...);
 
@@ -1047,12 +1184,13 @@ using unlisted_t = decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | .
 /**
  * @brief The kinds of option a design takes, each design's list in one place
  *        (`using fn_options = option_set<…>;`): check<Opts...>() refuses, at compile time, a
- *        number, an option of no listed kind, a kind given twice (at_most_one), and two options of
- *        a group (one_of, refuse_together)
+ *        number, an option of no listed kind, a kind given twice (at_most_one), two options of
+ *        a group (one_of, refuse_together), and an option without one that it needs (needs, refuse_unmet)
  *
- * An entry is a kind, or a group of kinds that exclude each other, `one_of<kind::A, kind::B>`: the
- * design takes each of its kinds, one at most in a call. takes, listed, known, and unique read a
- * group's kinds as they read a kind listed alone, and apart and excludes read the groups.
+ * An entry is a kind, a kind and what it needs, `needs<kind::A, kind::B>`, or a group of kinds that
+ * exclude each other, `one_of<kind::A, kind::B>`: the design takes each of the group's kinds, one at
+ * most in a call. takes, listed, known, and unique read the kinds of all three alike, apart and
+ * excludes read the groups, and met the needs.
  *
  * The refusal of an option of no listed kind names the first such option and the entries listed
  * (refuse_option): `option_of_kinds<DerivativeFilter<double>, kind::ActuatorLimits, kind::Harmonics>`.
@@ -1088,6 +1226,10 @@ struct option_set {
     template<typename... Opts>
     static constexpr bool apart = (set_entry<Kinds>::template apart<Opts...> && ...);
 
+    /** @brief Every option is given with what it needs. A design that goes on past its check asks it first: one error per misuse. */
+    template<typename... Opts>
+    static constexpr bool met = (set_entry<Kinds>::template met<Opts...> && ...);
+
     /** @brief No option is a number (a count, a bool): a number goes in an option's field. */
     template<typename... Opts>
     static constexpr bool numberless = !(damp::is_integral_v<damp::remove_cvref_t<Opts>> || ...);
@@ -1100,6 +1242,9 @@ struct option_set {
             refuse_option<unlisted_t<option_set, Opts...>, Kinds...>();
         }
         (set_entry<Kinds>::template check<Opts...>(), ...);
+        if constexpr (apart<Opts...> && !met<Opts...>) { // of two that exclude each other, one goes, and what it needs with it
+            GivenOptions<Opts...>::template refuse_first_unmet<Kinds...>();
+        }
     }
 };
 
@@ -1119,6 +1264,8 @@ using ::damp::detail::gives_sample_time;
 using ::damp::detail::indices_valid;
 using ::damp::detail::leaves_out_kind;
 using ::damp::detail::listed_by;
+using ::damp::detail::needs;
+using ::damp::detail::one_filter;
 using ::damp::detail::one_of;
 using ::damp::detail::option;
 using ::damp::detail::option_count;

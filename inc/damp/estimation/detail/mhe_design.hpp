@@ -46,7 +46,7 @@ using ::damp::detail::with_variance_floor;
 
 /** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point, and a start. */
 using mhe_options = option_set<
-    kind::StateLimits, kind::DisturbanceLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance,
+    kind::StateLimits, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance,
     kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate>;
 
 /** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, SlackWeight's default. */
@@ -716,7 +716,7 @@ template<Domain D, size_t NH, StateSpaceModel Sys, typename Point, typename... O
     constexpr MheShape S = mhe_shape_of<Sys, NH, part_if(has_point<Point>, Holds::point), Opts...>;
     using Result = MHEResult<S, T>;
     using Measured = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>;
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<Sys, Walk::read, Opts...>()
+    constexpr bool kModelFits = check_delays<D, Opts...>() && mhe_options::met<Opts...> && check_disturbance<Sys, Walk::read, Opts...>()
                              && damp::is_same_v<Measured, MeasuredDisturbance<NX, Measured::inputs, T>>; // measured_of says why not
     const auto     set = mhe_state_set<T>(opts...);
     const auto     budget = mhe_budget_of<Result>(opts...);
@@ -740,7 +740,7 @@ template<Domain D, size_t NH, StateSpaceModel Sys, typename Point, typename... O
         }
         const auto Bm = on_disturbance_model<S.nd>(measured_channel<D>(sys, Ts, measured, delay));
         const auto out_delays = output_delays_of<NY>(Ts, opts...);
-        const auto d_limits = disturbance_limits_of<S.nd, T>(option<kind::DisturbanceLimits>(Absent{}, opts...)); // one without a disturbance model does not compile
+        const auto d_limits = disturbance_limits_of<S.nd, T>(option<kind::DisturbanceLimits>(Absent{}, opts...));
         if constexpr (has_point<Point>) {
             MHEStateSet<S.nxc, T> about = set;
             about.limits = mhe_limits_about(set.limits, set.states, point.x); // the window's rows on deviations, as a design by hand on them

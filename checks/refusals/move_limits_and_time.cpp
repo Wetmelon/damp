@@ -1,7 +1,7 @@
 // expect-error: limits, for the least time, or Times, and not both
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A move with limits and a time (trajectory/detail/move_design.hpp, refuse_move).
+// A move with limits and a time (design/options.hpp, refuse_together).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

@@ -584,27 +584,17 @@ template<typename TQ, size_t NL, typename TE, size_t NP, typename Track>
     }
 }
 
-/** @brief The options of @p Opts on integrators, IntegralLimits, AntiWindup, and SetpointWeights, have an IntegralAction beside them to act on, or there are none. */
-template<typename... Opts>
-inline constexpr bool integral_options_apply = option_count<kind::IntegralAction, Opts...> > 0
-                                            || (option_count<kind::IntegralLimits, Opts...> + option_count<kind::AntiWindup, Opts...> + option_count<kind::SetpointWeights, Opts...>) == 0;
-
 /**
  * @brief The compile-time check of the counts of an IntegralAction among @p Opts on a plant of @p NY
  *        outputs: a .Q, square, one integrator per output it lists, or per tracked one where it
  *        lists none
- * @return They fit, or there is no IntegralAction and no option on its integrators (integral_options_apply)
+ * @return They fit, or there is no IntegralAction
  */
 template<size_t NY, typename... Opts>
 consteval bool check_integrated() {
     using Action = option_t<kind::IntegralAction, Absent, Opts...>;
     if constexpr (damp::is_same_v<Action, Absent>) {
-        static_assert(
-            integral_options_apply<Opts...>,
-            "IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators, and an LQ law has none without an IntegralAction: "
-            "give IntegralAction{.Q = ...} beside them. An ActuatorLimits bounds the whole command."
-        );
-        return integral_options_apply<Opts...>;
+        return true;
     } else {
         constexpr size_t NI = Action::NI;
         constexpr size_t NL = Action::listed;
@@ -692,22 +682,22 @@ template<size_t NY, typename T, typename TQ, size_t NL, typename TE, size_t NP>
  */
 using state_feedback_options = option_set<
     kind::InputDelay,
-    kind::OutputDelay,
+    needs<kind::OutputDelay, one_filter>,
     kind::IntegralAction,
-    kind::IntegralLimits,
-    kind::AntiWindup,
-    kind::SetpointWeights,
-    kind::Disturbance,
+    needs<kind::IntegralLimits, kind::IntegralAction>,
+    needs<kind::AntiWindup, kind::IntegralAction>,
+    needs<kind::SetpointWeights, kind::IntegralAction>,
+    needs<kind::Disturbance, one_filter>,
     kind::TrackedOutputs,
     kind::MeasuredDisturbance,
-    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
+    one_filter,
     kind::ActuatorLimits,
     kind::ActuatorRateLimits,
-    kind::DisturbanceLimits,
+    needs<kind::DisturbanceLimits, kind::Disturbance>,
     kind::StateLimits,
     kind::Handover,
     kind::OperatingPoint,
-    kind::InitialEstimate,
+    needs<kind::InitialEstimate, one_filter>,
     kind::Require>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
@@ -780,10 +770,7 @@ template<Domain D, StateSpaceModel Sys, typename LawGain, typename Point, typena
     const auto handover = option<kind::Handover>(Unset{}, opts...);
     const auto disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     const auto start = option<kind::InitialEstimate>(Unset{}, opts...);                // the filter's x̂₀
-    static_assert(
-        kFilter || option_count<kind::InitialEstimate, Opts...> == 0,
-        "InitialEstimate starts the law's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: a law on the measured state estimates nothing."
-    );
+
     detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU}, T> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<NX + NI, T>(opts...), // its outer terms may be the integrators
@@ -855,10 +842,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     if constexpr (!kSpecTwice) {
         state_feedback_options::check<Opts...>(); // the rest, once the spec is refused with its own message: one filter
     }
-    constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter ? LawFilter::held : LawFilter::none, Opts...>()
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && state_feedback_options::met<Opts...>
                                && check_disturbance<Sys, kKalman ? Walk::read : Walk::unread, Opts...>() && check_point<P, Opts...>()
                                && check_integrated<NY, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && kApart;

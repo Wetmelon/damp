@@ -19,7 +19,8 @@
  *
  * Kinds that exclude each other are a group on the list, `one_of<kind::A, kind::B>`: the design
  * takes each, and a call one of them at most. The groups are pinned here too, and the matrices
- * mark their rows.
+ * mark their rows. A kind that needs others is listed with them, `needs<kind::A, kind::B>`: the
+ * needs are pinned as well, and the calls they refuse.
  *
  * The spec after the plant (and Ts) is pinned the same way (#343): each design's `using fn_spec =
  * spec_set<…>;`, whose refusal is the slot's message, and a spec in another scalar than the
@@ -88,6 +89,10 @@ inline constexpr bool takes_exactly = Set::size == sizeof...(Kinds) && (Set::tem
 template<typename Set, typename Entry>
 inline constexpr bool takes_entry = Set::template takes<Entry>;
 
+/** @brief A kind that needs others: the kind. What it needs is the design's own (needs_exactly). */
+template<typename Set, typename Kind, typename... Needed>
+inline constexpr bool takes_entry<Set, detail::needs<Kind, Needed...>> = Set::template takes<Kind>;
+
 /** @brief A group's kinds, each, in one group of @p Set too. */
 template<typename Set, typename First, typename... Rest>
 inline constexpr bool takes_entry<Set, detail::one_of<First, Rest...>> = Set::template takes<First> && (Set::template excludes<First, Rest> && ...);
@@ -127,6 +132,30 @@ inline constexpr bool one_group = (Set::template excludes<First, Rest> && ...) &
 /** @brief One kind is a group with itself. */
 template<typename Set, typename Last>
 inline constexpr bool one_group<Set, Last> = Set::template takes<Last>;
+
+/** @brief How many kinds with what they need, detail::needs<kind::A, kind::B, …>, the entry @p Entry holds: itself, or a group's. */
+template<typename Entry>
+inline constexpr size_t need_count = 0;
+template<typename... Kinds>
+inline constexpr size_t need_count<detail::needs<Kinds...>> = 1;
+template<typename... Entries>
+inline constexpr size_t need_count<detail::one_of<Entries...>> = (need_count<Entries> + ...);
+
+/** @brief The entry @p Entry is @p Need, or a group that holds it. */
+template<typename Need, typename Entry>
+inline constexpr bool holds_need = std::is_same_v<Need, Entry>;
+template<typename Need, typename... Entries>
+inline constexpr bool holds_need<Need, detail::one_of<Entries...>> = (std::is_same_v<Need, Entries> || ...);
+
+/** @brief @p Need is one of @p Entries, or in a group of theirs. */
+template<typename Need, typename... Entries>
+inline constexpr bool among = (holds_need<Need, Entries> || ...);
+
+/** @brief The list @p Set, an option_set, has exactly the entries @p Needs among those that say what a kind needs. */
+template<typename Set, typename... Needs>
+inline constexpr bool needs_exactly = false;
+template<typename... Entries, typename... Needs>
+inline constexpr bool needs_exactly<detail::option_set<Entries...>, Needs...> = (size_t{0} + ... + need_count<Entries>) == sizeof...(Needs) && (among<Needs, Entries...> && ...);
 
 /** @brief r is held by a target, with integrators, an estimated d, or each on its own outputs. */
 template<typename Set>
@@ -351,6 +380,75 @@ static_assert(takes_exactly<
 // ---------------------------------------------------------------------------------------------
 
 static_assert(takes_exactly<detail::simulate_sampled_options, kind::InputDelay, kind::TickJitter, kind::LogStride, kind::OperatingPoint>); // and the multirate simulations
+
+// ---------------------------------------------------------------------------------------------
+// What an option needs beside it, needs<kind::A, kind::B, …>: the relations of each design's list,
+// and the calls each refuses (met). A rule on a field or on the plant is a check of its own.
+// ---------------------------------------------------------------------------------------------
+
+static_assert(needs_exactly<
+              detail::state_feedback_options,
+              detail::needs<kind::Disturbance, detail::one_filter>,
+              detail::needs<kind::OutputDelay, detail::one_filter>,
+              detail::needs<kind::InitialEstimate, detail::one_filter>,
+              detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
+              detail::needs<kind::IntegralLimits, kind::IntegralAction>,
+              detail::needs<kind::AntiWindup, kind::IntegralAction>,
+              detail::needs<kind::SetpointWeights, kind::IntegralAction>>);
+static_assert(needs_exactly<
+              detail::mpc_options,
+              detail::needs<kind::Disturbance, detail::one_filter>,
+              detail::needs<kind::OutputDelay, detail::one_filter>,
+              detail::needs<kind::InitialEstimate, detail::one_filter>,
+              detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
+              detail::needs<kind::DisturbancePreview, kind::MeasuredDisturbance>>);
+static_assert(needs_exactly<detail::observer_options, detail::needs<kind::DisturbanceLimits, kind::Disturbance>>); // a filter itself: its late reading and its start need nothing
+static_assert(needs_exactly<detail::mhe_options, detail::needs<kind::DisturbanceLimits, kind::Disturbance>>);
+static_assert(needs_exactly<
+              detail::trajectory_options,
+              detail::needs<kind::Waypoints, kind::Times>,
+              detail::needs<kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::AccelerationLimit, kind::VelocityLimit>,
+              detail::needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::SnapLimit, kind::JerkLimit>>);
+static_assert(needs_exactly<detail::adrc_options> && needs_exactly<detail::dob_options>); // a DisturbanceLimits on an observer that always estimates one
+static_assert(needs_exactly<detail::steady_state_target_kinds>);                          // a law's pack fits its target, whose list says nothing of what the law needs
+
+namespace {
+
+using Noise = KalmanNoise<2, 1>;
+using Late = OutputDelay<1>;
+using Load = decltype(InputDisturbance{});
+using LoadLimits = DisturbanceLimits<1>;
+
+// a kind that needs a kind and one of a group, one that is needed in turn, and one alone
+using Needy = detail::option_set<
+    kind::ActuatorLimits, detail::one_filter, detail::needs<kind::OutputDelay, kind::Handover, detail::one_filter>, detail::needs<kind::Handover, kind::OutputDelay>>;
+
+} // namespace
+
+static_assert(Needy::size == 6 && Needy::takes<kind::OutputDelay> && Needy::takes<kind::Handover>); // a need lists its kind, and not again what it needs
+static_assert(Needy::known<Late, Handover> && !Needy::unique<Late, Late>);
+static_assert(Needy::met<> && Needy::met<ActuatorLimits<1>> && Needy::met<Noise>); // the need of an option that is not given
+static_assert(!Needy::met<Late> && !Needy::met<Late, Handover> && !Needy::met<Late, Noise> && !Needy::met<Handover, Noise>);
+static_assert(Needy::met<Late, Handover, Noise> && Needy::met<ObserverPoles<2>, Handover, ActuatorLimits<1>, Late>); // any one of a group, in any order
+
+static_assert(!detail::state_feedback_options::met<Load> && !detail::state_feedback_options::met<Late> && !detail::state_feedback_options::met<InitialEstimate<2>>);
+static_assert(detail::state_feedback_options::met<Load, Late, InitialEstimate<2>, ObserverGain<2, 1>>);
+static_assert(!detail::state_feedback_options::met<LoadLimits, Noise> && detail::state_feedback_options::met<LoadLimits, Load, Noise>);
+static_assert(!detail::mpc_options::met<Load> && !detail::mpc_options::met<Late> && detail::mpc_options::met<Late, Load, LoadLimits, Noise>);
+static_assert(!detail::kalman_options::met<LoadLimits> && detail::kalman_options::met<LoadLimits, Load> && detail::kalman_options::met<Late>);
+static_assert(!detail::kalman_options::met<LoadLimits, detail::Absent>); // a disturbance model passed on as left out is none
+static_assert(!detail::mhe_options::met<LoadLimits> && detail::mhe_options::met<LoadLimits, Load>);
+static_assert(detail::trajectory_options::excludes<kind::Times, kind::VelocityLimit> && !detail::trajectory_options::excludes<kind::VelocityLimit, kind::AccelerationLimit>);
+static_assert(!detail::trajectory_options::apart<VelocityLimit<>, Times<1>> && !detail::trajectory_options::apart<VelocityLimit<>, AccelerationLimit<>, Times<1>>);
+static_assert(detail::trajectory_options::apart<AccelerationLimit<>, Times<1>> && !detail::trajectory_options::met<AccelerationLimit<>, Times<1>>); // every limit needs the VelocityLimit, so none goes with Times
+static_assert(!detail::trajectory_options::unique<VelocityLimit<>, VelocityLimit<>> && !detail::trajectory_options::unique<Times<1>, Times<2>>);
+static_assert(!detail::trajectory_options::met<VelocityLimit<>> && !detail::trajectory_options::met<AccelerationLimit<>, JerkLimit<>>);
+static_assert(detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, DecelerationLimit<>>);
+static_assert(!detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, SnapLimit<>> && detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, JerkLimit<>, SnapLimit<>>);
+static_assert(!detail::trajectory_options::met<Waypoints<1, double>, VelocityLimit<>, AccelerationLimit<>> && detail::trajectory_options::met<Waypoints<1, double>, Times<2>>);
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
