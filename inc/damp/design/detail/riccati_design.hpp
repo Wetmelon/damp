@@ -19,6 +19,7 @@
 #include "damp/design/riccati_types.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp" // the factors of factored_sum
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/concat.hpp"
@@ -1311,6 +1312,71 @@ using ::damp::detail::series_settled;
 using ::damp::detail::series_terms;
 using ::damp::detail::solve_care;
 using ::damp::detail::solve_dare;
+
+/**
+ * @brief The sum P = Σ Fʲ W Wᵀ (Fᵀ)ʲ over j ≥ 0, on factors: a covariance whatever was rounded, which keeps the digits
+ *        of a variance much smaller than another
+ *
+ * It is the covariance that a filter with the closed loop F and the noise W settles at. Smith's doubling sums it: with
+ * S Sᵀ the first 2ᵏ terms, [S, F^(2ᵏ) S] holds twice as many. Each sum is triangularized (triangularize()) and never
+ * formed, and the last one adds less than ε to every variance.
+ *
+ * The powers of an F far from normal grow before they fall and lose their digits, as for a filter whose reading barely
+ * sees an unstable mode. In the coordinates of a factor S₀ of P, S₀⁻¹F S₀ is a contraction, since P − F P Fᵀ = W Wᵀ is
+ * positive semidefinite, and the factor of a P close by does nearly as well. So the sum runs there, unless the factor
+ * of @p near has a zero pivot.
+ *
+ * @param F The closed loop
+ * @param W The noise's factor
+ * @param near An approximation of P, a Riccati solver's or the last one of an iteration
+ * @return Empty for an F that is not stable to rounding
+ * @see "Matrix Equation XA + BX = C" (Smith, 1968), SIAM Journal on Applied Mathematics 16(1)
+ */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> factored_sum(Matrix<N, N, T> F, Matrix<N, M, T> W, const Matrix<N, N, T>& near) {
+    Matrix<N, N, T> S0 = Matrix<N, N, T>::identity();
+    if (Matrix<N, N, T> own{}; factor_covariance(near, own)) {
+        const auto scaled_F = mat::solve(own.lower_triangle(), Matrix<N, N, T>(F * own));
+        const auto scaled_W = mat::solve(own.lower_triangle(), W);
+        if (scaled_F && scaled_W) {
+            S0 = own;
+            F = *scaled_F;
+            W = *scaled_W;
+        }
+    }
+    Matrix<N, N, T> S{};
+    triangularize<FactorShape::dense>(S, W);
+
+    constexpr T largest = damp::sqrt(damp::numeric_limits<T>::max()) / static_cast<T>(4 * N); // a product of two, summed, is finite
+    const auto  in_range = [](T v) { return damp::abs(v) < largest; };
+    const auto  row_square = [](const Matrix<N, N, T>& m, size_t i) {
+        T sum{0};
+        for (size_t j = 0; j < N; ++j) {
+            sum += m(i, j) * m(i, j);
+        }
+        return sum;
+    };
+    constexpr int kDoublings = 64; // past the slowest pole a Riccati solver certifies, n·ε inside the unit circle
+    for (int k = 0; k < kDoublings && mat::all_of(F, in_range) && mat::all_of(S, in_range); ++k) {
+        Matrix<N, N, T> sum = S; // F S, the terms from 2ᵏ on, then the factor of both
+        times_factor_in_place(F, sum);
+        if (!mat::all_of(sum, in_range)) {
+            break;
+        }
+        bool settled = true;
+        for (size_t i = 0; i < N; ++i) {
+            settled = settled && (row_square(sum, i) <= eps<T>() * row_square(S, i));
+        }
+        triangularize<FactorShape::lower>(sum, S);
+        S = sum;
+        if (settled) {
+            times_factor_in_place(S0, S);
+            return covariance_of_factor(S);
+        }
+        F = Matrix<N, N, T>(F * F);
+    }
+    return damp::nullopt;
+}
 
 /** @brief A linear system's motion over one period and the integral of a weight along it (van_loan). */
 template<size_t N, typename T>

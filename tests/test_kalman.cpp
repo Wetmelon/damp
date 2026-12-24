@@ -1209,6 +1209,19 @@ double covariance_gap(const Matrix<N, N, T>& P, const Matrix<N, N, double>& refe
     return gap;
 }
 
+/// |M − M′| in standard deviations of the state per one of the innovation: a gain's error, whatever the units
+template<typename Result, typename Reference>
+double gain_gap(const Result& res, const Reference& reference) {
+    const auto S = reference.sys.C * reference.P * reference.sys.C.t() + reference.sys.H * reference.R * reference.sys.H.t();
+    double     gap = 0.0;
+    for (size_t i = 0; i < res.M.rows(); ++i) {
+        for (size_t j = 0; j < res.M.cols(); ++j) {
+            gap = damp::max(gap, std::abs(static_cast<double>(res.M(i, j)) - reference.M(i, j)) * std::sqrt(S(j, j) / reference.P(i, i)));
+        }
+    }
+    return gap;
+}
+
 /// A drive and its load on a shaft at 10 kHz: motor 0.01 kg·m², load 1e-4 kg·m², 1000 N·m/rad, the motor's angle read.
 /// The model's numbers, not a discretize call: whether the DARE's P comes out indefinite hangs on their last bits.
 constexpr StateSpace kDrive{
@@ -1241,6 +1254,7 @@ template<typename T>
 struct RandomFilter {
     StateSpace<5, 1, 1, T>       plant{};
     design::KalmanNoise<5, 1, T> noise{.Q = Matrix<5, 5, T>{}, .R = Matrix<1, 1, T>{}};
+    Matrix<5, 1, T>              G{}; ///< The noise's one source, of variance 1: noise.Q is G Gᵀ
 };
 
 template<typename T>
@@ -1262,8 +1276,8 @@ RandomFilter<T> random_filter(Draws& draw) {
         out.plant.A = damp::as<T>(Matrix<5, 5>(V * modes * *inverse));
     }
     out.plant.Ts = T{1};
-    const Matrix<5, 1, T> G = damp::as<T>(Matrix<5, 1>(V * g));
-    out.noise.Q = G * G.t();
+    out.G = damp::as<T>(Matrix<5, 1>(V * g));
+    out.noise.Q = out.G * out.G.t();
     out.noise.R(0, 0) = static_cast<T>(std::pow(10.0, (10.0 * draw()) - 8.0));
     return out;
 }
@@ -1312,12 +1326,83 @@ TEST_CASE("design::kalman in float: a P that rounding would leave indefinite is 
     CHECK(covariance_gap(filter.covariance(), damp::as<double>(kRes.P)) < 5e-3);
 }
 
+TEST_CASE("design::kalman in float: P and the gain keep their digits, whether or not the Riccati solver's P is a covariance (#797)") {
+    // The drive's load speed is known far better than its other states. One ulp in the model decides whether the
+    // solver's P comes out indefinite, and where it did not, that variance was 14 % off at the median.
+    Draws      draw{};
+    const auto nudged = [&](float x) {
+        const double u = draw();
+        return std::nextafter(x, (u < 1.0 / 3.0) ? -1e30F : ((u < 2.0 / 3.0) ? x : 1e30F));
+    };
+    for (int n = 0; n < 60; ++n) {
+        StateSpace<4, 1, 1, float, 1, 1> drive{.C = kDrive.C, .H = Matrix{{1.0F}}, .Ts = kDrive.Ts};
+        for (size_t i = 0; i < 4; ++i) {
+            for (size_t j = 0; j < 4; ++j) {
+                drive.A(i, j) = nudged(kDrive.A(i, j));
+            }
+            drive.G(i, 0) = nudged(kDrive.B(i, 0));
+        }
+        const auto res = design::kalman(drive, design::KalmanNoise{.Q = 1e-4F, .R = 1e-6F});
+        const auto exact = design::kalman(damp::as<double>(drive), design::KalmanNoise{.Q = 1e-4, .R = 1e-6});
+        REQUIRE(res.success);
+        REQUIRE(exact.success);
+        CHECK(covariance_gap(res.P, exact.P) < 1e-3);
+        CHECK(gain_gap(res, exact) < 1e-3);
+    }
+}
+
+TEST_CASE("design::kalman in float: an unstable mode that a late reading barely sees keeps its gain (#797)") {
+    // A - L C is far from normal here. Its powers, squared in the plant's own coordinates, lose their digits, and the
+    // gain then ran off from the solver's, which is close.
+    static constexpr StateSpace<2, 1, 1, float, 1, 1> plant{
+        .A = {{-2.68F, 2.21F}, {0.722F, 0.668F}},
+        .B = {{0.0F}, {1.0F}},
+        .C = {{0.552F, -0.322F}},
+        .G = {{0.105F}, {11.8F}}
+    };
+    constexpr float       kTs = 0.028F;
+    static constexpr auto kLate = design::kalman(plant, kTs, design::KalmanNoise{.Q = 4.04F, .R = 3.25F}, design::OutputDelay<1, float>{0.4F * kTs});
+    static_assert(kLate.success);
+    const auto exact = design::kalman(
+        damp::as<double>(plant), static_cast<double>(kTs), design::KalmanNoise{.Q = static_cast<double>(4.04F), .R = 3.25}, design::OutputDelay<1>{static_cast<double>(0.4F * kTs)}
+    );
+    const auto here = design::kalman(plant, kTs, design::KalmanNoise{.Q = 4.04F, .R = 3.25F}, design::OutputDelay<1, float>{0.4F * kTs});
+    REQUIRE(exact.success);
+    REQUIRE(here.success);
+    CHECK(gain_gap(kLate, exact) < 1e-3);
+    CHECK(gain_gap(here, exact) < 1e-3);
+    CHECK(covariance_gap(kLate.P, exact.P) < 1e-2);
+    CHECK(covariance_gap(here.P, exact.P) < 1e-2);
+}
+
+TEST_CASE("design::kalman in float: P and the gain are the double design's on random plants (#797)") {
+    // A gain that rests on a variance the solver lost was off by up to 15 standard deviations, with the design a success.
+    Draws draw{};
+    int   designs = 0;
+    int   off = 0;
+    for (int n = 0; n < 1000; ++n) {
+        const auto                             drawn = random_filter<float>(draw);
+        const StateSpace<5, 1, 1, float, 1, 1> plant{.A = drawn.plant.A, .C = drawn.plant.C, .G = drawn.G, .H = Matrix{{1.0F}}, .Ts = 1.0F};
+        const float                            R = drawn.noise.R(0, 0);
+
+        const auto res = design::kalman(plant, design::KalmanNoise{.Q = 1.0F, .R = R});
+        const auto exact = design::kalman(damp::as<double>(plant), design::KalmanNoise{.Q = 1.0, .R = static_cast<double>(R)});
+        if (!res.success || !exact.success) {
+            continue;
+        }
+        ++designs;
+        off += (damp::max(covariance_gap(res.P, exact.P), gain_gap(res, exact)) > 1e-2) ? 1 : 0;
+    }
+    CHECK(designs > 500);
+    CHECK(off * 100 < designs); // 1 or 2 of 612, by the compiler's flags, and 24 before
+}
+
 TEST_CASE_TEMPLATE("a design::kalman that succeeds gives a KalmanFilter that runs, converted to float too, on random plants", T, float, double) {
     Draws draw{};
     int   designs = 0;
     int   refused = 0;
     for (int n = 0; n < 400; ++n) {
-        const auto [plant, noise] = random_filter<T>(draw);
+        const auto [plant, noise, G] = random_filter<T>(draw);
         const auto res = design::kalman(plant, noise);
         if (!res.success) {
             continue;

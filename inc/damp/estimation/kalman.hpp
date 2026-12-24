@@ -155,8 +155,8 @@ namespace design {
  * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular, or
  *   its Cholesky factor's inverse, which the runtimes whiten each reading with for the NIS, is not
  *   finite. A singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
- * - `not_converged`: the DARE does not converge, or its P is indefinite and an error pole so near the unit
- *   circle that rounding hides whether the filter settles.
+ * - `not_converged`: the DARE does not converge, or rounding keeps the filter's covariance from settling, as it can
+ *   where an error pole is very near the unit circle or the readings barely see a mode.
  * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
  *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one). An InitialEstimate
  *   entry that is not finite, or an InitialCovariance that is not positive semidefinite and finite.
@@ -179,6 +179,9 @@ namespace design {
  * @f]
  * The innovation gain is then @f$M = P C^\top (C P C^\top + H R H^\top)^{-1}@f$ (MATLAB®'s Mx, the
  * current-form gain), and the predictor gain is L = A·M (MATLAB®'s L).
+ *
+ * The DARE's solution is right relative to its largest entry. P is then refined as the covariance of the filter with
+ * its own gain, on factors, which keeps the digits of a variance much smaller than the others, in `float` too.
  *
  * A success gives a filter that runs: Q, R, and P each factor, as the recursive KalmanFilter needs them to.
  * The DARE's P is right to the rounding of its largest entry, which can leave a much smaller variance
