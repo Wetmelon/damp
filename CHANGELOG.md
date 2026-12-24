@@ -152,6 +152,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `discretize` keeps the digits of an entry far below the others, in `double` as in `float`: on a servo with a lag in its drive, the input's effect on the position came out with the wrong sign in `float`. Called on the device, it takes a fifth of the flash (#795).
 - `SwitchedController` runs in the scalar of its laws, where it took `float` and laws in `double` did not compile. Laws in two scalars are refused with a message.
 - An `MHE` with a `RecursiveArrival` deployed in `float` no longer refuses the first readings of a window on states close to dependent, and a design in `float` with several late readings of states in units far apart is no longer refused with `bad_weights` (#778).
 - In `float`, the noise and the cost of a plant fast against its period, such as a motor's current seen from a slow loop, are sampled to every digit, where `design::kalman` refused some (`bad_weights`). So is the noise at the far end of a chain of six integrators or lags, which could be 26 % off (#778).

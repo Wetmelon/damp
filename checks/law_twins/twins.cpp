@@ -295,7 +295,7 @@ TwinRun run_all() {
 
     TWIN_CASE(prefilter, loop);
     TWIN_CASE(series, loop);
-    TWIN_CASE(cascade, ([](auto& law, int k) { return law.step(wave(k), wave(k + 3), wave(k + 7)); }));
+    TWIN_CASE(cascade, ([](auto& loops, int k) { return loops.step(wave(k), wave(k + 3), wave(k + 7)); }));
     TWIN_CASE(augment, loop);
     TWIN_CASE(sum, loop);
     TWIN_CASE(actuator_map, loop);

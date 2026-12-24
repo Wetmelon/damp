@@ -307,6 +307,34 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(worst < 1e-5);
     }
 
+    TEST_CASE_TEMPLATE("ZOH keeps the digits of an entry far below the others: a servo with a lag in its drive (#795)", T, float, double) {
+        // Position, velocity, and the drive's torque: a push of the drive moves the position 3e-14 in one period, beside
+        // entries of 9 and 4. The Padé approximant's solve gave it -3.8e-13 in float, and lost 8 of 16 digits in double.
+        static constexpr StateSpace servo{
+            .A = Matrix<3, 3, T>{{T{0}, T{1}, T{0}}, {T{-150000}, T{-8}, T{1}}, {T{0}, T{-16000}, T{-10000}}},
+            .B = Matrix<3, 1, T>{{T{0}}, {T{0}}, {T{1}}},
+            .C = Matrix<1, 3, T>{{T{1}, T{0}, T{0}}},
+        };
+        static constexpr auto kSampled = discretize(servo, T{1} / T{16384});
+        static_assert(kSampled.success);
+        // In 113 bits: the series of [A B; 0 0]Ts at Ts/2^s, doubled s times
+        const Matrix<3, 3> A{
+            {0.99972066293835715, 6.1014050832968987e-05, 1.5347680212109979e-09},
+            {-9.1521076249453479, 0.99920799424335405, 4.5666370620859014e-05},
+            {3.6834432509063948, -0.73066192993374424, 0.54313983420291245},
+        };
+        const Matrix<3, 1> B{{3.2747905640765445e-14}, {1.5347680212109979e-09}, {4.5683560950874817e-05}};
+        const double       tol = 4.0 * static_cast<double>(eps<T>()); // of each entry itself
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                CAPTURE(i);
+                CAPTURE(j);
+                CHECK(std::abs((static_cast<double>(kSampled->A(i, j)) / A(i, j)) - 1.0) < tol);
+            }
+            CHECK(std::abs((static_cast<double>(kSampled->B(i, 0)) / B(i, 0)) - 1.0) < tol);
+        }
+    }
+
     TEST_CASE("a sampled plant keeps the exact zeros of its structure") {
         // A motor with its position last: nothing reads the position, so its column stays (0, 0, 1).
         const auto check = []<typename T>(T) {
@@ -740,6 +768,24 @@ TEST_SUITE("Back to continuous time (d2c)") {
         }
         //! A_d is I + A·Ts to within ‖A‖Ts ≈ 0.5: its logarithm divides the roundoff of A_d by Ts
         CHECK(Matrix<3, 4, T>(got - want).norm() <= T(64) * eps<T>() * want.norm());
+    }
+
+    TEST_CASE_TEMPLATE("undiscretize takes back a plant that dies out within the period, whose A_d is far below 1", T, float, double) {
+        // The logarithm needs A_d to its own digits, not to an ε of 1
+        const T    decay = damp::is_same_v<T, float> ? T{12} : T{25};
+        const auto back = [](const Matrix<2, 2, T>& A) {
+            const auto sampled = discretize(StateSpace{.A = A, .B = Matrix<2, 1, T>{{T{1}}, {T{2}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}}, T{1});
+            REQUIRE(sampled.success);
+            const auto parent = undiscretize(*sampled);
+            REQUIRE(parent.success);
+            return parent->A;
+        };
+        // every mode dies out, and each state holds all of them: poles at -0.75 and -1.25 of the decay
+        const Matrix<2, 2, T> mixed = Matrix<2, 2, T>{{T{-1}, T{0.25}}, {T{0.25}, T{-1}}} * decay;
+        CHECK(Matrix<2, 2, T>(back(mixed) - mixed).norm() < T{4096} * eps<T>() * mixed.norm());
+        // one dies out beside a slow one, and neither state feeds the other
+        const Matrix<2, 2, T> apart{{-decay, T{0}}, {T{0}, static_cast<T>(-0.01)}};
+        CHECK(Matrix<2, 2, T>(back(apart) - apart).norm() < T{64} * eps<T>() * apart.norm());
     }
 
     TEST_CASE("undiscretize refuses a continuous model, a non-finite one, a mode with no parent, and a pole at z = −1 for Tustin") {

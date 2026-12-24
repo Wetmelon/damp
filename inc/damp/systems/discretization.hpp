@@ -57,6 +57,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp" // DelaySplit, split_delay
+#include "damp/systems/detail/held_motion.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 
@@ -202,8 +203,8 @@ template<StateSpaceModel Sys>
 }
 
 /** @brief Copy the NX × NC block of M starting at column c0 (rows 0 … NX−1). */
-template<size_t NX, size_t NC, size_t N, typename T>
-constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t c0) {
+template<size_t NX, size_t NC, size_t R, size_t N, typename T>
+constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<R, N, T>& M, size_t c0) {
     Matrix<NX, NC, T> out{};
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NC; ++j) {
@@ -227,7 +228,8 @@ constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t 
  *   = \begin{bmatrix} A_d & B_d & G_d \\ 0 & I & 0 \\ 0 & 0 & I \end{bmatrix}.
  * @f]
  * Unlike @f$ A^{-1}(e^{AT_s} - I)B @f$ this has no cancellation when @f$ A @f$ is
- * singular or nearly so (integrators, very slow modes).
+ * singular or nearly so (integrators, very slow modes). held_motion takes the rows that are not
+ * the identity's, by a series that keeps the digits of an entry far below the others.
  *
  * @note Compare with MATLAB®'s c2d(sys, Ts, 'zoh').
  * @see "Computing integrals involving the matrix exponential" (Van Loan, 1978)
@@ -243,7 +245,7 @@ template<StateSpaceModel Sys>
     constexpr size_t NW = Sys::process_noises;
     using T = Sys::scalar;
     constexpr size_t N = NX + NU + NW;
-    Matrix<N, N, T>  M{};
+    Matrix<NX, N, T> M{};
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NX; ++j) {
             M(i, j) = sys.A(i, j) * Ts;
@@ -255,7 +257,7 @@ template<StateSpaceModel Sys>
             M(i, NX + NU + j) = sys.G(i, j) * Ts;
         }
     }
-    const auto E = mat::expm(M);
+    const auto E = held_motion(M);
     if (!E) {
         return damp::nullopt;
     }
@@ -390,6 +392,9 @@ constexpr DiscretizationResult<Sys> discretize_tustin_impl(
  * Converts @f$ \dot x = Ax + Bu @f$ to @f$ x[k+1] = A_d x[k] + B_d u[k] @f$.
  * A model already discrete at @p Ts is returned unchanged; `resample` changes the
  * rate of a discrete model.
+ *
+ * ZOH sums the series of the matrix exponential, where each entry keeps its own digits, so states and
+ * inputs in units far apart lose none, in `float` as in `double`.
  *
  * @code
  * constexpr double     kTs = 0.01; // [s]

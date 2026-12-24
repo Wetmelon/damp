@@ -28,6 +28,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
+#include "damp/systems/detail/held_motion.hpp" // exp_series
 
 namespace damp {
 
@@ -1303,8 +1304,11 @@ struct [[nodiscard]] LQRResult;
  */
 namespace detail {
 
+using ::damp::detail::exp_series;
 using ::damp::detail::is_psd;
 using ::damp::detail::riccati_failure;
+using ::damp::detail::series_settled;
+using ::damp::detail::series_terms;
 using ::damp::detail::solve_care;
 using ::damp::detail::solve_dare;
 
@@ -1325,49 +1329,6 @@ template<size_t R, size_t C>
         return damp::nullopt;
     }
     return damp::as<float>(M);
-}
-
-/**
- * @brief The terms past the first after which van_loan's series is converged to ε/2, whatever F and S
- *        of @p n states
- *
- * With ‖F‖h ≤ ½ term k of W(h) is at most ‖Sh‖/(k + 1)!, so what follows term K is under
- * 1.1·‖Sh‖/(K + 2)!, and ‖W(h)‖ is at least (3 − e)·‖Sh‖: the series cut at K is off by less than
- * 4/(K + 2)! of ‖W(h)‖. K is the first count that puts that under ε/2: 10 in float, 17 in double.
- * The terms of e^{Fh} − I, at most ‖Fh‖/(2ᵏ(k + 1)!), fall faster.
- *
- * That holds for ‖W‖, not for each entry: the far end of a chain of n integrators, with the noise on the
- * other end, has its first term at m = 2(n − 1). Each term after it is at most 1/(k + 1) of the one
- * before, so the count goes on from there to 4·(m + 1)!/(K + 2)! under ε/2: 16 in float at n = 6.
- */
-template<typename T>
-[[nodiscard]] constexpr int van_loan_terms(size_t n = 1) {
-    int terms = 2 * static_cast<int>(n - 1);
-    T   bound = T{4} / static_cast<T>(terms + 2); // 4·(m + 1)!/(terms + 2)!
-    while (bound > eps<T>() * T{0.5}) {
-        ++terms;
-        bound /= static_cast<T>(terms + 2);
-    }
-    return terms;
-}
-
-/**
- * @brief True when adding @p term again would leave every entry of @p sum as it is: |termᵢⱼ| ≤ ¼ε·|sumᵢⱼ|
- *
- * Entry by entry, not by norm: at a short period a chain of integrators has entries of W many
- * orders of magnitude apart (Ts⁵/20 beside Ts for three), and a test on the norm would stop before
- * the small ones have a term at all.
- */
-template<size_t N, typename T>
-[[nodiscard]] constexpr bool series_settled(const Matrix<N, N, T>& term, const Matrix<N, N, T>& sum) {
-    const T* const tp = term.data();
-    const T* const sp = sum.data();
-    for (size_t i = 0; i < N * N; ++i) {
-        if (!(damp::abs(tp[i]) <= damp::abs(sp[i]) * (eps<T>() * T{0.25}))) {
-            return false;
-        }
-    }
-    return true;
 }
 
 /**
@@ -1397,10 +1358,10 @@ template<size_t N, typename T>
  *   T_k = \frac{h}{k + 1} \left( F^\top T_{k-1} + T_{k-1} F \right),
  * @f]
  * and one product gives both halves of a term, the second the first's transpose. The sum ends at the
- * first term too small to change an entry of either sum (series_settled()): at once for F = 0, and
+ * first term too small to change an entry (series_settled()): at once for F = 0, and
  * with every term there is for a nilpotent F, a chain of integrators. A later term has nothing to
  * add then, short of a cancellation inside the sum: an entry's next term is made of the entries'
- * last ones. Where an entry does cancel, the sum runs to van_loan_terms(), by which it has converged
+ * last ones. Where an entry does cancel, the sum runs to series_terms(), by which it has converged
  * for every F and S, so no input leaves it unconverged.
  *
  * In float, a period with @f$ \|F\|_F T_s > 32 @f$ runs in double, and only the result is rounded.
@@ -1474,7 +1435,7 @@ template<size_t N, typename T>
 
     const Matrix<N, N, T> Fh = F * h;
     const Matrix<N, N, T> Fht = Fh.t();
-    Matrix<N, N, T>       Y = Fh; // e^{Fh} − I
+    Matrix<N, N, T>       Y = exp_series(Fh); // e^{Fh} − I
     Matrix<N, N, T>       W{};
     const T               half_h = h * T{0.5};
     for (size_t i = 0; i < N; ++i) {
@@ -1482,16 +1443,13 @@ template<size_t N, typename T>
             W(i, j) = (scaled_S(i, j) + scaled_S(j, i)) * half_h;
         }
     }
-    Matrix<N, N, T> dY = Y;
     Matrix<N, N, T> dW = W;
-    constexpr int   kTerms = van_loan_terms<T>(N);
+    constexpr int   kTerms = series_terms<T>(N);
     for (int k = 1; k <= kTerms; ++k) {
         const Matrix<N, N, T> FtW = Fht * dW;
         dW = (FtW + FtW.t()) * (T{1} / static_cast<T>(k + 1));
-        dY = (Fh * dY) * (T{1} / static_cast<T>(k + 1));
         W = W + dW;
-        Y = Y + dY;
-        if (series_settled(dY, Y) && series_settled(dW, W)) {
+        if (series_settled(dW, W)) {
             break;
         }
     }

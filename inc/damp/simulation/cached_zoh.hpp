@@ -38,7 +38,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/integrator.hpp"
 #include "damp/simulation/simulate.hpp"
@@ -87,16 +86,12 @@ struct CachedZoh {
             return z;
         }
 
-        // Same augmented expm as Exact::evolve — matches exact_lti_step for this h.
-        Matrix<NX + NU, NX + NU, T> M = Matrix<NX + NU, NX + NU, T>::zeros();
-        mat::block<NX, NX>(M, 0, 0) = A;
-        mat::block<NX, NU>(M, 0, NX) = B;
-        const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * step));
-        if (!expM) {
+        const auto motion = detail::held_motion(Matrix<NX, NX + NU, T>(hcat(A, B) * step)); // Exact::evolve's
+        if (!motion) {
             return z;
         }
-        z.Ad = mat::block<NX, NX>(*expM, 0, 0);
-        z.Bd = mat::block<NX, NU>(*expM, 0, NX);
+        z.Ad = mat::block<NX, NX>(*motion, 0, 0);
+        z.Bd = mat::block<NX, NU>(*motion, 0, NX);
         z.success = true;
         return z;
     }

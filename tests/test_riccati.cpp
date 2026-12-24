@@ -1326,10 +1326,10 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
     using test::within_ulps;
 
     TEST_CASE("the series' cap: the first count whose remainder is under ε/2 of ‖W‖") {
-        static_assert(design::detail::van_loan_terms<float>() == 10);
-        static_assert(design::detail::van_loan_terms<double>() == 17);
-        static_assert(design::detail::van_loan_terms<float>(6) == 16); // and past the first term of a chain's far end, 10
-        static_assert(design::detail::van_loan_terms<double>(6) == 23);
+        static_assert(design::detail::series_terms<float>() == 10);
+        static_assert(design::detail::series_terms<double>() == 17);
+        static_assert(design::detail::series_terms<float>(6) == 16); // and past the first term of a chain's far end, 10
+        static_assert(design::detail::series_terms<double>(6) == 23);
     }
 
     TEST_CASE_TEMPLATE("a dense F, over several doublings", T, float, double) {
@@ -1397,7 +1397,7 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
             }
         }
         const Matrix<6, 6> S = Matrix<6, 6>::diagonal({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
-        const auto         W = van_loan_integral(Matrix<6, 6, float>(damp::as<float>(A).t()), damp::as<float>(S), 1.0F);
+        const auto         W = van_loan_integral(damp::as<float>(A).t(), damp::as<float>(S), 1.0F);
         const auto         want = van_loan_integral(Matrix<6, 6>(A.t()), S, 1.0);
         REQUIRE(W.has_value());
         REQUIRE(want.has_value());
@@ -1411,7 +1411,7 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
         // rounding the fourteen doublings doubled in the slow ones: W and Phi were off by 500 and 270 ulps.
         const Matrix V{{1.0, 1.0, 0.0}, {-1.0, 1.0, 1.0}, {0.0, 1.0, 2.0}};
         const Matrix Vi{{1.0, -2.0, 1.0}, {2.0, 2.0, -1.0}, {-1.0, -1.0, 2.0}};
-        REQUIRE(Matrix<3, 3>(V * Vi) == Matrix<3, 3>(Matrix<3, 3>::identity() * 3.0));
+        REQUIRE(V * Vi == Matrix<3, 3>::identity() * 3.0);
         const Matrix<3, 3> F = V * Matrix<3, 3>::diagonal({-8192.0, -1.0, 0.0}) * Vi; // 3 times the modes, exact in float
         const Matrix<3, 3> S = Matrix<3, 3>::diagonal({1.0, 0.25, 0.0625});
         const auto         r = van_loan(damp::as<float>(F), damp::as<float>(S), 0.25F);
