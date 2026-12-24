@@ -115,7 +115,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
 - **Compile-time budget:** a `constexpr` design counts against the compiler's limit on constant evaluation.
   - `-fconstexpr-ops-limit` defaults to 2²⁵ (33,554,432) operations on g++ 14, and `-fconstexpr-steps` to 2²⁰ (1,048,576) steps on clang.
   - For the same design, clang counts about 8 times fewer steps than g++ counts operations.
-  - Every example sketch fits both defaults. The largest, the LQG of `cart_pole`, needs 3.3 M operations on g++. `make` checks each sketch against clang's default, and also `tests/test_linearize_design.cpp`, an LQG of that size on a compile-time `design::linearize`.
+  - Every example sketch fits both defaults. The `Separation` of `servo_cascade` is past clang's, so its SIL checks it, and not its sketch. The largest, the LQG of `cart_pole`, needs 3.3 M operations on g++. `make` checks each sketch against clang's default, and also `tests/test_linearize_design.cpp`, an LQG of that size on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2²⁶) on g++, and its tests set `-fconstexpr-steps=100000000` on clang.
   - The table gives the smallest budget that compiles each design, measured with g++ 14.2 and clang 23 with `-ffast-math` ([#107](https://github.com/Wetmelon/damp/issues/107), [#342](https://github.com/Wetmelon/damp/issues/342), [#419](https://github.com/Wetmelon/damp/issues/419), [#452](https://github.com/Wetmelon/damp/issues/452), [#577](https://github.com/Wetmelon/damp/issues/577)):
@@ -125,6 +125,8 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   | PID by SIMC on an FOPDT | < 0.26 M | < 0.26 M |
   | The same PID with a `Require` | 12 M | 1.9 M |
   | The same PID with a `Require` and a first-order `MeasurementFilter` | 17 M | 2.4 M |
+  | `design::cascade` of a PID in a PID with a `Separation` | 10 M | 1.6 M |
+  | The same with an LQGI (7 states) around the PID | 24 M | 3.2 M |
   | LQR, 2 states | 0.41 M | < 0.26 M |
   | LQI, 4 states, with `InputDelay<3>` and a `StateLimits` (8 states with the integrator) | 7.5 M | 0.82 M |
   | MHE, 4 states, a window of 10 | 3.2 M | 0.39 M |

@@ -157,14 +157,18 @@ template<typename Plant, typename Inner, size_t NX, size_t NU, size_t NY, typena
 struct [[nodiscard]] ClosedLoopModel {
     static constexpr bool about_point = detail::has_point<Point>; ///< Whether a design on it runs about its point
 
-    // No outer design reads plant or inner: they are kept for design::cascade, which runs the inner law
-    // under the outer one, and reaches the innermost of three loops through the plant.
+    // No outer design reads plant, inner, or inner_plant: they are kept for design::cascade, which runs the inner
+    // law under the outer one, reaches the innermost of three loops through the plant, and measures the
+    // inner loop for a Separation.
+    using InnerPlant = detail::inner_plant_of<Plant, Inner, NX, T>::type; ///< inner_plant's type
+
     Plant                     plant{};                             ///< The plant, as given
     Inner                     inner{};                             ///< The inner law's result, as given
     StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
     damp::array<size_t, NU>   references{};                        ///< Inner reference indices driven by the outer command (DrivenReferences)
     damp::array<size_t, NY>   outputs{};                           ///< Plant output indices the outer law reads (OuterOutputs)
     size_t                    inner_ticks{1};                      ///< Inner-loop ticks per outer-loop tick (InnerTicks)
+    InnerPlant                inner_plant{};                       ///< The plant at the inner law's period, its delays in it, from the law's commands to what it reads
     Point                     operating_point{};                   ///< The point: the states (the inner law's at rest there), the driven references as .u and the measured outputs as .y
     bool                      success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus              status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason closing the loop failed
@@ -273,7 +277,7 @@ struct [[nodiscard]] ClosedLoopModel {
  * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
- * @see design::cascade, which runs the outer law and the inner one as one law, on this model's timing
+ * @see design::cascade, which runs the outer law and the inner one as one law, on this model's timing, and with a `Separation` compares their bandwidths
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {
@@ -315,7 +319,7 @@ template<PlantModel P, typename Inner, typename... Opts>
         }
 
         const auto law = damp::as<T>(inner.to_state_space());
-        const auto slow = detail::closed_inner_loop<Inner>(plant, law, *reads, out.references, out.outputs, out.inner_ticks, opts...);
+        const auto slow = detail::closed_inner_loop<Inner>(out.inner_plant, plant, law, *reads, out.references, out.outputs, out.inner_ticks, opts...);
         if (!slow) {
             return detail::set_status(out, slow.status);
         }

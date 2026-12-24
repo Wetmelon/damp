@@ -105,7 +105,8 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     /**
      * @brief The loop misses a margin its design::Require asks for: the gain, phase, or delay margin,
      *        the peak sensitivity Ms, or the disk margin, at the plant's inputs (the result's margins
-     *        say which).
+     *        say which). Or the inner loop of a cascade is not as many times faster than the outer one as its
+     *        design::Separation asks for (the result's separation says how many).
      */
     margins_not_met,
     /**
@@ -283,10 +284,11 @@ inline void non_finite_model() noexcept {
 }
 
 /**
- * @brief Refused: the loop misses a margin its Require asks for.
+ * @brief Refused: the loop misses a margin its Require asks for, or a cascade the ratio of its Separation.
  *
  * The design's result carries the margins it found (its `margins`): retune for more margin, or
- * relax the Require, then check the margins again on the plant the law runs on.
+ * relax the Require, then check the margins again on the plant the law runs on. A cascade's carries the ratio of
+ * its loops' bandwidths (its `separation`): slow the outer loop, or speed up the inner one.
  */
 inline void margins_not_met() noexcept {
     refuse_failed_design();

@@ -375,6 +375,15 @@ TEST_SUITE("Refusals") {
         CHECK(detail::cascade_options_apply<Pid, One>);
         CHECK(detail::cascade_options_apply<Loop>);
         CHECK(!detail::cascade_options_apply<Loop, InnerTicks>);
+        CHECK(detail::cascade_options_apply<Loop, Separation>); // a closed loop has no ratio of its own
+        CHECK(detail::separation_has_loops<Pid, InnerTicks>);
+        CHECK(detail::separation_has_loops<Loop, Separation>);
+        CHECK(!detail::separation_has_loops<Pid, Separation>);
+        CHECK(!detail::separation_has_loops<decltype(cascade(pi, pi)), Separation>);
+        CHECK(detail::separation_measures_outer<Pid, Loop, Separation>);
+        CHECK(detail::separation_measures_outer<decltype(prefilter(pi, lowpass_1st({.cutoff = 1.0}, 0.01))), Loop>); // no ratio asked for
+        CHECK(!detail::separation_measures_outer<decltype(prefilter(pi, lowpass_1st({.cutoff = 1.0}, 0.01))), Loop, Separation>);
+        CHECK(!detail::separation_measures_outer<Tracker, Loop, Separation>); // of another plant: two commands
         CHECK(detail::cascade_commands_fit<Pid, Pid>);
         CHECK(detail::cascade_commands_fit<Regulator, Tracker>);
         CHECK(detail::cascade_commands_fit<Pid, Tracker, One>);
