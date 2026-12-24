@@ -482,6 +482,171 @@ TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active
     }
 }
 
+namespace {
+
+/// The start of the InitialCovariance tests, off the truth, its errors correlated.
+constexpr ColVec kGuess{0.4, -0.3};
+constexpr Matrix kGuessP0{{0.5, 0.1}, {0.1, 0.3}};
+constexpr double kGuessTol = 2e-6;  ///< The window's δ, in double
+constexpr double kGuessTolF = 2e-3; ///< And in float its Hessian's condition
+
+/// What an InitialCovariance's case compares.
+struct GuessCase {
+    double y_op = 0.0;          ///< The reading at the point
+    double u_op = 0.0;          ///< The input there
+    bool   known_state = false; ///< P₀ has a variance of 0: reset(x0, P0) in float adds float's √ε of the largest to it, a design in double its own
+    bool   late = false;        ///< The readings are late: after a restart those taken before the first sample are not used, as a KalmanFilter uses them
+};
+
+/// The cart with a load, a late command, and a point.
+constexpr design::InputDisturbance  kGuessLoad{.walk = 1e-2};
+constexpr design::OperatingPoint    kGuessPoint{.x = ColVec{4.0, 0.0}, .u = ColVec{0.5}, .y = ColVec{4.0}};
+constexpr design::CustomDisturbance kGuessPlantLoad{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}, .walk = 1e-2};
+
+/// The largest gap over @p ticks between two estimators of the cart, the first tick with a predict or without: @p b may be a KalmanFilter.
+template<typename A, typename B>
+double guess_gap(A& a, B& b, bool predict_first, double y_op = 0.0, double u_op = 0.0, size_t ticks = 24) {
+    using T = A::Result::scalar;
+    double worst = 0.0;
+    for (size_t k = 0; k < ticks; ++k) {
+        if (k > 0 || predict_first) {
+            const ColVec<1, T> u{static_cast<T>(u_op + (0.3 * damp::sin(0.7 * static_cast<double>(k))))};
+            a.predict(u);
+            b.predict(u);
+        }
+        const ColVec<1, T> y{static_cast<T>(y_op + 0.1 + (0.3 * noise(k)))};
+        a.update(y);
+        b.update(y);
+        CHECK(a.last_status() == UpdateStatus::ok);
+        for (size_t i = 0; i < a.state().size(); ++i) {
+            worst = damp::max(worst, damp::abs(static_cast<double>(a.state()(i) - b.state()(i))));
+        }
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE_TEMPLATE("An InitialCovariance starts an MHE as reset(x0, P0) does, and a KalmanFilter of the same options, and reset() returns to it (#707)", T, double, float) {
+    constexpr bool kFloat = sizeof(T) == 4;
+    const double   tol = kFloat ? kGuessTolF : kGuessTol;
+    const auto     check = [&](const auto& x0, const auto& P0, const GuessCase& c, const auto&... opts) {
+        const double                    reset_tol = (kFloat && c.known_state) ? 5e-2 : tol;
+        const design::InitialEstimate   start{x0};
+        const design::InitialCovariance known{.P0 = P0};
+        const auto                      art = design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}, start, known, opts...);
+        const auto                      filter = design::kalman(kCart, kTs, kCartNoise, start, known, opts...);
+        REQUIRE(art.success);
+        REQUIRE(damp::as<T>(art).success);
+        for (const bool predict_first : {true, false}) {
+            CAPTURE(predict_first);
+            MHE est{damp::as<T>(art)};
+            CHECK((damp::as<double>(est.state()) - x0).norm() < tol);
+            for (const bool restarted : {false, true}) { // from its construction, then from reset() after the ticks before it
+                CAPTURE(restarted);
+                MHE          by_reset{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}, opts...))};
+                KalmanFilter kf{damp::as<T>(filter)};
+                REQUIRE(by_reset.reset(damp::as<T>(x0), damp::as<T>(P0)));
+                CHECK(guess_gap(est, by_reset, predict_first, c.y_op, c.u_op) < reset_tol);
+                est.reset();
+                CHECK((c.late || guess_gap(est, kf, predict_first, c.y_op, c.u_op) < tol));
+                est.reset();
+            }
+            //! reset(x0) moves the estimate alone: the covariance is the design's again, as a KalmanFilter's
+            KalmanFilter kf{damp::as<T>(filter)};
+            auto         elsewhere = damp::as<T>(x0);
+            elsewhere(0) += T{1};
+            REQUIRE(est.reset(elsewhere));
+            REQUIRE(kf.reset(elsewhere));
+            CHECK((c.late || guess_gap(est, kf, predict_first, c.y_op, c.u_op) < tol));
+        }
+    };
+    SUBCASE("the plant alone") {
+        check(kGuess, kGuessP0, {});
+    }
+    SUBCASE("a state P0 holds as known") {
+        check(kGuess, diag(0.5, 0.0), {.known_state = true});
+    }
+    SUBCASE("a late command, which the estimator holds, and a load, about a point") {
+        check(ColVec{4.4, -0.3, 0.5, 0.1}, diag(0.5, 0.3, 0.0, 0.2), {.y_op = 4.0, .u_op = 0.5}, design::InputDelay{0.05}, kGuessPlantLoad, kGuessPoint);
+    }
+    SUBCASE("a late command that the load adds to, which the window estimates") {
+        check(ColVec{0.4, -0.3, 0.0, 0.1}, diag(0.5, 0.3, 0.1, 0.2), {}, design::InputDelay{0.05}, kGuessLoad);
+    }
+    SUBCASE("a late reading") {
+        check(ColVec{0.4, -0.3, 0.4}, Matrix{{0.5, 0.1, 0.5}, {0.1, 0.3, 0.1}, {0.5, 0.1, 0.6}}, {.late = true}, design::OutputDelay{0.05});
+    }
+}
+
+namespace {
+
+inline constexpr auto kGuessed = design::mhe<4>(kCart, kTs, kCartNoise, design::RecursiveArrival{}, design::InitialEstimate{kGuess}, design::InitialCovariance{.P0 = kGuessP0});
+inline constexpr auto kUnguessed = design::mhe<4>(kCart, kTs, kCartNoise, design::RecursiveArrival{}, design::InitialEstimate{kGuess});
+
+/// The estimate of a tank's level from a guess of 1 with a variance of 0.01, after a reading of 0.5 with a variance of 0.0025.
+constexpr double first_level() {
+    MHE est{design::mhe<4>(kTank, kTankNoise, design::RecursiveArrival{}, design::InitialEstimate{1.0}, design::InitialCovariance{.P0 = 0.01})};
+    est.update(ColVec{0.5});
+    est.reset();
+    est.update(ColVec{0.5});
+    return est.state()(0);
+}
+
+} // namespace
+
+TEST_CASE("Law<kRes, T> of a constexpr design::mhe with an InitialCovariance starts from it on every store, at no cost in RAM (#707)") {
+    static_assert(damp::abs(first_level() - 0.6) < 1e-7); // 1 + (0.5 − 1)·P₀/(P₀ + R)
+    static_assert(kGuessed.success && decltype(kGuessed)::shape.start_covariance() && !decltype(kUnguessed)::shape.start_covariance());
+    static_assert(sizeof(Law<kGuessed, float>) == sizeof(Law<kUnguessed, float>));
+    static_assert(sizeof(Law<kGuessed, float>::Dense) == sizeof(Law<kUnguessed, float>::Dense));
+
+    const auto check = [](auto est) {
+        CHECK((est.arrival_covariance() - kGuessP0.as<float>()).norm() < 1e-4F);
+        MHE by_reset{kUnguessed.as<float>()};
+        REQUIRE(by_reset.reset(kGuess.as<float>(), kGuessP0.as<float>()));
+        CHECK(guess_gap(est, by_reset, true) < kGuessTolF);
+        est.reset();
+        CHECK((est.arrival_covariance() - kGuessP0.as<float>()).norm() < 1e-4F);
+    };
+    check(Law<kGuessed, float>{});
+    check(Law<kGuessed, float>::Tunable{});
+    check(Law<kGuessed, float>::Dense{kGuessed.as<float>()});
+}
+
+TEST_CASE_TEMPLATE("design::mhe refuses the P0 that reset(x0, P0) refuses, and says which it is (#707)", T, double, float) {
+    using design::DesignStatus;
+    //! One reading of two states: a loose P₀ leaves the other direction below the reading's rounding
+    constexpr bool                     kFloat = sizeof(T) == 4;
+    const StateSpace<2, 1, 1, T>       cart{.A = kCart.A.as<T>(), .B = kCart.B.as<T>(), .C = {{T{1}, T{0.5}}}};
+    const design::KalmanNoise<2, 1, T> noise{.Q = kCartNoise.Q.as<T>(), .R = static_cast<T>(kFloat ? 1e-4 : 1e-8)};
+    const MHE                          plain{design::mhe<6>(cart, static_cast<T>(kTs), noise, design::RecursiveArrival{})};
+    REQUIRE(plain.valid());
+    const auto status = [&](const Matrix<2, 2, T>& P0) {
+        const auto art = design::mhe<6>(cart, static_cast<T>(kTs), noise, design::RecursiveArrival{}, design::InitialCovariance{.P0 = P0});
+        MHE        restarted = plain;
+        CHECK(art.success == restarted.reset(ColVec<2, T>{}, P0));
+        CHECK(MHE{art}.valid() == art.success);
+        return art.status;
+    };
+    CHECK(status(Matrix<2, 2, T>{{T{1}, T{0}}, {T{0}, T{1}}}) == DesignStatus::ok);
+    CHECK(status(Matrix<2, 2, T>{}) == DesignStatus::invalid_parameter); // no variance at all: no weight, as reset(x0, P0) has it
+    CHECK(status(Matrix<2, 2, T>{{T{1}, T{0}}, {T{0}, T{-1}}}) == DesignStatus::invalid_parameter);
+    CHECK(status(Matrix<2, 2, T>{{T{1}, T{0.5}}, {T{0}, T{1}}}) == DesignStatus::invalid_parameter);
+    CHECK(status(Matrix<2, 2, T>{{runtime_nan<T>(), T{0}}, {T{0}, T{1}}}) == DesignStatus::invalid_parameter);
+    CHECK(status(Matrix<2, 2, T>{{runtime_inf<T>(), T{0}}, {T{0}, T{1}}}) == DesignStatus::invalid_parameter);
+    const T loose = static_cast<T>(kFloat ? 1e5 : 1e10);
+    CHECK(status(Matrix<2, 2, T>{{loose, T{0}}, {T{0}, loose}}) == DesignStatus::singular);
+}
+
+TEST_CASE("A design::mhe in double whose P0 float loses is refused in float, never started from another (#707)") {
+    const StateSpace<2, 1, 1> cart{.A = kCart.A, .B = kCart.B, .C = {{1.0, 0.5}}};
+    const auto                art = design::mhe<6>(cart, kTs, design::KalmanNoise<2, 1>{.Q = kCartNoise.Q, .R = 1e-4}, design::RecursiveArrival{}, design::InitialCovariance{.P0 = diag(1e5, 1e5)});
+    REQUIRE(art.success);
+    CHECK(art.as<float>().status == design::DesignStatus::singular);
+    CHECK_FALSE(MHE{art.as<float>()}.valid());
+    CHECK(design::mhe<6>(cart, kTs, design::KalmanNoise<2, 1>{.Q = kCartNoise.Q, .R = 1e-4}, design::RecursiveArrival{}, design::InitialCovariance{.P0 = diag(1.0, 1.0)}).as<float>().success);
+}
+
 TEST_CASE("A window still filling holds the limits where it has a sample, and reads the prior where it has none") {
     //! The hard floor, under readings below it from the first tick; a solver that factors H itself too.
     const auto art = design::mhe<8>(kTank, kTankNoise, kHardLevel);

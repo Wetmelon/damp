@@ -359,7 +359,7 @@ KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
 
 /**
  * @struct InitialCovariance
- * @brief Starts the recursive Kalman filter from the error covariance given.
+ * @brief Starts a recursive Kalman filter, or a moving-horizon estimator, from the error covariance given.
  *
  * `KalmanFilter` (`Law<kRes, T>::Recursive`) starts from P₀, and its `reset()` returns to it, with
  * the estimate an InitialEstimate gives. Write it as `InitialCovariance{.P0 = diag(1.0, 0.1)}`: the
@@ -373,7 +373,12 @@ KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
  * Left out there, P₀ is the identity. One that is not a covariance does not compile there when constant-evaluated,
  * and at run time the filter is not `valid()`.
  *
- * Only a recursive filter reads it. The fixed-gain observer (`FixedGainObserver`, an observer's
+ * On `design::mhe` it goes with a RecursiveArrival, whose covariance starts from P₀ in place of P∞, and
+ * `MHE::reset()` returns to it. Without a RecursiveArrival it does not compile. The size is the same, one row
+ * per state of the design's model. A P₀ too large for the scalar to weigh beside the first reading is refused
+ * too, with `DesignStatus::singular`. P₀'s factor takes the place of P∞'s in the design, so it costs no RAM.
+ *
+ * Only an estimator that propagates its covariance reads it. The fixed-gain observer (`FixedGainObserver`, an observer's
  * `Law<kRes, T>`, and the filter of an LQG or an MPC) runs the steady-state gain and holds no
  * covariance, so P₀ costs it nothing. The recursive filter on members holds P₀'s factor for
  * `reset()`, NX × NX entries; on a `constexpr` design's `Law<kRes, T>::Recursive` it is a constant
@@ -381,12 +386,12 @@ KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
  *
  * @note Compare with the P0 of MATLAB®'s Kalman Filter block, its initial estimate error covariance.
  *
- * @tparam N The filter's states
+ * @tparam N The states of the estimator's model
  * @tparam T The scalar, which the design converts to the plant's
  */
 template<size_t N = 1, typename T = double>
 struct InitialCovariance {
-    static constexpr size_t states = N;          ///< The filter's states
+    static constexpr size_t states = N;          ///< The states of the estimator's model
     using option_kind = kind::InitialCovariance; ///< Design option kind
     // Left out, P0 does not compile: detail::required_initial_covariance is its default member initializer.
     Matrix<N, N, T> P0 = detail::required_initial_covariance<Matrix<N, N, T>>(); ///< The covariance of the initial estimate's error, N × N, positive semidefinite (required), in the states' units squared

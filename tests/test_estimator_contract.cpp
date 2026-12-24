@@ -324,6 +324,17 @@ constexpr auto mhe_design(double s) {
 template<Axes A>
 inline constexpr auto kMhe = mhe_design<A>(0.0);
 
+/** @brief The same estimator from a covariance: a RecursiveArrival, and its InitialCovariance. */
+template<Axes A>
+constexpr auto recursive_mhe_design(double s) {
+    return with_axes<A, 1>(s, [](auto... os) {
+        const design::InitialCovariance start{.P0 = 0.25 * Matrix<kStates<A> + kLoads<A>, kStates<A> + kLoads<A>>::identity()};
+        return design::mhe<3>(kCart, kTs, kNoise, design::RecursiveArrival{}, start, os...);
+    });
+}
+template<Axes A>
+inline constexpr auto kRecursiveMhe = recursive_mhe_design<A>(0.0);
+
 enum class LawKind { lqg,
                      lqgi,
                      mpc };
@@ -487,6 +498,25 @@ struct Horizon {
             Deployed<T>                 law;
             typename Deployed<T>::Dense dense{damp::as<T>(kMhe<A>)};
             run(law, dense);
+        }
+    };
+};
+
+/** @brief The MHE of design::mhe with a RecursiveArrival and an InitialCovariance: its Law, its ::Tunable, and ::Dense. */
+struct RecursiveHorizon {
+    template<Axes A>
+    struct Case : CaseBase<A, kLoads<A>> {
+        template<typename T>
+        using Deployed = Law<kRecursiveMhe<A>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return recursive_mhe_design<A>(s); }
+        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        template<typename T>
+        static constexpr void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kRecursiveMhe<A>)};
+            run(law, tunable, dense);
         }
     };
 };
@@ -1511,6 +1541,7 @@ using TimeVaryingFilters = cases_of<TimeVarying, kPointless>;
 using KalmanTables = cases_of<Table<Spec::kalman>, kCovering>;
 using PlacedTables = cases_of<Table<Spec::poles>, kCovering>;
 using Horizons = cases_of<Horizon, kPairwise>;
+using RecursiveHorizons = cases_of<RecursiveHorizon, kCovering>;
 using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
 using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
 using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
@@ -1543,6 +1574,9 @@ TEST_CASE_TEMPLATE_APPLY(time_varying_filter, TimeVaryingFilters);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE, every pair of options", C, horizon) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(horizon, Horizons);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE from a covariance, with a RecursiveArrival", C, recursive_horizon) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(recursive_horizon, RecursiveHorizons);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an LQG's filter, through the law", C, lqg_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(lqg_filter, LqgFilters);
@@ -1691,6 +1725,7 @@ TEST_CASE("The estimator contract: a store with an option left out is no larger 
     check_pays_for_use(static_cast<KalmanTables*>(nullptr));
     check_pays_for_use(static_cast<PlacedTables*>(nullptr));
     check_pays_for_use(static_cast<Horizons*>(nullptr));
+    check_pays_for_use(static_cast<RecursiveHorizons*>(nullptr));
     check_pays_for_use(static_cast<LqgFilters*>(nullptr));
     check_pays_for_use(static_cast<LqgiFilters*>(nullptr));
     check_pays_for_use(static_cast<MpcFilters*>(nullptr));

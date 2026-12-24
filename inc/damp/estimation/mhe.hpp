@@ -207,6 +207,14 @@ namespace design {
  *   states, then the input delay states, the late readings', and d. About an operating point it is
  *   absolute, and `set_operating_point` leaves it where it is. Left out, the estimate starts from 0, or
  *   the point about one, wherever it is.
+ * - `InitialCovariance`: the covariance the arrival starts from in place of P∞, and `MHE::reset()` returns
+ *   to: the `P0` of `reset(x0, P0)`, one row per state of the design's model, as in InitialEstimate. It needs
+ *   a RecursiveArrival, else it does not compile: without one P∞ weights the arrival on every tick. With no
+ *   limit active the estimate is then that of a KalmanFilter started from the same P₀. The rows of an
+ *   InputDelay's states are not read, since the inputs applied are known. √ε of each variance is added to it,
+ *   as to the noise. A P₀ so large that its weight is lost in the rounding of what the first reading says
+ *   (above about 1/ε of that reading's variance, 10¹⁵ in `double` and 10⁷ in `float`, where it reads a mix of
+ *   states) is refused in the scalar that loses it: a `double` design can succeed and its `.as<float>()` fail.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `mhe<NH>(plant, Ts, …)`.
@@ -216,13 +224,15 @@ namespace design {
  *   positive definite.
  * - `bad_index_lists`: an index in StateLimits is past the plant's states or listed twice.
  * - `invalid_parameter`: an end of a StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower
- *   end is above its upper one; the budget is `QPIterations{0}`; or the operating point or the
- *   InitialEstimate has an entry that is not finite.
+ *   end is above its upper one; the budget is `QPIterations{0}`; the operating point or the
+ *   InitialEstimate has an entry that is not finite; or an InitialCovariance is not finite, not
+ *   symmetric, not positive semidefinite, or 0 in every entry, which leaves the arrival no weight.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
  * - `singular`: P∞ or the window Hessian is not positive definite, the full window's or a shorter one's while
- *   the window fills; on `.as<U>()`, a window factor that does not hold in U, as where the noise leaves two
- *   states known to be equal, and `Law<kRes, U>` then does not compile.
+ *   the window fills; an InitialCovariance is so large that the design's scalar loses its weight; on
+ *   `.as<U>()`, a window factor or an InitialCovariance's weight that does not hold in U, as where the noise
+ *   leaves two states known to be equal, and `Law<kRes, U>` then does not compile.
  * - `not_converged`: the DARE of the arrival filter does not converge. That filter is the one
  *   `design::kalman` designs, and its other refusals come through as they are.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
@@ -271,7 +281,7 @@ namespace design {
  *
  * @note Compare with MATLAB®'s nlmhe / nlmheMultistage restricted to the linear case, with
  *       mhestate's bounds as a hard StateLimits.
- * @see StateLimits, QPIterations, RecursiveArrival, damp::MHE, design::kalman
+ * @see StateLimits, QPIterations, RecursiveArrival, InitialCovariance, damp::MHE, design::kalman
  * @see "Constrained State Estimation for Nonlinear Discrete-Time Systems: Stability and Moving
  *      Horizon Approximations" (Rao, Rawlings & Mayne, 2003)
  * @see "Predictive Control with Constraints" (Maciejowski, 2002), §3.4: the soft constraints
@@ -434,9 +444,9 @@ struct MheMembers {
  * @par Start-up
  * The window grows from the first sample to its NH + 1, and is the full-information estimator until
  * then. The prior of its first state is the seed (the design's InitialEstimate, else 0 or the point,
- * or reset(x0)'s) taken over the period to that sample. Its covariance is P∞, or with a RecursiveArrival the P₀ of reset(x0, P0). With no limit active
- * the estimate is therefore the Kalman filter's from the same start on every tick, not only once the
- * window is full: the steady-state filter's, or a KalmanFilter's with a RecursiveArrival. A seed that is
+ * or reset(x0)'s) taken over the period to that sample. Its covariance is P∞, or with a RecursiveArrival the
+ * P₀ of the design's InitialCovariance or of reset(x0, P0). With no limit active the estimate is therefore
+ * the Kalman filter's from the same start on every tick, not only once the window is full: the steady-state filter's, or a KalmanFilter's with a RecursiveArrival. A seed that is
  * far off is held as if known to P∞, as the steady-state filter holds it. Where the start is uncertain,
  * give it a P₀. The QP keeps its size while the window fills: the states without a sample are uncoupled
  * from the rest and unbounded. The design holds the Hessian's factor for each length of the window, and with
@@ -573,7 +583,7 @@ private:
         Matrix<NXW, NXW, T>              weight{};     ///< The factor √2·S⁻ᵀ of the weight 2P⁻¹ in force, upper triangular
         Matrix<NXW, NXW, T>              S{};          ///< The covariance's factor, P = S Sᵀ
         detail::ReadingNoiseScale<NY, T> scale{};      ///< The reciprocals of the reading factor's pivots, taken once: what the measurement update multiplies by
-        bool                             given{false}; ///< The seed has a covariance of its own: P₀ (reset(x0, P0)), or the estimate's (set_state)
+        bool                             given{false}; ///< The seed has a covariance of its own: P₀ (an InitialCovariance, or reset(x0, P0)), or the estimate's (set_state)
     };
     using Arrival = detail::maybe<kRecursive, HeldArrival, detail::MheSlot::mhe_arrival>; ///< With a RecursiveArrival; without one the arrival's covariance and its weight are the design's
 
@@ -864,7 +874,7 @@ public:
      * @brief Restarts the estimator from the state `x0`, and forgets the window.
      *
      * The state is that of the design's model, as `state()` reports it: the input delay states are the inputs
-     * applied before the restart.
+     * applied before the restart. A RecursiveArrival starts again from the design's covariance, as in `reset()`.
      *
      * @param x0 The state of the design's model, as `state()` reports it.
      * @return True when the estimator restarted. False, with nothing changed, for an entry that is not finite,
@@ -903,24 +913,7 @@ public:
         if (!valid_ || !detail::entries_finite(deviation(x0))) {
             return false;
         }
-        Matrix<NXW, NXW, T> Pw{};
-        for (size_t r = 0; r < NXW; ++r) { // a covariance: the same about any point
-            for (size_t c = 0; c < NXW; ++c) {
-                Pw(r, c) = P0(model_index(r), model_index(c)) / (art().scale_state(r) * art().scale_state(c));
-            }
-        }
-        if (!detail::symmetric_finite(Pw)) {
-            return false; // the factor reads the lower triangle alone
-        }
-        T              largest{0};
-        ColVec<NXW, T> size{};
-        for (size_t i = 0; i < NXW; ++i) {
-            largest = damp::max(largest, Pw(i, i));
-        }
-        for (size_t i = 0; i < NXW; ++i) {
-            size(i) = (Pw(i, i) > T{0}) ? Pw(i, i) : largest; // a state P₀ holds as known: the largest, in the window's units
-        }
-        const auto S = mat::cholesky(detail::with_variance_floor(Pw, size));
+        const auto S = detail::mhe_start_factor<Shape>(P0, art().scale_state);
         if (!S) {
             return false;
         }
@@ -938,8 +931,8 @@ public:
      * @brief Restarts the estimator from its start: the design's InitialEstimate, or else 0 (the point, about
      *        one), and forgets the window, the last input, and the statuses.
      *
-     * A RecursiveArrival starts again from the design's steady-state covariance, as after construction.
-     * `reset(x0)` restarts it elsewhere.
+     * A RecursiveArrival starts again from the design's covariance, as after construction: its
+     * InitialCovariance's P₀, or else the steady-state one. `reset(x0)` restarts it elsewhere.
      */
     constexpr void reset() {
         restart();
@@ -1115,12 +1108,17 @@ private:
     /** @brief The maps a tick multiplies by, under their names in the design: its matrices, or on constants of the type their nonzeros. */
     [[nodiscard]] constexpr decltype(auto) maps() const { return Slots::maps(art_); }
 
-    /** @brief The arrival covariance of the design @p result, P∞, and its weight. */
+    /** @brief The arrival covariance the design @p result starts from, P∞ or an InitialCovariance's P₀, and its weight. */
     template<typename Data>
     [[nodiscard]] static constexpr HeldArrival arrival_of(const Data& result)
         requires kRecursive
     {
-        return {.weight = weight_factor(result.arrival_factor), .S = result.arrival_factor, .scale = detail::reading_noise_scale(result.reading_factor)};
+        return {
+            .weight = detail::arrival_weight_factor(result.arrival_factor),
+            .S = result.arrival_factor,
+            .scale = detail::reading_noise_scale(result.reading_factor),
+            .given = Shape.start_covariance(),
+        };
     }
 
     // ---- the solver ---------------------------------------------------------------------
@@ -1180,8 +1178,8 @@ private:
      *        period to it when an input was applied since the restart (predict), else the seed
      *        itself, as a KalmanFilter's first update has it
      *
-     * The prior's covariance is P∞, what the steady-state filter gives a prediction, or the P₀ of
-     * reset(x0, P0) taken over the same period, or P₀'s own weight where that one is refused. An input
+     * The prior's covariance is P∞, what the steady-state filter gives a prediction, or the P₀ of an
+     * InitialCovariance or of reset(x0, P0) taken over the same period, or P₀'s own weight where that one is refused. An input
      * that is not finite is refused, and the seed stands; last_arrival_status() reports both.
      */
     constexpr void start(const ColVec<NY, T>& y, const ColVec<NUW, T>& uw) {
@@ -1239,25 +1237,6 @@ private:
     }
 
     /**
-     * @brief The factor √2·S⁻ᵀ of the arrival weight 2(S Sᵀ)⁻¹, upper triangular: @p S the covariance's
-     *        factor, each S(i, i) finite and positive
-     */
-    static constexpr Matrix<NXW, NXW, T> weight_factor(const Matrix<NXW, NXW, T>& S) {
-        Matrix<NXW, NXW, T> W{};
-        for (size_t j = 0; j < NXW; ++j) { // row j of √2·S⁻¹, from the rows above it
-            const T inv = T{1} / S(j, j);
-            for (size_t i = 0; i <= j; ++i) {
-                T s = (i == j) ? damp::numbers::sqrt2_v<T> : T{0};
-                for (size_t k = i; k < j; ++k) {
-                    s -= S(j, k) * W(i, k);
-                }
-                W(i, j) = s * inv;
-            }
-        }
-        return W;
-    }
-
-    /**
      * @brief The arrival weight of the factor @p S into force, with the block of H's factor for window
      *        state @p first, the first with a sample: false, and the weight in force kept, when it is not
      *        finite or refactor() refuses it
@@ -1265,16 +1244,11 @@ private:
     [[nodiscard]] constexpr bool weigh_arrival(const Matrix<NXW, NXW, T>& S, size_t first)
         requires kRecursive
     {
-        for (size_t i = 0; i < NXW; ++i) {
-            if (!damp::finite_positive(S(i, i))) {
-                return false; // a direction of no variance: no weight
-            }
-        }
-        const Matrix<NXW, NXW, T> weight = weight_factor(S);
-        if (!mat::all_of(weight, [](T v) { return damp::isfinite(v); }) || !refactor(weight, first)) {
+        const auto weight = detail::arrival_weight(S);
+        if (!weight || !refactor(*weight, first)) {
             return false;
         }
-        arrival_.weight = weight;
+        arrival_.weight = *weight;
         if constexpr (kFactorsStart) {
             start_.factors = true;
         }
@@ -1312,37 +1286,18 @@ private:
      *        sample: the factor of that state's block, the one that changes (detail::WindowFactor), or
      *        for a solver that factors H itself H
      *
-     * The factor is [@p weight, G] triangularized, G Gᵀ = Πₖ what the readings say of the state. The sum
-     * weight + Πₖ is never formed: in float it lost a pivot where the states are close to dependent, and
-     * the window then refused its first readings (#778). An error of rounding is relative to a row of
-     * [@p weight, G], so the weight keeps the digits that P has.
-     *
-     * The gradient is another matter. It holds what the readings say as a sum, rounded at ε of it, and a
-     * pivot below that lets the rounding through as an estimate: a P₀ far above what one reading leaves
-     * gave estimates out by orders of magnitude. So a pivot has to stand above √ε of the state's row of G.
-     *
-     * @return false, nothing changed, where one does not (known before the solve only on the window's own
-     *         factor): the updates then solve nothing until it does (solve_window)
+     * @return false, nothing changed, where it does not factor (detail::first_state_factor), known before
+     *         the solve only on the window's own factor: the updates then solve nothing until it does (solve_window)
      */
     [[nodiscard]] constexpr bool refactor(const Matrix<NXW, NXW, T>& weight, size_t first)
         requires kRecursive
     {
         if constexpr (kFactorsStart) {
-            const Matrix<NXW, NXW, T>&    readings = art().window.first[first];
-            detail::HessianFactor<NXW, T> start{.L = weight};
-            detail::sqrt_add_noise(start.L, readings);
-            for (size_t i = 0; i < NXW; ++i) {
-                T said{0}; // Πₖ(i, i)
-                for (size_t j = 0; j <= i; ++j) {
-                    said += readings(i, j) * readings(i, j);
-                }
-                const T pivot = start.L(i, i);
-                if (!damp::finite_positive(pivot) || pivot * pivot <= eps<T>() * said) {
-                    return false;
-                }
-                start.L(i, i) = T{1} / pivot;
+            const auto start = detail::first_state_factor(weight, art().window.first[first]);
+            if (!start) {
+                return false;
             }
-            start_.factor = start;
+            start_.factor = *start;
         } else {
             form_hessian(weight * weight.transpose(), first);
         }
@@ -1632,12 +1587,13 @@ private:
         return S;
     }
 
-    /** @brief Forget the window, the estimate, the held input, and the statuses, and take the design's arrival weight again: reset() without the seed. */
+    /** @brief Forget the window, the estimate, the held input, and the statuses, and take the design's arrival covariance and its weight again: reset() without the seed. */
     constexpr void restart() {
         forget_window();
         if constexpr (kRecursive) {
             arrival_.S = art().arrival_factor;
-            arrival_.weight = weight_factor(art().arrival_factor); // H is factored with the next sample, the first of the window
+            arrival_.weight = detail::arrival_weight_factor(art().arrival_factor); // H is factored with the next sample, the first of the window
+            arrival_.given = Shape.start_covariance();
         }
     }
 
@@ -1872,7 +1828,7 @@ struct MheConstants {
         // the rows and the factors
         static constexpr auto A_con = kQp.A_con;                   ///< The constraint rows
         static constexpr auto window = kQp.window;                 ///< The factor of the window's Hessian
-        static constexpr auto arrival_factor = kQp.arrival_factor; ///< The factor of P∞
+        static constexpr auto arrival_factor = kQp.arrival_factor; ///< The factor of the covariance the arrival starts from, P∞ or P₀
         static constexpr auto process_factor = kQp.process_factor; ///< The factor of Q (with a RecursiveArrival)
         static constexpr auto reading_factor = kQp.reading_factor; ///< The factor of R (with a RecursiveArrival)
 

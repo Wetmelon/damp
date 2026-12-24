@@ -21,10 +21,12 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/mhe_shape.hpp" // IWYU pragma: export
 #include "damp/law.hpp"                  // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
@@ -267,6 +269,85 @@ constexpr Matrix<N, N, T> mhe_first_block(const Result& art) {
 }
 
 /**
+ * @brief The factor √2·S⁻ᵀ of the arrival weight 2(S Sᵀ)⁻¹, upper triangular: @p S the covariance's
+ *        factor, each S(i, i) finite and positive
+ */
+template<size_t N, typename T>
+constexpr Matrix<N, N, T> arrival_weight_factor(const Matrix<N, N, T>& S) {
+    Matrix<N, N, T> W{};
+    for (size_t j = 0; j < N; ++j) { // row j of √2·S⁻¹, from the rows above it
+        const T inv = T{1} / S(j, j);
+        for (size_t i = 0; i <= j; ++i) {
+            T s = (i == j) ? damp::numbers::sqrt2_v<T> : T{0};
+            for (size_t k = i; k < j; ++k) {
+                s -= S(j, k) * W(i, k);
+            }
+            W(i, j) = s * inv;
+        }
+    }
+    return W;
+}
+
+/** @brief The weight of an arrival covariance of factor @p S (arrival_weight_factor): none where a direction has no variance, or an entry of the weight is not finite. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> arrival_weight(const Matrix<N, N, T>& S) {
+    for (size_t i = 0; i < N; ++i) {
+        if (!damp::finite_positive(S(i, i))) {
+            return damp::nullopt;
+        }
+    }
+    const Matrix<N, N, T> weight = arrival_weight_factor(S);
+    if (!mat::all_of(weight, [](T v) { return damp::isfinite(v); })) {
+        return damp::nullopt;
+    }
+    return weight;
+}
+
+/**
+ * @brief The factor of the block of the window's first state, Mₐ + Πₖ: from the factor @p weight of its
+ *        arrival weight Mₐ (arrival_weight) and the factor @p readings of what the readings say of it, Πₖ
+ *        (WindowFactor::first)
+ *
+ * It is [@p weight, @p readings] triangularized. The sum Mₐ + Πₖ is never formed: in float it lost a pivot
+ * where the states are close to dependent, and the window then refused its first readings (#778). An error of
+ * rounding is relative to a row of [@p weight, @p readings], so the weight keeps the digits that P has.
+ *
+ * The gradient is another matter. It holds what the readings say as a sum, rounded at ε of it, and a
+ * pivot below that lets the rounding through as an estimate: a P₀ far above what one reading leaves
+ * gave estimates out by orders of magnitude. So a pivot has to stand above √ε of the state's row of
+ * @p readings.
+ *
+ * @return None where one does not
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<HessianFactor<N, T>> first_state_factor(const Matrix<N, N, T>& weight, const Matrix<N, N, T>& readings) {
+    HessianFactor<N, T> start{.L = weight};
+    sqrt_add_noise(start.L, readings);
+    for (size_t i = 0; i < N; ++i) {
+        T said{0}; // Πₖ(i, i)
+        for (size_t j = 0; j <= i; ++j) {
+            said += readings(i, j) * readings(i, j);
+        }
+        const T pivot = start.L(i, i);
+        if (!damp::finite_positive(pivot) || pivot * pivot <= eps<T>() * said) {
+            return damp::nullopt;
+        }
+        start.L(i, i) = T{1} / pivot;
+    }
+    return start;
+}
+
+/**
+ * @brief Whether the covariance the design @p art starts from, of factor `arrival_factor`, weighs the first
+ *        sample of a window: the test of MHE::reset(x0, P0), in the scalar of @p art
+ */
+template<typename Result>
+[[nodiscard]] constexpr bool mhe_start_holds(const Result& art) {
+    const auto weight = arrival_weight(art.arrival_factor);
+    return weight && first_state_factor(*weight, art.window.first[Result::shape.nh]);
+}
+
+/**
  * @brief Whether the window factor of a design holds in the scalar it was converted to, @p out: the blocks
  *        converted from the design's factor have finite pivots, and the first state's of a full window still
  *        factors in that scalar
@@ -314,6 +395,7 @@ using ::damp::detail::mhe_arrived_readings;
 using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
+using ::damp::detail::mhe_start_holds;
 using ::damp::detail::MHELimits;
 using ::damp::detail::WindowFactor;
 
@@ -329,7 +411,8 @@ namespace design {
  * Without this option the arrival weight is P∞⁻¹, the inverse of the steady-state Kalman covariance,
  * and the QP's Hessian and its factor are constant. With it the runtime carries the arrival
  * covariance P as a lower-triangular factor S, P = S Sᵀ. P starts from the design's P∞, or from the
- * P₀ given to `MHE::reset(x0, P0)`, and takes one Kalman step each time a sample leaves the window:
+ * P₀ of an InitialCovariance beside it or of `MHE::reset(x0, P0)`, and takes one Kalman step each time a
+ * sample leaves the window:
  * @f[
  *   P^+ = P - P C^\top (C P C^\top + R)^{-1} C P, \qquad P \leftarrow A P^+ A^\top + Q .
  * @f]
@@ -348,9 +431,9 @@ namespace design {
  * converges to P∞ from any P₀. Started at P∞, it gives the steady-state estimator, to rounding. The
  * option is for the time before it has converged:
  *
- * - After `reset(x0, P0)` with the uncertainty of a guess (at start-up, or after an event that moved
- *   the state by an unknown amount), the readings outweigh the guess at once. P∞⁻¹ would hold the
- *   guess as if it were known to P∞.
+ * - From an InitialCovariance at start-up, or after `reset(x0, P0)` where an event moved the state by an
+ *   unknown amount, with the uncertainty of the guess, the readings outweigh the guess at once. P∞⁻¹ would
+ *   hold the guess as if it were known to P∞.
  * - After a reading it refuses (not finite), the covariance grows by the time update alone, and the
  *   weight loosens with it.
  *
@@ -478,7 +561,7 @@ struct [[nodiscard]] MHEResult {
 
     // the factors
     detail::WindowFactor<NXW, S.nh, T, kWeight> window{};         ///< The factor of the window's Hessian, by blocks: whole, or with a RecursiveArrival all but the first block, which its weight sets
-    Matrix<NXW, NXW, T>                         arrival_factor{}; ///< Lower-triangular Cholesky factor of P∞ = S·Sᵀ, the arrival's covariance, which a RecursiveArrival starts from
+    Matrix<NXW, NXW, T>                         arrival_factor{}; ///< Lower-triangular Cholesky factor S of the arrival's covariance S·Sᵀ, which a RecursiveArrival starts from: P∞, or an InitialCovariance's P₀
 
     [[no_unique_address]] ArrivalNoise<NXW, detail::MheSlot::mhe_process>  process_factor{}; ///< Lower-triangular Cholesky factor of the window's process covariance Q (with a RecursiveArrival)
     [[no_unique_address]] ArrivalNoise<S.ny, detail::MheSlot::mhe_reading> reading_factor{}; ///< Lower-triangular Cholesky factor of the measurement covariance R (with a RecursiveArrival)
@@ -528,7 +611,7 @@ struct [[nodiscard]] MHEResult {
      */
     constexpr Matrix<NZ1, NZ1, T> hessian() const { return detail::mhe_hessian(*this, M_a, 0); }
 
-    /** @brief The design in another scalar; refused (singular) when its window factor does not hold in that scalar (detail::mhe_factor_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
+    /** @brief The design in another scalar; refused (singular) when its window factor, or the weight of an InitialCovariance's P₀, does not hold in that scalar (detail::mhe_factor_holds, detail::mhe_start_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
         static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
@@ -567,9 +650,15 @@ struct [[nodiscard]] MHEResult {
             out.reading_factor = damp::as<U>(reading_factor);
         }
         //! In the design's own scalar the factor is copied, and the design's certificate stands.
-        if (out.success && !damp::is_same_v<U, T> && !detail::mhe_factor_holds(out)) {
-            out.success = false;
-            out.status = DesignStatus::singular;
+        if (out.success && !damp::is_same_v<U, T>) {
+            bool holds = detail::mhe_factor_holds(out);
+            if constexpr (S.start_covariance()) {
+                holds = holds && detail::mhe_start_holds(out);
+            }
+            if (!holds) {
+                out.success = false;
+                out.status = DesignStatus::singular;
+            }
         }
         return out;
     }
@@ -720,6 +809,36 @@ template<MheShape S>
         return c;
     }
     return (c < S.nxw() - S.nd) ? (c + NXD) : (c + NXD + unread);
+}
+
+/**
+ * @brief The lower-triangular factor of the covariance @p P0 that an MHE of the shape @p S starts from, one
+ *        row per state of its model: of the window's states, in their units @p scale, with √ε of each
+ *        variance added to it, or √ε of the largest against P∞ where the variance is 0 (with_variance_floor).
+ *        MHE::reset(x0, P0) and the design's InitialCovariance both take it.
+ * @return None for a P₀ that is not finite, is not symmetric, or does not factor
+ */
+template<MheShape S, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<S.nxw(), S.nxw(), T>> mhe_start_factor(const Matrix<S.nxk(), S.nxk(), T>& P0, const ColVec<S.nxw(), T>& scale) {
+    constexpr size_t N = S.nxw();
+    Matrix<N, N, T>  P{};
+    for (size_t r = 0; r < N; ++r) { // a covariance: the same about any point
+        for (size_t c = 0; c < N; ++c) {
+            P(r, c) = P0(mhe_model_index<S>(r), mhe_model_index<S>(c)) / (scale(r) * scale(c));
+        }
+    }
+    if (!symmetric_finite(P)) {
+        return damp::nullopt; // the factor reads the lower triangle alone
+    }
+    T            largest{0};
+    ColVec<N, T> size{};
+    for (size_t i = 0; i < N; ++i) {
+        largest = damp::max(largest, P(i, i));
+    }
+    for (size_t i = 0; i < N; ++i) {
+        size(i) = (P(i, i) > T{0}) ? P(i, i) : largest; // a state P₀ holds as known: the largest, in the window's units
+    }
+    return mat::cholesky(with_variance_floor(P, size));
 }
 
 } // namespace detail

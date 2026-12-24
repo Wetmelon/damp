@@ -42,12 +42,13 @@ namespace detail {
 using ::damp::detail::mhe_box_bounds;
 using ::damp::detail::mhe_limits_about;
 using ::damp::detail::mhe_model_index;
+using ::damp::detail::mhe_start_factor;
 using ::damp::detail::with_variance_floor;
 
-/** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point, and a start. */
+/** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point, and a start: the estimate, and with the recursion its covariance. */
 using mhe_options = option_set<
     kind::StateLimits, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance,
-    kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate>;
+    kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate, needs<kind::InitialCovariance, kind::ArrivalCost>>;
 
 /** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, SlackWeight's default. */
 template<typename T>
@@ -652,15 +653,59 @@ inline constexpr MheShape mhe_shape_of = MheShape{
     .nod = output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>,
     .nxc = listed_by<kind::StateLimits, Opts...>,
     .delay = mhe_input_delay_states<Opts...>,
-    .parts = Parts | part_if(option_count<kind::ArrivalCost, Opts...> > 0, Holds::recursive_arrival),
+    .parts = Parts | part_if(option_count<kind::ArrivalCost, Opts...> > 0, Holds::recursive_arrival) | part_if(option_count<kind::InitialCovariance, Opts...> > 0, Holds::start_covariance),
 };
+
+/** @brief An InitialCovariance of an MHE of the shape @p S has one row per state of its model, as MHE::reset(x0, P0) takes it. */
+template<MheShape S, typename Covariance>
+inline constexpr bool mhe_covariance_fits = Covariance::states == S.nxk();
+
+/**
+ * @brief @p out with the covariance of the InitialCovariance among @p opts as what its arrival starts from
+ *        (arrival_factor), P∞ without one
+ *
+ * A size other than the model's states does not compile. One that is no covariance (mhe_start_factor) is
+ * refused with invalid_parameter, as design::kalman refuses it, and one whose weight the design's scalar loses
+ * on the first sample (mhe_start_holds) with singular, as `.as<U>()` refuses one that U loses. Both are the
+ * tests of MHE::reset(x0, P0).
+ */
+template<typename Result, typename... Opts>
+[[nodiscard]] constexpr Result mhe_with_covariance(Result out, const Opts&... opts) {
+    if constexpr (Result::shape.start_covariance()) {
+        using T = Result::scalar;
+        constexpr MheShape S = Result::shape;
+        constexpr bool     kSized = mhe_covariance_fits<S, option_t<kind::InitialCovariance, detail::Absent, Opts...>>;
+        static_assert(
+            kSized,
+            "An MHE's InitialCovariance has one row per state of its model, as reset(x0, P0) takes it: "
+            "the plant's states, then the input delay states, the late readings', and d, as state() reports them."
+        );
+        if constexpr (kSized) {
+            if (!out.success) {
+                return out; // its reason stands, and it has no units to hold P0 in
+            }
+            const auto start = mhe_start_factor<S>(damp::as<T>(the<kind::InitialCovariance>(opts...).P0), out.scale_state);
+            if (!start) {
+                return refused<Result>(DesignStatus::invalid_parameter);
+            }
+            out.arrival_factor = *start;
+            if (!mhe_start_holds(out)) {
+                return refused<Result>(DesignStatus::singular);
+            }
+        }
+    } else {
+        (static_cast<void>(opts), ...);
+    }
+    return out;
+}
 
 /**
  * @brief @p out with the start of the InitialEstimate among @p opts, as given: absolute, on the model
  *        [x; v; late readings; d], as MHE::reset(x0) takes it, and about a point marked as one that
- *        stays where it is (start_absolute). Without one, @p out as it is: its start 0, or the point
- *        about one. A count other than the model's states does not compile, and an entry that is not
- *        finite in the design's scalar is refused (invalid_parameter).
+ *        stays where it is (start_absolute), and with that of the InitialCovariance (mhe_with_covariance).
+ *        Without an InitialEstimate its start is 0, or the point about one. A count other than the model's
+ *        states does not compile, and an entry that is not finite in the design's scalar is refused
+ *        (invalid_parameter).
  */
 template<typename Result, typename... Opts>
 [[nodiscard]] constexpr Result mhe_started(Result out, const Opts&... opts) {
@@ -687,7 +732,7 @@ template<typename Result, typename... Opts>
     } else {
         (static_cast<void>(opts), ...);
     }
-    return out;
+    return mhe_with_covariance(out, opts...);
 }
 
 /**
