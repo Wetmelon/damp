@@ -1315,18 +1315,35 @@ struct VanLoan {
     Matrix<N, N, T> W{};   ///< ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ, symmetric to the last bit
 };
 
+/** @brief The ‖F‖·Ts past which a float's integral over Ts is taken in double, as its doublings lose about ‖F‖·Ts·ε (van_loan). */
+inline constexpr float kFloatIntegralReach = 32.0F;
+
+/** @brief @p M rounded to float, or empty where an entry is past float's range. */
+template<size_t R, size_t C>
+[[nodiscard]] constexpr damp::optional<Matrix<R, C, float>> rounded_to_float(const Matrix<R, C, double>& M) {
+    if (!mat::all_of(M, [](double v) { return damp::abs(v) <= static_cast<double>(damp::numeric_limits<float>::max()); })) {
+        return damp::nullopt;
+    }
+    return damp::as<float>(M);
+}
+
 /**
  * @brief The terms past the first after which van_loan's series is converged to ε/2, whatever F and S
+ *        of @p n states
  *
  * With ‖F‖h ≤ ½ term k of W(h) is at most ‖Sh‖/(k + 1)!, so what follows term K is under
  * 1.1·‖Sh‖/(K + 2)!, and ‖W(h)‖ is at least (3 − e)·‖Sh‖: the series cut at K is off by less than
  * 4/(K + 2)! of ‖W(h)‖. K is the first count that puts that under ε/2: 10 in float, 17 in double.
  * The terms of e^{Fh} − I, at most ‖Fh‖/(2ᵏ(k + 1)!), fall faster.
+ *
+ * That holds for ‖W‖, not for each entry: the far end of a chain of n integrators, with the noise on the
+ * other end, has its first term at m = 2(n − 1). Each term after it is at most 1/(k + 1) of the one
+ * before, so the count goes on from there to 4·(m + 1)!/(K + 2)! under ε/2: 16 in float at n = 6.
  */
 template<typename T>
-[[nodiscard]] constexpr int van_loan_terms() {
-    int terms = 0;
-    T   bound = T{2}; // 4/(terms + 2)!
+[[nodiscard]] constexpr int van_loan_terms(size_t n = 1) {
+    int terms = 2 * static_cast<int>(n - 1);
+    T   bound = T{4} / static_cast<T>(terms + 2); // 4·(m + 1)!/(terms + 2)!
     while (bound > eps<T>() * T{0.5}) {
         ++terms;
         bound /= static_cast<T>(terms + 2);
@@ -1384,9 +1401,18 @@ template<size_t N, typename T>
  * with every term there is for a nilpotent F, a chain of integrators. A later term has nothing to
  * add then, short of a cancellation inside the sum: an entry's next term is made of the entries'
  * last ones. Where an entry does cancel, the sum runs to van_loan_terms(), by which it has converged
- * in norm for every F and S, so no input leaves it unconverged.
+ * for every F and S, so no input leaves it unconverged.
  *
- * Limits. The error is a few ε of ‖W‖, with a fast stable mode beside slow ones too. A
+ * In float, a period with @f$ \|F\|_F T_s > 32 @f$ runs in double, and only the result is rounded.
+ * Where a slow mode and a fast one share the states, each entry of Fh and of Y holds both, rounded to
+ * ε of the fast one. The doublings settle the fast mode and double the slow one, and that rounding with
+ * it, to about @f$ \varepsilon \|F\| T_s @f$ of the slow mode's rate. In float that is 1 % at
+ * @f$ \|F\| T_s = 10^5 @f$, and it leaves a W that is nearly singular indefinite well before. Holding
+ * W on a factor through the doublings keeps it semidefinite, and nearly as far off. A design in float made on a
+ * device links the double arithmetic for it, about 10 KB of flash for four states on a Cortex-M4F.
+ *
+ * Limits. The error is a few ε of ‖W‖, with a fast stable mode beside slow ones too, and in
+ * double up to about @f$ \varepsilon \|F\| T_s @f$ where the states mix them. A
  * strongly non-normal F (couplings far above its eigenvalues, as with states in very different units)
  * has an ill-conditioned exponential and loses digits with it.
  *
@@ -1396,6 +1422,8 @@ template<size_t N, typename T>
  * @return e^{F·Ts} and W, or damp::nullopt on a non-finite entry or result (an unstable mode that
  *         overflows over the period)
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), §3
+ * @see "Series Representations for the Weighting Matrices in the Sampled-Data Optimal Linear Regulator
+ *      Problem" (Armstrong, 1978), IEEE TAC 23(3) (the Taylor series of W and its doubling)
  * @see "Nineteen Dubious Ways to Compute the Exponential of a Matrix, Twenty-Five Years Later"
  *      (Moler & Van Loan, 2003), §3 (the series and its truncation, scaling and squaring)
  */
@@ -1404,6 +1432,17 @@ template<size_t N, typename T>
     T a = F.norm() * damp::abs(Ts);
     if (!damp::isfinite(a)) {
         return damp::nullopt;
+    }
+    if constexpr (damp::is_same_v<T, float>) {
+        if (a > kFloatIntegralReach) {
+            const auto wide = van_loan(damp::as<double>(F), damp::as<double>(S), static_cast<double>(Ts));
+            if (!wide) {
+                return damp::nullopt;
+            }
+            const auto Phi = rounded_to_float(wide->Phi);
+            const auto W = rounded_to_float(wide->W);
+            return (Phi && W) ? damp::optional<VanLoan<N, T>>(VanLoan<N, T>{.Phi = *Phi, .W = *W}) : damp::nullopt;
+        }
     }
     //! a is finite, so it reaches ½ within max_exponent + 1 halvings.
     constexpr int max_halvings = damp::numeric_limits<T>::max_exponent + 1;
@@ -1445,7 +1484,7 @@ template<size_t N, typename T>
     }
     Matrix<N, N, T> dY = Y;
     Matrix<N, N, T> dW = W;
-    constexpr int   kTerms = van_loan_terms<T>();
+    constexpr int   kTerms = van_loan_terms<T>(N);
     for (int k = 1; k <= kTerms; ++k) {
         const Matrix<N, N, T> FtW = Fht * dW;
         dW = (FtW + FtW.t()) * (T{1} / static_cast<T>(k + 1));

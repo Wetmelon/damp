@@ -58,6 +58,10 @@ namespace detail {
  * correlation the dynamics build between states within a sample: a double integrator's position picks up
  * @f$ T_s^3/3 @f$ of the velocity noise. MATLAB®'s `kalmd` does this step inside.
  *
+ * In float, a plant fast against @p Ts has the whole step in double, @f$ G Q_c G^\top @f$ included
+ * (kFloatIntegralReach): a noise that drives the fast modes leaves rounding there that can pass what
+ * a slow mode takes over the period, and Q_d is then no covariance.
+ *
  * @see "Optimal State Estimation" (Simon, 2006), §8.1
  */
 template<size_t NX, size_t NW, typename T>
@@ -69,6 +73,12 @@ template<size_t NX, size_t NW, typename T>
 ) {
     if (!damp::finite_positive(Ts)) {
         return damp::nullopt; // a negative period integrates to a negative covariance
+    }
+    if constexpr (damp::is_same_v<T, float>) {
+        if (mat::infinity_norm(A) * Ts > kFloatIntegralReach) {
+            const auto wide = noise_per_step(damp::as<double>(A), damp::as<double>(G), damp::as<double>(Qc), static_cast<double>(Ts));
+            return wide ? rounded_to_float(*wide) : damp::nullopt;
+        }
     }
     const Matrix<NX, NX, T> W = G * Qc * G.t();
     return van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts); // F = Aᵀ
@@ -247,7 +257,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * cov(n(Ts), R_i n(s_i)) = e^{A(Ts−s_i)} Q(s_i) R_iᵀ and cov(R_i n(s_i), R_j n(s_j)) =
  * R_i e^{A(s_i−m)} Q(m) e^{Aᵀ(s_j−m)} R_jᵀ, m = min(s_i, s_j). The input's delay states and the
  * older readings take none. @p row maps each state of c to the model's, @p first the first
- * reading's delay state.
+ * reading's delay state. In double where noise_per_step() is, so that the blocks agree.
  * @return nullopt on a non-finite entry or result
  */
 template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
@@ -261,6 +271,16 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
     const damp::array<size_t, NC>&        row,
     size_t                                first
 ) {
+    if constexpr (damp::is_same_v<T, float>) {
+        if (mat::infinity_norm(A) * Ts > kFloatIntegralReach) {
+            damp::array<DelaySplit<double>, NY> late{};
+            for (size_t i = 0; i < NY; ++i) {
+                late[i] = {.whole = outputs[i].whole, .fraction = static_cast<double>(outputs[i].fraction)};
+            }
+            const auto wide = late_reading_noise<NQ>(damp::as<double>(A), damp::as<double>(G), damp::as<double>(Qc), damp::as<double>(R), late, static_cast<double>(Ts), row, first);
+            return wide ? rounded_to_float(*wide) : damp::nullopt;
+        }
+    }
     const auto Q_T = noise_per_step(A, G, Qc, Ts);
     if (!Q_T) {
         return damp::nullopt;

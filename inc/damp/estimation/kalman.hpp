@@ -282,8 +282,9 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than N
  *   samples.
  * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite.
- * - `bad_weights`: an entry of the noise is not finite, or the noise per step comes out indefinite. In
- *   `float` it can, on a plant with entries hundreds of times 1/Ts: design it in `double`.
+ * - `bad_weights`: an entry of the noise is not finite, or Q or R is not positive semidefinite. In
+ *   `float`, also a state whose variance per step is below the smallest normal number, about 1e-38: scale
+ *   its units, or design in `double`.
  * - `not_converged`: the model overflows within one period.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the

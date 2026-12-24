@@ -1037,6 +1037,12 @@ struct ConstantKalman {
  * `last_status()` says whether the last reading was taken. A `predict` with a Φ, a B, or a Q of its own is
  * refused where one is not usable, and `last_status()` says so until the next update.
  *
+ * An R given to an update should be positive definite, but for a reading with no noise of its own, whose row is
+ * 0. One that is singular because the readings' noises depend on each other, such as V·Vᵀ with fewer columns
+ * than readings, is indefinite to rounding about once in a hundred, and that update is refused. Raise each
+ * variance of such an R by 1e-4 of itself in `float`, or by 1e-12 in `double`: an update does not do it, as it
+ * would cost every tick code. The design and `set_measurement_noise(R)` do, for the model's own R.
+ *
  * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S = C·P·Cᵀ + R, and
  * `log_likelihood()` its Gaussian log-likelihood. Every update takes an InnovationGate after its R,
  * `kf.update(y, C, R, {.max_nis = 11.34F})`, and rejects a reading whose NIS passes it (`rejected`, nothing
@@ -1425,7 +1431,7 @@ public:
      *
      * @param y The reading, NY2 entries.
      * @param C Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, or a PatternMatrix or a ConstMatrix, whose zeros and ones cost nothing.
-     * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
+     * @param R Covariance of the reading's noise, positive definite. A row with no variance is taken too, as a perfect measurement.
      */
     template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>>
         requires detail::tick_matrix_of<CMatrix, NY2, NX, T>
@@ -1441,7 +1447,7 @@ public:
      * @param y The reading, NY2 entries.
      * @param C Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param D Feedthrough of the input, NY2 × NU: as C, any of the three.
-     * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
+     * @param R Covariance of the reading's noise, positive definite. A row with no variance is taken too, as a perfect measurement.
      */
     template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>, typename DMatrix = Matrix<NY2, NU, T>>
         requires(detail::tick_matrix_of<CMatrix, NY2, NX, T> && detail::tick_matrix_of<DMatrix, NY2, NU, T>)
@@ -1462,7 +1468,7 @@ public:
      *
      * @param y    The reading, NY2 entries.
      * @param C    Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
-     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param R    Covariance of the reading's noise, positive definite, as an update takes it.
      * @param gate The largest NIS taken, a χ² quantile for NY2 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
      */
     template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>>
