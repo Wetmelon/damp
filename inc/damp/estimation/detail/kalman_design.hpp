@@ -75,8 +75,12 @@ template<size_t NX, size_t NW, typename T>
 }
 
 /** @brief The error poles of a filter on @p sys with the innovation gain `M`: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::array<damp::complex<T>, NX> filter_error_poles(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NY, T>& M) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::array<damp::complex<typename Sys::scalar>, Sys::states>
+filter_error_poles(const Sys& sys, const Matrix<Sys::states, Sys::outputs, typename Sys::scalar>& M) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     const auto e = stability::closed_loop_poles(
         Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose())
     );
@@ -363,17 +367,21 @@ struct FilterModel {
  *         is not finite and positive, sampled_model()'s or discretize's refusal of the plant or
  *         the delay, bad_weights for a noise entry that is not finite
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
+template<StateSpaceModel Sys, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto sampled_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const KalmanNoise<NW, NV, T>&                                    noise,
-    const Delay&                                                     delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
+    const Sys&                                                                             sys,
+    typename Sys::scalar                                                                   Ts,
+    const KalmanNoise<Sys::process_noises, Sys::measurement_noises, typename Sys::scalar>& noise,
+    const Delay&                                                                           delay = Delay{},
+    const sampled_model_t<Sys, Delay>*                                                     model = nullptr
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     constexpr bool   kLate = output_delay_states<Delay> > 0;
-    using Model = FilterModel<NXE, NU, NY, T, kLate ? NXE : NX, NV>;
+    using Model = FilterModel<NXE, NU, NY, T, kLate ? NXE : NX, Sys::measurement_noises>;
     const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, Domain::sampled, delay);
     if (m.status != DesignStatus::ok) {
         return Model{.status = m.status};
@@ -412,13 +420,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        @p delay, discretize(sys, Ts, delay), so the filter carries the delay states. @p model
  *        is that model when the caller has sampled it already, else null.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
+template<StateSpaceModel Sys, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_sampled(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const KalmanNoise<NW, NV, T>&                                    noise,
-    const Delay&                                                     delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
+    const Sys&                                                                             sys,
+    typename Sys::scalar                                                                   Ts,
+    const KalmanNoise<Sys::process_noises, Sys::measurement_noises, typename Sys::scalar>& noise,
+    const Delay&                                                                           delay = Delay{},
+    const sampled_model_t<Sys, Delay>*                                                     model = nullptr
 ) {
     const auto m = sampled_filter_model(sys, Ts, noise, delay, model);
     using Result = decltype(kalman_plain(m.sys, m.noise));
@@ -545,23 +553,28 @@ constexpr auto with_operating_point(
  *         regularizes its noise, would hold d̂ fixed), invalid_parameter for a late reading's delay
  *         it cannot split
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto disturbance_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const KalmanNoise<NW, NV, T>&                                    noise,
-    const Spec&                                                      spec,
-    const Delay&                                                     delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
+    const Sys&                                                                             sys,
+    typename Sys::scalar                                                                   Ts,
+    const KalmanNoise<Sys::process_noises, Sys::measurement_noises, typename Sys::scalar>& noise,
+    const Spec&                                                                            spec,
+    const Delay&                                                                           delay = Delay{},
+    const sampled_model_t<Sys, Delay>*                                                     model = nullptr,
+    const channels_t<Spec, Delay, Sys>*                                                    channels = nullptr
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
     const Matrix<ND, ND, T>& walk = spec.walk; // check_disturbance: ND x ND in T
     constexpr size_t         NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t         NXK = NXE + ND;
     constexpr size_t         NWK = (D == Domain::plant) ? (NW + ND) : NXK;
-    using Model = FilterModel<NXK, NU, NY, T, NWK, NV>;
+    using Model = FilterModel<NXK, NU, NY, T, NWK, Sys::measurement_noises>;
     const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // d on a late reading as it was when taken
     if (am.status != DesignStatus::ok) {
         return Model{.status = am.status}; // the plant, Ts, or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
@@ -636,17 +649,17 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        else null, and @p channels the disturbance's channels on it when the caller has worked
  *        them out (model_channels), else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const KalmanNoise<NW, NV, T>&                                    noise,
-    const Spec&                                                      spec,
-    const Delay&                                                     delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
+    const Sys&                                                                             sys,
+    typename Sys::scalar                                                                   Ts,
+    const KalmanNoise<Sys::process_noises, Sys::measurement_noises, typename Sys::scalar>& noise,
+    const Spec&                                                                            spec,
+    const Delay&                                                                           delay = Delay{},
+    const sampled_model_t<Sys, Delay>*                                                     model = nullptr,
+    const channels_t<Spec, Delay, Sys>*                                                    channels = nullptr
 ) {
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
+    constexpr size_t ND = disturbance_states<Spec, Sys::inputs, Sys::outputs, Sys::process_noises>;
     if constexpr (ND == 0) {
         static_cast<void>(spec);
         static_cast<void>(channels); // no disturbance model: no channels
@@ -842,21 +855,22 @@ template<Domain D, ObserverShape SK, typename T, typename Spec, size_t NX, size_
     return with_measured_inputs(kf, measured_channel<D>(sys, Ts, measured, delay));
 }
 
-/** @brief The disturbance states of the disturbance model among @p Opts (0 without one). */
-template<size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
-inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind::Disturbance, detail::Absent, Opts...>, NU, NY, noise_inputs<NX, NW>>;
+/** @brief The disturbance states of the disturbance model among @p Opts on the plant @p Sys (0 without one). */
+template<StateSpaceModel Sys, typename... Opts>
+inline constexpr size_t disturbance_states_in = disturbance_states<
+    option_t<kind::Disturbance, detail::Absent, Opts...>, Sys::inputs, Sys::outputs, noise_inputs<Sys::states, Sys::process_noises>>;
 
 /** @brief The KalmanNoise @p Noise in the scalar @p T: its sizes, which the plant's are compared to. */
 template<typename Noise, typename T>
 using noise_in_t = decltype(damp::as<T>(damp::declval<const Noise&>()));
 
 /**
- * @brief Whether the KalmanNoise @p Noise is sized to the plant, for design::kalman, design::observer
+ * @brief Whether the KalmanNoise @p Noise is sized to the plant @p Sys, for design::kalman, design::observer
  *        and design::mhe alike: a compile error otherwise.
  */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
+template<StateSpaceModel Sys, typename Noise>
 consteval bool check_noise_size() {
-    constexpr bool sized = damp::is_same_v<noise_in_t<Noise, T>, plant_noise<NX, NY, T, NW, NV>>;
+    constexpr bool sized = damp::is_same_v<noise_in_t<Noise, typename Sys::scalar>, plant_noise<Sys>>;
     static_assert(
         sized,
         "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H). "
@@ -865,15 +879,15 @@ consteval bool check_noise_size() {
     return sized;
 }
 
-/** @brief The KalmanNoise among @p Opts, checked against the size the plant needs, in the plant's scalar. */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr plant_noise<NX, NY, T, NW, NV> noise_of(const Opts&... opts) {
-    using Noise = option_t<kind::KalmanNoise, plant_noise<NX, NY, T, NW, NV>, Opts...>;
-    if constexpr (check_noise_size<NX, NY, T, NW, NV, Noise>()) {
-        return damp::as<T>(the<kind::KalmanNoise>(opts...));
+/** @brief The KalmanNoise among @p Opts, checked against the size the plant @p Sys needs, in the plant's scalar. */
+template<StateSpaceModel Sys, typename... Opts>
+[[nodiscard]] constexpr plant_noise<Sys> noise_of(const Opts&... opts) {
+    using Noise = option_t<kind::KalmanNoise, plant_noise<Sys>, Opts...>;
+    if constexpr (check_noise_size<Sys, Noise>()) {
+        return damp::as<typename Sys::scalar>(the<kind::KalmanNoise>(opts...));
     } else {
         (static_cast<void>(opts), ...);
-        return plant_noise<NX, NY, T, NW, NV>{.Q = {}, .R = {}}; // the message says why: nothing further
+        return plant_noise<Sys>{.Q = {}, .R = {}}; // the message says why: nothing further
     }
 }
 
@@ -885,12 +899,12 @@ using kalman_spec = spec_set<kind::KalmanNoise>;
  *        is a KalmanNoise sized to the plant: a compile error otherwise, kalman_spec's for another
  *        type or bare braces, check_noise_size's for another size.
  */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
+template<StateSpaceModel Sys, typename Noise>
 consteval bool noise_spec_fits() {
     if constexpr (!kalman_spec::check<Noise>()) {
         return false;
     } else {
-        return check_noise_size<NX, NY, T, NW, NV, Noise>();
+        return check_noise_size<Sys, Noise>();
     }
 }
 
@@ -899,9 +913,13 @@ consteval bool noise_spec_fits() {
  *        steady-state Kalman gain of @p noise with the trailing options, in the plant's own domain
  *        (@p D plant) or at @p Ts.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto kalman_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const plant_noise<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::read, Opts...>();
+template<Domain D, StateSpaceModel Sys, typename... Opts>
+[[nodiscard]] constexpr auto kalman_with(const Sys& sys, typename Sys::scalar Ts, const plant_noise<Sys>& noise, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<Sys, Walk::read, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     using Disturbance = option_t<kind::Disturbance, detail::Absent, Opts...>;
@@ -923,8 +941,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        its scalar, designed by kalman_with; ObserverPoles or an ObserverGain there names
  *        design::observer, and anything else, bare braces included, kalman_spec's message.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
-[[nodiscard]] constexpr auto kalman_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Noise& noise, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Noise, typename... Opts>
+[[nodiscard]] constexpr auto kalman_spec_of(const Sys& sys, typename Sys::scalar Ts, const Noise& noise, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr bool kObserverSpec = OptionOf<Noise, kind::ObserverPoles> || OptionOf<Noise, kind::ObserverGain>;
     static_assert(
         !kObserverSpec,
@@ -937,7 +959,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(noise);
         (static_cast<void>(opts), ...);
         return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
-    } else if constexpr (!noise_spec_fits<NX, NY, T, NW, NV, Noise>()) {
+    } else if constexpr (!noise_spec_fits<Sys, Noise>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(noise);

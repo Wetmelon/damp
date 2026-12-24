@@ -322,11 +322,15 @@ template<size_t N, typename T>
 }
 
 /** @brief The eigenvalues of the law @p law closed on the sampled plant @p sys, as design::loop_margins closes it: a state holds the command where a reading feeds it through. */
-template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NC, size_t NB>
-[[nodiscard]] std::vector<std::complex<double>> closed_on_plant(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const StateSpace<NC, NB, NU, T>& law) {
+template<typename R, StateSpaceModel Sys, StateSpaceModel Law>
+    requires damp::is_same_v<typename Sys::scalar, typename Law::scalar> && (Law::outputs == Sys::inputs)
+[[nodiscard]] std::vector<std::complex<double>> closed_on_plant(const Sys& sys, const Law& law) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     constexpr size_t NR = design::detail::InnerLaw<R>::references;
-    constexpr size_t NZ = NB - NR;
-    const auto       readings = design::detail::loop_readings<R, NZ>(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts});
+    constexpr size_t NZ = Law::inputs - NR;
+    const auto       readings = design::detail::loop_readings<R, NZ>(design::detail::without_noise(sys));
     if (mat::all_of(readings.F, [](T v) { return v == T{0}; })) {
         return sorted_eigenvalues(closed_on<NR>(sys.A, sys.B, readings.S, law).A);
     }

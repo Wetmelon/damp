@@ -22,9 +22,15 @@
 
 namespace damp::design::detail {
 
-/** @brief A block's inputs and outputs, from a law's to_state_space(). */
+/** @brief The StateSpace of a law's tick, the type its to_state_space() returns: the block's inputs, outputs, and scalar. */
 template<typename R>
-using law_shape = plant_shape<damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>>;
+using law_model_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>;
+
+/** @brief The law's states, for design::close_loop. */
+template<typename R>
+struct law_shape {
+    static constexpr size_t NX = law_model_t<R>::states; ///< States of the law's tick
+};
 
 /** @brief Whether @p R is an LQ law's or an MPC's result. */
 template<typename R>

@@ -1862,12 +1862,13 @@ template<size_t N, typename T>
  * and finite, with DesignStatus::invalid_sample_time. Writes the sampled plant to
  * @p out on success.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+template<StateSpaceModel Sys>
 constexpr DesignStatus sample_plant(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    StateSpace<NX, NU, NY, T, NW, NV>&       out
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    Sys&                 out
 ) {
+    using T = Sys::scalar;
     if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !(Ts > T{0}) || !damp::isfinite(Ts)) {
         return DesignStatus::invalid_sample_time;
     }
@@ -1880,12 +1881,13 @@ constexpr DesignStatus sample_plant(
 }
 
 /** @brief place() on a plant whose domain is already the law's: K, e, and Ts from sys. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr PlaceResult<NX, NU, T> place_on(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const PlacedPoles<NX, T>&                placed
+template<StateSpaceModel Sys>
+constexpr PlaceResult<Sys::states, Sys::inputs, typename Sys::scalar> place_on(
+    const Sys&                                            sys,
+    const PlacedPoles<Sys::states, typename Sys::scalar>& placed
 ) {
-    PlaceResult<NX, NU, T> out{};
+    using T = Sys::scalar;
+    PlaceResult<Sys::states, Sys::inputs, T> out{};
     out.Ts = sys.Ts;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return set_status(out, DesignStatus::invalid_sample_time); // no time domain

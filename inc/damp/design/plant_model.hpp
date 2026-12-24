@@ -105,36 +105,21 @@ template<PlantModel P>
 template<PlantModel P>
 using plant_t = damp::remove_cvref_t<decltype(plant_of(damp::declval<const P&>()))>;
 
-/** @brief A StateSpace's sizes and scalar, read at compile time. */
-template<typename S>
-struct plant_shape {};
-
-/** @brief A StateSpace's. */
-template<size_t NX_, size_t NU_, size_t NY_, typename T_, size_t NW_, size_t NV_>
-struct plant_shape<StateSpace<NX_, NU_, NY_, T_, NW_, NV_>> {
-    static constexpr size_t NX = NX_; ///< States
-    static constexpr size_t NU = NU_; ///< Inputs
-    static constexpr size_t NY = NY_; ///< Outputs
-    static constexpr size_t NW = NW_; ///< Process noise inputs
-    static constexpr size_t NV = NV_; ///< Measurement noise inputs
-    using T = T_;                     ///< Scalar
-};
-
 /** @brief The states of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_states = plant_shape<plant_t<P>>::NX;
+inline constexpr size_t plant_states = plant_t<P>::states;
 
 /** @brief The inputs of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_inputs = plant_shape<plant_t<P>>::NU;
+inline constexpr size_t plant_inputs = plant_t<P>::inputs;
 
 /** @brief The outputs of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_outputs = plant_shape<plant_t<P>>::NY;
+inline constexpr size_t plant_outputs = plant_t<P>::outputs;
 
 /** @brief The scalar of a plant @p P. */
 template<PlantModel P>
-using plant_scalar_t = plant_shape<plant_t<P>>::T;
+using plant_scalar_t = plant_t<P>::scalar;
 
 /**
  * @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace; for

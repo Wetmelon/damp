@@ -48,8 +48,8 @@ struct SampledModel {
 };
 
 /** @brief @p sys without its noise channels G and H, which would enlarge the exponential that samples it. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, NU, NY, T> without_noise(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> without_noise(const Sys& sys) {
     return {.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
 }
 
@@ -59,8 +59,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return invalid_sample_time for a plant in the other time domain or a Ts that is not finite and
  *         positive; non_finite_model for a non-finite entry of A, B, C, D, G, or H; else ok
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DesignStatus plant_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, Domain domain) {
+template<StateSpaceModel Sys>
+constexpr DesignStatus plant_status(const Sys& sys, typename Sys::scalar Ts, Domain domain) {
+    using T = Sys::scalar;
     if ((domain == Domain::plant) ? !damp::finite_positive(sys.Ts) : (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(Ts))) {
         return DesignStatus::invalid_sample_time; // the plant's own time domain, one discretization
     }
@@ -103,6 +104,10 @@ inline constexpr size_t output_delay_states<PlantDelays<In, OutputDelay<N, S>>> 
 /** @brief The delay states a design's delay adds after the plant's NX: NID per input, then NOD per output. */
 template<typename Delay, size_t NU, size_t NY>
 inline constexpr size_t delay_states = (input_delay_states<Delay> * NU) + (output_delay_states<Delay> * NY);
+
+/** @brief The SampledModel of the plant @p Sys with the delay states of @p Delay after its own, as sampled_model returns it. */
+template<StateSpaceModel Sys, typename Delay>
+using sampled_model_t = SampledModel<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::inputs, Sys::outputs, typename Sys::scalar>;
 
 /** @brief The input part of a design's delay, the one its law holds: NoDelay or an InputDelay. */
 template<typename Delay>
@@ -170,16 +175,16 @@ consteval bool check_filtered() {
  *         has no delayed model; else discretize's: not_converged for a model that overflows within
  *         one period, its refusal of a delay
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
-[[nodiscard]] constexpr SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T> sampled_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    Domain                                   domain,
-    const Delay&                             delay = Delay{}
+template<StateSpaceModel Sys, typename Delay = NoDelay>
+[[nodiscard]] constexpr sampled_model_t<Sys, Delay> sampled_model(
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    Domain               domain,
+    const Delay&         delay = Delay{}
 ) {
     constexpr bool kDelayed = !damp::is_same_v<Delay, NoDelay>;
 
-    SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T> out{
+    sampled_model_t<Sys, Delay> out{
         .status = (kDelayed && domain == Domain::plant) ? DesignStatus::invalid_sample_time : plant_status(sys, Ts, domain)
     };
     if (out.status != DesignStatus::ok) {
@@ -230,10 +235,14 @@ template<size_t NU, typename T, typename Delay>
  *        filter alone carries, and with every output read as it is taken. @p m itself without an
  *        OutputDelay.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
+template<StateSpaceModel Sys, typename Delay>
 [[nodiscard]] constexpr auto law_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& m, const Delay& delay
+    const Sys& sys, typename Sys::scalar Ts, const sampled_model_t<Sys, Delay>& m, const Delay& delay
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if constexpr (output_delay_states<Delay> == 0) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -255,8 +264,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @brief The discrete plant @p sys with its last command held in NU more states, so that a reading
  *        taken before the tick's command is its C alone: y(k) = C x(k) + D u(k−1)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX + NU, NU, NY, T> held_command_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states + Sys::inputs, Sys::inputs, Sys::outputs, typename Sys::scalar> held_command_model(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     StateSpace<NX + NU, NU, NY, T> out{.Ts = sys.Ts};
     mat::block<NX, NX>(out.A, 0, 0) = sys.A;
     mat::block<NX, NU>(out.B, 0, 0) = sys.B;
@@ -315,16 +328,19 @@ constexpr DesignStatus filter_status(const ReadingFilter<Sys>& model, T Ts) {
  * @return status filter_status's, invalid_sample_time for a continuous filter on a discrete plant,
  *         else sampled_model's
  */
-template<Feedthrough Through = Feedthrough::held, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename Filter>
+template<Feedthrough Through = Feedthrough::held, StateSpaceModel Sys, typename Delay, typename Filter>
 [[nodiscard]] constexpr auto
-filtered_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, Domain domain, const Delay& delay, const Filter& filter) {
+filtered_model(const Sys& sys, typename Sys::scalar Ts, Domain domain, const Delay& delay, const Filter& filter) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if constexpr (damp::is_same_v<Filter, NoFilter>) {
         return sampled_model(sys, Ts, domain, delay);
     } else {
         const auto       model = reading_filter(filter.filter);
         const auto       lag = damp::as<T>(model.sys);
         constexpr size_t NF = reading_filter_states<damp::remove_cvref_t<decltype(model)>>;
-        using Out = SampledModel<NX + delay_states<Delay, NU, NY> + ((Through == Feedthrough::held) ? NU : 0) + NF, NU, NY, T>;
+        using Out = SampledModel<Sys::states + delay_states<Delay, NU, NY> + ((Through == Feedthrough::held) ? NU : 0) + NF, NU, NY, T>;
         const StateSpace<NF, NY, NY, T> F{.A = lag.A, .B = lag.B, .C = lag.C, .D = lag.D, .Ts = (lag.Ts == T{0}) ? T{0} : Ts};
         const auto                      quiet = without_noise(sys);
         if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {

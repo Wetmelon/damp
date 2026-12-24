@@ -61,8 +61,12 @@ namespace detail {
  * d is a load disturbance added to the plant input u, n measurement noise added to y. The last
  * two output blocks are what the controller reads; lft() closes u = K[r; y + n].
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, (2 * NY) + (2 * NU), (3 * NY) + NU, T> loop_plant(const StateSpace<NX, NU, NY, T, NW, NV>& P) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, (2 * Sys::outputs) + (2 * Sys::inputs), (3 * Sys::outputs) + Sys::inputs, typename Sys::scalar> loop_plant(const Sys& P) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr size_t d0 = NY;            // columns: r, d, n, u
     constexpr size_t n0 = NY + NU;       //
     constexpr size_t u0 = (2 * NY) + NU; //
@@ -88,9 +92,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /** @brief Rows [r0, r0 + NO) and columns [c0, c0 + NI) of a closed loop, negated when @p negate, plus @p shift on D's diagonal. */
-template<size_t NO, size_t NI, size_t NX, size_t NUC, size_t NYC, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, NI, NO, T>
-loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0, bool negate = false, T shift = T{0}) {
+template<size_t NO, size_t NI, StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, NI, NO, typename Sys::scalar>
+loop_channel(const Sys& cl, size_t r0, size_t c0, bool negate = false, typename Sys::scalar shift = typename Sys::scalar{0}) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     StateSpace<NX, NI, NO, T> out{.A = cl.A, .Ts = cl.Ts};
     if constexpr (NX > 0) {
         out.B = mat::block<NX, NI>(cl.B, 0, c0);

@@ -456,19 +456,22 @@ constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
  *        @p channels are the disturbance model's channels on that model when the caller has worked
  *        them out (model_channels, as for its filter), else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
 [[nodiscard]] constexpr auto target_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const Spec&                                                      spec,
-    const Delay&                                                     delay = Delay{},
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const Matrix<NS, NY, T>&                                         corrected = Matrix<NS, NY, T>{},
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Spec&                                                                                           spec,
+    const Delay&                                                                                          delay = Delay{},
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured = {},
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&                                                 corrected = {},
+    const channels_t<Spec, Delay, Sys>*                                                                   channels = nullptr
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t NXE = Sys::states + delay_states<Delay, NU, NY>;
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, Sys::process_noises>;
     constexpr size_t NZ = target_outputs<Spec, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, ND + NM, NZ, T>;
     const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
@@ -522,15 +525,18 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        map of d is kept (target_y_ref has no columns).
  *        @p model is that model when the caller has sampled it already, else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, size_t NM>
-constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const Delay&                                                     delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
+template<Domain D, StateSpaceModel Sys, typename Delay, size_t NM>
+constexpr SteadyStateTargetResult<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::inputs, NM, 0, typename Sys::scalar> held_at_zero(
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Delay&                                                                                          delay,
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured,
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t NXE = Sys::states + delay_states<Delay, NU, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, NM, 0, T>;
     const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
@@ -581,12 +587,13 @@ constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target
 }
 
 /**
- * @brief The target held_target returns for the pick @p Aim on the model of a plant of NX states,
- *        NU inputs, NY outputs and NW noise inputs with @p Delay, under NM measured disturbances:
+ * @brief The target held_target returns for the pick @p Aim on the model of the plant @p Sys with @p Delay, under NM measured disturbances:
  *        [x_t; u_t] per unit [d̂; d] (the disturbance model's states, then NM), per unit y_ref on the outputs it holds.
  */
-template<typename Aim, size_t NX, size_t NU, size_t NY, size_t NW, typename Delay, size_t NM, typename T>
-using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, disturbance_states<Aim, NU, NY, NW> + NM, reference_outputs<Aim, NY>, T>;
+template<typename Aim, StateSpaceModel Sys, typename Delay, size_t NM>
+using held_target_t = SteadyStateTargetResult<
+    Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::inputs, disturbance_states<Aim, Sys::inputs, Sys::outputs, Sys::process_noises> + NM,
+    reference_outputs<Aim, Sys::outputs>, typename Sys::scalar>;
 
 /**
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
@@ -598,17 +605,19 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  *        (sampled_model(sys, Ts, D, delay), as design::mpc has for its own), else null.
  *        @p corrected and @p channels are target_design's.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
-[[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const Aim&                                                       aim,
-    const Delay&                                                     delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&           measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const Matrix<NS, NY, T>&                                         corrected = Matrix<NS, NY, T>{},
-    const channels_t<Aim, Delay, NX, NU, NY, T, NW>*                 channels = nullptr
+template<Domain D, StateSpaceModel Sys, typename Aim, typename Delay, size_t NM, size_t NS = 0>
+[[nodiscard]] constexpr held_target_t<Aim, Sys, Delay, NM> held_target(
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Aim&                                                                                            aim,
+    const Delay&                                                                                          delay,
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured,
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&                                                 corrected = {},
+    const channels_t<Aim, Delay, Sys>*                                                                    channels = nullptr
 ) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     static_cast<void>(channels); // a regulator's target has no disturbance model
     if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
         return target_design<D>(sys, Ts, aim, delay, measured, model, corrected, channels);
@@ -620,7 +629,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(delay);
         static_cast<void>(measured);
         static_cast<void>(model);
-        SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, 0, 0, T> none{};
+        SteadyStateTargetResult<Sys::states + delay_states<Delay, NU, Sys::outputs>, NU, 0, 0, T> none{};
         return set_status(none, DesignStatus::ok);
     }
 }
@@ -629,22 +638,22 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @brief target_with once its options fit: held_target under the measured disturbance's channel on
  *        the model of @p sys with @p delay.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay, size_t NM, size_t NS>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay, size_t NM, size_t NS>
 [[nodiscard]] constexpr auto held_target_under(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const Spec&                              spec,
-    const Delay&                             delay,
-    const MeasuredDisturbance<NX, NM, T>&    measured,
-    const Matrix<NS, NY, T>&                 corrected
+    const Sys&                                                        sys,
+    typename Sys::scalar                                              Ts,
+    const Spec&                                                       spec,
+    const Delay&                                                      delay,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>& measured,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&             corrected
 ) {
     const auto channel = measured_channel<D>(sys, Ts, measured, delay);
-    using Result = held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>;
+    using Result = held_target_t<Spec, Sys, Delay, NM>;
     if (!channel) {
         const auto m = sampled_model(sys, Ts, D, delay);
         return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::non_finite_model); // the model's refusal first, as the designs'; else a non-finite B_d
     }
-    using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>;
+    using Model = sampled_model_t<Sys, Delay>;
     return held_target<D>(sys, Ts, spec, delay, *channel, static_cast<const Model*>(nullptr), corrected);
 }
 
@@ -659,12 +668,16 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @return refused as the model is (a sample time, a delay), else with DesignStatus::non_finite_model
  *         for a non-finite B_d, or bad_index_lists (offset_free_share)
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto target_with(const Sys& sys, typename Sys::scalar Ts, const Delay& delay, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     steady_state_target_kinds::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<Sys, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
     const auto       spec = target_aim(opts...);
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;

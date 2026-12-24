@@ -576,15 +576,15 @@ inline constexpr InputDelayStates mhe_input_delay_states = (instance_of<option_t
                                                              ? InputDelayStates::estimated
                                                              : InputDelayStates::held;
 
-/** @brief The shape of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs, and NW columns of G (0: none named), with @p Opts, holding @p Parts (Holds::point about an operating point) and what a RecursiveArrival among them holds. */
-template<size_t NX, size_t NU, size_t NY, size_t NW, size_t NH, Holds Parts, typename... Opts>
+/** @brief The shape of design::mhe<NH> on the plant @p Sys with @p Opts, holding @p Parts (Holds::point about an operating point) and what a RecursiveArrival among them holds. */
+template<StateSpaceModel Sys, size_t NH, Holds Parts, typename... Opts>
 inline constexpr MheShape mhe_shape_of = MheShape{
-    .nx = NX,
-    .nu = NU,
-    .ny = NY,
+    .nx = Sys::states,
+    .nu = Sys::inputs,
+    .ny = Sys::outputs,
     .nh = NH,
-    .nd = disturbance_states_in<NX, NU, NY, NW, Opts...>,
-    .nm = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0>, Opts...>::inputs,
+    .nd = disturbance_states_in<Sys, Opts...>,
+    .nm = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<Sys::states, 0>, Opts...>::inputs,
     .nid = input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>>,
     .nod = output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>,
     .nxc = listed_by<kind::StateLimits, Opts...>,
@@ -633,15 +633,25 @@ template<typename Result, typename... Opts>
  *        sampled_filter_model()'s at @p Ts, and with a disturbance model @p spec
  *        disturbance_filter_model()'s on [x; d].
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
-[[nodiscard]] constexpr auto mhe_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const KalmanNoise<NW, NV, T>& noise, const Spec& spec, const Delay& delay) {
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay>
+[[nodiscard]] constexpr auto mhe_filter_model(
+    const Sys&                                                                             sys,
+    typename Sys::scalar                                                                   Ts,
+    const KalmanNoise<Sys::process_noises, Sys::measurement_noises, typename Sys::scalar>& noise,
+    const Spec&                                                                            spec,
+    const Delay&                                                                           delay
+) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     if constexpr (disturbance_states<Spec, NU, NY, NW> > 0) {
         return disturbance_filter_model<D>(sys, Ts, noise, spec, delay);
     } else if constexpr (D == Domain::plant) {
         static_cast<void>(Ts);
         static_cast<void>(spec);
         static_cast<void>(delay);
-        return FilterModel<NX, NU, NY, T, NW, NV>{.sys = sys, .noise = noise};
+        return FilterModel<Sys::states, NU, NY, T, NW, Sys::measurement_noises>{.sys = sys, .noise = noise};
     } else {
         static_cast<void>(spec);
         return sampled_filter_model(sys, Ts, noise, delay);
@@ -684,14 +694,17 @@ template<size_t ND, size_t NXE, size_t NM, typename T>
  *        less x_op, as a design on deviations by hand would take them, and the result's limits stay
  *        absolute.
  */
-template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Point, typename... Opts>
+template<Domain D, size_t NH, StateSpaceModel Sys, typename Point, typename... Opts>
 [[nodiscard]] constexpr auto mhe_with(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const plant_noise<NX, NY, T, NW, NV>&    noise,
-    const Point&                             point,
+    const Sys&              sys,
+    typename Sys::scalar    Ts,
+    const plant_noise<Sys>& noise,
+    const Point&            point,
     const Opts&... opts
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     static_assert(
         option_count<kind::KalmanNoise, Opts...> == 0,
         "mhe takes its noise once, as the argument after the plant (and Ts): mhe<NH>(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...)."
@@ -700,10 +713,10 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         check_planned_states<Opts...>();
         mhe_options::check<Opts...>();
     }
-    constexpr MheShape S = mhe_shape_of<NX, NU, NY, NW, NH, part_if(has_point<Point>, Holds::point), Opts...>;
+    constexpr MheShape S = mhe_shape_of<Sys, NH, part_if(has_point<Point>, Holds::point), Opts...>;
     using Result = MHEResult<S, T>;
     using Measured = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>;
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::read, Opts...>()
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<Sys, Walk::read, Opts...>()
                              && damp::is_same_v<Measured, MeasuredDisturbance<NX, Measured::inputs, T>>; // measured_of says why not
     const auto     set = mhe_state_set<T>(opts...);
     const auto     budget = mhe_budget_of<Result>(opts...);
@@ -749,18 +762,14 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
  */
 template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
 [[nodiscard]] constexpr auto mhe_spec_of(const P& plant, plant_scalar_t<P> Ts, const Noise& noise, const Opts&... opts) {
-    using T = plant_scalar_t<P>;
-    constexpr size_t NX = plant_states<P>;
-    constexpr size_t NU = plant_inputs<P>;
-    constexpr size_t NY = plant_outputs<P>;
-    constexpr size_t NW = plant_shape<plant_t<P>>::NW;
-    constexpr size_t NV = plant_shape<plant_t<P>>::NV;
-    if constexpr (!noise_spec_fits<NX, NY, T, NW, NV, Noise>() || !check_point<P, Opts...>()) {
+    using Sys = plant_t<P>;
+    using T = Sys::scalar;
+    if constexpr (!noise_spec_fits<Sys, Noise>() || !check_point<P, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
         static_cast<void>(noise);
         (static_cast<void>(opts), ...);
-        return MHEResult<MheShape{.nx = NX, .nu = NU, .ny = NY, .nh = NH}, T>{}; // the message says why: nothing further
+        return MHEResult<MheShape{.nx = Sys::states, .nu = Sys::inputs, .ny = Sys::outputs, .nh = NH}, T>{}; // the message says why: nothing further
     } else {
         auto out = mhe_with<D, NH>(plant_of(plant), Ts, damp::as<T>(noise), point_of(plant, opts...), opts...);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {

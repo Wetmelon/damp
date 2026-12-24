@@ -509,20 +509,25 @@ template<size_t NX, typename T>
 template<size_t N, size_t NW>
 inline constexpr size_t noise_inputs = (NW == 0) ? N : NW;
 
-/** @brief KalmanNoise sized to the plant: NX × NX process and NY × NY measurement noise when it declares no noise inputs. */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV>
-using plant_noise = design::KalmanNoise<noise_inputs<NX, NW>, noise_inputs<NY, NV>, T>;
+/** @brief KalmanNoise sized to the plant @p Sys: NX × NX process and NY × NY measurement noise when it declares no noise inputs. */
+template<StateSpaceModel Sys>
+using plant_noise = design::KalmanNoise<noise_inputs<Sys::states, Sys::process_noises>, noise_inputs<Sys::outputs, Sys::measurement_noises>, typename Sys::scalar>;
 
 /**
  * @brief The plant as a Kalman design reads it: with no process-noise inputs (NW = 0), noise on
  *        every state (G = I); with no measurement-noise inputs (NV = 0), on every reading (H = I).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr decltype(auto) noise_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr decltype(auto) noise_model(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    constexpr size_t NV = Sys::measurement_noises;
+    using T = Sys::scalar;
     if constexpr (NW > 0 && NV > 0) {
         return (sys); // the plant itself
     } else {
-        StateSpace<NX, NU, NY, T, noise_inputs<NX, NW>, noise_inputs<NY, NV>> out{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
+        StateSpace<NX, Sys::inputs, NY, T, noise_inputs<NX, NW>, noise_inputs<NY, NV>> out{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
         if constexpr (NW > 0) {
             out.G = sys.G;
         }
@@ -2138,8 +2143,15 @@ KalmanFilter(const KalmanFilter<S, T, detail::HeldKalman>&) -> KalmanFilter<S, T
  * @brief Deduce the filter from its model, the noise in braces and the start among the options: KalmanFilter kf{sys, {.Q = Q, .R = R}, design::InitialEstimate{x0}}.
  *        The noise is sized as the designs size it: a plant that names no G (or H) has noise on every state (reading).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&, const Opts&...)
-    -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
+template<StateSpaceModel Sys, typename... Opts>
+KalmanFilter(const Sys&, const detail::plant_noise<Sys>&, const Opts&...) -> KalmanFilter<
+    ObserverShape{
+        .nx = Sys::states,
+        .nu = Sys::inputs,
+        .ny = Sys::outputs,
+        .nw = detail::noise_inputs<Sys::states, Sys::process_noises>,
+        .nv = detail::noise_inputs<Sys::outputs, Sys::measurement_noises>,
+    },
+    typename Sys::scalar>;
 
 } // namespace damp

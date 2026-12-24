@@ -117,14 +117,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        taken, C·∫₀ˢ e^{Aη} dη·B_d·d.
  * @return The channel on the model's NX + delay_states rows; nullopt on a non-finite entry
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NM, typename Delay>
-[[nodiscard]] constexpr damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>> measured_channel(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const MeasuredDisturbance<NX, NM, T>&    measured,
-    const Delay&                             delay
+template<Domain D, StateSpaceModel Sys, size_t NM, typename Delay>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>> measured_channel(
+    const Sys&                                                        sys,
+    typename Sys::scalar                                              Ts,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>& measured,
+    const Delay&                                                      delay
 ) {
-    const auto channel = held_channel<D>(sys, Ts, measured.Bd, Matrix<NY, NM, T>{}, delay);
+    using T = Sys::scalar;
+    const auto channel = held_channel<D>(sys, Ts, measured.Bd, Matrix<Sys::outputs, NM, T>{}, delay);
     if (channel.status != DesignStatus::ok) {
         return damp::nullopt;
     }
@@ -246,11 +247,13 @@ consteval bool check_walk() {
  *        be NX disturbances in one and none in the other.
  * @return It is
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, Walk W, typename... Opts>
+template<StateSpaceModel Sys, Walk W, typename... Opts>
 consteval bool check_disturbance() {
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     using Spec = option_t<kind::Disturbance, detail::Absent, Opts...>;
-    constexpr bool fits = !DisturbanceModel<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
-    constexpr bool named = !instance_of<Spec, PlantDisturbance> || (NW > 0 && NV == NW);
+    constexpr bool fits = !DisturbanceModel<Spec> || DisturbanceModelFor<Spec, Sys::states, Sys::outputs, T>;
+    constexpr bool named = !instance_of<Spec, PlantDisturbance> || (NW > 0 && Sys::measurement_noises == NW);
     static_assert(fits, "A CustomDisturbance is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
     static_assert(
         named,
@@ -258,7 +261,7 @@ consteval bool check_disturbance() {
         "On a plant that names neither, give the channel: CustomDisturbance{.Bd = ..., .Cd = ...}."
     );
     if constexpr (fits && named && DisturbanceModel<Spec>) {
-        return check_walk<Spec, disturbance_states<Spec, NU, NY, NW>, T, W>(); // NW > 0 where a PlantDisturbance reads it
+        return check_walk<Spec, disturbance_states<Spec, Sys::inputs, Sys::outputs, NW>, T, W>(); // NW > 0 where a PlantDisturbance reads it
     } else {
         return fits && named;
     }
@@ -304,9 +307,11 @@ template<size_t NI, size_t NY, typename T>
     return Ci;
 }
 
-/** @brief The channels of the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
-template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
-using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
+/** @brief The channels of the disturbance model @p Spec on the model of the plant @p Sys with the delays @p Delay. */
+template<typename Spec, typename Delay, StateSpaceModel Sys>
+using channels_t = DisturbanceChannels<
+    Sys::states, Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::outputs, disturbance_states<Spec, Sys::inputs, Sys::outputs, Sys::process_noises>,
+    typename Sys::scalar>;
 
 /**
  * @brief The channels the disturbance model @p spec enters through on @p m, the model of @p sys with
@@ -324,15 +329,19 @@ using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY,
  * the input's delay states, and d reaching a late reading as it was when the reading was taken.
  * @return status the model's, or held_channel's
  */
-template<Domain D, typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
-[[nodiscard]] constexpr channels_t<Spec, Delay, NX, NU, NY, T, NW> model_channels(
-    const Spec&                                                      spec,
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& m,
-    T                                                                Ts,
-    const Delay&                                                     delay
+template<Domain D, typename Spec, StateSpaceModel Sys, typename Delay>
+[[nodiscard]] constexpr channels_t<Spec, Delay, Sys> model_channels(
+    const Spec&                        spec,
+    const Sys&                         sys,
+    const sampled_model_t<Sys, Delay>& m,
+    typename Sys::scalar               Ts,
+    const Delay&                       delay
 ) {
-    using Channels = channels_t<Spec, Delay, NX, NU, NY, T, NW>;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    constexpr size_t NV = Sys::measurement_noises;
+    using T = Sys::scalar;
+    using Channels = channels_t<Spec, Delay, Sys>;
     if (m.status != DesignStatus::ok) {
         return Channels{.status = m.status};
     }
@@ -348,7 +357,7 @@ template<Domain D, typename Spec, size_t NX, size_t NU, size_t NY, typename T, s
         if constexpr (output_delay_states<Delay> == 0) {
             return Channels{.Cd = each, .Cd_c = each}; // no state moves under it: no exponential to take
         } else {
-            return held_channel<D>(sys, Ts, Matrix<NX, NY, T>{}, each, delay);
+            return held_channel<D>(sys, Ts, Matrix<Sys::states, NY, T>{}, each, delay);
         }
     } else if constexpr (instance_of<Spec, PlantDisturbance>) {
         static_assert(NV == NW, "PlantDisturbance takes C_d = H: H needs one column per column of G.");
@@ -433,20 +442,25 @@ struct AugmentedFilterModel {
  *         the delay, else non_finite_model for a channel that is not finite (a CustomDisturbance's B_d
  *         or C_d), before anything reads it
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto augmented_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const Spec&                                                      spec,
-    const Delay&                                                     delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
+    const Sys&                          sys,
+    typename Sys::scalar                Ts,
+    const Spec&                         spec,
+    const Delay&                        delay,
+    const sampled_model_t<Sys, Delay>*  model = nullptr,
+    const channels_t<Spec, Delay, Sys>* channels = nullptr
 ) {
-    constexpr size_t                                          NXE = NX + delay_states<Delay, NU, NY>;
-    constexpr size_t                                          ND = disturbance_states<Spec, NU, NY, NW>;
-    constexpr size_t                                          NWK = (D == Domain::plant) ? (NW + ND) : (NXE + ND);
-    AugmentedFilterModel<NX, NXE, NU, NY, ND, T, NW, NV, NWK> out{};
-    const auto                                                m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
+    constexpr size_t                                                               NXE = NX + delay_states<Delay, NU, NY>;
+    constexpr size_t                                                               ND = disturbance_states<Spec, NU, NY, NW>;
+    constexpr size_t                                                               NWK = (D == Domain::plant) ? (NW + ND) : (NXE + ND);
+    AugmentedFilterModel<NX, NXE, NU, NY, ND, T, NW, Sys::measurement_noises, NWK> out{};
+    const auto                                                                     m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     out.status = m.status;
     if (m.status != DesignStatus::ok) {
         return out;

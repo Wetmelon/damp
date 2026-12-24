@@ -217,10 +217,11 @@ TEST_SUITE("Refusals") {
     TEST_CASE("ObserverPoles list one pole per plant and disturbance state") {
         using O1 = decltype(ObserverPoles{-20.0});
         using O3 = decltype(ObserverPoles{-20.0, -25.0, -30.0});
-        CHECK(detail::filter_spec_sized<Placed, 2, 1, 1, 2>);
-        CHECK(!detail::filter_spec_sized<O1, 2, 1, 1, 2>);
-        CHECK(!detail::filter_spec_sized<O3, 2, 1, 1, 2>);
-        CHECK(detail::filter_spec_sized<O3, 2, 1, 1, 2, Disturbance>); // the disturbance state's pole
+        using Plant = damp::StateSpace<2, 1, 1, double, 2>;
+        CHECK(detail::filter_spec_sized<Placed, Plant>);
+        CHECK(!detail::filter_spec_sized<O1, Plant>);
+        CHECK(!detail::filter_spec_sized<O3, Plant>);
+        CHECK(detail::filter_spec_sized<O3, Plant, Disturbance>); // the disturbance state's pole
     }
 
     TEST_CASE("the options on an LQ law's integrators need an IntegralAction beside them") {

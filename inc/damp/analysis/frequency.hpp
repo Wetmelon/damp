@@ -206,11 +206,12 @@ template<typename T>
  * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
  * gives a NaN point, never the continuous one. Each caller refuses such a model first.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::complex<T> frf_s_or_z(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        omega
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::complex<typename Sys::scalar> frf_s_or_z(
+    const Sys&           sys,
+    typename Sys::scalar omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     if (!sys.is_continuous()) {
         const auto [s, c] = damp::sincos(omega * sys.Ts);
@@ -340,11 +341,12 @@ template<typename T>
  * @note Compare with MATLAB®'s bode(sys, w) (data portion).
  * @see eval_frf(), nyquist(), sigma()
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr BodeResult<T> bode(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr BodeResult<typename Sys::scalar> bode(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     BodeResult<T> result;
     if (!sys.is_discrete() && !sys.is_continuous()) {
@@ -498,10 +500,10 @@ struct [[nodiscard]] LoopResponseResult {
     }
 };
 
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr LoopResponseResult<T> loop_response(
-    const StateSpace<NX, 1, 1, T, NW, NV>& loop,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr LoopResponseResult<typename Sys::scalar> loop_response(
+    const Sys&                               loop,
+    const std::vector<typename Sys::scalar>& omega
 );
 
 /**
@@ -548,10 +550,10 @@ template<typename T>
  * The loop L is broken at the plant's input, closed under negative feedback: the plant in series
  * with the controller, its sign such that the closed loop is L/(1 + L).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr LoopSummary<T> loop_metrics(
-    const StateSpace<NX, 1, 1, T, NW, NV>& loop,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+[[nodiscard]] constexpr LoopSummary<typename Sys::scalar> loop_metrics(
+    const Sys&                               loop,
+    const std::vector<typename Sys::scalar>& omega
 ) {
     return summarize_loop_response(loop_response(loop, omega));
 }
@@ -593,11 +595,12 @@ template<typename T>
  *
  * @note Compare with MATLAB®'s nyquist(sys, w) (data portion).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr NyquistResult<T> nyquist(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr NyquistResult<typename Sys::scalar> nyquist(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     NyquistResult<T> result;
     if (!sys.is_discrete() && !sys.is_continuous()) {
@@ -643,11 +646,12 @@ constexpr NyquistResult<T> nyquist(
  * on a pole of L is skipped, as by bode(), and so is one on a closed-loop pole (1 + L = 0), where S
  * and T are not finite.
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr LoopResponseResult<T> loop_response(
-    const StateSpace<NX, 1, 1, T, NW, NV>& loop,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr LoopResponseResult<typename Sys::scalar> loop_response(
+    const Sys&                               loop,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
 
     LoopResponseResult<T> result;
@@ -776,10 +780,10 @@ constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
  *
  * @note Compare with MATLAB®'s nichols(sys, w).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr NicholsResult<T> nichols(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr NicholsResult<typename Sys::scalar> nichols(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
     return nichols(bode(sys, omega));
 }
@@ -863,11 +867,14 @@ struct [[nodiscard]] SigmaResult {
  * @see norm_hinf() for the peak of σ̄ over all frequencies
  * @see mat::svd() for the underlying decomposition
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const std::vector<T>&                    omega
+template<StateSpaceModel Sys>
+constexpr SigmaResult<(Sys::outputs < Sys::inputs ? Sys::outputs : Sys::inputs), typename Sys::scalar> sigma(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     constexpr size_t NS = (NY < NU) ? NY : NU;
 
@@ -1041,11 +1048,12 @@ struct [[nodiscard]] MiddlebrookResult {
  * @param omega           Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr ImpedanceResult<T> impedance_from_admittance(
-    const StateSpace<NX, 1, 1, T, NW, NV>& admittance_sys,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr ImpedanceResult<typename Sys::scalar> impedance_from_admittance(
+    const Sys&                               admittance_sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     ImpedanceResult<T> result;
     if (!admittance_sys.is_discrete() && !admittance_sys.is_continuous()) {
@@ -1080,11 +1088,12 @@ constexpr ImpedanceResult<T> impedance_from_admittance(
  * @param omega          Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr ImpedanceResult<T> impedance(
-    const StateSpace<NX, 1, 1, T, NW, NV>& impedance_sys,
-    const std::vector<T>&                  omega
+template<SisoModel Sys>
+constexpr ImpedanceResult<typename Sys::scalar> impedance(
+    const Sys&                               impedance_sys,
+    const std::vector<typename Sys::scalar>& omega
 ) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     ImpedanceResult<T> result;
     if (!impedance_sys.is_discrete() && !impedance_sys.is_continuous()) {

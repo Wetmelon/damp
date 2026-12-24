@@ -259,27 +259,28 @@ inline constexpr bool placed_list = OptionOf<Spec, kind::ObserverPoles> && requi
  *        KalmanNoise is checked by its own size (noise_of), and the walk it reads by
  *        check_disturbance.
  */
-template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
+template<typename Spec, StateSpaceModel Sys, typename... Opts>
 inline constexpr bool filter_spec_sized = [] {
-    constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    constexpr size_t ND = disturbance_states_in<Sys, Opts...>;
     if constexpr (placed_list<Spec>) {
-        return damp::remove_cvref_t<Spec>::listed == NX + ND;
+        return damp::remove_cvref_t<Spec>::listed == Sys::states + ND;
     } else if constexpr (OptionOf<Spec, kind::ObserverGain>) {
-        return damp::remove_cvref_t<Spec>::states == filter_states<NX, NU, NY, ND, delays_t<Opts...>> && damp::remove_cvref_t<Spec>::readings == NY;
+        return damp::remove_cvref_t<Spec>::states == filter_states<Sys::states, Sys::inputs, Sys::outputs, ND, delays_t<Opts...>>
+            && damp::remove_cvref_t<Spec>::readings == Sys::outputs;
     } else {
         return true;
     }
 }();
 
 /** @brief The compile error of a filter spec that does not fit its model (filter_spec_sized): the count of its poles, or the size of its gain. */
-template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
+template<typename Spec, StateSpaceModel Sys, typename... Opts>
 consteval bool check_filter_spec_size() {
-    constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    constexpr size_t ND = disturbance_states_in<Sys, Opts...>;
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (placed_list<S>) {
-        return observer_pole_count<NX + ND, S::listed>();
+        return observer_pole_count<Sys::states + ND, S::listed>();
     } else if constexpr (OptionOf<S, kind::ObserverGain>) {
-        return observer_gain_size<filter_states<NX, NU, NY, ND, delays_t<Opts...>>, NY, S::states, S::readings>();
+        return observer_gain_size<filter_states<Sys::states, Sys::inputs, Sys::outputs, ND, delays_t<Opts...>>, Sys::outputs, S::states, S::readings>();
     } else {
         return true;
     }
@@ -290,15 +291,16 @@ consteval bool check_filter_spec_size() {
  *        KalmanNoise sized to the plant (noise_of), ObserverPoles' poles, or an ObserverGain's gain
  *        in the plant's scalar (observer_spec_of).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+template<StateSpaceModel Sys, typename... Opts>
 [[nodiscard]] constexpr auto filter_spec_of(const Opts&... opts) {
-    constexpr size_t kPoles = NX + disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    using T = Sys::scalar;
+    constexpr size_t kPoles = Sys::states + disturbance_states_in<Sys, Opts...>;
     if constexpr (option_count<kind::ObserverPoles, Opts...> > 0) {
         return observer_spec_of<T, kPoles>(the<kind::ObserverPoles>(opts...));
     } else if constexpr (option_count<kind::ObserverGain, Opts...> > 0) {
         return observer_spec_of<T, kPoles>(the<kind::ObserverGain>(opts...));
     } else {
-        return noise_of<NX, NY, T, NW, NV>(opts...);
+        return noise_of<Sys>(opts...);
     }
 }
 
@@ -313,15 +315,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        disturbance model's channels on it when the caller has worked them out
  *        (model_channels, as a law's design has for its target), else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
+template<Domain D, StateSpaceModel Sys, typename Filter, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const Filter&                                                    filter,
-    const Spec&                                                      spec,
-    const Delay&                                                     delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
+    const Sys&                          sys,
+    typename Sys::scalar                Ts,
+    const Filter&                       filter,
+    const Spec&                         spec,
+    const Delay&                        delay,
+    const sampled_model_t<Sys, Delay>*  model = nullptr,
+    const channels_t<Spec, Delay, Sys>* channels = nullptr
 ) {
     if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
         return kalman_design<D>(sys, Ts, filter, spec, delay, model, channels);
@@ -345,9 +347,13 @@ using spec_kind_t = damp::conditional_t<
  *        design's model (filter_design), then a measured disturbance's known inputs after u
  *        (measured_filter).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename... Opts>
-[[nodiscard]] constexpr auto observer_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Filter& filter, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>();
+template<Domain D, StateSpaceModel Sys, typename Filter, typename... Opts>
+[[nodiscard]] constexpr auto observer_with(const Sys& sys, typename Sys::scalar Ts, const Filter& filter, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<Sys, Walk::unread, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     if constexpr (!kModelFits) {
@@ -372,8 +378,12 @@ using observer_spec = spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::Obs
  *        build, its scalar converted to the plant's, then designed. Anything else where the spec
  *        goes, bare braces included, does not compile (observer_spec).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr auto observer_named(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Spec, typename... Opts>
+[[nodiscard]] constexpr auto observer_named(const Sys& sys, typename Sys::scalar Ts, const Spec& spec, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if constexpr (!observer_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -381,7 +391,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         (static_cast<void>(opts), ...);
         return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else if constexpr (OptionOf<Spec, kind::KalmanNoise>) {
-        if constexpr (check_noise_size<NX, NY, T, NW, NV, Spec>()) {
+        if constexpr (check_noise_size<Sys, Spec>()) {
             return kalman_with<D>(sys, Ts, damp::as<T>(spec), opts...);
         } else {
             static_cast<void>(sys);
@@ -389,15 +399,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             (static_cast<void>(opts), ...);
             return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
         }
-    } else if constexpr (!filter_spec_sized<Spec, NX, NU, NY, NW, Opts...>) {
-        static_cast<void>(check_filter_spec_size<Spec, NX, NU, NY, NW, Opts...>());
+    } else if constexpr (!filter_spec_sized<Spec, Sys, Opts...>) {
+        static_cast<void>(check_filter_spec_size<Spec, Sys, Opts...>());
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
         return ObserverResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = 0, .nv = 0}, T, typename Spec::option_kind>{}; // the message says why: nothing further
     } else {
-        return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<NX, NU, NY, NW, Opts...>>(spec), opts...);
+        return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<Sys, Opts...>>(spec), opts...);
     }
 }
 

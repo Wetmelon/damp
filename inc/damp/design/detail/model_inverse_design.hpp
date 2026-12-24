@@ -131,8 +131,11 @@ template<size_t R, size_t C, typename T>
  *        states): B⁺ = R⁻¹Qᵀ from the QR of B, and B⁺(A − I)
  * @return refused with DesignStatus::singular when B loses rank or nearly does (well_conditioned_columns)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateFeedforwardResult<NX, NU, T, false> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
+template<StateSpaceModel Sys>
+constexpr StateFeedforwardResult<Sys::states, Sys::inputs, typename Sys::scalar, false> feedforward_on(const Sys& model) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     using Result = StateFeedforwardResult<NX, NU, T, false>;
     if (!well_conditioned_columns(model.B)) {
         return refused<Result>(DesignStatus::singular); // an input does nothing, or almost nothing, the others cannot
@@ -153,10 +156,12 @@ constexpr StateFeedforwardResult<NX, NU, T, false> feedforward_on(const StateSpa
  *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), then
  *        the feedforward on it
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto feedforward_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto feedforward_with(const Sys& sys, typename Sys::scalar Ts, const Delay& delay, const Opts&... opts) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     state_feedforward_options::check<Opts...>();
-    constexpr size_t NXM = NX + delay_states<Delay, NU, NY>; // the model's states
+    constexpr size_t NXM = Sys::states + delay_states<Delay, NU, Sys::outputs>; // the model's states
     static_assert(NU <= NXM, "state_feedforward: more inputs than states cannot have a full-column-rank B.");
     constexpr bool kFits = check_delays<D, Opts...>();
     using Result = StateFeedforwardResult<NXM, NU, T, false>;
@@ -864,8 +869,11 @@ constexpr OutputInverseResult<NX, NU, NP, T, false> assemble_inverse(
  * @brief output_inverse on the discrete model @p model (the plant's states, then any delay states)
  *        for the controlled outputs @p rows (checked: in range, each once)
  */
-template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr OutputInverseResult<NX, NU, NP, T, false> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
+template<size_t NP, StateSpaceModel Sys>
+constexpr OutputInverseResult<Sys::states, Sys::inputs, NP, typename Sys::scalar, false> inverse_on(const Sys& model, const damp::array<size_t, Sys::inputs>& rows) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     using Result = OutputInverseResult<NX, NU, NP, T, false>;
     Matrix<NU, NX, T> Cz{};
     Matrix<NU, NU, T> Dz{};
@@ -921,8 +929,11 @@ constexpr OutputInverseResult<NX, NU, NP, T, false> inverse_on(const StateSpace<
  *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), the
  *        controlled outputs a TrackedOutputs lists (every output without one), then the inverse
  */
-template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto inverse_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+template<size_t NP, Domain D, StateSpaceModel Sys, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto inverse_with(const Sys& sys, typename Sys::scalar Ts, const Delay& delay, const Opts&... opts) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     output_inverse_options::check<Opts...>();
     constexpr size_t NZ = outputs_listed<option_t<kind::TrackedOutputs, TrackedOutputs<0>, Opts...>>; // 0: every output
     constexpr bool   kSquare = ((NZ == 0) ? NY : NZ) == NU;
@@ -931,7 +942,7 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
         "output_inverse inverts as many controlled outputs as the model has inputs: TrackedOutputs{{i, ...}}, one per input, or none on a model with as many outputs as inputs."
     );
     constexpr bool kFits = check_delays<D, Opts...>() && kSquare;
-    using Result = OutputInverseResult<NX + delay_states<Delay, NU, NY>, NU, NP, T, false>;
+    using Result = OutputInverseResult<Sys::states + delay_states<Delay, NU, NY>, NU, NP, T, false>;
     if constexpr (!kFits) {
         static_cast<void>(sys);
         static_cast<void>(Ts);

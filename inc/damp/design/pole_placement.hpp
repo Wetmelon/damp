@@ -143,12 +143,13 @@ namespace detail {
  * @return PlaceResult with K, e = eig(A − BK), and Ts = sys.Ts
  *
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr PlaceResult<NX, NU, T> place(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<damp::complex<T>, NX>& poles
+template<StateSpaceModel Sys>
+constexpr PlaceResult<Sys::states, Sys::inputs, typename Sys::scalar> place(
+    const Sys&                                                           sys,
+    const damp::array<damp::complex<typename Sys::scalar>, Sys::states>& poles
 ) {
-    return detail::place_on(sys, PlacedPoles<NX, T>{.poles = poles});
+    using T = Sys::scalar;
+    return detail::place_on(sys, PlacedPoles<Sys::states, T>{.poles = poles});
 }
 
 /**
@@ -165,14 +166,17 @@ constexpr PlaceResult<NX, NU, T> place(
  * @param Ts    [s] Sample period of the law
  * @return PlaceResult with the discrete K, e = eig(A_d − B_d K) (z-plane) and Ts
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr PlaceResult<NX, NU, T> place(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<damp::complex<T>, NX>& poles,
-    T                                        Ts
+template<StateSpaceModel Sys>
+constexpr PlaceResult<Sys::states, Sys::inputs, typename Sys::scalar> place(
+    const Sys&                                                           sys,
+    const damp::array<damp::complex<typename Sys::scalar>, Sys::states>& poles,
+    typename Sys::scalar                                                 Ts
 ) {
-    StateSpace<NX, NU, NY, T, NW, NV> sampled{};
-    const DesignStatus                status = detail::sample_plant(sys, Ts, sampled);
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
+    Sys                sampled{};
+    const DesignStatus status = detail::sample_plant(sys, Ts, sampled);
     if (status != DesignStatus::ok) {
         return detail::refused<PlaceResult<NX, NU, T>>(status);
     }

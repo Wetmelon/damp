@@ -107,11 +107,12 @@ namespace detail {
  * Returns @c nullopt when the grid is empty, @c dt ≤ 0, the grid is not
  * uniform, discrete @c Ts disagrees with the grid, or discretization fails.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] damp::optional<StateSpace<NX, NU, NY, T, NW, NV>> discretize_on_grid(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const std::vector<T>&                    time
+template<StateSpaceModel Sys>
+[[nodiscard]] damp::optional<Sys> discretize_on_grid(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& time
 ) {
+    using T = Sys::scalar;
     if (time.empty() || (!sys.is_discrete() && !sys.is_continuous())) {
         return damp::nullopt; // no grid, or no time domain
     }
@@ -147,13 +148,16 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 //! Iterate a discrete system from x0 with constant input u, collecting y[k]=Cx+Du for n steps.
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] std::vector<ColVec<NY, T>> const_input_response(
-    const StateSpace<NX, NU, NY, T, NW, NV>& dsys,
-    const ColVec<NX, T>&                     x0,
-    const ColVec<NU, T>&                     u,
-    size_t                                   n
+template<StateSpaceModel Sys>
+[[nodiscard]] std::vector<ColVec<Sys::outputs, typename Sys::scalar>> const_input_response(
+    const Sys&                                       dsys,
+    const ColVec<Sys::states, typename Sys::scalar>& x0,
+    const ColVec<Sys::inputs, typename Sys::scalar>& u,
+    size_t                                           n
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     std::vector<ColVec<NY, T>> y;
     y.reserve(n);
     ColVec<NX, T> x = x0;
@@ -190,11 +194,14 @@ void set_column(TimeResponse<NY, NU, T>& r, size_t j, const std::vector<ColVec<N
  * @param time Uniformly spaced time vector (e.g. analysis::linspace(0, tf, n))
  * @return TimeResponse with per-channel output history; empty if grid/Ts invalid
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] TimeResponse<NY, NU, T> step(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const std::vector<T>&                    time
+template<StateSpaceModel Sys>
+[[nodiscard]] TimeResponse<Sys::outputs, Sys::inputs, typename Sys::scalar> step(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& time
 ) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     TimeResponse<NY, NU, T> r;
     const auto              dsys_opt = detail::discretize_on_grid(sys, time);
     if (!dsys_opt) {
@@ -206,7 +213,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     for (size_t j = 0; j < NU; ++j) {
         ColVec<NU, T> uj{};
         uj[j] = T{1};
-        detail::set_column(r, j, detail::const_input_response(dsys, ColVec<NX, T>{}, uj, time.size()));
+        detail::set_column(r, j, detail::const_input_response(dsys, ColVec<Sys::states, T>{}, uj, time.size()));
     }
     return r;
 }
@@ -225,11 +232,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param time Uniformly spaced time vector
  * @return TimeResponse with per-channel output history; empty if grid/Ts invalid
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] TimeResponse<NY, NU, T> impulse(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const std::vector<T>&                    time
+template<StateSpaceModel Sys>
+[[nodiscard]] TimeResponse<Sys::outputs, Sys::inputs, typename Sys::scalar> impulse(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& time
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     TimeResponse<NY, NU, T> r;
     const auto              dsys_opt = detail::discretize_on_grid(sys, time);
     if (!dsys_opt) {
@@ -274,12 +285,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param time Uniformly spaced time vector
  * @return LsimResult with time, output, and state history; empty if grid/Ts invalid
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-LsimResult<NX, NY, T> initial(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const ColVec<NX, T>&                     x0,
-    const std::vector<T>&                    time
+template<StateSpaceModel Sys>
+LsimResult<Sys::states, Sys::outputs, typename Sys::scalar> initial(
+    const Sys&                                       sys,
+    const ColVec<Sys::states, typename Sys::scalar>& x0,
+    const std::vector<typename Sys::scalar>&         time
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     LsimResult<NX, NY, T> r;
     const auto            dsys_opt = detail::discretize_on_grid(sys, time);
     if (!dsys_opt) {
@@ -314,13 +328,16 @@ LsimResult<NX, NY, T> initial(
  * @param x0   Initial state (defaults to zero)
  * @return LsimResult with time, output, and state history; empty on length/Ts mismatch
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-LsimResult<NX, NY, T> lsim(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const std::vector<ColVec<NU, T>>&        u,
-    const std::vector<T>&                    time,
-    const ColVec<NX, T>&                     x0 = {}
+template<StateSpaceModel Sys>
+LsimResult<Sys::states, Sys::outputs, typename Sys::scalar> lsim(
+    const Sys&                                                    sys,
+    const std::vector<ColVec<Sys::inputs, typename Sys::scalar>>& u,
+    const std::vector<typename Sys::scalar>&                      time,
+    const ColVec<Sys::states, typename Sys::scalar>&              x0 = {}
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     LsimResult<NX, NY, T> r;
     // Guard length mismatch: never read past the shorter of u and time.
     if (u.size() != time.size() || time.empty()) {
@@ -351,13 +368,15 @@ LsimResult<NX, NY, T> lsim(
  *
  * As MATLAB®'s lsim(sys, u, t) with a plain vector u.
  */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV>
-LsimResult<NX, NY, T> lsim(
-    const StateSpace<NX, 1, NY, T, NW, NV>& sys,
-    const std::vector<T>&                   u,
-    const std::vector<T>&                   time,
-    const ColVec<NX, T>&                    x0 = {}
+template<StateSpaceModel Sys>
+    requires(Sys::inputs == 1)
+LsimResult<Sys::states, Sys::outputs, typename Sys::scalar> lsim(
+    const Sys&                                       sys,
+    const std::vector<typename Sys::scalar>&         u,
+    const std::vector<typename Sys::scalar>&         time,
+    const ColVec<Sys::states, typename Sys::scalar>& x0 = {}
 ) {
+    using T = Sys::scalar;
     std::vector<ColVec<1, T>> uv;
     uv.reserve(u.size());
     for (const T& ui : u) {
@@ -591,11 +610,12 @@ template<typename T = double>
  *
  * @note Compare with MATLAB®'s stepinfo(sys): matlab::stepinfo.
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] StepInfo<T> step_info(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  time
+template<SisoModel Sys>
+[[nodiscard]] StepInfo<typename Sys::scalar> step_info(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& time
 ) {
+    using T = Sys::scalar;
     const auto     resp = step(sys, time);
     std::vector<T> y;
     y.reserve(resp.y.size());

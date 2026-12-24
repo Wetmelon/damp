@@ -39,10 +39,12 @@ namespace analysis {
  *
  * @return DC gain matrix, or nullopt if A is singular at the evaluation point
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NY, NU, T>> dcgain(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::outputs, Sys::inputs, typename Sys::scalar>> dcgain(
+    const Sys& sys
 ) noexcept {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -77,10 +79,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return ‖G‖₂, or damp::nullopt if the Gramian solve fails or
  *         the continuous norm is infinite (D != 0).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<T> norm_h2(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<typename Sys::scalar> norm_h2(
+    const Sys& sys
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -89,7 +94,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // Nonzero feedthrough: infinite in continuous time, finite (DᵀD term) in discrete.
     T d_sumsq = T{0};
     for (size_t i = 0; i < NY; ++i) {
-        for (size_t j = 0; j < NU; ++j) {
+        for (size_t j = 0; j < Sys::inputs; ++j) {
             d_sumsq += sys.D(i, j) * sys.D(i, j);
         }
     }
@@ -370,8 +375,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
 }
 
 /** @brief norm_hinf of a stable continuous model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+template<StateSpaceModel Sys, typename Eig, typename SigmaAtS>
+constexpr HinfNormResult<typename Sys::scalar> hinf_continuous(const Sys& sys, const Eig& eig, const SigmaAtS& sigma_at_s, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     damp::array<T, NX> seeds{};
     for (size_t i = 0; i < NX; ++i) {
@@ -387,8 +394,12 @@ constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, 
  * @brief norm_hinf of a stable discrete model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s, by the
  *        bilinear map to the continuous model with the same values on the boundary
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+template<StateSpaceModel Sys, typename Eig, typename SigmaAtS>
+constexpr HinfNormResult<typename Sys::scalar> hinf_discrete(const Sys& sys, const Eig& eig, const SigmaAtS& sigma_at_s, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     //! Bilinear map to the continuous equivalent, by solves with A + I.
     const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();
@@ -462,11 +473,13 @@ constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV
  * @param tol Relative tolerance on the norm, > 0 (default 1e-12, 1e-6 for float)
  * @return Peak gain, its frequency [rad/s], and whether it converged
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr HinfNormResult<T> norm_hinf(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    std::type_identity_t<T>                  tol = default_tol<T>()
+template<StateSpaceModel Sys>
+constexpr HinfNormResult<typename Sys::scalar> norm_hinf(
+    const Sys&           sys,
+    typename Sys::scalar tol = default_tol<typename Sys::scalar>()
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     HinfNormResult<T> out{};
     if (!damp::finite_positive(tol) || (!sys.is_discrete() && !sys.is_continuous())) {

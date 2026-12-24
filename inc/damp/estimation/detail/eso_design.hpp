@@ -141,8 +141,10 @@ consteval bool chain_order_fits() {
  *        n states: a D that is not 0, or a Markov parameter C·Aᵏ·B, k < n − 1, above its operands'
  *        roundoff
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr T chain_gain(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr typename Sys::scalar chain_gain(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (sys.D(0, 0) != T{0}) {
         return T{0};
     }
@@ -169,8 +171,8 @@ template<size_t NN, size_t ND, typename T>
 }
 
 /** @brief The plant @p P's realization as a StateSpace: itself, or a TransferFunction's controllable form (nullopt where den[0] = 0). */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> chain_realization(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<Sys> chain_realization(const Sys& sys) {
     return sys;
 }
 /** @brief A TransferFunction's. */

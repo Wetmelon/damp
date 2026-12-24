@@ -72,14 +72,17 @@ template<size_t NU, typename T>
  *        and no integrators gets the continuous law (CARE). @p model is the plant's model,
  *        sampled_model(sys, Ts, D), when the caller has sampled it already, else null.
  */
-template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
+template<typename Result, Domain D, StateSpaceModel Sys, size_t NI>
 [[nodiscard]] constexpr Result law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const LQRCost<NX, NU, T>&                w,
-    const Integrators<NI, NY, T>&            integ,
-    const SampledModel<NX, NU, NY, T>*       model = nullptr
+    const Sys&                                                                        sys,
+    typename Sys::scalar                                                              Ts,
+    const LQRCost<Sys::states, Sys::inputs, typename Sys::scalar>&                    w,
+    const Integrators<NI, Sys::outputs, typename Sys::scalar>&                        integ,
+    const SampledModel<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar>* model = nullptr
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     const auto& Ci = integ.Ci;
     if (!input_weight_valid(w.R, (D == Domain::plant) && NI == 0 && sys.is_continuous())) {
         return refused<Result>(DesignStatus::bad_weights); // R not finite, indefinite, or singular for a continuous gain
@@ -122,7 +125,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
             cd = *c;
         }
         Result out{.Ts = h};
-        out.integral = IntegralDesign<NI, NX, NU, NY, T>{Ci, Ci * sys.C, Ci * sys.D, h};
+        out.integral = IntegralDesign<NI, NX, NU, Sys::outputs, T>{Ci, Ci * sys.C, Ci * sys.D, h};
         return with_gain(out, discrete_lqr(im.A, im.B, cd));
     }
 }
@@ -134,15 +137,17 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  *        model, sampled_model(sys, Ts, Domain::sampled, delay), when the caller has sampled it
  *        already, else null.
  */
-template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t N, typename S, size_t NI>
+template<typename Result, StateSpaceModel Sys, size_t N, typename S, size_t NI>
 [[nodiscard]] constexpr Result delayed_law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
-    T                                             Ts,
-    const InputDelay<N, S>&                       delay,
-    const LQRCost<NX, NU, T>&                     w,
-    const Integrators<NI, NY, T>&                 integ,
-    const SampledModel<NX + (N * NU), NU, NY, T>* model = nullptr
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const InputDelay<N, S>&                                                                               delay,
+    const LQRCost<Sys::states, Sys::inputs, typename Sys::scalar>&                                        w,
+    const Integrators<NI, Sys::outputs, typename Sys::scalar>&                                            integ,
+    const SampledModel<Sys::states + (N * Sys::inputs), Sys::inputs, Sys::outputs, typename Sys::scalar>* model = nullptr
 ) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     const auto& Ci = integ.Ci;
     if (!input_weight_valid(w.R, false)) {
         return refused<Result>(DesignStatus::bad_weights); // R not finite or indefinite: the gain is sampled
@@ -167,7 +172,7 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
         return with_gain(out, discrete_lqr(law.A, law.B, *cost));
     } else {
         const auto im = integral_model(law.A, law.B, law.C, law.D, Ci, Ts);
-        out.integral = IntegralDesign<NI, NX + (N * NU), NU, NY, T>{Ci, Ci * law.C, Ci * law.D, Ts};
+        out.integral = IntegralDesign<NI, Sys::states + (N * NU), NU, Sys::outputs, T>{Ci, Ci * law.C, Ci * law.D, Ts};
         return with_gain(out, discrete_lqr(im.A, im.B, *cost));
     }
 }
@@ -180,15 +185,15 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
  *        is the model of @p sys with @p delay, sampled_model(sys, Ts, D, delay), which holds the law's
  *        (law_model).
  */
-template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename LawGain>
+template<typename Result, Domain D, StateSpaceModel Sys, size_t NI, typename Delay, typename LawGain>
 [[nodiscard]] constexpr Result gain_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
-    T                                                                Ts,
-    const LQRCost<NX, NU, T>&                                        w,
-    const Integrators<NI, NY, T>&                                    integ,
-    const Delay&                                                     delay,
-    const LawGain&                                                   gain,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& model
+    const Sys&                                                     sys,
+    typename Sys::scalar                                           Ts,
+    const LQRCost<Sys::states, Sys::inputs, typename Sys::scalar>& w,
+    const Integrators<NI, Sys::outputs, typename Sys::scalar>&     integ,
+    const Delay&                                                   delay,
+    const LawGain&                                                 gain,
+    const sampled_model_t<Sys, Delay>&                             model
 ) {
     using In = damp::remove_cvref_t<decltype(input_delay_of(delay))>;
     const auto law = law_model(sys, Ts, model, delay);
@@ -217,19 +222,19 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  * the target is optimal. @p model is that model, sampled_model(sys, Ts, D, delay), and @p channels
  * the disturbance model's channels on it (model_channels).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NM, typename Delay, size_t NS>
-[[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                               sys,
-    T                                                                      Ts,
-    const Spec&                                                            spec,
-    const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>& Bm,
-    const Delay&                                                           delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>&       model,
-    const Matrix<NS, NY, T>&                                               corrected,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>&                      channels
+template<Domain D, StateSpaceModel Sys, typename Spec, size_t NM, typename Delay, size_t NS>
+[[nodiscard]] constexpr held_target_t<Spec, Sys, Delay, NM> measured_target(
+    const Sys&                                                                                                            sys,
+    typename Sys::scalar                                                                                                  Ts,
+    const Spec&                                                                                                           spec,
+    const damp::optional<Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>>& Bm,
+    const Delay&                                                                                                          delay,
+    const sampled_model_t<Sys, Delay>&                                                                                    model,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&                                                                 corrected,
+    const channels_t<Spec, Delay, Sys>&                                                                                   channels
 ) {
     if (!Bm) {
-        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::non_finite_model); // a non-finite B_d
+        return refused<held_target_t<Spec, Sys, Delay, NM>>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected, &channels);
 }
@@ -412,17 +417,16 @@ template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typ
  *        disturbance's channel @p Bm (NM > 0), its integrated entries @p share.integrated taken over
  *        by the integrators (integrators_share) where the law @p K designed (@p designed).
  */
-template<
-    Domain D, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Spec, typename Delay, typename Model, typename Channels,
-    typename Channel, typename Share, size_t NK>
+template<Domain D, size_t NM, StateSpaceModel Sys, size_t NI, typename Spec, typename Delay, typename Model, typename Channels, typename Channel, typename Share, size_t NK>
 [[nodiscard]] constexpr auto designed_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay, const Model& m, const Channels& channels, const Channel& Bm,
-    const Share& share, const Integrators<NI, NY, T>& integ, bool designed, const Matrix<NU, NK, T>& K
+    const Sys& sys, typename Sys::scalar Ts, const Spec& spec, const Delay& delay, const Model& m, const Channels& channels, const Channel& Bm,
+    const Share& share, const Integrators<NI, Sys::outputs, typename Sys::scalar>& integ, bool designed, const Matrix<Sys::inputs, NK, typename Sys::scalar>& K
 ) {
+    using T = Sys::scalar;
     const auto whole = [&] {
         if constexpr (NM == 0) {
             static_cast<void>(Bm);
-            return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected, &channels);
+            return target_design<D>(sys, Ts, spec, delay, Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, 0, T>{}, &m, share.corrected, &channels);
         } else {
             return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected, channels);
         }
@@ -458,26 +462,29 @@ template<
  *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
-    Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, LqShape L, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start>
+    Domain D, StateSpaceModel Sys, size_t NI, LqShape L, typename Filter, typename OffsetFree, typename Track, size_t NM, typename Delay,
+    typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start>
 [[nodiscard]] constexpr auto designed(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const LQRCost<NX, NU, T>&                w,
-    const Integrators<NI, NY, T>&            integ,
-    const StateFeedbackLimits<L, T>&         limits,
-    const Filter&                            filter,
-    const OffsetFree&                        offset_free,
-    const Track&                             track,
-    const MeasuredDisturbance<NX, NM, T>&    measured,
-    const Delay&                             delay,
-    const LawGain&                           gain,
-    const Fade&                              handover,
-    const DisturbanceBox&                    disturbance_limits,
-    const Point&                             point,
-    const Share&                             share,
-    const Start&                             start
+    const Sys&                                                        sys,
+    typename Sys::scalar                                              Ts,
+    const LQRCost<Sys::states, Sys::inputs, typename Sys::scalar>&    w,
+    const Integrators<NI, Sys::outputs, typename Sys::scalar>&        integ,
+    const StateFeedbackLimits<L, typename Sys::scalar>&               limits,
+    const Filter&                                                     filter,
+    const OffsetFree&                                                 offset_free,
+    const Track&                                                      track,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>& measured,
+    const Delay&                                                      delay,
+    const LawGain&                                                    gain,
+    const Fade&                                                       handover,
+    const DisturbanceBox&                                             disturbance_limits,
+    const Point&                                                      point,
+    const Share&                                                      share,
+    const Start&                                                      start
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
     constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
@@ -491,7 +498,7 @@ template<
     constexpr size_t  NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
     constexpr LqShape kShape{
         .nx = NX,
-        .nu = NU,
+        .nu = Sys::inputs,
         .ni = NI,
         .ny = NYL,
         .nz = NZ,
@@ -740,21 +747,25 @@ template<typename T, size_t kPoles, size_t NU, size_t NK, typename U>
  *        and the design on them (designed), its gain the LQ one, placed or given (@p gain), about
  *        the operating point @p point (an OperatingPoint, or NoPoint).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename LawGain, typename Point, typename... Opts>
+template<Domain D, StateSpaceModel Sys, typename LawGain, typename Point, typename... Opts>
 [[nodiscard]] constexpr auto state_feedback_counted(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const LQRCost<NX, NU, T>&                cost,
-    const LawGain&                           gain,
-    const Point&                             point,
+    const Sys&                                                     sys,
+    typename Sys::scalar                                           Ts,
+    const LQRCost<Sys::states, Sys::inputs, typename Sys::scalar>& cost,
+    const LawGain&                                                 gain,
+    const Point&                                                   point,
     const Opts&... opts
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr size_t NI = integrator_count<Opts...>();
     constexpr size_t NDU = rate_limited_inputs<NU, Opts...>;
     const auto       filter = [&] {
         if constexpr (kFilter) {
-            return filter_spec_of<NX, NU, NY, T, NW, NV>(opts...);
+            return filter_spec_of<Sys>(opts...);
         } else {
             return Unset{};
         }
@@ -825,12 +836,11 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     const Spec&                                                         spec,
     const Opts&... opts
 ) {
-    using T = plant_scalar_t<P>;
-    constexpr size_t NX = plant_states<P>;
-    constexpr size_t NU = plant_inputs<P>;
-    constexpr size_t NY = plant_outputs<P>;
-    constexpr size_t NW = plant_shape<plant_t<P>>::NW;
-    constexpr size_t NV = plant_shape<plant_t<P>>::NV;
+    using Sys = plant_t<P>;
+    using T = Sys::scalar;
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
     const auto&      sys = plant_of(plant);
     check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: at most NU held
     constexpr bool kSpecTwice = (GainSpec<Opts> || ...);
@@ -846,20 +856,20 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter ? LawFilter::held : LawFilter::none, Opts...>()
-                               && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>() && check_point<P, Opts...>()
+                               && check_disturbance<Sys, kKalman ? Walk::read : Walk::unread, Opts...>() && check_point<P, Opts...>()
                                && check_integrated<NY, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && kApart;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
-    constexpr bool kGainCount = gain_spec_sized<Spec, NX, NU, NI, Opts...>;                 // Poles' count, a Gain's size
-    constexpr bool kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
+    constexpr bool kGainCount = gain_spec_sized<Spec, NX, NU, NI, Opts...>;      // Poles' count, a Gain's size
+    constexpr bool kFilterCount = filter_spec_sized<FilterOption, Sys, Opts...>; // ObserverPoles' count, an ObserverGain's size
     if constexpr (!kGainCount || !kFilterCount || !kOptionsFit) {
         if constexpr (!kModelFits) {
             // the model's message says why; a size is checked on a model that fits, one error per misuse
         } else if constexpr (!kGainCount) {
             static_cast<void>(check_gain_spec_size<Spec, NX, NU, NI, Opts...>());
         } else if constexpr (!kFilterCount) {
-            static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
+            static_cast<void>(check_filter_spec_size<FilterOption, Sys, Opts...>());
         }
         static_cast<void>(spec);
         static_cast<void>(sys);
