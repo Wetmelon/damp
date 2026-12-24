@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 
@@ -624,4 +625,101 @@ TEST_SUITE("design::state_feedback dispatch table") {
         CHECK_FALSE(design::state_feedback(plant, 0.0, w).success);
         CHECK(design::state_feedback(plant, 0.01, w).success);
     }
+}
+
+namespace {
+
+/// The cost of the law u = −K x from a random start, xᵀQx + uᵀRu summed over every tick, in double
+template<size_t N>
+double cost_of(const Matrix<N, N>& A, const Matrix<N, 1>& B, const Matrix<N, N>& Q, double R, const Matrix<1, N>& K) {
+    Matrix<N, N> X = Q + K.t() * K * R;
+    Matrix<N, N> F = A - B * K;
+    for (int k = 0; k < 40; ++k) { // the first 2ᵏ ticks, then twice as many
+        X = Matrix<N, N>(X + F.t() * X * F);
+        F = Matrix<N, N>(F * F);
+    }
+    double sum = 0.0;
+    for (size_t i = 0; i < N; ++i) {
+        sum += X(i, i);
+    }
+    return sum;
+}
+
+/// Numbers in [0, 1) for random plants, the same with every compiler
+struct Draws {
+    uint32_t state{1};
+
+    double operator()() {
+        state = (state * 1664525U) + 1013904223U;
+        return static_cast<double>(state >> 8U) / 16777216.0;
+    }
+};
+
+} // namespace
+
+TEST_CASE("an LQR in float has the gain of the design in double on a plant whose input barely reaches a mode (#799)") {
+    // The solver's S passed its certificate, and the gain that rests on a small part of it was 25.2 and 39.6
+    constexpr StateSpace<2, 1, 1, float> plant{
+        .A = {{0.975190997F, -0.0357390083F}, {0.0172387343F, 1.02480364F}},
+        .B = {{1.86729527F}, {-1.17651427F}},
+        .C = {{1.0F, 0.0F}},
+        .Ts = 0.01F
+    };
+    constexpr design::LQRCost cost{.Q = Matrix{{0.39957723F, 0.0F}, {0.0F, 0.0147811249F}}, .R = 3.78224564F};
+    static constexpr auto     kRes = design::state_feedback(plant, cost);
+    static_assert(kRes.success);
+
+    const auto exact = design::state_feedback(damp::as<double>(plant), damp::as<double>(cost));
+    REQUIRE(exact.success);
+    CHECK(exact.K(0, 0) == doctest::Approx(4.42654).epsilon(1e-3));
+    CHECK(exact.K(0, 1) == doctest::Approx(6.63876).epsilon(1e-3));
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK(static_cast<double>(kRes.K(0, i)) == doctest::Approx(exact.K(0, i)).epsilon(0.02));
+        CHECK(static_cast<double>(kRes.e[i].abs()) == doctest::Approx(exact.e[i].abs()).epsilon(1e-3)); // the poles are the refined gain's
+    }
+    // At run time the rounding depends on the build: refused, or the same gain
+    const auto here = design::state_feedback(plant, cost);
+    CHECK((!here.success || static_cast<double>(here.K(0, 0)) == doctest::Approx(exact.K(0, 0)).epsilon(0.02)));
+}
+
+TEST_CASE("an LQR in float costs what the design in double does on random plants (#799)") {
+    Draws draw{};
+    int   designs = 0;
+    int   over = 0;
+    for (int n = 0; n < 2000; ++n) {
+        constexpr size_t N = 4;
+        Matrix<N, N>     modes = Matrix<N, N>::identity() * 2.0;
+        Matrix<N, N>     move{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                modes(i, j) += (2.0 * draw()) - 1.0;
+            }
+            move(i, i) = std::exp(((draw() < 0.3) ? 1.0 : -1.0) * std::pow(10.0, (3.0 * draw()) - 4.0));
+        }
+        const auto inverse = mat::solve(modes, Matrix<N, N>::identity());
+        if (!inverse) {
+            continue;
+        }
+        StateSpace<N, 1, 1, float>   plant{.A = damp::as<float>(Matrix<N, N>(modes * move * *inverse)), .Ts = 1.0F};
+        design::LQRCost<N, 1, float> cost{.Q = Matrix<N, N, float>{}, .R = static_cast<float>(std::pow(10.0, (6.0 * draw()) - 4.0))};
+        plant.C(0, 0) = 1.0F;
+        for (size_t i = 0; i < N; ++i) {
+            plant.B(i, 0) = static_cast<float>((2.0 * draw()) - 1.0);
+            cost.Q(i, i) = static_cast<float>(std::pow(10.0, -4.0 * draw()));
+        }
+        const auto res = design::state_feedback(plant, cost);
+        const auto exact = design::state_feedback(damp::as<double>(plant), damp::as<double>(cost));
+        if (!res.success || !exact.success) {
+            continue;
+        }
+        ++designs;
+        const auto   A = damp::as<double>(plant.A);
+        const auto   B = damp::as<double>(plant.B);
+        const auto   Q = damp::as<double>(cost.Q);
+        const double R = static_cast<double>(cost.R(0, 0));
+        const double extra = damp::abs((cost_of(A, B, Q, R, damp::as<double>(res.K)) / cost_of(A, B, Q, R, exact.K)) - 1.0);
+        over += (extra > 0.01) ? 1 : 0;
+    }
+    CHECK(designs > 1300);
+    CHECK(over == 0); // the largest is 0.2 %, by the compiler's flags; 33 were over before, one by 16 times
 }
