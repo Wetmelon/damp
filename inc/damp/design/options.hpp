@@ -122,7 +122,7 @@ struct FixedInputs {};           ///< FixedInputs: the inputs a trim holds at th
 struct StateDerivative {};       ///< StateDerivative: the ẋ a trim solves for in place of 0
 struct LimitCycle {};            ///< LimitCycle: the half-periods a relay test discards and averages, and the spread it allows
 struct Timeout {};               ///< Timeout: how long a relay test may run before it fails
-struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop that the outer command drives
+struct DrivenReferences {};      ///< DrivenReferences: the references of an inner law that the outer command drives
 struct InnerOutputs {};          ///< InnerOutputs: the plant outputs that the inner law of a closed inner loop reads
 struct OuterOutputs {};          ///< OuterOutputs: the plant outputs that the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
@@ -900,8 +900,8 @@ consteval bool refuse_known_option() {
     ) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "DrivenReferences, InnerOutputs, OuterOutputs, and InnerTicks are options of design::close_loop, not of this design: they say what the closed inner "
-            "loop is to the outer design, which takes the model close_loop returns as its plant "
+            "DrivenReferences, InnerOutputs, OuterOutputs, and InnerTicks are options of design::close_loop, and the first and the last of design::cascade, not of "
+            "this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::ImuMounts>) {

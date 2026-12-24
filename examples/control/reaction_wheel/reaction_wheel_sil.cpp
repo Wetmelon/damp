@@ -11,7 +11,7 @@
  * float> of its design, reads the gyro's ω and the roll angle θ (each law what it uses) and its
  * torque is held until the next tick. Upright at rest, the body is pushed (10 N·m for 0.1 s at
  * 0.5 s, 1 rad/s of roll rate), and from 7 s carries a payload off-centre (a constant 0.5 N·m).
- * A second run tips the body 0.3 rad and recovers it with the sketch's Cascade and with the same
+ * A second run tips the body 0.3 rad and recovers it with the sketch's cascade and with the same
  * two PIs chained by hand. Host only. Flashable path: reaction_wheel_sketch.cpp +
  * reaction_wheel_controller.hpp.
  */
@@ -26,15 +26,15 @@ using namespace damp::examples_reaction_wheel;
 using namespace damp::sim;
 
 // The sketch's law, and each design of the gallery as its Law in float
-static constinit Cascade<Law<angle_pi, float>, Law<rate_pi, float>> cascade;
-static constinit Law<adrc, float>                                   adrc_law;
-static constinit Law<smc, float>                                    smc_law;
-static constinit Law<stsmc, float>                                  stsmc_law;
-static constinit Law<placed, float>                                 placed_law;
-static constinit Law<lqr, float>                                    lqr_law;
-static constinit Law<lqi, float>                                    lqi_law;
-static constinit Law<lqgi, float>                                   lqgi_law;
-static constinit Law<of_mpc, float>                                 mpc_law;
+static constinit Law<cascade_pi, float> cascade;
+static constinit Law<adrc, float>       adrc_law;
+static constinit Law<smc, float>        smc_law;
+static constinit Law<stsmc, float>      stsmc_law;
+static constinit Law<placed, float>     placed_law;
+static constinit Law<lqr, float>        lqr_law;
+static constinit Law<lqi, float>        lqi_law;
+static constinit Law<lqgi, float>       lqgi_law;
+static constinit Law<of_mpc, float>     mpc_law;
 
 // The counterexample: the cascade's two PIs chained by hand, the angle PI never told that the
 // rate PI's torque is clamped
@@ -177,13 +177,13 @@ int main() {
     cascade.reset();
     const Response held = run([](const ColVec<2, float>& y) { return cascade.step(0.0f, y(0), y(1)); }, tilt, false);
     const Response chained = run([](const ColVec<2, float>& y) { return rate_alone.step(angle_alone.step(0.0f, y(0)), y(1)); }, tilt, false);
-    fmt::print("\nFrom a {:.1f} rad tilt: the Cascade swings {:.1f} % past upright, the two PIs chained by hand {:.1f} %\n", tilt, 100.0 * held.swing / tilt, 100.0 * chained.swing / tilt);
+    fmt::print("\nFrom a {:.1f} rad tilt: the cascade swings {:.1f} % past upright, the two PIs chained by hand {:.1f} %\n", tilt, 100.0 * held.swing / tilt, 100.0 * chained.swing / tilt);
     // The angle PI placed at ω has its zero at ω/2: on its own it overshoots 1 + e⁻² − 1 = 13.5 %.
-    // The Cascade holds its integral while the torque is clamped, so it does no worse.
+    // The cascade holds its integral while the torque is clamped, so it does no worse.
     check(held.swing < 0.15 * tilt, "cascade", "swings less than 15 % past upright from the tilt (the angle PI's own 13.5 %)");
     // Chained by hand, the angle PI integrates the tilt the clamped loop cannot follow, and gives it
     // back as a swing the other way.
-    check(chained.swing > 2.0 * held.swing, "chained PIs", "swing more than twice as far as the Cascade (windup)");
+    check(chained.swing > 2.0 * held.swing, "chained PIs", "swing more than twice as far as the cascade (windup)");
 
     return ok ? 0 : 1;
 }

@@ -66,7 +66,7 @@
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
  *      Smith structure on unstable plants
  * @see design::SIMC for the delay-free PI tuning used by the FOPDT designer
- * @see SisoLaw, Cascade — same primary/composition shape
+ * @see SisoLaw
  */
 
 #include "damp/backend.hpp"
@@ -463,7 +463,7 @@ public:
     static constexpr bool kPoint = requires(const Primary& p) { p.operating_point(); }; ///< The predictor works about its primary's operating point
 
 private:
-    friend struct detail::Access; // the hooks Cascade reads, and the model and the commands a converting constructor copies
+    friend struct detail::Access; // the hooks the composites read, and the model and the commands a converting constructor copies
 
     /** @brief Whether the predictor holds a limit of the option kind @p Kind: its primary's (detail::Access::holds_limit). */
     template<typename Kind>

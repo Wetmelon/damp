@@ -10,7 +10,7 @@
  * Folder layout:
  *
  *   reaction_wheel_controller.hpp  — this file (nameplate, plant, every design)
- *   reaction_wheel_sketch.cpp      — the cascade PI on the board, a Cascade of two Laws (float deploy)
+ *   reaction_wheel_sketch.cpp      — the cascade PI on the board, one Law of both PIs (float deploy)
  *   reaction_wheel_sil.cpp         — host: every law balances the body through a push and a payload, checked
  *   reaction_wheel_derivation.md   — plant + design map
  *
@@ -56,6 +56,7 @@ inline constexpr double w_angle = 5.0; // [rad/s] outer angle-loop bandwidth
 
 inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_rate}, motor_limits);
 inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_angle}, design::ActuatorLimits{.lower = -w_cmd_max, .upper = w_cmd_max});
+inline constexpr auto cascade_pi = design::cascade(angle_pi, rate_pi); // the angle PI's command is the rate PI's reference, both at Ts
 
 // Light-model SISO on θ
 inline constexpr auto adrc = design::adrc<2>({.bandwidth = 8.0, .observer_bandwidth = 40.0, .b0 = b_u}, Ts, motor_limits); // ω_c, ω_o, b₀

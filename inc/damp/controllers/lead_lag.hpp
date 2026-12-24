@@ -917,7 +917,7 @@ class LeadLagController {
     template<typename, size_t, typename, Holds>
     friend class LeadLagController;
 
-    friend struct detail::Access; // the hooks Cascade and the composites read
+    friend struct detail::Access; // the hooks the composites read
 
     /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
     template<typename Kind>
@@ -1003,7 +1003,7 @@ public:
         return tick(e);
     }
 
-    /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`, the form a `Cascade` takes. */
+    /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`, the form every SISO law has. */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**

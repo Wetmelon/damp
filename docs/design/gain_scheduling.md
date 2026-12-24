@@ -27,7 +27,7 @@ u = law.step(r, y);
 
 ### On the tick, or before it
 
-The scheduling variable goes in through `set_schedule(p)`, before the tick, and every tick form of the unscheduled law stays as it is. So a scheduled law is still what `Cascade`, the composites, and the contract tests take, and `p` can move at its own rate (a speed estimate at 1 kHz under a 20 kHz current loop). Blending on every tick costs the same as a `set_schedule` before every tick. `schedule()` reads the variable in force.
+The scheduling variable goes in through `set_schedule(p)`, before the tick, and every tick form of the unscheduled law stays as it is. So a scheduled law is still what `design::cascade`, the other composites, and the contract tests take, and `p` can move at its own rate (a speed estimate at 1 kHz under a 20 kHz current loop). Blending on every tick costs the same as a `set_schedule` before every tick. `schedule()` reads the variable in force.
 
 ### Interpolation
 

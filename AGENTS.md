@@ -154,6 +154,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A delay of the plant | `InputDelay<N>{θ}`, `OutputDelay<M>{θ}`, options of the sampled design | a delay argument on a tick |
 | A reading whose latency varies | Its age in seconds, `update(…, R, age, gate)`, and `reach()`, the oldest one taken (#703) | a count of predicts, an `update_late` |
 | The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
+| A loop inside another | `DrivenReferences`, `InnerOutputs`, `OuterOutputs`, and `InnerTicks`, options of `design::close_loop`, whose model `design::cascade` reads them from. With an inner law's own design, `cascade` takes `DrivenReferences` and `InnerTicks` itself (#88) | a runtime class of two laws |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
 | Noise | `KalmanNoise{.Q, .R}`, on the linear, the nonlinear, and the error-state filters, with `.Q` alone where each reading brings its R | `Qc`, `ErrorStateKalmanFilterSpec` |
@@ -241,6 +242,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (its `ObserverShape`'s `.nxp`, `.nup`, and `.nidp`, read as a `detail::PointPlant`), so a point of another size does not compile;
   - the estimate and the limits stay where they are, and a point with an entry that is not finite is refused (false, nothing changed);
   - a model inverse's type names its plant (`detail::InversePlant`), and its point is placed as its design places it; `set_gains(res)` also installs a redesign's point.
+- A law of two points, a cascade's, has no `set_operating_point`: each of its laws takes its own, `inner()` the plant's and `outer()` the closed loop's. Its `operating_point()` is the inner law's, which its command is about.
 - The stored deviation has one internal name, `at_command()`, private to the filter, which a law reads in place through `detail::Access` (`detail/access.hpp`). No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
 - A difference from the point (y − y_op, u − u_op, y_ref − y_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
 - Nothing is formed absolute and then taken back to a deviation, with or without fast-math:

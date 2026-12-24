@@ -8,7 +8,7 @@
 /**
  * @file inner_ticks.hpp
  * @brief InnerTicks, the inner loop's ticks per tick of the outer loop, an option of
- *        design::close_loop and the count a Cascade runs its outer law on
+ *        design::close_loop and design::cascade
  */
 
 #include "damp/backend.hpp"
@@ -20,10 +20,11 @@ namespace damp::design {
  * @brief Sets the number of inner-loop ticks per outer-loop tick, as in `InnerTicks{10}`.
  *
  * This is a count, not a time. The closed-loop model of `design::close_loop` is at that many inner
- * periods, with the outer command held over those inner ticks, and a `Cascade` built with the same
- * count runs its outer law on that tick of the inner law's: the model is exact. Without it, the
- * outer loop runs at the inner period. You call the `Cascade` at the inner period, and it ticks the
- * outer law on the first call and every `per_outer_tick`-th after it.
+ * periods, with the outer command held over those inner ticks, and `design::cascade` takes the count from
+ * the model and runs its outer law on that tick of the inner law's: the model is exact. On
+ * `design::cascade` with an inner law's own design, give it there. Without it, the outer loop runs at the
+ * inner period. You call the cascade's law at the inner period, and it ticks the outer law on the first
+ * call and every `per_outer_tick`-th after it.
  *
  * @code
  * // A DC motor: x = y = [current, speed], u = voltage
@@ -40,9 +41,10 @@ namespace damp::design {
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
- * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * constexpr auto kDrive = design::cascade(kSpeed, kInner);
+ * static constinit Law<kDrive, float> drive;
  * float current_tick(float w_ref, float w, float i) {
- *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ *     return drive.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
  * }
  * @endcode
  */

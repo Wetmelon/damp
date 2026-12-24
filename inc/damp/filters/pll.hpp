@@ -741,8 +741,8 @@ private:
  * @endcode
  *
  * It is an estimator, not a controller. Give its phase or its frequency to a law, such as the
- * `PRController` of a current loop. It has no reference, so it is not a `SisoController` and does not go
- * inside a `Cascade`.
+ * `PRController` of a current loop. It has no reference, so it is not a `SisoController`, and `design::cascade`
+ * does not take it.
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that

@@ -18,8 +18,9 @@
 #include "damp/design/detail/close_loop_design.hpp"
 #include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/disturbance.hpp" // IWYU pragma: export
-#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
+#include "damp/design/disturbance.hpp"       // IWYU pragma: export
+#include "damp/design/driven_references.hpp" // IWYU pragma: export
+#include "damp/design/inner_ticks.hpp"       // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
@@ -28,39 +29,6 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp::design {
-
-/**
- * @brief Selects the inner-loop references that the outer command drives, as in `DrivenReferences{0}`.
- *
- * Lists zero-based indices into the inner law's reference vector `r`, each once. Entry `k` of the
- * outer command drives the `k`-th listed reference. The references you leave out stay yours to set,
- * and the model holds them where they are. Without this option, the outer command drives every
- * reference, in order. Listing more indices than the inner law has references does not compile. An
- * index that is out of range or listed twice is refused with `DesignStatus::bad_index_lists`. The
- * count is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
- *
- * It picks among the inner law's references, where `InnerOutputs` and `OuterOutputs` pick among the
- * plant's outputs. An inner LQ law that holds a current and a flux at its references, with the
- * outer loop commanding the current alone, takes `DrivenReferences{0}`: the flux reference stays
- * where you set it. The cascade on the `design::close_loop` page shows the other options at work.
- *
- * @tparam N Number of driven inner references
- */
-template<size_t N>
-struct DrivenReferences {
-    static_assert(N >= 1, "DrivenReferences lists at least one inner reference: DrivenReferences{0}.");
-    static constexpr size_t listed = N;         ///< Number of listed references
-    using option_kind = kind::DrivenReferences; ///< Design option kind
-    size_t references[N]{};                     ///< Indices of the inner law's references, each once, in the outer command's order
-};
-
-/** @brief DrivenReferences{0, 2}: deduces N from the index list. */
-template<typename I, typename... Rest>
-    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
-DrivenReferences(I, Rest...) -> DrivenReferences<1 + sizeof...(Rest)>;
-/** @brief DrivenReferences{{0, 2}} and DrivenReferences{.references = {0, 2}}: deduces N from braces. */
-template<size_t N>
-DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
 
 /**
  * @brief Selects the plant outputs that the inner law reads, as in `InnerOutputs{0}`.
@@ -90,9 +58,10 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
- * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * constexpr auto kDrive = design::cascade(kSpeed, kInner);
+ * static constinit Law<kDrive, float> drive;
  * float current_tick(float w_ref, float w, float i) {
- *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ *     return drive.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
  * }
  * @endcode
  *
@@ -141,9 +110,10 @@ InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
- * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * constexpr auto kDrive = design::cascade(kSpeed, kInner);
+ * static constinit Law<kDrive, float> drive;
  * float current_tick(float w_ref, float w, float i) {
- *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ *     return drive.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
  * }
  * @endcode
  *
@@ -187,8 +157,8 @@ template<typename Plant, typename Inner, size_t NX, size_t NU, size_t NY, typena
 struct [[nodiscard]] ClosedLoopModel {
     static constexpr bool about_point = detail::has_point<Point>; ///< Whether a design on it runs about its point
 
-    // No outer design reads plant or inner: they are kept for design::cascade (#88), which reaches the
-    // innermost of three loops through the plant and runs the inner law under the outer one.
+    // No outer design reads plant or inner: they are kept for design::cascade, which runs the inner law
+    // under the outer one, and reaches the innermost of three loops through the plant.
     Plant                     plant{};                             ///< The plant, as given
     Inner                     inner{};                             ///< The inner law's result, as given
     StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
@@ -259,6 +229,7 @@ struct [[nodiscard]] ClosedLoopModel {
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kDrive = design::cascade(kSpeed, kInner); // both laws as one, Law<kDrive, float>
  * @endcode
  *
  * @param plant Plant the inner law drives: a `StateSpace`, continuous or discrete at the inner law's period, or a linearization carrying its operating point.
@@ -302,7 +273,7 @@ struct [[nodiscard]] ClosedLoopModel {
  * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
- * @see Cascade, which runs a SISO outer law around a SISO inner one, at one period or on one tick in N
+ * @see design::cascade, which runs the outer law and the inner one as one law, on this model's timing
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {

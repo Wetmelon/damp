@@ -297,11 +297,6 @@ inline void not_schedulable() noexcept {
     refuse_failed_design();
 }
 
-/** @brief Refused: a Cascade whose outer law's period is not N times its inner law's, N the count of its InnerTicks (1 without one). */
-inline void periods_not_in_ratio_of_InnerTicks_N() noexcept { // the outer law's Ts is N times the inner law's: Cascade{outer, inner, design::InnerTicks{N}}
-    refuse_failed_design();
-}
-
 /** @brief Refused: a filter is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint, or not above 0 after one, or a MeasurementFilter blocks DC or leads. */
 inline void bad_filter() noexcept {
     refuse_failed_design();

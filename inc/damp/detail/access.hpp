@@ -28,7 +28,8 @@
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
  * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
- * | `actuator_move()` | Cascade and the composites, on a SISO law's move limit |
+ * | `actuator_move()` | the composites, on a law's move limit |
+ * | `reference_cut()` | Cascade, on a cascade inside it whose own laws were on a limit |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
  * Each is a forward, so reading through Access costs nothing.
@@ -151,6 +152,16 @@ struct Access {
     template<typename L>
     [[nodiscard]] static constexpr auto actuator_move(const L& law) {
         return law.actuator_move();
+    }
+
+    /** @brief Whether the law @p L says that a limit inside it kept it from its reference, reference_cut(): a Cascade. */
+    template<typename L>
+    static constexpr bool has_reference_cut = requires(const L& law) { law.reference_cut(); };
+
+    /** @brief Returns whether a limit inside the law kept it from its reference (has_reference_cut). */
+    template<typename L>
+    [[nodiscard]] static constexpr bool reference_cut(const L& law) {
+        return law.reference_cut();
     }
 
     /** @brief Returns a SmithPredictor's model pole a. */

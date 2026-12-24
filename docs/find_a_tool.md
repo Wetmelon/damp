@@ -61,7 +61,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Reject a periodic disturbance and all its harmonics (repetitive control) | `design::repetitive` → `RepetitiveController`, added to the loop's own law | [`test_repetitive.cpp`](../tests/test_repetitive.cpp) |
 | Control a loop with a long dead time (deadtime, transport delay, Smith predictor) | `design::smith_predictor` → `SmithPredictor`, on a stable plant | [`test_smith_predictor.cpp`](../tests/test_smith_predictor.cpp) |
 | Run a SISO loop with ADRC (ESO + state feedback) | `design::adrc` → `ADRC` | [`adrc/`](../examples/control/adrc/) |
-| Run an outer loop around an inner loop (cascade control, outer loop, inner loop) | `Cascade`, with `design::InnerTicks` for a slower outer loop | [`test_composition.cpp`](../tests/test_composition.cpp) |
+| Run an outer loop around an inner loop, of any kind and any number of inputs (cascade control, nested loops, multirate, a speed loop around a current loop) | `design::cascade(outer, close_loop(plant, inner, InnerTicks{10}))` → `Law<kDrive, float>` | [`test_cascade.cpp`](../tests/test_cascade.cpp) |
 | Switch one actuator between a normal law, a test, and a backup without a bump | `SwitchedController` | [`test_composition.cpp`](../tests/test_composition.cpp) |
 | Control a motor's current (FOC) | `motor::current_loop_pi` → `motor::FOController`, in `damp/motor/foc.hpp`, which `control.hpp` leaves out | [`foc/`](../examples/motor/foc/) |
 

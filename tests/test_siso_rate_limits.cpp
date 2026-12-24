@@ -428,25 +428,6 @@ TEST_SUITE("SISO move limits in compositions") {
         CHECK(within_ulps(sw.step(-10.0, 0.0), before - 0.1, 64.0));
     }
 
-    TEST_CASE("a Cascade holds its outer law while the inner law's move is on its limit") {
-        //! Readings held at 0, open loop: the outer PI's command, the inner P's reference, steps up
-        //! and the inner command ramps at 0.01 a tick. The inner loop cannot follow, so the outer
-        //! PI is told its command held at the last one that went out uncut and its integral holds.
-        using PI = PIController<double>;
-        const PI                outer{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01)};
-        const PI                slewed_inner{design::pid(design::Parallel{.Kp = 10.0}, 0.01, moves(0.01, 0.01))};
-        const PI                free_inner{design::pid(design::Parallel{.Kp = 10.0}, 0.01)};
-        Cascade<PI, PI, double> held{outer, slewed_inner};
-        Cascade<PI, PI, double> unheld{outer, free_inner};
-        for (int k = 0; k < 50; ++k) {
-            CHECK(within_ulps(held.step(1.0, 0.0, 0.0), 0.01 * (k + 1), 64.0, 1.0));
-            static_cast<void>(unheld.step(1.0, 0.0, 0.0));
-        }
-        CHECK(std::abs(held.outer().i_term()) <= 64.0 * eps<double>());
-        CHECK(unheld.outer().i_term() > 4.0);               // 50 ticks of Kᵢ·T_s·1
-        CHECK(held.actuator_rate_limits().upper[0] == 1.0); // the inner law's, per second
-    }
-
     TEST_CASE("a Smith predictor's move limit is its primary's, and back_calculate moves its primary's base") {
         auto smith = Smith<double>::make(moves(0.05, Smith<double>::Ts));
         CHECK(smith.actuator_rate_limits().upper[0] == 0.5); // per second, the primary's

@@ -10,7 +10,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/composition.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
@@ -21,7 +21,6 @@
 #include "damp/design/anti_windup.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/update_status.hpp"
 #include "damp/filters/biquad.hpp"
 #include "damp/filters/detail/signal_filter.hpp"
 #include "damp/filters/fir.hpp"
@@ -346,8 +345,10 @@ TEST_SUITE("Series") {
             const T y = static_cast<T>(0.2 * damp::sin(0.05 * k));
             CHECK(damp::abs(outer.step(r, y) - inner.step(r, y)) <= static_cast<T>(64) * eps<T>()); // the same three parts, in the same order
         }
-        Cascade<Law<kPi, T>, Law<kPiNotch, T>, T> on_inside;
-        Cascade<Law<kPiNotch, T>, Law<kPi, T>, T> on_outside;
+        static constexpr auto kOnInside = design::cascade(kPi, kPiNotch);
+        static constexpr auto kOnOutside = design::cascade(kPiNotch, kPi);
+        Law<kOnInside, T>     on_inside;
+        Law<kOnOutside, T>    on_outside;
         CHECK(on_inside.valid());
         CHECK(on_outside.valid());
         for (int k = 0; k < 2000; ++k) {

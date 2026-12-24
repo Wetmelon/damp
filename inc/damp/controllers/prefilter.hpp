@@ -11,7 +11,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -148,22 +147,6 @@ template<typename Inner, typename FilterDesign>
 } // namespace design
 
 namespace detail {
-
-/** @brief The map from the plant's y to the one reference of the law's design @p r: an LQ law's, or 1; no column on a design about no point. */
-template<typename R>
-[[nodiscard]] constexpr auto reference_from_y(const R& r) {
-    if constexpr (requires { r.reference_map(0, 0); r.operating_point.y(0); }) {
-        return r.reference_map;
-    } else if constexpr (siso_about_point<R>) {
-        return Matrix<1, 1, damp::remove_cvref_t<decltype(r.operating_point.y(0))>>::identity();
-    } else {
-        return NoPart{};
-    }
-}
-
-/** @brief Whether the law's design @p R is about an operating point its reference has a value at. */
-template<typename R>
-inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
 
 /** @brief The reference at the operating point of a law about one, which its filter's input is taken less, and the map that moves it with the point. */
 template<typename T, size_t NY, Checked C = Checked::at_run_time>

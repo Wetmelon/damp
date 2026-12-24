@@ -38,6 +38,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
@@ -427,7 +428,7 @@ protected:
     }
 
 private:
-    friend struct Access; // the hooks Cascade and the composites read
+    friend struct Access; // the hooks the composites read
 
     /** @brief The output part's limits on one tick's move, formed where the limit was set. */
     [[nodiscard]] constexpr auto actuator_move() const
@@ -640,7 +641,7 @@ protected:
     }
 
 private:
-    friend struct Access; // the hooks Cascade and the composites read
+    friend struct Access; // the hooks the composites read
 
     /** @brief The operator's report, which leaves nothing pending. */
     constexpr void tell(T u_sat, T u_ff) {
@@ -678,11 +679,23 @@ private:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
-/** @brief The law's design @p r that holds the operating point: a composite's law's, a table's first, a Smith predictor's PID, or itself. */
+/** @brief A cascade's design (design::cascade): its outer law, its inner law, and the ticks between them. */
+template<typename R>
+concept cascade_design = requires(const R& r) { R::parts; r.outer; r.inner; r.inner_ticks; };
+
+/** @brief An explicit MPC's design, which holds the online one it solves. */
+template<typename R>
+concept explicit_design = requires(const R& r) { r.regions; r.mpc.mpc; };
+
+/** @brief The law's design @p r that holds the operating point its reference is about: a composite's law's, a cascade's outer law's, a table's first, a Smith predictor's PID, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& point_design(const R& r) {
     if constexpr (requires { R::parts; r.law; }) {
         return point_design(r.law);
+    } else if constexpr (cascade_design<R>) {
+        return point_design(r.outer);
+    } else if constexpr (explicit_design<R>) {
+        return r.mpc;
     } else if constexpr (requires { r.designs[0]; }) {
         return point_design(r.designs[0]);
     } else if constexpr (requires { r.pid; }) {
@@ -692,11 +705,15 @@ template<typename R>
     }
 }
 
-/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, 1 for a SISO law's, and 0 for anything else. */
+/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, a table's its designs', 1 for a SISO law's, and 0 for anything else. */
 template<typename R>
 inline constexpr size_t references_of = [] {
     if constexpr (requires { R::kReferences; }) {
         return R::kReferences;
+    } else if constexpr (explicit_design<R>) {
+        return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().mpc)>>;
+    } else if constexpr (requires(const R& r) { r.designs[0]; }) {
+        return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().designs[0])>>;
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
         return SisoController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
     } else {
@@ -713,6 +730,8 @@ template<typename R>
 inline constexpr bool has_actuator_map = [] {
     if constexpr (requires(const R& r) { R::parts; r.map; }) {
         return true;
+    } else if constexpr (cascade_design<R>) {
+        return has_actuator_map<damp::remove_cvref_t<decltype(damp::declval<const R&>().inner)>>; // the command is the inner law's
     } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
         return has_actuator_map<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>;
     } else {
@@ -736,24 +755,68 @@ inline constexpr bool one_command = [] {
     }
 }();
 
+/** @brief The commands the law of the design @p R gives: 1 for one whose back_calculate takes a number, a law with its actuator's map too, as many as its Command holds for another, and 0 for what is no law, an add-on or a filter, which tells no limit on its command. */
+template<typename R>
+inline constexpr size_t commands_of = [] {
+    if constexpr (observer_design<R> || requires(const R& r) { r.gains.lead_samples; }) {
+        return size_t{0}; // a repetitive controller, an add-on whose buffer needs the design itself
+    } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+        using Runtime = law_dense<design_type<R>, double>::type;
+        if constexpr (!ReadsLimits<Runtime>) {
+            return size_t{0};
+        } else if constexpr (requires(Runtime& law, double u) { law.back_calculate(u, u); }) {
+            return size_t{1};
+        } else if constexpr (requires { Runtime::Command::rows(); }) {
+            return Runtime::Command::rows();
+        } else {
+            return size_t{0};
+        }
+    } else {
+        return size_t{0};
+    }
+}();
+
+/** @brief The map from the plant's y to the references of the law's design @p r: an LQ law's or an MPC's, or 1; no column on a design about no point. */
+template<typename R>
+[[nodiscard]] constexpr auto reference_from_y(const R& r) {
+    if constexpr (requires { r.reference_map(0, 0); r.operating_point.y(0); }) {
+        return r.reference_map;
+    } else if constexpr (siso_about_point<R>) {
+        return Matrix<1, 1, damp::remove_cvref_t<decltype(r.operating_point.y(0))>>::identity();
+    } else {
+        return NoPart{};
+    }
+}
+
+/** @brief Whether the law's design @p R is about an operating point its reference has a value at. */
+template<typename R>
+inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
+
 } // namespace detail
 
 namespace design::detail {
+using ::damp::detail::cascade_design;
+using ::damp::detail::commands_of;
 using ::damp::detail::design_type;
+using ::damp::detail::explicit_design;
 using ::damp::detail::has_actuator_map;
 using ::damp::detail::law_dense;
 using ::damp::detail::observer_design;
 using ::damp::detail::one_command;
 using ::damp::detail::point_design;
+using ::damp::detail::reference_about_point;
+using ::damp::detail::reference_from_y;
 using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
 using ::damp::detail::siso_about_point;
 
-/** @brief The sample period of the design @p r: an MPC's its QP's, a filter's its model's, and a table's its designs'. */
+/** @brief The sample period of the design @p r: an MPC's its QP's, an explicit MPC's its online design's, a filter's its model's, and a table's its designs'. */
 template<typename R>
 [[nodiscard]] constexpr auto law_period(const R& r) {
     if constexpr (requires { r.Ts; }) {
         return r.Ts;
+    } else if constexpr (explicit_design<R>) {
+        return law_period(r.mpc);
     } else if constexpr (requires { r.mpc.Ts; }) {
         return r.mpc.Ts;
     } else if constexpr (requires { r.sys.Ts; }) {

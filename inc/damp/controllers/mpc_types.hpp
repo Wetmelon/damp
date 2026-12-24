@@ -1341,6 +1341,7 @@ struct [[nodiscard]] MPCResult {
     using Limits = detail::MPCLimits<detail::mpc_limits_shape<shape>, T>; ///< The limits as the law holds them
     using Point = detail::maybe<kPoint, OperatingPoint<shape.nx, shape.nu, shape.ny, T>, detail::LqSlot::mpc_point>;
     using PointMap = detail::maybe<kPoint && (NZ > 0), Matrix<NZ, shape.ny, T>, detail::LqSlot::mpc_point_map>;
+    using Tracked = detail::maybe<(NZ > 0), Matrix<NZ, (kEstimated ? shape.ny : shape.nx + shape.nu), T>, detail::LqSlot::mpc_tracked>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator estimator{};                         ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
@@ -1350,6 +1351,7 @@ struct [[nodiscard]] MPCResult {
     DesignStatus                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
     [[no_unique_address]] Point     operating_point{};                   ///< The plant's operating point, about which the runtime works in absolute units (on a design about an operating point)
     [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the point (about a point, with y_ref)
+    [[no_unique_address]] Tracked   tracked_map{};                       ///< Map from what the law reads to the outputs y_ref covers: from y through a filter, or from [x; u] on a measured state (with y_ref)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -1357,7 +1359,7 @@ struct [[nodiscard]] MPCResult {
     /** @brief The design in another scalar; refused when the QP's Hessian does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        static_assert(detail::member_count<MPCResult> == 8, "MPCResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MPCResult> == 9, "MPCResult: a member added here needs a line in as<U>()");
         const auto         law = damp::as<U>(mpc);
         const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
 
@@ -1369,6 +1371,9 @@ struct [[nodiscard]] MPCResult {
         }
         if constexpr (kPoint && NZ > 0) {
             out.reference_map = damp::as<U>(reference_map);
+        }
+        if constexpr (NZ > 0) {
+            out.tracked_map = damp::as<U>(tracked_map);
         }
         return out;
     }
@@ -1520,11 +1525,11 @@ struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estima
 
     /** @brief The design @p res without its u rows. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 8, "MPCResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 9, "MPCResult: a member added here needs a line in WithoutUnboundedRows");
         const bool           bounded = bounds_anything(res.limits.actuator);
         const bool           ok = res.success && !bounded;
         design::DesignStatus status = (res.success && bounded) ? design::DesignStatus::invalid_parameter : res.status;
-        Result               out{rows_of(res.mpc), res.estimator, res.target, res.limits, ok, status, res.operating_point, res.reference_map};
+        Result               out{rows_of(res.mpc), res.estimator, res.target, res.limits, ok, status, res.operating_point, res.reference_map, res.tracked_map};
         if (!ok && out.mpc.success) {
             out.mpc.success = false;
             out.mpc.status = status;

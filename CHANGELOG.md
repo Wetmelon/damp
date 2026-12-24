@@ -80,6 +80,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- **Breaking:** `design::cascade(outer, inner, opts...)` runs an outer law around an inner one, of any kind and any number of inputs, as one `Law`, and replaces the runtime `Cascade<Outer, Inner>` of two SISO laws. It takes the inner law and the ticks from `design::close_loop`'s model, and an outer channel that still follows its command no longer holds for a limit on another input (#88).
 - **Breaking:** one name for one thing: a law's filter is `.estimator` in its design's result as on the law, `QPIterations` takes `.max_iterations`, and the maps of a `StateFeedforward` and an `OutputInverse` are private.
 - **Breaking:** the functions on a linear model take one `StateSpaceModel Sys` in place of six sizes, and a result that holds a model is named by its type, `DiscretizationResult<StateSpace<2, 1, 1>>`; a call changes only where it spells the sizes.
 - **Breaking:** `Law<kRes, T>` of an MPC holds its QP's data in flash, and in RAM only its memory and the limits that `set_limits` moves: a sixth of the RAM or less on the examples. On a measured state it no longer takes a design assigned to it, which `::Dense` does (#487).
@@ -103,7 +104,7 @@ and [known limitations](docs/known_limitations.md)).
 - `AMIGO` takes an `FOPDT` with no dead time, and `design::encoder_tracker` any bandwidth: neither is refused with a period too long for a continuous formula.
 - **Breaking:** `set_gains(res)` follows one rule on every law, observer, and scheduled table. An LQ law, an observer, an ESO, or a table that runs refuses a design for another sample period, where it went on at the new one, and one with no design yet starts with the design's limits, where an LQ law's command was then unbounded (#716).
 - **Breaking:** the last command is `last_command()` on every law that keeps it: an LQ law's and an MPC's `applied()` has that name now, and reads what it did, and an LQR with an `ActuatorRateLimits` has it too ([migrating_0.8](docs/migrating_0.8.md)) (#590).
-- A `Cascade` or a `SwitchedController` of LQ laws about an operating point starts from its u, as one of SISO laws does (#590).
+- A `SwitchedController` of LQ laws about an operating point starts from its u, as one of SISO laws does (#590).
 - `sample_time()` is on every LQ law and on `ESO` (#716, #590).
 - **Breaking:** the setters of an estimator's state, covariance, and start (`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)`) are `[[nodiscard]] bool`, false with nothing changed for a value that is not finite or a covariance that is not one, where most took it or left the filter not `valid()` (#589).
 - **Breaking:** the `reset(x)` of the filters (`Biquad`, `BiquadCascade`, `FirstOrderSection`, `LowPass`, `FirFilter`, `ExactDifferentiator`, `SOGIFLL`), of `InputShaper`, `SlewLimiter`, `PhaseUnwrapper`, and `JerkLimitedAxis` is `[[nodiscard]] bool` too, false with nothing changed for a value that is not finite (#707).
@@ -131,7 +132,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** every filter reads its noise with `process_noise()` and `measurement_noise()`, where the names said a density or a covariance.
 - **Breaking:** `disturbance_estimate()` is a number where there is one disturbance, on an LQG, an LQGI, an ADRC, an MPC, a `KalmanFilter`, a `FixedGainObserver`, and an `MHE`: drop the `(0)`, and write `ColVec{est.disturbance_estimate()}` in code for any number of them (#587).
 - A `constexpr` PID on an `FOPDT` with a `Require` takes about half the compile-time operations, so one with a `MeasurementFilter` too fits g++'s default `-fconstexpr-ops-limit` (#577).
-- A call without its `Ts`, its horizons, or its window, an EKF's or a UKF's `.Q` that doesn't fit its model, and a `Cascade` of laws at unmatched periods are refused with what to write, in place of `no matching function` or a bare status (#592).
+- A call without its `Ts`, its horizons, or its window, and an EKF's or a UKF's `.Q` that doesn't fit its model are refused with what to write, in place of `no matching function` or a bare status (#592).
 - A `Require` on `design::smith_predictor` costs the same whatever its delay: a `constexpr` one with 20 delay states fits g++'s default `-fconstexpr-ops-limit`, and one designed on a Cortex-M4F takes about half the flash (#646).
 - `MHE::set_state(x)` moves the estimate and keeps its covariance, as on every other estimator, and `MHE::reset(x0)` returns false on an estimator that is not `valid()` (#725).
 - **Breaking:** `MHE::reset(x0)` is `[[nodiscard]] bool`, false with nothing changed for a state that is not finite, as `reset(x0, P0)` now is for that state or a P0 that is not symmetric (#589).
@@ -151,7 +152,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
-- `Cascade cascade{outer, inner}` and `SwitchedController` run in the scalar of their laws, where they took `float` and two laws in `double` did not compile. Two laws in two scalars are refused with a message.
+- `SwitchedController` runs in the scalar of its laws, where it took `float` and laws in `double` did not compile. Laws in two scalars are refused with a message.
 - `design::schedule` holds its points in its designs' scalar: a table of designs in `float` deduces a law in `float`, and integer points, `{0, 500, 1000}`, compile.
 - On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0` (#774).
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
@@ -170,7 +171,7 @@ and [known limitations](docs/known_limitations.md)).
 - `AdmmSolver` converges on an MPC with a soft output limit in tens of iterations a tick, where it took about 1000 and some ticks ran out: it scales each row's penalty to the row, and raises it on the rows that bind ([#509](https://github.com/Wetmelon/damp/issues/509)). A fixed `rho` (`.adapt_rho = false`) is now a penalty on the scaled rows.
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
-- `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.
+- A `SwitchedController` of laws about an operating point starts from its u.
 - A pole placement (`Poles`, `JordanPoles`, `ObserverPoles`) no longer reports `ok` for an unstable loop when stable poles were asked for, as it could on a stiff plant sampled fast: it takes the gain that is stable, or refuses with `not_placeable`.
 - A pole placement of poles a few rounding errors apart no longer writes past its arrays.
 - `RLS` in float, and the plant estimators on it, keeps learning after a long rest: it carries a square root of its covariance, which stays positive where the covariance itself lost its sign and the estimate ran away. `state()` now returns a copy.

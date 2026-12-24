@@ -508,7 +508,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 - A `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that the StateSpace is the deviation's model about that point, and the design takes it.
 - A linearization without an `OperatingPoint` is at the origin and about no point (`LinearizationResult::about_point`, #396): a design on it is the plain design on its Jacobians, and its `::Tunable` and `::Dense` hold no point. It still refuses an origin that is not at rest, and one where the output y = h(0, 0) is not 0 (`LinearizationResult::reads_zero`, the same bound on y as on the drift, and a `RestTolerance`'s `.output` as on the drift its `.drift`), an offset a law about no point would not subtract, with `DesignStatus::output_offset`. `OperatingPoint{}` names the origin as the point.
 
-## Closed inner loops
+## Closed inner loops and cascades
 
 - A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, and a digital filter's from its input to its output.
 - The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, and lead-lag; a Smith predictor's is its `primary_pid()`'s.
@@ -517,7 +517,13 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
   - `DrivenReferences` names the inner references the outer command drives, `InnerOutputs` and `OuterOutputs` the plant outputs the inner and the outer law read, and `InnerTicks` how many inner ticks an outer one takes.
   - Each list names its loop: `InnerOutputs` maps the inner law's readings to the plant's outputs, and the outputs it holds at its r stay its own design's `TrackedOutputs`.
   - The resampling is exact for a command held over the inner ticks, Φ = Aᴺ and Γ = Σ Aᵏ B.
-  - A `Cascade` built with the same `InnerTicks` runs its outer law on one inner tick in N, the timing the model has, and checks that the outer law's period is N times the inner law's.
+- `design::cascade(outer, inner, opts...)` runs the outer law and the inner one as one law, `Law<kRes, T>`, each of any kind and size (#88). It is a composite: its parts are the two laws' results, on the machinery that `prefilter`, `series`, `augment`, and `actuator_map` use.
+  - Given the `ClosedLoopModel`, it takes the inner law, the references driven, and the ticks from it, and refuses them as options. Given the inner law's own design, it takes `DrivenReferences` and `InnerTicks`. A model on a model gives three loops.
+  - The outer law runs on one inner tick in N, the timing the model has, and the design refuses an outer law whose period is not N times the inner law's (`invalid_sample_time`).
+  - The inner references that the outer law does not drive are an argument of the tick, after r. Each law takes the rest of its own `step`'s arguments in its place: `step(r, m_outer, m_inner)`.
+  - While an inner command is on a limit, the outer law is told by back-calculation, channel by channel, that its command was where the output it drives is, and no further back than its last command that went out with no input on a limit. Holding every channel instead stops the outer channels that a clamped input has little to do with, and picking the channels by the zeros of the inner law does so as soon as the axes couple a little.
+  - An LQ law's and an MPC's result holds the map from what the law reads to the outputs its references hold, `tracked_map`: E on the readings of a filter, `[E·C, E·D]` on a measured state. It says where the inner loop is, for that rule and for `track`.
+  - The two laws have a point each, so a cascade has no `set_operating_point`: `inner()` and `outer()` have theirs.
 - The inner loop has to be stable on the part of the plant its law reads. A mode it does not read, the position outside a speed loop, stays for the outer law. `design::pid` on the model certifies the modes its own reading shows, and refuses one it does not show only where it grows.
 - A reading is taken before the tick's command, so a feedthrough is of the command before it. `close_loop` refuses one on an output either law reads, and `design::pid` on a discrete plant counts it one tick late.
 - About an operating point the model's point has the inner references' values as its `.u`, so an outer LQ law or MPC commands absolute references.

@@ -235,7 +235,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 
 | Runtime | Tick | Limits | When the command is clamped |
 | --- | --- | --- | --- |
-| `Cascade` | `step(r, y_outer, y_inner)`, at the inner law's rate; the outer law on one tick in N with `design::InnerTicks{N}` | The inner law's: the getters and `set_limits()` forward to it; the outer law keeps its own | The outer law holds at the last command the inner loop could follow, while the inner command is on its actuator limit or its move limit |
+| A cascade (`design::cascade`) | `step(r, m_outer, m_inner)`, at the inner law's rate; the outer law on one tick in `InnerTicks` | The inner law's: the getters and `set_limits()` forward to it; the outer law keeps its own, on the references it drives | While an inner command is on its actuator limit or its move limit, the outer law holds where the inner loop is |
 | `SwitchedController` | `set_mode()`, `step(r, y)`, `inject(u)` | `ActuatorLimits`, `ActuatorRateLimits`: the active law's, and `set_limits()` sets them on every law | `back_calculate()` goes to the active law |
 | `ActionGovernor` | `filter(u_des)` | `A·u ≤ b` (box, affine, or CBF rows); `set_limits(b)` each tick | If the projection fails, it sends the last safe `u` |
 
@@ -381,7 +381,7 @@ Whether the first `step()` after it returns `u` depends on the law. One with an 
 | `PDController`, `PController` | The derivative memory follows the measurement | Its own command without a derivative kick, or `u` with a `Handover` |
 | `SMCController` | The last error | Its own command. It takes no `Handover` |
 | `RepetitiveController` | `track(u, e)`: the internal model, held and kept in phase with the period. The error is not learned | Its correction, as before |
-| `Cascade` | `track(u, r, y_outer, y_inner)`: the inner law tracks `u`, and the outer law tracks `y_inner` | `u` where both laws have an integral |
+| A cascade (`design::cascade`) | `track(u, r, m_outer, m_inner)`: the inner law tracks `u`, and the outer law tracks the outputs its references hold | `u` where both laws have an integral |
 | `SwitchedController` | `track(u, r, y)` goes to the active law. A law switched in first tracks the last applied command by itself | As the active law |
 
 - **`Handover`:** with a `design::Handover{.fade_time}` among the design's options, the first `step()` is `u`, and the mismatch `e = u − u_law` decays by `exp(−Ts/fade_time)` each tick (`exp(−dt/fade_time)` on a PID's `step(r, y, dt)`), within the actuator limits.

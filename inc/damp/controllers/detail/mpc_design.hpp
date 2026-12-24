@@ -2250,6 +2250,9 @@ template<
         steady_state_of_outputs<NXL, NU>(out.target.target_y_ref, map), steady_state_on_law<NXL, NU, NMP>(out.target.target_d)
     );
     out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
+    if constexpr (Result::kReferences > 0) {
+        out.tracked_map = tracked_map_of<LawFilter::none>(map, sys);
+    }
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, Bounds<0, T>{});
 }
@@ -2362,6 +2365,9 @@ template<
         out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost, steady_y, steady_d);
     }
     out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_index_lists));
+    if constexpr (Result::kReferences > 0) {
+        out.tracked_map = tracked_map_of<LawFilter::held>(map, sys);
+    }
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
 }

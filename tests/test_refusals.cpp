@@ -17,6 +17,7 @@
 #include <cstddef>
 
 #include "damp/controllers/actuator_map.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/explicit_mpc.hpp"
@@ -347,6 +348,44 @@ TEST_SUITE("Refusals") {
         const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};
         CHECK(detail::one_command<decltype(state_feedback(one, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}))>); // a regulator too
         CHECK(!detail::one_command<decltype(state_feedback(two, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, TrackedOutputs{}))>);
+    }
+
+    TEST_CASE("a cascade takes two laws, the inner one with a reference per command of the outer one, and its options with the inner law's design alone") {
+        const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const damp::StateSpace lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+        const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
+        const auto             at = OperatingPoint{.x = {2.0, 1.0}, .u = {2.0, 2.0}, .y = {2.0, 1.0}};
+        const auto             pi = pid(Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01);
+        using Pid = PIDResult<double>;
+        using Regulator = decltype(state_feedback(axes, 0.01, cost));
+        using Tracker = decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}));
+        using Loop = decltype(close_loop(lag, pi));
+        using One = decltype(DrivenReferences{0});
+        CHECK(detail::cascade_takes_outer<Pid>);
+        CHECK(detail::cascade_takes_outer<Regulator>);
+        CHECK(!detail::cascade_takes_outer<Loop>);                                                 // a plant
+        CHECK(!detail::cascade_takes_outer<BiquadResult<double>>);                                 // a filter
+        CHECK(!detail::cascade_takes_outer<decltype(repetitive({.frequency = 5.0}, 0.01))>);       // an add-on
+        CHECK(!detail::cascade_takes_outer<decltype(dob(lag, 0.01, DOBSpec{.bandwidth = 20.0}))>); // an observer
+        CHECK(detail::cascade_takes_inner<Pid>);
+        CHECK(detail::cascade_takes_inner<Tracker>);
+        CHECK(detail::cascade_takes_inner<Loop>);
+        CHECK(detail::cascade_takes_inner<decltype(cascade(pi, pi))>);
+        CHECK(!detail::cascade_takes_inner<Regulator>);
+        CHECK(detail::cascade_options_apply<Pid, One>);
+        CHECK(detail::cascade_options_apply<Loop>);
+        CHECK(!detail::cascade_options_apply<Loop, InnerTicks>);
+        CHECK(detail::cascade_commands_fit<Pid, Pid>);
+        CHECK(detail::cascade_commands_fit<Regulator, Tracker>);
+        CHECK(detail::cascade_commands_fit<Pid, Tracker, One>);
+        CHECK(!detail::cascade_commands_fit<Pid, Tracker>);
+        CHECK(!detail::cascade_commands_fit<Regulator, Pid>);
+        CHECK(!detail::cascade_commands_fit<Regulator, Pid, decltype(DrivenReferences{0, 1})>); // the inner law has one
+        using About = decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}, at));
+        CHECK(!detail::cascade_point_known<Regulator, About>);
+        CHECK(detail::cascade_point_known<About, About>);
+        CHECK(detail::cascade_point_known<Regulator, decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}, KalmanNoise{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, at))>); // it reads y itself
+        CHECK(!detail::sum_takes_law<decltype(cascade(pi, pi))>);                                                                                                               // a term goes on one of its laws
     }
 
     TEST_CASE("a composite runs in one scalar: its laws run in it, and its sensors read it") {

@@ -10,7 +10,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/composition.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
@@ -19,7 +19,6 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/update_status.hpp"
 #include "damp/filters/biquad.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/filters/first_order_section.hpp"
@@ -203,7 +202,8 @@ TEST_SUITE("Prefilter") {
 
     TEST_CASE_TEMPLATE("it is a part as any law: an inner loop of a cascade, and a prefilter of its own", T, float, double) {
         static_assert(SisoLaw<Law<kTwice, T>, T>);
-        Cascade<Law<kPi, T>, Law<kTwice, T>, T> cascade;
+        static constexpr auto kAround = design::cascade(kPi, kTwice);
+        Law<kAround, T>       cascade;
         CHECK(cascade.valid());
         CHECK(damp::isfinite(cascade.step(T{1}, T{0}, T{0})));
         Law<kTwice, T>       law;
