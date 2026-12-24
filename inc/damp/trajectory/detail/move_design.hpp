@@ -163,7 +163,9 @@ template<typename T, size_t K, typename... D>
 
 /** @brief The options design::trajectory takes, after the move's two ends. */
 using trajectory_options = option_set<
-    kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::SnapLimit>;
+    needs<kind::Waypoints, kind::Times>, kind::Times, needs<kind::VelocityLimit, kind::AccelerationLimit>, needs<kind::AccelerationLimit, kind::VelocityLimit>,
+    needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>, needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>,
+    needs<kind::SnapLimit, kind::JerkLimit>>;
 
 template<typename E>
 inline constexpr bool is_start = false;
@@ -188,16 +190,15 @@ enum class MoveProfile : uint8_t { trapezoidal,
 /** @brief What is wrong with a call of design::trajectory whose options are each of a kind that it takes. */
 enum class MoveFault : uint8_t {
     none,
-    axes,                 ///< An entry of a kind or a size that the start's position does not go with
-    limit_shapes,         ///< Numbers and ColVecs among the limits
-    no_timing,            ///< Neither limits nor a time
-    limits_and_time,      ///< Both
-    skipped_limit,        ///< A limit without the ones below it
-    end_past_limits,      ///< A derivative at an end that the profile cannot hold
-    uneven_ends,          ///< In a given time, ends of different derivatives
-    order,                ///< In a given time, more derivatives than a polynomial or a spline is there for
-    waypoints_and_limits, ///< No planner is there for them
-    times_count           ///< Not one time per point after the start
+    axes,            ///< An entry of a kind or a size that the start's position does not go with
+    limits_and_time, ///< Both limits and a time
+    unmet,           ///< An option without one that it needs: trajectory_options' check has said which
+    no_timing,       ///< Neither limits nor a time
+    limit_shapes,    ///< Numbers and ColVecs among the limits
+    end_past_limits, ///< A derivative at an end that the profile cannot hold
+    uneven_ends,     ///< In a given time, ends of different derivatives
+    order,           ///< In a given time, more derivatives than a polynomial or a spline is there for
+    times_count      ///< Not one time per point after the start
 };
 
 /** @brief No Waypoints. */
@@ -269,20 +270,18 @@ struct MoveCall {
             Position::kind == EntryKind::unknown || Position::kind == EntryKind::zero || !Start::template fits<kAxes> || !End::template fits<kAxes> || !waypoints_fit<Via, kAxes>
         ) {
             return MoveFault::axes;
-        } else if constexpr (!kLimited && !kTimed) {
-            return MoveFault::no_timing;
         } else if constexpr (kLimited && kTimed) {
             return MoveFault::limits_and_time;
+        } else if constexpr (!trajectory_options::met<Opts...>) {
+            return MoveFault::unmet;
+        } else if constexpr (!kLimited && !kTimed) {
+            return MoveFault::no_timing;
         } else if constexpr (kLimited) {
             constexpr bool per_axis = kAxes > 0 && ((!LimitValue<Opts>::is_limit || LimitValue<Opts>::axes == kAxes) && ...);
             if constexpr (!kNumbers && !per_axis) {
                 return MoveFault::limit_shapes;
-            } else if constexpr (!gives<kind::VelocityLimit> || !gives<kind::AccelerationLimit> || (gives<kind::SnapLimit> && !gives<kind::JerkLimit>)) {
-                return MoveFault::skipped_limit;
             } else if constexpr ((!Start::is_state && Start::given > kHolds) || (!End::is_state && End::given > kHolds)) {
                 return MoveFault::end_past_limits;
-            } else if constexpr (kVia) {
-                return MoveFault::waypoints_and_limits;
             } else {
                 return MoveFault::none;
             }
@@ -301,7 +300,7 @@ struct MoveCall {
     }();
 };
 
-/** @brief The compile-time refusal of a call with the fault @p kFault. */
+/** @brief The compile-time refusal of a call with the fault @p kFault, but one that its options' check has refused (unmet). */
 template<MoveFault kFault>
 consteval void refuse_move() {
     static_assert(
@@ -319,11 +318,6 @@ consteval void refuse_move() {
     );
     static_assert(kFault != MoveFault::limits_and_time, "design::trajectory takes limits, for the least time, or Times, and not both.");
     static_assert(
-        kFault != MoveFault::skipped_limit,
-        "design::trajectory: a limit needs those below it, a VelocityLimit and an AccelerationLimit, then a JerkLimit, then a SnapLimit. "
-        "One left out would be no limit at all."
-    );
-    static_assert(
         kFault != MoveFault::end_past_limits,
         "design::trajectory: an end gives more than the limits can hold. A trapezoidal move holds a position and a velocity, and so does a "
         "snap-limited one. An acceleration needs a JerkLimit and no SnapLimit."
@@ -335,9 +329,6 @@ consteval void refuse_move() {
         kFault != MoveFault::order,
         "design::trajectory: in a given time each end takes a position and up to five derivatives, four where one end is a state. With Waypoints it takes a "
         "position and a velocity, for a cubic spline, or an acceleration too, for a quintic one."
-    );
-    static_assert(
-        kFault != MoveFault::waypoints_and_limits, "design::trajectory: Waypoints go with Times. Under limits, plan a move to each point, or give design::topp the path."
     );
     static_assert(kFault != MoveFault::times_count, "design::trajectory: Times has one time for each waypoint, then the end's, all counted from the start.");
 }

@@ -1,8 +1,8 @@
 // expect-error: InitialEstimate starts the law's filter
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// An option that needs another: InitialEstimate on a law without a filter
-// (controllers/detail/state_feedback_design.hpp).
+// An option without one that it needs, any one of a group: InitialEstimate on a law without a filter
+// (design/options.hpp, refuse_unmet).
 #include "plants.hpp"
 
 #ifdef FIXED

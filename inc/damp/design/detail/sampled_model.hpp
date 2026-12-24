@@ -152,21 +152,6 @@ enum class LawFilter : uint8_t {
 };
 
 /**
- * @brief The compile-time check of what a filter estimates, carries or keeps, the same in every
- *        design: a disturbance model and an OutputDelay among @p Opts only with a filter
- *        (@p F held).
- * @return They are
- */
-template<LawFilter F, typename... Opts>
-consteval bool check_filtered() {
-    constexpr bool spec = F == LawFilter::held || given_count<kind::Disturbance, Opts...> == 0;
-    constexpr bool late = F == LawFilter::held || option_count<kind::OutputDelay, Opts...> == 0;
-    static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
-    static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
-    return spec && late;
-}
-
-/**
  * @brief The discrete model a design on @p sys is on: itself in the plant's own domain (@p domain
  *        plant), else sampled at @p Ts (ZOH) by discretize, with the delay states of `delay`: an
  *        InputDelay's v(k−1) … v(k−N) after the plant's, then a late reading's (PlantDelays with an

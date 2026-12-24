@@ -90,6 +90,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - ✓ means accepted as a trailing option, and a blank does not compile.
 - Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
+- An option that needs another does not compile without it, and a line under the matrix says what it needs. The list spells it `needs<kind::…>`, the option's kind first.
 - A column is the design whose list it is: `lead_lag` is `lead`, `lag`, and `lead_lag`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
 - An option that crosses families (`ActuatorLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
@@ -159,11 +160,12 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Require` | ✓ | ✓ |
 
 - ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles, and `ObserverGain` per call.
+- `IntegralLimits`, `SetpointWeights`, and `AntiWindup` each need `IntegralAction`.
+- `DisturbanceLimits` needs a model of an unmeasured disturbance.
+- A model of an unmeasured disturbance, `OutputDelay`, and `InitialEstimate` each need `KalmanNoise`, a pole-placed filter's error poles, or `ObserverGain`.
+- `DisturbancePreview` needs `MeasuredDisturbance`.
 <!-- /option-matrix -->
 
-Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
-
-- On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
 ### Schedules
@@ -245,6 +247,8 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+
+- On `observer`, `kalman`, and `mhe`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
@@ -282,6 +286,12 @@ A filter built from its model takes options too, in its constructor, after the m
 | `JerkLimit` | ✓ |
 | `SnapLimit` | ✓ |
 | `Times` | ✓ |
+
+- `Waypoints` needs `Times`.
+- `VelocityLimit` needs `AccelerationLimit`.
+- `AccelerationLimit` needs `VelocityLimit`.
+- `DecelerationLimit` and `JerkLimit` each need `VelocityLimit` and `AccelerationLimit`.
+- `SnapLimit` needs `JerkLimit`.
 <!-- /option-matrix -->
 
 - The move's two ends are the first two arguments, a `StartBoundary` and an `EndBoundary`. What else is given picks the move, and a set that no planner takes does not compile:
@@ -294,7 +304,7 @@ A filter built from its model takes options too, in its constructor, after the m
 | `Times`, the end's alone | five derivatives, the same at both ends | polynomial of order 1, 3, 5, 7, 9, or 11 |
 | `Waypoints`, and `Times` for each and the end | a velocity, or an acceleration too, the same at both ends | cubic or quintic spline |
 
-- A limit needs those below it, as one left out would be no limit. A `DecelerationLimit` goes with any of them.
+- A limit left out would be no limit at all, so the ones above it need it.
 - An entry is a number for one axis, or a `ColVec` for several. A limit that is a number is then along the line, and one that is a `ColVec` holds each axis.
 - Under limits, a derivative left out at an end is 0. A `StartBoundary{ref}` of the state commanded last gives as many as the move holds.
 

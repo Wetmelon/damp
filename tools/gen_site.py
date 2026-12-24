@@ -2150,8 +2150,16 @@ def exclusive_sets(types: dict[str, list], groups: list[list[str]]) -> list[list
     return [[k for k in g if k in types] for g in groups] + [[k] for k in types if k not in grouped and len(types[k]) > 1]
 
 
+def needs_data(kinds: dict[str, dict], needs: dict[str, list[list[str]]]) -> dict[str, dict]:
+    """What each of the builder's @p kinds needs (option_table.Listed.needs): for each thing the kinds that would do, `any`, and in a
+    `title` the option types to choose first, as the builder's buttons name them."""
+    names = lambda one: option_table.listing([t["name"] for k in one for t in kinds[k]["types"]], "or")  # noqa: E731
+    held = {k: [[n for n in one if n in kinds] for one in needs[k]] for k in kinds if k in needs}
+    return {k: {"any": any_, "title": f"Needs {option_table.listing([names(one) for one in any_])}"} for k, any_ in held.items() if all(any_)}
+
+
 def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str], meanings: dict[str, str]) -> dict | None:
-    """What the call builder needs: the forms, the kinds of option the design takes with their types and fields, and the groups."""
+    """What the call builder needs: the forms, the kinds of option the design takes with their types and fields, the groups, and what a kind needs."""
     c = d.c
     kinds = {}
     for k in listed.kinds:
@@ -2188,6 +2196,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         "forms": forms,
         "spec": spec,
         "groups": exclusive_sets({k: v["types"] for k, v in kinds.items()}, listed.groups),
+        "needs": needs_data(kinds, listed.needs),
         "chips": [k for k in kinds if k not in grouped and len(kinds[k]["types"]) == 1],
         "order": list(kinds),
         "kinds": kinds,

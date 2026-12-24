@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of gen_site.py's own logic: which designs take each type, what is a spec, how overloads merge into forms, and which name in the text links where.
+"""Tests of gen_site.py's own logic: which designs take each type, what an option needs, what is a spec, how overloads merge into forms, and which name in the text links where.
 
 They need neither MrDocs nor markdown-it. Each builds a small library in the XML MrDocs writes (Xml) and reads it through
 gen_site's Corpus, so they check what the pages say of it, not of inc/damp.
@@ -19,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_site  # noqa: E402
 from gen_site import esc  # noqa: E402
-from option_table import Listed  # noqa: E402
+from option_table import Listed, needs_lines  # noqa: E402
 
 HEADER = "damp/design/fixture.hpp"
 LABELS = {"Limits": "`Limits`", "Noise": "`Noise`", "Cost": "`Cost`", "Rule": "`RuleA` or `RuleB`"}
@@ -504,6 +504,36 @@ class Notes(unittest.TestCase):
         x.design("two", "Cost cost, Opts... opts", Options="`RuleA`, `RuleB`: tunes it")
         c = x.corpus()
         self.assertEqual([gen_site.plain_text(gen_site.Design(n, c).notes_on("RuleA")) for n in ("one", "two")], ["RuleA and RuleB: A RuleB's rate is per second", "Tunes it"])
+
+
+class Needs(unittest.TestCase):
+    """What an option needs, needs<kind::A, kind::B, …> in a design's list, under the option matrices and in the call builder's data."""
+
+    ANY = {"any_filter": "one_of<kind::Noise, kind::Rule>"}  # a group that options.hpp names
+
+    def test_read(self) -> None:
+        """The kind is listed where its need is, a group by its name or written out, and what it needs is not listed again."""
+        for group in ("any_filter", "one_of<kind::Noise,\n    kind::Rule>"):
+            listed = Listed(f"needs<kind::Cost, kind::Limits, {group}>, kind::Limits, {group}", self.ANY)
+            self.assertEqual((listed.kinds, listed.groups, listed.needs), (["Cost", "Limits", "Noise", "Rule"], [["Noise", "Rule"]], {"Cost": [["Limits"], ["Noise", "Rule"]]}))
+        self.assertEqual(Listed("kind::Limits, one_of<kind::Noise, kind::Rule>").needs, {})
+
+    def test_builder(self) -> None:
+        """The builder's data names the option types to choose first, each of a kind of several."""
+        x = library()
+        x.design("one", "StateSpace<T> sys, Opts... opts")
+        data = gen_site.builder_data(gen_site.Design("one", x.corpus()), Listed("needs<kind::Cost, any_filter>, needs<kind::Limits, kind::Cost, kind::Noise>, any_filter", self.ANY), LABELS, {})
+        self.assertEqual(data and data["needs"], {"Cost": {"any": [["Noise", "Rule"]], "title": "Needs Noise, RuleA, or RuleB"}, "Limits": {"any": [["Cost"], ["Noise"]], "title": "Needs Cost and Noise"}})
+        self.assertEqual(data and (data["groups"], data["chips"]), ([["Noise", "Rule"]], ["Cost", "Limits"]))
+
+    def test_matrix(self) -> None:
+        """A line for the kinds that need the same, on the designs it names where another takes the kind alone."""
+        lines = lambda **lists: needs_lines(list(lists), {d: Listed(s, self.ANY) for d, s in lists.items()}, ["Limits", "Noise", "Cost", "Rule"], LABELS, {"Rule": "a tuning rule"})  # noqa: E731
+        self.assertEqual(lines(one="needs<kind::Limits, any_filter>, needs<kind::Cost, any_filter>, any_filter"), ["- `Limits` and `Cost` each need `Noise` or a tuning rule."])
+        self.assertEqual(lines(one="needs<kind::Limits, kind::Cost>, kind::Cost", two="kind::Cost"), ["- `Limits` needs `Cost`."])
+        self.assertEqual(lines(one="needs<kind::Limits, kind::Cost>, kind::Cost", two="kind::Limits"), ["- On `one`, `Limits` needs `Cost`."])
+        self.assertEqual(lines(one="needs<kind::Rule, kind::Cost, kind::Noise>", two="any_filter"), ["- On `one`, a tuning rule needs `Cost` and `Noise`."])
+        self.assertEqual(lines(one="kind::Limits"), [])
 
 
 class SpecCall(unittest.TestCase):

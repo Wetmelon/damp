@@ -229,13 +229,16 @@ TEST_SUITE("Refusals") {
         using Range = IntegralLimits<1>;
         using Unwind = AntiWindup<double>;
         using Weights = SetpointWeights<double>;
-        CHECK(detail::integral_options_apply<>);
-        CHECK(detail::integral_options_apply<ActuatorLimits<1>, Tracked>);
-        CHECK(!detail::integral_options_apply<Range>);
-        CHECK(!detail::integral_options_apply<Unwind, Tracked>);
-        CHECK(!detail::integral_options_apply<Weights, Disturbance>); // a disturbance model is no integrator of the law's
-        CHECK(detail::integral_options_apply<Range, Unwind, Weights, Integral>);
-        CHECK(detail::integral_options_apply<IntegralFirst, Unwind>);
+        using Lq = detail::state_feedback_options;
+        CHECK(Lq::met<>);
+        CHECK(Lq::met<ActuatorLimits<1>, Tracked>);
+        CHECK(!Lq::met<Range>);
+        CHECK(!Lq::met<Unwind, Tracked>);
+        CHECK(!Lq::met<Weights, Disturbance, Noise>); // a disturbance model is no integrator of the law's
+        CHECK(Lq::met<Range, Unwind, Weights, Integral>);
+        CHECK(Lq::met<IntegralFirst, Unwind>);
+        CHECK(!detail::pid_options::takes<kind::IntegralAction>); // a PID has an integral of its own: its lists need nothing
+        CHECK(detail::pid_options::met<Range, Unwind, Weights>);
     }
 
     TEST_CASE("a target holds at most one output per input, and the offset-free shares fit it") {
@@ -482,10 +485,9 @@ TEST_SUITE("Refusals") {
 
     TEST_CASE("a DisturbancePreview needs a MeasuredDisturbance, and a tick's preview of d the option") {
         using Measured = MeasuredDisturbance<2, 1>;
-        CHECK(detail::disturbance_preview_measured<Limits, DisturbancePreview, Measured>);
-        CHECK(!detail::disturbance_preview_measured<Limits, DisturbancePreview>);
-        CHECK(detail::disturbance_preview_measured<Limits, Measured>);
-        CHECK(detail::disturbance_preview_measured<>);
+        CHECK(detail::mpc_options::met<Limits, DisturbancePreview, Measured>);
+        CHECK(!detail::mpc_options::met<Limits, DisturbancePreview>);
+        CHECK(detail::mpc_options::met<Limits, Measured>);
 
         constexpr Measured load{.Bd = Matrix{{0.0}, {0.5}}};
         using Ahead = decltype(mpc<5, 2>(kCart, kTs, MPCCost{}, load, DisturbancePreview{}));
@@ -719,11 +721,12 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<P, E, V2, A2>::fault == limit_shapes); // one axis
         CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, VelocityLimit<damp::ColVec<3>>, AccelerationLimit<damp::ColVec<3>>>::fault == limit_shapes);
 
-        CHECK(MoveCall<P, E, V>::fault == skipped_limit);
-        CHECK(MoveCall<P, E, A, J>::fault == skipped_limit);
-        CHECK(MoveCall<P, E, V, J>::fault == skipped_limit);
-        CHECK(MoveCall<P, E, V, A, S>::fault == skipped_limit);
-        CHECK(MoveCall<P, E, V, DecelerationLimit<double>>::fault == skipped_limit);
+        CHECK(MoveCall<P, E, V>::fault == unmet); // what the list says each limit needs (test_option_table.cpp)
+        CHECK(MoveCall<P, E, A, J>::fault == unmet);
+        CHECK(MoveCall<P, E, V, J>::fault == unmet);
+        CHECK(MoveCall<P, E, V, A, S>::fault == unmet);
+        CHECK(MoveCall<P, E, V, DecelerationLimit<double>>::fault == unmet);
+        CHECK(MoveCall<P, E, Waypoints<3, double>>::fault == unmet);
 
         CHECK(MoveCall<PVA, E, V, A>::fault == end_past_limits);
         CHECK(MoveCall<PVA, E, V, A, J, S>::fault == end_past_limits);
@@ -738,6 +741,6 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<P, E, Waypoints<3, double>, Times<4>>::fault == order);
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<5>>::fault == times_count); // with the start's
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<1>>::fault == times_count);
-        CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == waypoints_and_limits);
+        CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == unmet); // Waypoints go with Times
     }
 }

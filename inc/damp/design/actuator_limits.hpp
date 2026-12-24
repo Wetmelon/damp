@@ -364,8 +364,8 @@ template<size_t NU, typename T, typename... Opts>
 
 /**
  * @brief The box of a DisturbanceLimits @p given (anything else: none) on a model's @p ND
- *        disturbance states, in the scalar `T`: unbounded without one; one on a design without a
- *        disturbance model, or of another count, does not compile
+ *        disturbance states, in the scalar `T`: unbounded without one; one of another count does not
+ *        compile, nor one without a disturbance model, which the design's option_set says it needs
  */
 template<size_t ND, typename T, typename Given>
 [[nodiscard]] constexpr Bounds<ND, T> disturbance_limits_of(const Given& given) {
@@ -373,9 +373,6 @@ template<size_t ND, typename T, typename Given>
         static_cast<void>(given);
         return Bounds<ND, T>{};
     } else {
-        static_assert(ND > 0,
-                      "DisturbanceLimits bounds a disturbance model's estimate d̂: the design takes it with an InputDisturbance, OutputDisturbance, PlantDisturbance "
-                      "or CustomDisturbance.");
         static_assert(
             ND == 0 || Given::disturbances == ND,
             "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two, a bare number for one alone."

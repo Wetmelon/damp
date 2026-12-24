@@ -1,7 +1,7 @@
-// expect-error: a limit needs those below it
+// expect-error: takes a VelocityLimit and an AccelerationLimit together
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A jerk limit without a velocity limit, which would be no limit on the speed (trajectory/detail/move_design.hpp, refuse_move).
+// A jerk limit without a velocity limit, which would be no limit on the speed (design/options.hpp, refuse_unmet).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

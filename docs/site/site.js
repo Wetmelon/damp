@@ -263,7 +263,7 @@
     });
 
     // --- The call builder: the form, one choice per group of options that exclude each other, the
-    // other options as chips, and the call they spell --------------------------------------------
+    // other options as chips, each once what it needs is chosen, and the call they spell ----------
     const data = document.getElementById("build-data");
     if (data) {
         const D = JSON.parse(data.textContent);
@@ -272,6 +272,17 @@
         const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
         const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
+        const needs = k => (D.needs && D.needs[k] ? D.needs[k].any : []); // for each thing it needs, the kinds that would do
+        const lacks = k => needs(k).filter(any => !any.some(chosen));
+        const mates = k => lacks(k).map(any => any.find(n => needs(n).some(back => back.includes(k)))); // what needs it in turn is chosen with it: VelocityLimit and AccelerationLimit
+        const open = k => takes(k) && mates(k).every(Boolean);
+        const title = (k, said) => open(k) ? said : takes(k) ? D.needs[k].title : "Available only with Ts: delays are discretized with the continuous plant";
+        const put = (k, on) => {
+            const g = D.groups.findIndex(ks => ks.includes(k));
+            if (g >= 0) st.pick[g] = on ? k : "";
+            else if (on) st.on.add(k);
+            else st.on.delete(k);
+        };
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
         // A row: its name and hint in the first column, its choices in the second, so every row's buttons start in one column.
@@ -300,14 +311,14 @@
                     for (const k of g) { // a kind of several types offers each type: InputDisturbance, not Disturbance and then its type
                         D.kinds[k].types.forEach((t, i) => {
                             const many = D.kinds[k].types.length > 1;
-                            bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, many ? t.title : D.kinds[k].title, st.pick[gi] === k && (st.type[k] || 0) === i, off || !takes(k)));
+                            bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, title(k, many ? t.title : D.kinds[k].title), st.pick[gi] === k && (st.type[k] || 0) === i, off || !open(k)));
                         });
                     }
                     h += row(r, "pick one", set(r, "seg", bs));
                 });
                 const cs = D.chips.filter(k => D.kinds[k].row === r);
                 if (cs.length) {
-                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Available only with Ts: delays are discretized with the continuous plant", st.on.has(k) && takes(k), off || !takes(k)))));
+                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, title(k, D.kinds[k].title), st.on.has(k) && takes(k), off || !open(k)))));
                 }
             }
             ctl.innerHTML = h;
@@ -327,7 +338,9 @@
             if (act === "form") st.form = +v;
             else if (act === "spec") st.spec = +v;
             else if (act === "pick") { st.pick[+g] = v; if (t !== undefined) st.type[v] = +t; }
-            else if (act === "chip") { if (st.on.has(v)) st.on.delete(v); else st.on.add(v); }
+            else if (act === "chip") put(v, !st.on.has(v));
+            if ((act === "pick" || act === "chip") && chosen(v)) mates(v).forEach(n => put(n, true));
+            for (let k; (k = D.order.find(k => chosen(k) && lacks(k).length)); ) put(k, false); // and what needed an option taken away goes with it
             render();
             const again = ctl.querySelector(`button[data-act="${act}"][data-v="${CSS.escape(v)}"]${g !== undefined ? `[data-g="${g}"]` : ""}${k !== undefined ? `[data-k="${CSS.escape(k)}"]` : ""}${t !== undefined ? `[data-t="${t}"]` : ""}`);
             if (again) again.focus();

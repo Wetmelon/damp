@@ -135,10 +135,6 @@ template<typename... Opts>
 template<size_t NC, typename... Opts>
 inline constexpr bool hold_steps_per_move = option_count<kind::HoldSteps, Opts...> == 0 || listed_by<kind::HoldSteps, Opts...> == NC;
 
-/** @brief A DisturbancePreview among @p Opts has a MeasuredDisturbance beside it, whose d it covers: true without one. */
-template<typename... Opts>
-inline constexpr bool disturbance_preview_measured = option_count<kind::DisturbancePreview, Opts...> == 0 || option_count<kind::MeasuredDisturbance, Opts...> > 0;
-
 /** @brief The periods a HoldSteps among @p opts holds each of the NC moves, none without one (or with one of another count, which check_mpc_options refuses). */
 template<size_t NC, typename... Opts>
 [[nodiscard]] constexpr auto hold_steps_of(const Opts&... opts) {
@@ -1925,9 +1921,10 @@ template<typename Result, size_t ND, typename T>
  *        Handover is an LQ law's: check_mpc_options refuses it with its own message.
  */
 using mpc_options = option_set<
-    kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance,
-    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::CoupledLimits, kind::DisturbanceLimits, kind::Terminal, kind::SlackWeight, kind::QPIterations,
-    kind::IntegerInputs, kind::HoldSteps, kind::DisturbancePreview, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
+    kind::ActuatorLimits, kind::ActuatorRateLimits, one_filter, kind::TrackedOutputs, needs<kind::Disturbance, one_filter>, kind::MeasuredDisturbance, kind::OutputLimits,
+    kind::StateLimits, kind::CoupledLimits, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::Terminal, kind::SlackWeight, kind::QPIterations, kind::IntegerInputs,
+    kind::HoldSteps, needs<kind::DisturbancePreview, kind::MeasuredDisturbance>, kind::InputDelay, needs<kind::OutputDelay, one_filter>, kind::OperatingPoint,
+    needs<kind::InitialEstimate, one_filter>, kind::Require>;
 
 /** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
 template<typename... Opts>
@@ -1955,14 +1952,14 @@ inline constexpr bool invariant_set_without_integer_inputs = !invariant_set_give
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
- *        NU inputs and NY outputs: a kind it does not take, one given twice, two filter specs and
- *        a TrackedOutputs beside a disturbance model are refused (mpc_options), with a
+ *        NU inputs and NY outputs: a kind it does not take, one given twice, two filter specs, and
+ *        an option without one that it needs are refused (mpc_options), with a
  *        message naming the spelling for the limits, the held outputs, the terminal ingredient
  *        and the QP budget, and so is an InvariantSet with NC < NP, a StateLimits, a CoupledLimits, or an
  *        IntegerInputs, a CoupledLimits of another size than the plant's or that reads nothing, a
  *        TerminalCost whose weight is not NY × NY, and a target that holds more outputs than NU
- *        (a regulator's under a measured d: every output), a HoldSteps that does not give a hold for
- *        each of the NC moves, and a DisturbancePreview without a MeasuredDisturbance.
+ *        (a regulator's under a measured d: every output), and a HoldSteps that does not give a hold for
+ *        each of the NC moves.
  */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename... Opts>
 constexpr void check_mpc_options() {
@@ -1972,7 +1969,7 @@ constexpr void check_mpc_options() {
     );
     if constexpr (mpc_without_handover<Opts...>) {
         check_planned_states<Opts...>();
-        mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice, two filters, y_ref held two ways
+        mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice, two filters, one without what it needs
     }
     check_held_outputs<NU, NY, 0, Opts...>(); // the target's: at most NU held
     static_assert(
@@ -2003,10 +2000,6 @@ constexpr void check_mpc_options() {
     static_assert(
         hold_steps_per_move<NC, Opts...>,
         "HoldSteps gives the periods each planned move is held, one entry per move and NP together: mpc<NP, NC> takes NC of them, HoldSteps{1, 1, 2, 6} on mpc<10, 4>."
-    );
-    static_assert(
-        disturbance_preview_measured<Opts...>,
-        "DisturbancePreview lets a tick take the measured disturbance d over the horizon: give the design a MeasuredDisturbance{.Bd = Bd} beside it, which says where d enters."
     );
     static_assert(
         terminal_cost_fits<NY, option_t<kind::Terminal, DareCost, Opts...>>,
@@ -2392,7 +2385,7 @@ template<Domain D, size_t NP, size_t NC, StateSpaceModel Sys, typename Point, ty
     using T = Sys::scalar;
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated ? LawFilter::held : LawFilter::none, Opts...>()
+    constexpr bool kModelFits = check_delays<D, Opts...>() && mpc_options::met<Opts...>
                              && check_disturbance<Sys, kKalman ? Walk::read : Walk::unread, Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Absent, Opts...>, Opts...>;
     constexpr bool   kFilterCount = filter_spec_sized<FilterOption, Sys, Opts...>; // ObserverPoles' count, an ObserverGain's size
@@ -2419,11 +2412,7 @@ template<Domain D, size_t NP, size_t NC, StateSpaceModel Sys, typename Point, ty
             option<kind::Disturbance>(Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Absent{}, opts...)
         );
     } else {
-        static_assert(
-            option_count<kind::InitialEstimate, Opts...> == 0,
-            "InitialEstimate starts the MPC's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: an MPC on the measured state estimates nothing."
-        );
-        static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
+        static_cast<void>(disturbance_limits); // none: they need a disturbance model, and that a filter
         return mpc_measured<D, NP, NC, NT_max, NMP>(
             sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...)
         );

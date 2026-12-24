@@ -80,7 +80,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | The call | `design::state_feedback`, two overloads (`controllers/state_feedback.hpp`) | Without `Ts`, designs in the plant's own domain (`Domain::plant`); with `Ts`, samples a continuous plant (`Domain::sampled`). The spec defaults to `detail::Unspelled`. | |
 | Spec slot | `detail::state_feedback_spec_of`, `state_feedback_spec = spec_set<kind::GainSpec, kind::BrysonWeights>` | Sizes an `LQRCost` to the plant (`lq_cost_size`), forms one from `BrysonWeights` (`bryson_cost`), or passes `Poles`, `JordanPoles`, or a `Gain` on as the gain spec. | An argument of no listed kind, bare braces included; a cost of the wrong size. |
-| Option checks | `detail::state_feedback_design_of`, `state_feedback_options = option_set<…>` | Checks the pack as a set, then against the model: `check_delays`, `check_filtered`, `check_disturbance`, `check_point`, `check_integrated`, `check_held_outputs`, `gain_spec_sized`, and `filter_spec_sized`. | A spec given again among the options, a number, a kind not listed (`refuse_option` names it), a kind given twice, two of a `one_of` group, a size that does not fit. A refused call returns an empty result after its `static_assert`, so a misuse prints one error. |
+| Option checks | `detail::state_feedback_design_of`, `state_feedback_options = option_set<…>` | Checks the pack as a set, then against the model: `check_delays`, `check_disturbance`, `check_point`, `check_integrated`, `check_held_outputs`, `gain_spec_sized`, and `filter_spec_sized`. | A spec given again among the options, a number, a kind not listed (`refuse_option` names it), a kind given twice, two of a `one_of` group, an option without one that it `needs`, a size that does not fit. A refused call returns an empty result after its `static_assert`, so a misuse prints one error. |
 | Options read by kind | `detail::state_feedback_counted` | Finds each option by its kind, `option<kind::X>(fallback, opts...)` and `the<kind::X>(opts...)`, so the pack's order does not matter. Counts `NI`, `NDU`, and `NC`, collects one `detail::StateFeedbackLimits`, and turns an `IntegralAction` into `Integrators`. | `bad_index_lists` for an integrated output out of range or listed twice. |
 | Model | `detail::designed` → `sampled_model` (`design/detail/sampled_model.hpp`) | Samples the plant at `Ts` with a zero-order hold (`discretize`) and appends the delay states, once: the law, the filter, and the target use the same model. | `invalid_sample_time`; `not_converged` for a model that overflows within one period. |
 | Filter | `designed_filter` → `filter_design<D>` (`estimation/observer.hpp`), `with_measured_inputs`, `with_operating_point`, `with_start` | The Kalman gain (a continuous `KalmanNoise::Q` integrated over the period), the gain placed at `ObserverPoles`, or the `ObserverGain` given. `designed` then forms the `LqShape` from the counts and names `Result` before computing anything else. | The filter's status. |
@@ -146,9 +146,10 @@ A pack keeps to one layout:
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (two filter specs).
+  - A kind that needs others is listed with them, `needs<kind::OutputDelay, one_filter>`: a call that gives it gives one of each, of a group any one, and each relation has its own refusal, which says why (`detail::refuse_unmet`). A rule on a field, on the plant, or on the call's form is a check of the design's own.
   - Its call checks that list, and its refusal names it.
   - `tests/test_option_table.cpp` pins it.
-  - `make` checks the matrices of [design_calls.md](design_calls.md) against it, and `make option-table` rewrites them.
+  - `make` checks the matrices of [design_calls.md](design_calls.md) against it, with what an option needs under them, and `make option-table` rewrites them. The site's call builder reads it too.
 
 ### Options, not costs
 
