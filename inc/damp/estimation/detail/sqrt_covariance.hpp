@@ -670,11 +670,12 @@ constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Ma
 }
 
 /**
- * @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular S and Γ: the time
+ * @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular Γ and any S: the time
  *        update with A = I, [S, Γ] triangularized in place with no product
  *
  * The half of a step's process noise a filter on a continuous model adds before its transition
- * (ExtendedKalmanFilter). Cost: NX³ multiply-adds and NX square roots.
+ * (ExtendedKalmanFilter), and what an MHE's readings say of a state added to the weight of its prior
+ * (MHE::refactor). Cost: NX³ multiply-adds and NX square roots.
  */
 template<size_t NX, typename T>
 constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {

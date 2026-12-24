@@ -153,6 +153,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - `SwitchedController` runs in the scalar of its laws, where it took `float` and laws in `double` did not compile. Laws in two scalars are refused with a message.
+- An `MHE` with a `RecursiveArrival` deployed in `float` no longer refuses the first readings of a window on states close to dependent, and a design in `float` with several late readings of states in units far apart is no longer refused with `bad_weights` (#778).
 - In `float`, the noise and the cost of a plant fast against its period, such as a motor's current seen from a slow loop, are sampled to every digit, where `design::kalman` refused some (`bad_weights`). So is the noise at the far end of a chain of six integrators or lags, which could be 26 % off (#778).
 - `Cascade cascade{outer, inner}` and `SwitchedController` run in the scalar of their laws, where they took `float` and two laws in `double` did not compile. Two laws in two scalars are refused with a message.
 - `design::schedule` holds its points in its designs' scalar: a table of designs in `float` deduces a law in `float`, and integer points, `{0, 500, 1000}`, compile.

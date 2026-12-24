@@ -31,7 +31,6 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp"
@@ -246,6 +245,71 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     return set_status(result, DesignStatus::ok);
 }
 
+/** @brief A plant's states c, then its readings y = R c as states of their own (readings_as_states). */
+template<size_t NC, size_t NG, size_t NY, typename T>
+struct ReadingsAsStates {
+    Matrix<NC + NY, NC + NY, T> A{};    ///< The motion of [c; y]
+    Matrix<NC + NY, NG, T>      G{};    ///< Where the noise enters it
+    damp::array<int, NY>        unit{}; ///< Reading i is held as y_i/2^unit[i]
+};
+
+/**
+ * @brief The plant ċ = @p A c + @p G w with its readings y = @p R c as states of their own, whose noise over a
+ *        time holds the covariance of the readings, and of each with c, as entries
+ *
+ * @f[
+ *   \dot y_i = (R_i A - \lambda_i R_i)\, c + \lambda_i y_i + R_i G w .
+ * @f]
+ * R Q Rᵀ is a sum over the states. With states in units far apart, and a reading that the noise moves little,
+ * its terms cancel, in float to no digit, and the noise of a late reading was then no covariance (#778).
+ * R A and R G cancel too, but once, before anything is squared.
+ *
+ * λ_i is 0 but for a reading that is nearly a mode of the plant, R_i A ≈ λ R_i, the angle between the two taken
+ * on the states' standard deviations over the period, from @p Q. R A c then cancels on every state again, and
+ * what is left of it with λ y_i apart does not.
+ *
+ * Each reading is in a unit, a power of two, that keeps ‖R A‖ within ‖A‖: the integral's steps are as many as the plant's.
+ */
+template<size_t NC, size_t NG, size_t NY, typename T>
+[[nodiscard]] constexpr ReadingsAsStates<NC, NG, NY, T> readings_as_states(
+    const Matrix<NC, NC, T>& A,
+    const Matrix<NC, NG, T>& G,
+    const Matrix<NY, NC, T>& R,
+    const Matrix<NC, NC, T>& Q
+) {
+    constexpr T                     kAlong = static_cast<T>(0.99); // cos² of the angle past which a reading is a mode
+    ReadingsAsStates<NC, NG, NY, T> out{};
+    mat::block<NC, NC>(out.A, 0, 0) = A;
+    mat::block<NC, NG>(out.G, 0, 0) = G;
+    const Matrix<NY, NC, T> RA = R * A;
+    const Matrix<NY, NG, T> RG = R * G;
+    const int               reach = mat::detail::binary_exponent(mat::infinity_norm(A));
+    for (size_t i = 0; i < NY; ++i) {
+        T along{0};
+        T own{0};
+        T flow{0};
+        for (size_t c = 0; c < NC; ++c) {
+            along += RA(i, c) * R(i, c) * Q(c, c);
+            own += R(i, c) * R(i, c) * Q(c, c);
+            flow += RA(i, c) * RA(i, c) * Q(c, c);
+        }
+        const T lambda = (own > T{0} && along * along > kAlong * flow * own) ? (along / own) : T{0};
+        T       size{0};
+        for (size_t c = 0; c < NC; ++c) {
+            size += damp::abs(RA(i, c) - (lambda * R(i, c)));
+        }
+        out.unit[i] = damp::max(mat::detail::binary_exponent(size) - reach + 1, 0);
+        for (size_t c = 0; c < NC; ++c) {
+            out.A(NC + i, c) = mat::detail::scale_by_pow2(RA(i, c) - (lambda * R(i, c)), -out.unit[i]);
+        }
+        for (size_t c = 0; c < NG; ++c) {
+            out.G(NC + i, c) = mat::detail::scale_by_pow2(RG(i, c), -out.unit[i]);
+        }
+        out.A(NC + i, NC + i) = lambda;
+    }
+    return out;
+}
+
 /**
  * @brief The process noise over one period on the model of a filter whose readings arrive late:
  *        on the continuous states c (the plant's, and d's with a disturbance) at the period's end,
@@ -258,6 +322,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * R_i e^{A(s_i−m)} Q(m) e^{Aᵀ(s_j−m)} R_jᵀ, m = min(s_i, s_j). The input's delay states and the
  * older readings take none. @p row maps each state of c to the model's, @p first the first
  * reading's delay state. In double where noise_per_step() is, so that the blocks agree.
+ *
+ * R_i Q(m) R_jᵀ is not formed as that product: the blocks are those of the noise on the plant with the
+ * readings as states (readings_as_states).
  * @return nullopt on a non-finite entry or result
  */
 template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
@@ -291,11 +358,17 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             Q(row[a], row[b]) = (*Q_T)(a, b);
         }
     }
+    constexpr size_t NA = NC + NY;
+    const auto       plant = readings_as_states(A, G, R, *Q_T);
+    const auto       motion = [&plant](T over) { // e^{A·over} from its series, whose entries keep their digits in units far apart
+        const auto m = van_loan(Matrix<NA, NA, T>(plant.A.t()), Matrix<NA, NA, T>{}, over);
+        return m ? damp::optional<Matrix<NA, NA, T>>(m->Phi.t()) : damp::nullopt;
+    };
     //! When each reading was taken, the noise up to then, and its covariance with the period's: worked
     //! out once for the readings that share a delay
     damp::array<T, NY>                 s{};
-    damp::array<Matrix<NC, NC, T>, NY> Qs{};
-    damp::array<Matrix<NC, NC, T>, NY> EQ{};
+    damp::array<Matrix<NA, NA, T>, NY> Qs{};
+    damp::array<Matrix<NA, NA, T>, NY> EQ{};
     for (size_t i = 0; i < NY; ++i) {
         s[i] = (outputs[i].fraction > T{0}) ? Ts - outputs[i].fraction : T{0};
         if (!(s[i] > T{0})) {
@@ -310,8 +383,8 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             EQ[i] = EQ[same];
             continue;
         }
-        const auto held = noise_per_step(A, G, Qc, s[i]);
-        const auto E = mat::expm(Matrix<NC, NC, T>(A * (Ts - s[i])));
+        const auto held = noise_per_step(plant.A, plant.G, Qc, s[i]);
+        const auto E = motion(Ts - s[i]);
         if (!held || !E) {
             return damp::nullopt;
         }
@@ -323,10 +396,7 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             continue;
         }
         for (size_t a = 0; a < NC; ++a) {
-            T v{0};
-            for (size_t c = 0; c < NC; ++c) {
-                v += EQ[i](a, c) * R(i, c);
-            }
+            const T v = mat::detail::scale_by_pow2(EQ[i](a, NC + i), plant.unit[i]);
             Q(row[a], first + i) = v;
             Q(first + i, row[a]) = v;
         }
@@ -334,21 +404,15 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             if (!(s[j] > T{0})) {
                 continue;
             }
-            Matrix<NC, NC, T> M = (s[j] < s[i]) ? Qs[j] : Qs[i]; // Q(m), m the earlier of the two
+            Matrix<NA, NA, T> M = (s[j] < s[i]) ? Qs[j] : Qs[i]; // Q(m), m the earlier of the two
             if (s[i] != s[j]) {                                  // the later one moved on from m
-                const auto E = mat::expm(Matrix<NC, NC, T>(A * damp::abs(s[i] - s[j])));
+                const auto E = motion(damp::abs(s[i] - s[j]));
                 if (!E) {
                     return damp::nullopt;
                 }
-                M = (s[i] > s[j]) ? Matrix<NC, NC, T>(*E * M) : Matrix<NC, NC, T>(M * E->t());
+                M = (s[i] > s[j]) ? Matrix<NA, NA, T>(*E * M) : Matrix<NA, NA, T>(M * E->t());
             }
-            T v{0};
-            for (size_t a = 0; a < NC; ++a) {
-                for (size_t b = 0; b < NC; ++b) {
-                    v += R(i, a) * M(a, b) * R(j, b);
-                }
-            }
-            Q(first + i, first + j) = v;
+            Q(first + i, first + j) = mat::detail::scale_by_pow2(M(NC + i, NC + j), plant.unit[i] + plant.unit[j]);
         }
     }
     return Q;

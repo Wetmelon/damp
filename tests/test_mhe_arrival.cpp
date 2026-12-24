@@ -332,8 +332,9 @@ TEST_CASE_TEMPLATE("The window's factor solves on its Hessian, whichever window 
             const auto H = damp::detail::mhe_hessian(art, Ma, first);
             CHECK(within_ulps(H, Matrix<Art::NZ1, Art::NZ1, T>(H.transpose()), T{16}));
             damp::detail::HessianFactor<N, T> start{};
-            if constexpr (Art::shape.recursive_arrival()) { // the tick factors it
-                const auto factor = damp::detail::factor_hessian(Matrix<N, N, T>(Ma + art.window.first[first]));
+            if constexpr (Art::shape.recursive_arrival()) {                                                     // the tick factors it
+                const Matrix<N, N, T> readings = art.window.first[first] * art.window.first[first].transpose(); // held as its factor
+                const auto            factor = damp::detail::factor_hessian(Matrix<N, N, T>(Ma + readings));
                 REQUIRE(factor);
                 start = *factor;
             } else {
@@ -395,6 +396,46 @@ TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to roundi
     CHECK(worst <= 1e-12);
     CHECK(worst_policy <= 1e-12);
     CHECK((b.arrival_covariance() - a.arrival_covariance()).norm() <= 1e-12 * a.arrival_covariance().norm());
+}
+
+TEST_CASE("A RecursiveArrival in float takes every reading of a window still filling where the states are close to dependent (#778)") {
+    //! Two lags 1 % apart that one noise drives: P∞ is nearly singular, and the weight 2P∞⁻¹ is far above what
+    //! the first readings say. Their sum lost a pivot in float, and two of the first updates were refused.
+    const StateSpace plant{.A = Matrix{{-1.0, 0.0}, {0.0, -1.01}}, .B = Matrix{{0.0}, {0.0}}, .C = Matrix{{1.0, 0.0}}, .G = Matrix{{1.0}, {1.0}}, .H = Matrix{{1.0}}};
+    constexpr double Ts = 0.02;
+    const auto       design = design::mhe<6>(plant, Ts, design::KalmanNoise{.Q = 1.0, .R = 1.0}, design::RecursiveArrival{});
+    REQUIRE(design.success);
+    MHE want{design};
+    MHE est{design.as<float>()};
+    REQUIRE(est.valid());
+    for (size_t k = 0; k < 24; ++k) {
+        CAPTURE(k);
+        const ColVec y{static_cast<float>(1.0 + (20.0 * noise(k)))};
+        est.step(y, ColVec{0.0F});
+        want.step(damp::as<double>(y), ColVec{0.0});
+        CHECK(est.last_status() == UpdateStatus::ok);
+        CHECK(est.last_arrival_status() == UpdateStatus::ok);
+        for (size_t i = 0; i < 2; ++i) { // over the state's standard deviation
+            CHECK(damp::abs(static_cast<double>(est.state()(i)) - want.state()(i)) <= 1e-3 * damp::sqrt(want.arrival_covariance()(i, i)));
+        }
+    }
+}
+
+TEST_CASE("reset(x0, P0) refuses a P0 that float cannot weigh beside a reading (#778)") {
+    //! The first reading leaves of P₀ less than ε of it along a mix of the two states: what the readings say,
+    //! rounded, would pass for an estimate. In double the same P₀ is taken.
+    const StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 1.0}}, .G = Matrix{{0.0}, {1.0}}, .H = Matrix{{1.0}}};
+    const auto       design = design::mhe<6>(plant, kTs, design::KalmanNoise{.Q = 1e-2, .R = 1e-4}, design::RecursiveArrival{});
+    REQUIRE(design.success);
+    MHE        want{design};
+    MHE        est{design.as<float>()};
+    const auto before = est.arrival_covariance();
+    REQUIRE(est.valid());
+    CHECK(est.reset(ColVec{0.0F, 0.0F}, Matrix{{1.0F, 0.0F}, {0.0F, 1.0F}}));
+    est.reset();
+    CHECK_FALSE(est.reset(ColVec{0.0F, 0.0F}, Matrix{{1e6F, 0.0F}, {0.0F, 1e6F}}));
+    CHECK(est.arrival_covariance() == before);
+    CHECK(want.reset(ColVec{0.0, 0.0}, Matrix{{1e6, 0.0}, {0.0, 1e6}}));
 }
 
 TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active the estimate is the Kalman filter's on every tick", T, double, float) {
