@@ -264,9 +264,9 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
 
 | Call | 2 states | 4 states | 8 states | 12 states |
 | ---- | -------- | -------- | -------- | --------- |
-| `discretize(sys, Ts)` | 1.4 KB | 3.9 KB | 11.5 KB | 23.6 KB |
-| `design::state_feedback(sys, Ts, config)` | 2.1 KB | 5.8 KB | 18.6 KB | 38.6 KB |
-| `design::kalman(sys, Ts, noise)` | 2.0 KB | 6.6 KB | 22.6 KB | 48.6 KB |
+| `discretize(sys, Ts)` | 0.4 KB | 1.3 KB | 3.9 KB | 8.2 KB |
+| `design::state_feedback(sys, Ts, cost)` | 5.3 KB | 9.3 KB | 23.9 KB | 49.6 KB |
+| `design::kalman(sys, Ts, noise)` | 5.4 KB | 10.0 KB | 27.4 KB | 58.0 KB |
 | `mat::expm(A)` | 0.5 KB | 2.0 KB | 7.6 KB | 16.7 KB |
 | `mat::solve(A, b)` | 0.3 KB | 0.8 KB | 2.1 KB | 4.5 KB |
 | `KalmanFilter::update(y)` | 0.2 KB | 0.8 KB | 1.8 KB | 3.7 KB |

@@ -1209,14 +1209,19 @@ double covariance_gap(const Matrix<N, N, T>& P, const Matrix<N, N, double>& refe
     return gap;
 }
 
-/// A drive and its load on a shaft: motor 0.01 kg·m², load 1e-4 kg·m², 1000 N·m/rad, the motor's angle read
-constexpr StateSpace kStiffDrive{
-    .A = Matrix{{0.0F, 1.0F, 0.0F, 0.0F}, {-1e5F, -0.1F, 1e5F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1e7F, 0.0F, -1e7F, -10.0F}},
-    .B = Matrix{{0.0F}, {100.0F}, {0.0F}, {0.0F}},
+/// A drive and its load on a shaft at 10 kHz: motor 0.01 kg·m², load 1e-4 kg·m², 1000 N·m/rad, the motor's angle read.
+/// The model's numbers, not a discretize call: whether the DARE's P comes out indefinite hangs on their last bits.
+constexpr StateSpace kDrive{
+    .A = Matrix{
+        {0.999504268F, 9.99829281e-05F, 0.000495805114F, 1.65785288e-08F},
+        {-9.83250809F, 0.999494314F, 9.83250809F, 0.00049563928F},
+        {0.0495640896F, 1.65785241e-06F, 0.950435936F, 9.82925703e-05F},
+        {982.760071F, 0.0495639257F, -982.759949F, 0.949452937F},
+    },
+    .B = Matrix{{4.99956968e-07F}, {0.00999829266F}, {4.1518291e-09F}, {0.000165785284F}},
     .C = Matrix{{1.0F, 0.0F, 0.0F, 0.0F}},
+    .Ts = 1e-4F,
 };
-constexpr float kDriveTs = 1e-4F;
-constexpr auto  kDrive = *discretize(kStiffDrive, kDriveTs);
 
 /// Its noise per step: a torque of 0.01 N·m held over each period, one source on four states
 constexpr design::KalmanNoise kDriveNoise{.Q = kDrive.B * kDrive.B.t() * 1e-4F, .R = Matrix{{1e-6F}}};
@@ -1271,6 +1276,11 @@ TEST_CASE("design::kalman in float: a P that rounding would leave indefinite is 
     static constexpr auto kRes = design::kalman(kDrive, kDriveNoise);
     static_assert(kRes.success);
     static_assert(detail::factorable_covariance(kRes.P));
+    static constexpr auto kDare = design::detail::solve_dare(
+        Matrix<4, 4, float>(kDrive.A.t()), Matrix<4, 1, float>(kDrive.C.t()), Matrix<4, 4, float>(kDriveNoise.Q), Matrix<1, 1, float>(kDriveNoise.R), Matrix<4, 1, float>{}, DareMethod::Auto
+    );
+    static_assert(kDare.status == design::DesignStatus::ok);
+    static_assert(!detail::factorable_covariance(kDare.X)); // the case this test is for
 
     static constinit Law<kRes, float>::Recursive in_flash{};
     KalmanFilter                                 filter{kRes};

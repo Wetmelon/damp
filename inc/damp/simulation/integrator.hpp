@@ -11,9 +11,9 @@
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/held_motion.hpp"
 
 namespace damp::sim {
 
@@ -84,6 +84,8 @@ struct [[nodiscard]] FsalStep {
 };
 
 namespace detail {
+
+using ::damp::detail::held_motion;
 
 /** @brief The step that failed: the start state, success false. */
 template<size_t NX, typename T>
@@ -234,24 +236,11 @@ struct Exact {
      */
     template<size_t NU>
     constexpr IntegrationResult<NX, T> evolve(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T h) const {
-        // Augmented matrix
-        Matrix<NX + NU, NX + NU, T> M = Matrix<NX + NU, NX + NU, T>::zeros();
-
-        mat::block<NX, NX>(M, 0, 0) = A;
-        mat::block<NX, NU>(M, 0, NX) = B;
-
-        // Matrix exponential
-        const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * h));
-        if (!expM) {
+        const auto motion = detail::held_motion(Matrix<NX, NX + NU, T>(hcat(A, B) * h)); // [e^{Ah}, ∫₀^h e^{Aτ}dτ·B]
+        if (!motion) {
             return detail::failed_step(x);
         }
-
-        // Extract blocks
-        auto expAh = mat::block<NX, NX>(*expM, 0, 0);
-        auto Gamma = mat::block<NX, NU>(*expM, 0, NX);
-
-        // Exact update
-        ColVec<NX, T> x_next = expAh * x + Gamma * u;
+        const ColVec<NX, T> x_next = (mat::block<NX, NX>(*motion, 0, 0) * x) + (mat::block<NX, NU>(*motion, 0, NX) * u);
 
         return {x_next, {}};
     }

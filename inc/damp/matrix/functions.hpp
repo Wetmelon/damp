@@ -701,8 +701,9 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
  * @f]
  * For the linear ODE @f$ \dot x = A x @f$, the solution is @f$ x(t) = \exp(A t)\, x(0) @f$, so
  * `expm(A * t)` is the state transition over a time t. To sample a plant, call
- * `discretize(sys, kTs)` instead: it forms the input matrix with the exponential, and checks the
- * model. Returns damp::nullopt for a NaN or ±Inf entry, a column sum past the floating-point range,
+ * `discretize(sys, kTs)` instead: it forms the input matrix with the exponential, checks the
+ * model, and keeps the digits of an entry far below the others, where the error here is relative to
+ * the largest of the balanced matrix. Returns damp::nullopt for a NaN or ±Inf entry, a column sum past the floating-point range,
  * or a failed Padé solve.
  *
  * @note Compare with MATLAB®'s expm(A).
