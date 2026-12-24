@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // The Law of a table of MPCs whose limit moves with the grid point: the limits are the law's, one set for the
-// table (controllers/scheduled.hpp, schedule_family::same_rest).
+// table (controllers/detail/schedule_tables.hpp, schedule_family::same_rest).
 #include "plants.hpp"
 
 #ifdef FIXED

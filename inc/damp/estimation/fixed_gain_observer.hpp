@@ -1211,7 +1211,7 @@ private:
      *
      * @param next     The next model.
      * @param u        The input the next predict holds, a measured disturbance after it.
-     * @param inverse  The pseudoinverse of that matrix (scheduled.hpp's motion_inverse), of the next model.
+     * @param inverse  The pseudoinverse of that matrix (schedule_tables.hpp's motion_inverse), of the next model.
      * @param at       The next model's point, the plant's (about one).
      *
      * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings, 2003), AIChE Journal 49(2)
