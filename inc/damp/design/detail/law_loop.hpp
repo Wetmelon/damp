@@ -26,12 +26,6 @@ namespace damp::design::detail {
 template<typename R>
 using law_model_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>;
 
-/** @brief The law's states, for design::close_loop. */
-template<typename R>
-struct law_shape {
-    static constexpr size_t NX = law_model_t<R>::states; ///< States of the law's tick
-};
-
 /** @brief Whether @p R is an LQ law's or an MPC's result. */
 template<typename R>
 concept state_law_result = requires { R::kReferences; R::kEstimated; };

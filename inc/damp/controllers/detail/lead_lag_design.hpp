@@ -170,8 +170,9 @@ template<typename T, size_t NS>
 }
 
 /** @brief The sign of the discrete model's low-frequency gain, the loop gain's first sign: its response at a real z just outside 1, 10⁻³·ωc·T_s away */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr T low_frequency_sign(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T wc) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr typename Sys::scalar low_frequency_sign(const Sys& sys, typename Sys::scalar wc) {
+    using T = Sys::scalar;
     const auto low = damp::eval_frf(sys, damp::complex<T>{T{1} + (static_cast<T>(1e-3) * wc * sys.Ts), T{0}});
     return (low && (*low)(0, 0).real() < T{0}) ? T{-1} : T{1};
 }
@@ -193,9 +194,10 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * the sections; singular where the model's response at ωc is missing or 0; not_stabilizable where
  * neither sign holds the loop.
  */
-template<size_t NS, size_t NX, typename T, size_t NW, size_t NV, typename Place, typename... Opts>
-[[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...>
-lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domain, T wc, const Place& place, const Opts&... opts) {
+template<size_t NS, SisoModel Sys, typename Place, typename... Opts>
+[[nodiscard]] constexpr lead_lag_result_t<typename Sys::scalar, NS, Opts...>
+lead_lag_on_plant(const Sys& sys, typename Sys::scalar Ts, Domain domain, typename Sys::scalar wc, const Place& place, const Opts&... opts) {
+    using T = Sys::scalar;
     using Result = lead_lag_result_t<T, NS, Opts...>;
     const auto delay = option<kind::InputDelay>(NoDelay{}, opts...);
     const auto model = filtered_model(sys, (domain == Domain::plant) ? sys.Ts : Ts, domain, delay, filter_of(opts...)); // refuses a delay outside [0, N·Ts], and a filter at another period
@@ -232,9 +234,9 @@ lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domai
 template<typename P>
 struct lead_lag_plant_traits {};
 /** @brief A SISO StateSpace: continuous with Ts, discrete without. */
-template<size_t NX, typename T, size_t NW, size_t NV>
-struct lead_lag_plant_traits<StateSpace<NX, 1, 1, T, NW, NV>> {
-    using scalar = T;                       ///< The plant's scalar
+template<SisoModel Sys>
+struct lead_lag_plant_traits<Sys> {
+    using scalar = Sys::scalar;             ///< The plant's scalar
     static constexpr bool realized = false; ///< Taken as it is
 };
 /** @brief A TransferFunction, continuous: with Ts alone. */

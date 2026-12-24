@@ -302,23 +302,23 @@ struct pid_model<Ultimate<U>> : pid_model<void> {
     static constexpr bool ultimate = true; ///< An Ultimate
 };
 
-/** @brief A SISO StateSpace of NX states. */
-template<size_t NX, typename U, size_t NW, size_t NV>
-struct pid_model<StateSpace<NX, 1, 1, U, NW, NV>> : pid_model<void> {
-    static constexpr bool   plant = true;    ///< A continuous StateSpace or TransferFunction
-    static constexpr size_t order = NX;      ///< A plant's order: its states
-    static constexpr bool   all_pole = true; ///< A plant whose form has no zero: checked at run time (all_pole_tf)
+/** @brief A SISO StateSpace. */
+template<SisoModel Sys>
+struct pid_model<Sys> : pid_model<void> {
+    static constexpr bool   plant = true;        ///< A continuous StateSpace or TransferFunction
+    static constexpr size_t order = Sys::states; ///< A plant's order: its states
+    static constexpr bool   all_pole = true;     ///< A plant whose form has no zero: checked at run time (all_pole_tf)
 };
 
 /** @brief A discrete plant, whose period is the law's: the model of design::pid's form without Ts. */
-template<size_t NX, typename T, size_t NW, size_t NV>
+template<SisoModel Sys>
 struct SampledPlant {
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys; ///< The plant
+    const Sys& sys; ///< The plant
 };
 
-/** @brief A discrete plant of NX states. */
-template<size_t NX, typename U, size_t NW, size_t NV>
-struct pid_model<SampledPlant<NX, U, NW, NV>> : pid_model<StateSpace<NX, 1, 1, U, NW, NV>> {
+/** @brief A discrete plant. */
+template<SisoModel Sys>
+struct pid_model<SampledPlant<Sys>> : pid_model<Sys> {
     static constexpr bool sampled = true; ///< A discrete plant
 };
 
@@ -586,26 +586,33 @@ template<typename T, typename Delay, typename Filter, typename Rule>
  *        through @p filter (NoFilter: none): loop_shape_sampled's fit and certificate on the plant
  *        sampled at Ts by a zero-order hold, with the states of both
  */
-template<size_t NX, typename T, size_t NW, size_t NV, typename U, typename Delay, typename Filter>
-[[nodiscard]] constexpr PIDTuning<T>
-loop_shape_at(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o, const Delay& delay, const Filter& filter) {
+template<SisoModel Sys, typename U, typename Delay, typename Filter>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar> loop_shape_at(
+    const Sys&                              sys,
+    const LoopShape<U>&                     rule,
+    typename Sys::scalar                    Ts,
+    const PIDOptions<typename Sys::scalar>& o,
+    const Delay&                            delay,
+    const Filter&                           filter
+) {
     const auto sampled = filtered_model(sys, Ts, Domain::sampled, delay, filter); // refuses a delay outside [0, N·Ts], and a filter at another period
     if (sampled.status != DesignStatus::ok) {
-        return refused<PIDTuning<T>>(sampled.status);
+        return refused<PIDTuning<typename Sys::scalar>>(sampled.status);
     }
     return loop_shape_sampled(sampled.law, loop_spec_of(rule, o));
 }
 
 /** @brief LoopShape on a StateSpace, sampled at Ts. */
-template<size_t NX, typename T, size_t NW, size_t NV, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+template<SisoModel Sys, typename U>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const Sys& sys, const LoopShape<U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& o) {
     return loop_shape_at(sys, rule, Ts, o, NoDelay{}, NoFilter{});
 }
 
 /** @brief LoopShape on a StateSpace in its loop. */
-template<size_t NX, typename T, size_t NW, size_t NV, typename Delay, typename Filter, typename U>
-[[nodiscard]] constexpr PIDTuning<T>
-tune(const LoopModel<StateSpace<NX, 1, 1, T, NW, NV>, Delay, Filter>& m, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+template<SisoModel Sys, typename Delay, typename Filter, typename U>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const LoopModel<Sys, Delay, Filter>& m, const LoopShape<U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& o) {
     return loop_shape_at(m.model, rule, Ts, o, m.delay, m.filter);
 }
 
@@ -643,11 +650,12 @@ template<typename T, typename U>
 }
 
 /** @brief PolePlacement on a StateSpace: its all-pole transfer function. */
-template<size_t NX, typename T, size_t NW, size_t NV, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const PolePlacement<U>& rule, T Ts, const PIDOptions<T>& o) {
+template<SisoModel Sys, typename U>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const Sys& sys, const PolePlacement<U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& o) {
     const auto all_pole = all_pole_tf(sys);
     if (all_pole.status != DesignStatus::ok) {
-        return refused<PIDTuning<T>>(all_pole.status);
+        return refused<PIDTuning<typename Sys::scalar>>(all_pole.status);
     }
     return tune(all_pole.tf, rule, Ts, o);
 }
@@ -659,32 +667,38 @@ template<typename T, size_t N, typename U>
 }
 
 /** @brief Poles on a first-order StateSpace: its all-pole transfer function. */
-template<typename T, size_t NW, size_t NV, size_t N, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const StateSpace<1, 1, 1, T, NW, NV>& sys, const Poles<N, U>& rule, T Ts, const PIDOptions<T>& o) {
+template<SisoModel Sys, size_t N, typename U>
+    requires(Sys::states == 1)
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const Sys& sys, const Poles<N, U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& o) {
     const auto all_pole = all_pole_tf(sys);
     if (all_pole.status != DesignStatus::ok) {
-        return refused<PIDTuning<T>>(all_pole.status);
+        return refused<PIDTuning<typename Sys::scalar>>(all_pole.status);
     }
     return tune(all_pole.tf, rule, Ts, o);
 }
 
 /** @brief LoopShape on a discrete plant: the sampled law's fit. */
-template<size_t NX, typename T, size_t NW, size_t NV, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const SampledPlant<NX, T, NW, NV>& plant, const LoopShape<U>& rule, T /*Ts*/, const PIDOptions<T>& o) {
+template<SisoModel Sys, typename U>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const SampledPlant<Sys>& plant, const LoopShape<U>& rule, typename Sys::scalar /*Ts*/, const PIDOptions<typename Sys::scalar>& o) {
     return loop_shape_sampled(plant.sys, loop_spec_of(rule, o));
 }
 
 /** @brief LoopShape on a discrete plant read through a filter: the sampled law's fit on both. */
-template<size_t NX, typename T, size_t NW, size_t NV, typename Filter, typename U>
-[[nodiscard]] constexpr PIDTuning<T>
-tune(const LoopModel<SampledPlant<NX, T, NW, NV>, NoDelay, Filter>& m, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+template<SisoModel Sys, typename Filter, typename U>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const LoopModel<SampledPlant<Sys>, NoDelay, Filter>& m, const LoopShape<U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& o) {
     const auto read = filtered_model(m.model.sys, Ts, Domain::plant, NoDelay{}, m.filter); // refuses a continuous filter
-    return (read.status == DesignStatus::ok) ? loop_shape_sampled(read.law, loop_spec_of(rule, o)) : refused<PIDTuning<T>>(read.status);
+    return (read.status == DesignStatus::ok) ? loop_shape_sampled(read.law, loop_spec_of(rule, o)) : refused<PIDTuning<typename Sys::scalar>>(read.status);
 }
 
 /** @brief Poles on a discrete plant of one state, G(z) = CB/(z − A). */
-template<typename T, size_t NW, size_t NV, size_t N, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const SampledPlant<1, T, NW, NV>& plant, const Poles<N, U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
+template<SisoModel Sys, size_t N, typename U>
+    requires(Sys::states == 1)
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar>
+tune(const SampledPlant<Sys>& plant, const Poles<N, U>& rule, typename Sys::scalar Ts, const PIDOptions<typename Sys::scalar>& /*o*/) {
+    using T = Sys::scalar;
     const T b = plant.sys.C(0, 0) * plant.sys.B(0, 0);
     if (plant.sys.D(0, 0) != T{0} || !valid_static_gain(b)) {
         return pid_invalid<T>(); // as on a continuous plant: a feedthrough, or no path from u to y

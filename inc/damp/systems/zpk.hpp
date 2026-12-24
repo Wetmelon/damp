@@ -540,9 +540,10 @@ constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
     }
 }
 
-template<size_t NX, typename T>
-[[nodiscard]] constexpr TransferFunction<NX + 1, NX + 1, T>
-ss_to_tf_full(const StateSpace<NX, 1, 1, T>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar> ss_to_tf_full(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if constexpr (NX == 0) {
         return TransferFunction<NX + 1, NX + 1, T>{
             {sys.D(0, 0)},
@@ -577,8 +578,10 @@ ss_to_tf_full(const StateSpace<NX, 1, 1, T>& sys) {
  * scale[j+1] = Σᵣ |C|ᵣ (|M_{j+1}| |B|)ᵣ — the size of the terms whose sum forms
  * the coefficient, so a coefficient far below it is cancellation residue.
  */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr damp::array<T, NX + 1> leverrier_num_scale(const StateSpace<NX, 1, 1, T>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::array<typename Sys::scalar, Sys::states + 1> leverrier_num_scale(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     damp::array<T, NX + 1> scale{};
     if constexpr (NX > 0) {
         const auto lev = leverrier(sys.A);
@@ -607,12 +610,14 @@ template<size_t NX, typename T>
  * factors of a model whose poles spread over decades pass, as sₖ is large there. Markov
  * parameters past the range of T keep @p num.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::array<T, NX + 1> markov_checked_numerator(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const damp::array<T, NX + 1>&          den,
-    const damp::array<T, NX + 1>&          num
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::array<typename Sys::scalar, Sys::states + 1> markov_checked_numerator(
+    const Sys&                                                sys,
+    const damp::array<typename Sys::scalar, Sys::states + 1>& den,
+    const damp::array<typename Sys::scalar, Sys::states + 1>& num
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const auto             mag = [](T v) { return damp::abs(v); };
     const auto             A_abs = mat::transform(sys.A, mag);
     const auto             C_abs = mat::transform(sys.C, mag);
@@ -803,7 +808,7 @@ to_transfer_function(const Sys& sys) {
     using T = Sys::scalar;
     const StateSpaceZPKResult<NX, T> factors = to_zpk(sys);
     if (!factors.success) {
-        return detail::ss_to_tf_full(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts});
+        return detail::ss_to_tf_full(sys);
     }
     damp::array<damp::complex<T>, NX + 1> num_c{}; // num_c[k] multiplies sᵏ
     damp::array<damp::complex<T>, NX + 1> den_c{};

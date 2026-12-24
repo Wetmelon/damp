@@ -630,8 +630,9 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
  * law cannot realize the crossover with gains of one sign; not_stabilizable if the fitted loop is
  * unstable. When neither sign gives a stable loop, the status is that of the plant's sign.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PIDTuning<T> loop_shape(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T>& spec) noexcept {
+template<SisoModel Sys>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar> loop_shape(const Sys& sys, const LoopSpec<typename Sys::scalar>& spec) noexcept {
+    using T = Sys::scalar;
     if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec)) {
         return pid_invalid<T>();
     }
@@ -639,9 +640,9 @@ template<size_t NX, typename T, size_t NW, size_t NV>
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const auto plant = ::damp::ss2tf(sys);
-    const auto modes = shown_modes(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, -spec.crossover);
+    const auto modes = shown_modes(sys, -spec.crossover);
     const auto shown = modes.partial ? ::damp::ss2tf(modes.shown) : plant;
-    const T    first = (shown.num[NX] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
+    const T    first = (shown.num[Sys::states] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
     return fit_certified(sys, spec, first, [&](const PIDGains<T>& g) {
         return closed_loop_stable(plant, g) || (modes.partial && hidden_rest<TimeDomain::continuous>(modes) && closed_loop_stable(shown, g));
     });
@@ -655,8 +656,9 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * derivative, exactly as the tick computes it, closed on the plant as held_command_certificate
  * closes a law.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto sampled_loop_certificate(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr auto sampled_loop_certificate(const Sys& sys) {
+    using T = Sys::scalar;
     return [holds = held_command_certificate(sys), Ts = sys.Ts](const PIDGains<T>& g) {
         const PIDResult<T> law{.gains = g, .Ts = Ts, .success = true, .status = DesignStatus::ok};
         return holds(law.to_state_space());
@@ -674,8 +676,9 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *
  * Refused as loop_shape is, and with invalid_parameter for a crossover above 0.99 of Nyquist (search_limit).
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PIDTuning<T> loop_shape_sampled(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, LoopSpec<T> spec) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr PIDTuning<typename Sys::scalar> loop_shape_sampled(const Sys& sys, LoopSpec<typename Sys::scalar> spec) {
+    using T = Sys::scalar;
     if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec) || spec.crossover > search_limit(sys)) {
         return pid_invalid<T>();
     }
@@ -715,8 +718,10 @@ struct FilterLag {
  * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
  *      J. Process Control 13(4), §2.1
  */
-template<size_t NF, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<FilterLag<T>> filter_lag(const damp::StateSpace<NF, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<FilterLag<typename Sys::scalar>> filter_lag(const Sys& sys) {
+    constexpr size_t NF = Sys::states;
+    using T = Sys::scalar;
     if (!stability::is_stable(sys)) {
         return damp::nullopt;
     }
@@ -1120,17 +1125,18 @@ struct AllPoleTF {
  * invalid_sample_time on a discrete plant; invalid_parameter if D ≠ 0, the plant has a finite
  * zero, or there is no gain from u to y.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr AllPoleTF<NX, T> all_pole_tf(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    const StateSpace plant{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
-    if (!damp::isfinite(plant.Ts) || plant.Ts != T{0}) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr AllPoleTF<Sys::states, typename Sys::scalar> all_pole_tf(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    if (!damp::isfinite(sys.Ts) || sys.Ts != T{0}) {
         return {.status = DesignStatus::invalid_sample_time};
     }
-    if (plant.D(0, 0) != T{0}) {
+    if (sys.D(0, 0) != T{0}) {
         return {.status = DesignStatus::invalid_parameter};
     }
-    const auto tf = ::damp::ss2tf(plant);
-    const auto scale = leverrier_num_scale(plant);
+    const auto tf = ::damp::ss2tf(sys);
+    const auto scale = leverrier_num_scale(sys);
     const T    tol = damp::sqrt(eps<T>());
     for (size_t j = 1; j < NX; ++j) {
         if (damp::abs(tf.num[j]) > (tol * scale[j])) {

@@ -796,8 +796,14 @@ constexpr void reflect_cols(Matrix<R, C, T>& M, const ColVec<C, T>& v, size_t s,
 }
 
 /** @brief Applies H = I − β·v·vᵀ on states [s, NX) to the whole model as a similarity: A ← H·A·H, B ← H·B, G ← H·G, C ← C·H, Q ← Q·H. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr void reflect_model(StateSpace<NX, NU, NY, T, NW, NV>& m, Matrix<NX, NX, T>& Q, const ColVec<NX, T>& v, size_t s, T beta) {
+template<StateSpaceModel Sys>
+constexpr void reflect_model(
+    Sys&                                                    m,
+    Matrix<Sys::states, Sys::states, typename Sys::scalar>& Q,
+    const ColVec<Sys::states, typename Sys::scalar>&        v,
+    size_t                                                  s,
+    typename Sys::scalar                                    beta
+) {
     reflect_rows(m.A, v, s, beta);
     reflect_cols(m.A, v, s, beta);
     reflect_rows(m.B, v, s, beta);
@@ -838,8 +844,16 @@ template<size_t NX, typename T, size_t NS, typename Src>
  * The remainder below the new block is then at most @p tol and is set to zero, so the
  * staircase structure is exact. The reach stops when a step has rank 0.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Matrix<NX, NX, T>& Q, T tol_b, T tol_a) {
+template<StateSpaceModel Sys>
+constexpr size_t controllable_staircase(
+    Sys&                                                    m,
+    Matrix<Sys::states, Sys::states, typename Sys::scalar>& Q,
+    typename Sys::scalar                                    tol_b,
+    typename Sys::scalar                                    tol_a
+) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     constexpr size_t NS = (NU > NX) ? NU : NX;
     size_t           p0 = 0;   // first unreached row
     size_t           prev = 0; // first column of the source block, when it lies in A

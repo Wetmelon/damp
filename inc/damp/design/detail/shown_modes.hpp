@@ -54,11 +54,14 @@ template<TimeDomain D, size_t NX, size_t NU, size_t NY, typename T>
  * staircase on the balanced plant), and the projection P onto it gives both parts,
  * @f$ P A P + p\,(I - P) @f$ and @f$ (I - P) A (I - P) @f$, p the pole asked for.
  */
-template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ShownModes<NX, NU, NY, T> shown_modes(const StateSpace<NX, NU, NY, T>& sys, T hidden_pole) {
-    ShownModes<NX, NU, NY, T> out{.shown = sys};
-    const auto                plant = balance_states(sys).sys;
-    const auto                seen = stability::detail::controllable_subspace(
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr ShownModes<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> shown_modes(const Sys& sys, typename Sys::scalar hidden_pole) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    ShownModes<NX, Sys::inputs, NY, T> out{.shown = {.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}};
+    const auto                         plant = balance_states(sys).sys;
+    const auto                         seen = stability::detail::controllable_subspace(
         Matrix<NX, NX, T>(plant.A.transpose()), Matrix<NX, NY, T>(plant.C.transpose()), static_cast<T>(NX) * T{64} * eps<T>()
     );
     if (!seen.converged || seen.dim == NX) {

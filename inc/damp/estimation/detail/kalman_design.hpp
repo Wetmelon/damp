@@ -844,13 +844,13 @@ consteval bool check_filter_options() {
 }
 
 /** @brief A filter design @p kf on @p sys with the measured disturbance @p measured as known inputs after u (with_measured_inputs); itself without one (NM = 0). */
-template<Domain D, ObserverShape SK, typename T, typename Spec, size_t NX, size_t NU, size_t NYP, size_t NW, size_t NV, size_t NM, typename Delay>
+template<Domain D, ObserverShape SK, typename Spec, StateSpaceModel Sys, size_t NM, typename Delay>
 [[nodiscard]] constexpr auto measured_filter(
-    const ObserverResult<SK, T, Spec>&        kf,
-    const StateSpace<NX, NU, NYP, T, NW, NV>& sys,
-    T                                         Ts,
-    const MeasuredDisturbance<NX, NM, T>&     measured,
-    const Delay&                              delay
+    const ObserverResult<SK, typename Sys::scalar, Spec>&             kf,
+    const Sys&                                                        sys,
+    typename Sys::scalar                                              Ts,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>& measured,
+    const Delay&                                                      delay
 ) {
     return with_measured_inputs(kf, measured_channel<D>(sys, Ts, measured, delay));
 }

@@ -996,20 +996,22 @@ template<size_t NC, typename T, typename S>
  * Input j holds v_j(k − d_j − 1) until its switch at τ_j, then v_j(k − d_j); with τ_j = 0 it
  * holds v_j(k − d_j) all period. The noise is held over the period, as discretize's G.
  */
-template<size_t NX, size_t NU, size_t NW, typename T>
+template<StateSpaceModel Sys>
 struct PeriodResponse {
-    T                 at{T{0}}; ///< [s] s, the time into the period
-    Matrix<NX, NX, T> Phi{};    ///< e^{As}
-    Matrix<NX, NU, T> fresh{};  ///< on v_j(k − d_j), the value held from the switch
-    Matrix<NX, NU, T> stale{};  ///< on v_j(k − d_j − 1), the value held until the switch
-    Matrix<NX, NW, T> noise{};  ///< ∫₀^s e^{Aη}dη G
+    using T = Sys::scalar; ///< Scalar type
+
+    T                                           at{T{0}}; ///< [s] s, the time into the period
+    Matrix<Sys::states, Sys::states, T>         Phi{};    ///< e^{As}
+    Matrix<Sys::states, Sys::inputs, T>         fresh{};  ///< on v_j(k − d_j), the value held from the switch
+    Matrix<Sys::states, Sys::inputs, T>         stale{};  ///< on v_j(k − d_j − 1), the value held until the switch
+    Matrix<Sys::states, Sys::process_noises, T> noise{};  ///< ∫₀^s e^{Aη}dη G
 };
 
 /** @brief The response at s = 0: the state itself. */
-template<size_t NX, size_t NU, size_t NW, typename T>
-[[nodiscard]] constexpr PeriodResponse<NX, NU, NW, T> response_at_sample() {
-    PeriodResponse<NX, NU, NW, T> out{};
-    out.Phi = Matrix<NX, NX, T>::identity();
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr PeriodResponse<Sys> response_at_sample() {
+    PeriodResponse<Sys> out{};
+    out.Phi = Matrix<Sys::states, Sys::states, typename Sys::scalar>::identity();
     return out;
 }
 
@@ -1017,17 +1019,20 @@ template<size_t NX, size_t NU, size_t NW, typename T>
  * @brief The response @p s into a period of a continuous plant, from @p at_s, its ZOH model over s
  * @return nullopt if an exponential over part of the period overflowed
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<PeriodResponse<NX, NU, NW, T>> period_response(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,  // continuous
-    const StateSpace<NX, NU, NY, T, NW, NV>& at_s, // discretize_zoh_impl(sys, s)
-    T                                        s,
-    const damp::array<DelaySplit<T>, NU>&    inputs
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<PeriodResponse<Sys>> period_response(
+    const Sys&                                                        sys,  // continuous
+    const Sys&                                                        at_s, // discretize_zoh_impl(sys, s)
+    typename Sys::scalar                                              s,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::inputs>& inputs
 ) {
-    PeriodResponse<NX, NU, NW, T>     out{.at = s, .Phi = at_s.A, .noise = at_s.G};
-    StateSpace<NX, NU, NY, T, NW, NV> head{}; // over [0, τ]: ∫₀^τ e^{Aη}dη B
-    StateSpace<NX, NU, NY, T, NW, NV> tail{}; // over [τ, s]: e^{A(s−τ)} and ∫₀^{s−τ} e^{Aη}dη B
-    T                                 split{-1};
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
+    PeriodResponse<Sys> out{.at = s, .Phi = at_s.A, .noise = at_s.G};
+    Sys                 head{}; // over [0, τ]: ∫₀^τ e^{Aη}dη B
+    Sys                 tail{}; // over [τ, s]: e^{A(s−τ)} and ∫₀^{s−τ} e^{Aη}dη B
+    T                   split{-1};
     for (size_t j = 0; j < NU; ++j) {
         const T tau = inputs[j].fraction;
         if (!(tau > T{0}) || !(s > tau)) { // held all of [0, s] at one value: v(k − d) with no switch, v(k − d − 1) before it
@@ -1063,12 +1068,18 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @brief The model with_delay_states builds: the plant state, then NID input delay states, then NOD
  *        output delay states, and where each input reads its delay
  */
-template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+template<size_t NID, size_t NOD, StateSpaceModel Sys>
 struct DelayedModel {
+    using T = Sys::scalar; ///< Scalar type
+
+    static constexpr size_t NX = Sys::states;                  ///< States of the plant
+    static constexpr size_t NU = Sys::inputs;                  ///< Inputs
+    static constexpr size_t NY = Sys::outputs;                 ///< Outputs
+    static constexpr size_t NW = Sys::process_noises;          ///< Process noise inputs
     static constexpr size_t NS = NX + (NID * NU) + (NOD * NY); ///< The plant's states and the delay states
 
-    StateSpace<NS, NU, NY, T, NW, NV> model{};  ///< The model as built so far
-    damp::array<DelaySplit<T>, NU>    inputs{}; ///< Each input's delay
+    resized_model<Sys, NS>         model{};  ///< The model as built so far
+    damp::array<DelaySplit<T>, NU> inputs{}; ///< Each input's delay
 
     /** @brief The state of input delay state @p m (1 to NID) of input @p j. */
     [[nodiscard]] static constexpr size_t input_delay_state(size_t m, size_t j) { return NX + ((m - 1) * NU) + j; }
@@ -1091,7 +1102,7 @@ struct DelayedModel {
     }
 
     /** @brief The plant's rows: it moves by @p step, each input read in the delay state its delay d_j + τ_j points at. */
-    constexpr void plant_rows(const PeriodResponse<NX, NU, NW, T>& step) {
+    constexpr void plant_rows(const PeriodResponse<Sys>& step) {
         mat::block<NX, NX>(model.A, 0, 0) = step.Phi;
         mat::block<NX, NW>(model.G, 0, 0) = step.noise;
         for (size_t r = 0; r < NX; ++r) {
@@ -1118,7 +1129,7 @@ struct DelayedModel {
      * @brief The output delay chain: state 1 loads reading i, C times @p readings[i] plus D on the
      *        input held then, with the reading's noise; each state after it loads the one before.
      */
-    constexpr void output_delay_chain(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const damp::array<PeriodResponse<NX, NU, NW, T>, NY>& readings) {
+    constexpr void output_delay_chain(const Sys& plant, const damp::array<PeriodResponse<Sys>, NY>& readings) {
         for (size_t i = 0; i < NY; ++i) {
             const auto&  at = readings[i];
             const size_t row = output_delay_state(1, i);
@@ -1156,7 +1167,7 @@ struct DelayedModel {
     }
 
     /** @brief The outputs' C and D: output i reads its last output delay state, or the plant itself with no delay. */
-    constexpr void read_outputs(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const damp::array<DelaySplit<T>, NY>& outputs) {
+    constexpr void read_outputs(const Sys& plant, const damp::array<DelaySplit<T>, NY>& outputs) {
         for (size_t i = 0; i < NY; ++i) {
             const size_t lag = outputs[i].whole + ((outputs[i].fraction > T{0}) ? 1 : 0);
             if (lag > 0) {
@@ -1190,17 +1201,17 @@ struct DelayedModel {
  * The input delay states are commands already sent: no process noise. An output delay state carries the
  * noise of the reading it holds, C·∫₀^{s}e^{Aη}dη G, so a whole-sample one carries none.
  */
-template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> with_delay_states(
-    const StateSpace<NX, NU, NY, T, NW, NV>&              plant, // the discrete plant: its C, D, H, and Ts
-    const PeriodResponse<NX, NU, NW, T>&                  step,  // over the whole period
-    const damp::array<PeriodResponse<NX, NU, NW, T>, NY>& readings,
-    const damp::array<DelaySplit<T>, NU>&                 inputs,
-    const damp::array<DelaySplit<T>, NY>&                 outputs
+template<size_t NID, size_t NOD, StateSpaceModel Sys>
+[[nodiscard]] constexpr resized_model<Sys, Sys::states + (NID * Sys::inputs) + (NOD * Sys::outputs)> with_delay_states(
+    const Sys&                                                         plant, // the discrete plant: its C, D, H, and Ts
+    const PeriodResponse<Sys>&                                         step,  // over the whole period
+    const damp::array<PeriodResponse<Sys>, Sys::outputs>&              readings,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::inputs>&  inputs,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::outputs>& outputs
 ) {
-    using Delayed = DelayedModel<NID, NOD, NX, NU, NY, T, NW, NV>;
+    using Delayed = DelayedModel<NID, NOD, Sys>;
     Delayed out{.inputs = inputs};
-    out.model.G = Matrix<Delayed::NS, NW, T>{}; // not the square default identity: the delay states get only what is set below
+    out.model.G = Matrix<Delayed::NS, Sys::process_noises, typename Sys::scalar>{}; // not the square default identity: the delay states get only what is set below
     out.model.H = plant.H;
     out.model.Ts = plant.Ts;
     out.plant_rows(step);
@@ -1232,17 +1243,18 @@ template<size_t NU, size_t NY, typename T>
  *        time s_i = Ts − τ_i into the period
  * @return false if an exponential overflowed
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+template<StateSpaceModel Sys>
 [[nodiscard]] constexpr bool fraction_readings(
-    const StateSpace<NX, NU, NY, T, NW, NV>&        sys, // continuous
-    T                                               Ts,
-    const damp::array<DelaySplit<T>, NU>&           inputs,
-    const damp::array<DelaySplit<T>, NY>&           outputs,
-    damp::array<PeriodResponse<NX, NU, NW, T>, NY>& readings
+    const Sys&                                                         sys, // continuous
+    typename Sys::scalar                                               Ts,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::inputs>&  inputs,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::outputs>& outputs,
+    damp::array<PeriodResponse<Sys>, Sys::outputs>&                    readings
 ) {
-    StateSpace<NX, NU, NY, T, NW, NV> at_s{};
-    T                                 s_done{-1};
-    for (size_t i = 0; i < NY; ++i) {
+    using T = Sys::scalar;
+    Sys at_s{};
+    T   s_done{-1};
+    for (size_t i = 0; i < Sys::outputs; ++i) {
         if (!(outputs[i].fraction > T{0})) {
             continue; // read at the sample instant
         }
@@ -1283,14 +1295,13 @@ constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (NID * S
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
     constexpr size_t NY = Sys::outputs;
-    constexpr size_t NW = Sys::process_noises;
     using T = Sys::scalar;
     using Result = DiscretizationResult<detail::resized_model<Sys, NX + (NID * NU) + (NOD * NY)>>;
     using design::DesignStatus;
-    using Response = PeriodResponse<NX, NU, NW, T>;
+    using Response = PeriodResponse<Sys>;
     damp::array<Response, NY> readings{};
     for (size_t i = 0; i < NY; ++i) {
-        readings[i] = response_at_sample<NX, NU, NW, T>();
+        readings[i] = response_at_sample<Sys>();
     }
     if (!any_fraction(inputs, outputs)) { // whole samples: the plain discretize step, the readings at the sample instants
         const auto base = discretize(sys, Ts, method);

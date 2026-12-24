@@ -249,9 +249,9 @@ template<StateSpaceModel Sys, typename Delay>
         static_cast<void>(delay);
         return m;
     } else {
-        constexpr size_t                          NID = input_delay_states<Delay>;
-        constexpr size_t                          NXL = NX + (NID * NU);
-        DelayedModel<NID, 0, NX, NU, NY, T, 0, 0> law{.inputs = input_delays_of<NU>(delay.input, Ts)};
+        constexpr size_t                                NID = input_delay_states<Delay>;
+        constexpr size_t                                NXL = NX + (NID * NU);
+        DelayedModel<NID, 0, StateSpace<NX, NU, NY, T>> law{.inputs = input_delays_of<NU>(delay.input, Ts)};
         law.model.A = mat::block<NXL, NXL>(m.law.A, 0, 0);
         law.model.B = mat::block<NXL, NU>(m.law.B, 0, 0);
         law.model.Ts = m.law.Ts;

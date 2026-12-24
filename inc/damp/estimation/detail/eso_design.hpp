@@ -103,10 +103,10 @@ using eso_spec = spec_set<kind::ESOSpec>;
 template<typename P>
 struct chain_plant {};
 /** @brief A continuous SISO StateSpace: n its states. */
-template<size_t NX, typename T, size_t NW, size_t NV>
-struct chain_plant<StateSpace<NX, 1, 1, T, NW, NV>> {
-    using scalar = T;                   ///< The plant's scalar
-    static constexpr size_t order = NX; ///< n
+template<SisoModel Sys>
+struct chain_plant<Sys> {
+    using scalar = Sys::scalar;                  ///< The plant's scalar
+    static constexpr size_t order = Sys::states; ///< n
 };
 /** @brief A TransferFunction: n its relative degree, the denominator's degree less the numerator's. */
 template<size_t NN, size_t ND, typename T>

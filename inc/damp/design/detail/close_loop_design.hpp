@@ -199,16 +199,19 @@ template<typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, ty
  * @p reads or the outer law reads has a feedthrough, not_stabilizable where the inner loop does not
  * hold the modes its readings show (holds_what_it_reads), or resample's status.
  */
-template<typename R, typename P, size_t NC, size_t NB, size_t NU, typename T, size_t NZ, size_t NF, size_t NM, typename... Opts>
+template<typename R, typename P, StateSpaceModel Law, size_t NZ, size_t NF, size_t NM, typename... Opts>
 constexpr auto closed_inner_loop(
-    const P&                         plant,
-    const StateSpace<NC, NB, NU, T>& law,
-    const damp::array<size_t, NZ>&   reads,
-    const damp::array<size_t, NF>&   references,
-    const damp::array<size_t, NM>&   outputs,
-    size_t                           ticks,
+    const P&                       plant,
+    const Law&                     law,
+    const damp::array<size_t, NZ>& reads,
+    const damp::array<size_t, NF>& references,
+    const damp::array<size_t, NM>& outputs,
+    size_t                         ticks,
     const Opts&... opts
 ) {
+    constexpr size_t NC = Law::states;
+    constexpr size_t NU = Law::outputs;
+    using T = Law::scalar;
     constexpr size_t NR = InnerLaw<R>::references;
     constexpr size_t NY = plant_outputs<P>;
     constexpr size_t NXS = plant_states<P> + delay_states<decltype(delays_of(opts...)), NU, NY>;
@@ -395,12 +398,12 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * @return ok; invalid_parameter where the inner law was designed about another point; singular
  *         where no reference makes the inner law command u_op (closed_point)
  */
-template<size_t NID, size_t NXS, size_t NR, typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, typename Point, size_t NC, size_t NB, size_t NU, size_t NZ>
+template<size_t NID, size_t NXS, size_t NR, typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, typename Point, StateSpaceModel Law, size_t NZ>
 constexpr DesignStatus place_closed_point(
     ClosedLoopModel<P, R, NX, NF, NM, T, Point>& out,
     const P&                                     plant,
     const R&                                     inner,
-    const StateSpace<NC, NB, NU, T>&             law,
+    const Law&                                   law,
     const damp::array<size_t, NZ>&               reads
 ) {
     const auto op = point_to_close<P, T>(plant, inner, reads);
