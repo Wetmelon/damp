@@ -176,7 +176,7 @@ template<typename Inner, typename FilterDesign, typename... Opts>
     static_assert(kFilter, "design::series(law, filter, opts...) takes a filter's design second: a notch, a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
     detail::check_siso_options<detail::series_options, Opts...>();
     if constexpr (kLaw && kFilter) {
-        using T = damp::remove_cvref_t<decltype(detail::law_period(law))>;
+        using T = detail::design_scalar_t<Inner>;
         const auto f = detail::signal_filter(filter);
 
         SeriesResult<T, Inner, FilterDesign> out{

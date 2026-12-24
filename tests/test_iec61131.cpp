@@ -612,4 +612,42 @@ TEST_SUITE("IEC61131-3 selection functions") {
         CHECK(MUX(2, 10, 20, 30) == 30);
         CHECK(MUX(9, 10, 20, 30) == 10); // out of range -> IN0
     }
+
+    TEST_CASE("every function block ticks in a constant expression") {
+        static_assert([] {
+            SR sr;
+            RS rs;
+            return sr(true, true) && !rs(true, true);
+        }());
+        static_assert([] {
+            R_TRIG rising;
+            F_TRIG falling;
+            TFF    toggle;
+            return rising(true) && !rising(true) && !falling(true) && falling(false) && toggle(true) && toggle(false) && !toggle(true);
+        }());
+        static_assert([] {
+            TON<int> on{.PT = 2};
+            TOF<int> off{.PT = 2};
+            TP<int>  pulse;
+            pulse.PT = 2;
+            return !on(true, 1) && on(true, 1) && off(true, 1) && off(false, 1) && !off(false, 1) && pulse(true, 1) && !pulse(true, 1);
+        }());
+        static_assert([] {
+            CTU<int> up;
+            up.PV = 1;
+            CTD<int> down;
+            down.PV = 1;
+            CTUD<int> both;
+            both.PV = 1;
+            both(true, false, false, false);
+            return up(true, false) && !down(false, true) && down(true, false) && both.QU && !both.QD;
+        }());
+        static_assert([] {
+            DFF        edge;
+            DLATCH     level;
+            BLINK<int> blink{1, 1};
+            const bool first = blink(true, 1);
+            return edge(true, true) && edge(false, true) && level(true, true) && level(false, false) && blink(true, 1) != first;
+        }());
+    }
 }

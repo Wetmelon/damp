@@ -527,4 +527,21 @@ TEST_SUITE("FOPDT fit") {
         const auto shorter = step_record<double, 400>(2.0, 0.5, 1.5, 0.01, 100); // 3 s after the step, before L + 4τ = 6.5 s
         CHECK(status(shorter) == kRefused);
     }
+
+    TEST_CASE("ParameterDriftMonitor and AdaptationGate tick in a constant expression") {
+        static_assert([] {
+            ParameterDriftMonitor monitor{design::parameter_drift_monitor({.fast_time = 0.002, .slow_time = 0.01, .threshold = 3.0}, 1e-3)};
+            for (int k = 0; k < 30; ++k) {
+                monitor.update((k % 2 == 0) ? 0.01 : -0.01);
+            }
+            const bool quiet = !monitor.drift_detected();
+            monitor.update(1.0);
+            monitor.update(-1.0);
+            return quiet && monitor.drift_detected();
+        }());
+        static_assert([] {
+            AdaptationGate gate{0.5, ColVec{0.5, 0.1}};
+            return !gate.evaluate(true, 0.3, ColVec{2.0, 0.5}).allow_update && gate.evaluate(true, 0.9, ColVec{2.0, 0.5}).allow_update;
+        }());
+    }
 }

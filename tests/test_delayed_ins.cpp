@@ -167,6 +167,8 @@ TEST_SUITE("Delayed INS (#636)") {
         Vehicle             vehicle{};
         InsNavigator<T>     nav = navigator_at<T>(vehicle.x);
         DelayedInsNavigator delayed{nav, Lookback<10>{}, static_cast<T>(0.02)};
+        static_assert(damp::is_same_v<decltype(delayed.reach()), T>); // the navigator's scalar, whatever the step's
+        static_assert(damp::is_same_v<decltype(DelayedInsNavigator{nav, Lookback<10>{}, 0.02F}), decltype(delayed)>);
 
         Gap worst{};
         for (int k = 0; k < 2000; ++k) {

@@ -92,7 +92,8 @@ using extended_kalman_filter_options = kalman_filter_options;
  * Either one can give its Jacobians in a member `jacobian(x, u)`. That of the model returns a
  * `DynamicsJacobian<NX, NU, T>` with A = ∂f/∂x and B = ∂f/∂u, and that of a reading a
  * `MeasurementJacobian<NX, NU, NY, T>` with C = ∂h/∂x and D = ∂h/∂u. The filter reads A and C. A reading's
- * can also return C alone as a PatternMatrix, whose zeros then cost nothing. Without the member, the filter
+ * can also return C alone as a PatternMatrix or a ConstMatrix, whose zeros then cost nothing. The model's A is
+ * dense: Φ is a power series in it. Without the member, the filter
  * takes central differences, with a step of ∛ε·max(|xᵢ|, 1) on state i. A state much smaller than 1 is then
  * stepped by more than its own size, above all in float, where ∛ε is about 5·10⁻³. Scale such a state to
  * order 1, or give the Jacobian.

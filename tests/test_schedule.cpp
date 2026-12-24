@@ -461,6 +461,25 @@ TEST_SUITE("Gain scheduling") {
         }
     }
 
+    TEST_CASE("A table is in its designs' scalar, whatever numbers its points are given as") {
+        static constexpr auto kInt = design::schedule({0, 1, 2}, pi_at);
+        static constexpr auto kDouble = design::schedule({0.0, 1.0, 2.0}, pi_at);
+        static constexpr auto kSingle = design::schedule({0.0, 1.0, 2.0}, [](double p) { return pi_at(p).template as<float>(); });
+        static_assert(kInt.success && kDouble.success && kSingle.success);
+        static_assert(damp::is_same_v<decltype(kInt), decltype(kDouble)> && kInt.points == kDouble.points);
+        static_assert(damp::is_same_v<decltype(Scheduled{kDouble}.step(1.0, 0.0)), double>);
+        static_assert(damp::is_same_v<decltype(Scheduled{kSingle}.step(1.0F, 0.0F)), float>);
+        Scheduled in_float{kSingle};
+        REQUIRE(in_float.set_schedule(0.5F));
+        Law<kInt, float> law;
+        REQUIRE(law.set_schedule(0.5F));
+        CHECK(within_ulps(in_float.step(1.0F, 0.25F), law.step(1.0F, 0.25F)));
+
+        // two points that the designs' float does not tell apart are one point there
+        constexpr auto close = design::schedule({0.0, 1.0, 1.0 + 1e-9}, [](double p) { return pi_at(p).template as<float>(); });
+        static_assert(!close.success && close.status == design::DesignStatus::invalid_parameter && close.failed_point == 2);
+    }
+
     TEST_CASE("Grid points that float does not tell apart are refused in float") {
         // 1 and 1 + 1e-9 are two points in double and one in float
         static constexpr auto kClose = design::schedule({0.0, 1.0, 1.0 + 1e-9}, pi_at);

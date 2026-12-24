@@ -451,6 +451,10 @@ template<size_t N, typename T = float, typename Primary = PIController<T>, typen
     requires SisoLaw<Primary, T>
 class SmithPredictor {
     static_assert(N >= 1, "SmithPredictor holds at least one delay state, as InputDelay<N> does.");
+    static_assert(
+        detail::laws_run_in<T, Primary>,
+        "A SmithPredictor runs its primary law in the scalar of its model: give it both in the same one, SmithPredictor smith{Law<kPrimary, float>{}, res.as<float>()}."
+    );
     using Store = detail::gain_store_t<Gains, detail::SmithGainSet<T>>; ///< The model's storage
     using GainSet = Store::Set;                                         ///< The set it holds: its type says which terms
     static constexpr bool kHeld = !Store::constant;                     ///< The model is members

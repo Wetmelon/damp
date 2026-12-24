@@ -706,4 +706,18 @@ TEST_SUITE("design::pll") {
         CHECK(wobble(0.5) < 0.6 * wobble(std::numbers::sqrt2));
         CHECK(design::pll(loop_spec(50.0), 1e-4, design::SinglePhase{.sogi_gain = 0.0}).status == design::DesignStatus::invalid_parameter);
     }
+
+    TEST_CASE("every PLL ticks in a constant expression, at its own period and at one given") {
+        static constexpr auto track = [](auto pll, auto input) {
+            for (int k = 0; k < 12; ++k) {
+                static_cast<void>(pll.step(input(k)));
+                static_cast<void>(pll.step(input(k), 1e-4));
+            }
+            return pll.valid() && damp::isfinite(pll.frequency()) && damp::abs(pll.frequency() - 50.0) <= 25.0;
+        };
+        static constexpr auto wave = [](int k, double shift) { return damp::cos((2.0 * pi * 50.0 * 2e-4 * k) + shift); };
+        static_assert(track(SinglePhasePLL<double>{loop_at<design::SinglePhase>(50.0)}, [](int k) { return wave(k, 0.0); }));
+        static_assert(track(ThreePhasePLL<double>{loop_at<design::ThreePhase>(50.0)}, [](int k) { return ColVec<3, double>{wave(k, 0.0), wave(k, -2.0 * pi / 3.0), wave(k, 2.0 * pi / 3.0)}; }));
+        static_assert(track(DSOGIPLL<double>{loop_at<design::PositiveSequence>(50.0)}, [](int k) { return AlphaBeta<double>{wave(k, 0.0), wave(k, -pi / 2.0)}; }));
+    }
 }

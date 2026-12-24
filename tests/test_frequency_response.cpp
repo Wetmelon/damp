@@ -516,4 +516,17 @@ TEST_SUITE("observable canonical form") {
         const auto                  ref = (s * s * 2.0 + s * 0.5 + 1.0) / (s * s + s + 4.0);
         CHECK(((*g)(0, 0) - ref).abs() <= 1e-12 * ref.abs());
     }
+
+    TEST_CASE("FrequencyResponseEstimator ticks in a constant expression") {
+        static_assert([] {
+            constexpr design::SteppedSineSpec kSine{.frequencies = {10.0, 20.0}, .cycles_per_freq = 2};
+            SteppedSine                       excitation{design::stepped_sine(kSine, 0.005)};
+            FrequencyResponseEstimator        frf{design::frequency_response_estimator(kSine, 0.005)};
+            while (!excitation.done()) {
+                const double u = excitation.step();
+                static_cast<void>(frf.push(u, 0.5 * u));
+            }
+            return frf.done() && damp::abs(frf.point(0).magnitude - 0.5) < 1e-9 && damp::abs(frf.point(1).magnitude - 0.5) < 1e-9;
+        }());
+    }
 }

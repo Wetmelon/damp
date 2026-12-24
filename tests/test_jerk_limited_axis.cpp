@@ -431,4 +431,19 @@ TEST_SUITE("Online OTG") {
         constexpr JerkLimitedAxis axis{symmetric(1.0f, 2.0f, 20.0f), 1e-3f, {.bandwidth = 5.0f}};
         static_assert(axis.valid() && axis.state().velocity == 0.0f && axis.sample_time() == 1e-3f);
     }
+
+    TEST_CASE("JerkLimitedAxis ticks in a constant expression, toward a velocity, on an acceleration, and on a jerk") {
+        static_assert([] {
+            const TrajectoryLimits<double> lim = symmetric(1.0, 2.0, 20.0);
+            JerkLimitedAxis                axis{lim, 0.01, {.bandwidth = 5.0}};
+            for (int k = 0; k < 300; ++k) {
+                static_cast<void>(axis.step(0.5));
+            }
+            const bool   lands = damp::abs(axis.state().velocity - 0.5) < 1e-6;
+            const double before = axis.state().velocity;
+            static_cast<void>(axis.step_acceleration(-1.0, 0.5));
+            static_cast<void>(axis.step_jerk(-1.0));
+            return axis.valid() && lands && axis.state().velocity < before;
+        }());
+    }
 }

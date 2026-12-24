@@ -394,14 +394,14 @@ struct ErrorStateJacobian {
  * @brief Callable that returns one predict step's transition F, or F and G in an
  *        @ref damp::ErrorStateJacobian "ErrorStateJacobian"
  *
- * Signature: (dt) → Matrix<NDX, NDX, T>, G = I, or (dt) → ErrorStateJacobian. Nominal integration
- * (e.g. gyro on q) is the caller's job.
+ * Signature: (dt) → F with G = I, an NDX × NDX Matrix, PatternMatrix, or ConstMatrix, or
+ * (dt) → ErrorStateJacobian. Nominal integration (e.g. gyro on q) is the caller's job.
  */
 template<typename Fn, typename T, size_t NDX>
 concept ESKFPredictFn = requires(Fn&& fn, T dt) {
     { fn(dt) } -> damp::convertible_to<ErrorStateJacobian<T, NDX>>;
 } || requires(Fn&& fn, T dt) {
-    { fn(dt) } -> damp::convertible_to<Matrix<NDX, NDX, T>>;
+    requires detail::tick_matrix_of<damp::remove_cvref_t<decltype(fn(dt))>, NDX, NDX, T>;
 };
 
 namespace detail {
@@ -424,6 +424,10 @@ using error_state_kalman_filter_options = option_set<kind::InitialCovariance>;
  * - For each reading, call `update_innovation` with the innovation y − h(x), the Jacobian H of h with
  *   respect to δx, and the reading's covariance R. A reading can have any size.
  * - Add the error to the nominal state, and call `reset_error_state`.
+ *
+ * F, H, and the reset's G are each a dense Matrix, a PatternMatrix, whose zeros and ones are known at
+ * compile time, or a ConstMatrix, whose every entry is. A zero of the last two then costs nothing and a one no
+ * multiply, for the same estimate to rounding.
  *
  * @code
  * ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Q}, design::InitialCovariance{.P0 = P0}}; // or eskf{res}, from an ESKFResult
@@ -588,8 +592,7 @@ public:
             const ErrorStateJacobian<T, NDX>& ej = jacobian;
             propagate(ej.F, quadratic_form(ej.G, Qc_) * (dt * T{0.5}));
         } else {
-            const Matrix<NDX, NDX, T>& F = jacobian;
-            propagate(F, Qc_ * (dt * T{0.5}));
+            carry<TickMatrix<decltype(jacobian), NDX>>(jacobian, dt);
         }
     }
 
@@ -599,15 +602,17 @@ public:
      * It is the callable's form with F given: `eskf.predict(F, dt)`. The noise is on the rate of the error state
      * (G = I). A filter that is not valid(), and a `dt` that is negative or not finite, are refused as there.
      *
-     * @param F  The transition of the error state over the step, ∂(δx[k+1])/∂(δx[k]).
+     * @param F  The transition of the error state over the step, ∂(δx[k+1])/∂(δx[k]), NDX × NDX: a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param dt Step the noise density is integrated over [s], ≥ 0.
      */
-    constexpr void predict(const Matrix<NDX, NDX, T>& F, const T dt) {
+    template<typename FMatrix = Matrix<NDX, NDX, T>>
+        requires detail::tick_matrix_of<FMatrix, NDX, NDX, T>
+    constexpr void predict(const FMatrix& F, const T dt) {
         if (!valid() || !detail::period_usable(dt)) {
             last_status_ = UpdateStatus::refused;
             return;
         }
-        propagate(F, Qc_ * (dt * T{0.5}));
+        carry<TickMatrix<FMatrix, NDX>>(F, dt);
     }
 
     /**
@@ -617,7 +622,7 @@ public:
      * It is the callable's form with F and G given: `eskf.predict({.F = F, .G = G}, dt)`. A filter that is not
      * valid(), and a `dt` that is negative or not finite, are refused as there.
      *
-     * @param jacobian The transition F of the error state over the step, and the input G the density enters through.
+     * @param jacobian The transition F of the error state over the step, and the input G the density enters through, both dense.
      * @param dt       Step the noise density is integrated over [s], ≥ 0.
      */
     constexpr void predict(const ErrorStateJacobian<T, NDX>& jacobian, const T dt) {
@@ -629,31 +634,6 @@ public:
     }
 
     /**
-     * @brief Propagates over one step of `dt` with a transition whose zeros and ones are known at compile time.
-     *
-     * It gives the same numbers as the callable's form with F dense, to rounding, with no term for a zero and no
-     * multiply for a one. The noise is on the rate of the error state (G = I). The covariance must be symmetric
-     * at the start. A filter that is not valid(), and a `dt` that is negative or not finite, are refused as in
-     * the callable's form.
-     *
-     * @tparam Pattern The sparsity pattern of F.
-     * @param F  The transition of the error state over the step, its runtime values filled in.
-     * @param dt Step the noise density is integrated over [s], ≥ 0.
-     */
-    template<const auto& Pattern>
-    constexpr void predict(const detail::PatternMatrix<Pattern, T>& F, const T dt) {
-        if (!valid() || !detail::period_usable(dt)) {
-            last_status_ = UpdateStatus::refused;
-            return;
-        }
-        const T half = dt * T{0.5};
-        delta_x_ = F * delta_x_;
-        add_noise(half);
-        quadratic_form_in_place(F, P_);
-        add_noise(half);
-    }
-
-    /**
      * @brief Corrects the error state with one reading of any size, given by its innovation.
      *
      * Successive readings can be taken without a `reset_error_state` between them: the correction already
@@ -662,16 +642,17 @@ public:
      * not positive definite. `last_status()` says whether it was taken.
      *
      * @param innovation The reading less its prediction at the nominal state, y − h(x), wrapped where the reading is an angle.
-     * @param H          Jacobian of h with respect to the error state, at the nominal state (NY × NDX).
+     * @param H          Jacobian of h with respect to the error state, at the nominal state (NY × NDX): a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param R          Covariance of the reading's noise (NY × NY).
      */
-    template<size_t NY>
+    template<size_t NY, typename HMatrix = Matrix<NY, NDX, T>>
+        requires detail::tick_matrix_of<HMatrix, NY, NDX, T>
     constexpr void update_innovation(
         const ColVec<NY, T>&                            innovation,
-        const Matrix<NY, NDX, T>&                       H,
+        const HMatrix&                                  H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R
     ) {
-        correct(innovation, H, R, detail::NoGate{});
+        correct<TickMatrix<HMatrix, NY>>(innovation, H, R, detail::NoGate{});
     }
 
     /**
@@ -681,57 +662,19 @@ public:
      * that failed. Do not inject the error state after one: test for `ok`, as after any update.
      *
      * @param innovation The reading less its prediction at the nominal state, as the form without a gate takes it.
-     * @param H          Jacobian of h with respect to the error state, at the nominal state (NY × NDX).
+     * @param H          Jacobian of h with respect to the error state, at the nominal state (NY × NDX): a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param R          Covariance of the reading's noise (NY × NY).
      * @param gate       The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
      */
-    template<size_t NY>
+    template<size_t NY, typename HMatrix = Matrix<NY, NDX, T>>
+        requires detail::tick_matrix_of<HMatrix, NY, NDX, T>
     constexpr void update_innovation(
         const ColVec<NY, T>&                            innovation,
-        const Matrix<NY, NDX, T>&                       H,
+        const HMatrix&                                  H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R,
         const InnovationGate<T>&                        gate
     ) {
-        correct(innovation, H, R, gate);
-    }
-
-    /**
-     * @brief Corrects the error state with one reading whose Jacobian has zeros and ones known at compile time.
-     *
-     * The update is that of the form with a dense H, with no term for the states H does not read. It is
-     * refused in the same cases. The covariance stays exactly symmetric.
-     *
-     * @tparam Pattern The sparsity pattern of H.
-     * @param innovation The reading less its prediction at the nominal state, y − h(x), wrapped where the reading is an angle.
-     * @param H          Jacobian of h with respect to the error state, at the nominal state, its runtime values filled in.
-     * @param R          Covariance of the reading's noise (NY × NY).
-     */
-    template<const auto& Pattern, size_t NY>
-    constexpr void update_innovation(
-        const ColVec<NY, T>&                            innovation,
-        const detail::PatternMatrix<Pattern, T>&        H,
-        const damp::type_identity_t<Matrix<NY, NY, T>>& R
-    ) {
-        correct(innovation, H, R, detail::NoGate{});
-    }
-
-    /**
-     * @brief Corrects the error state with one reading, its Jacobian on a pattern, unless its NIS passes the gate's threshold.
-     *
-     * @tparam Pattern The sparsity pattern of H.
-     * @param innovation The reading less its prediction at the nominal state, as the form without a gate takes it.
-     * @param H          Jacobian of h with respect to the error state, at the nominal state, its runtime values filled in.
-     * @param R          Covariance of the reading's noise (NY × NY).
-     * @param gate       The largest NIS taken, a χ² quantile for NY degrees of freedom.
-     */
-    template<const auto& Pattern, size_t NY>
-    constexpr void update_innovation(
-        const ColVec<NY, T>&                            innovation,
-        const detail::PatternMatrix<Pattern, T>&        H,
-        const damp::type_identity_t<Matrix<NY, NY, T>>& R,
-        const InnovationGate<T>&                        gate
-    ) {
-        correct(innovation, H, R, gate);
+        correct<TickMatrix<HMatrix, NY>>(innovation, H, R, gate);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -762,22 +705,18 @@ public:
      * The covariance becomes G·P·Gᵀ. For an orientation error δθ in the body frame, the attitude block of the
      * exact G is I − ½[δθ]×, close to the identity for a small correction (Solà, 2017, §6.3).
      *
-     * @param G Jacobian of the reset (the identity by default).
+     * @param G Jacobian of the reset, NDX × NDX (the identity by default): a Matrix, a PatternMatrix, or a ConstMatrix.
      */
-    constexpr void reset_error_state(const Matrix<NDX, NDX, T>& G = Matrix<NDX, NDX, T>::identity()) {
+    template<typename GMatrix = Matrix<NDX, NDX, T>>
+        requires detail::tick_matrix_of<GMatrix, NDX, NDX, T>
+    constexpr void reset_error_state(const GMatrix& G = GMatrix::identity()) {
         delta_x_ = ColVec<NDX, T>{};
-        P_ = quadratic_form(G, P_);
-    }
-
-    /**
-     * @brief Sets the error state to zero with a reset Jacobian whose zeros and ones are known at compile time.
-     *
-     * @param G Jacobian of the reset, its runtime values filled in.
-     */
-    template<const auto& Pattern>
-    constexpr void reset_error_state(const detail::PatternMatrix<Pattern, T>& G) {
-        delta_x_ = ColVec<NDX, T>{};
-        quadratic_form_in_place(G, P_);
+        if constexpr (detail::is_pattern_matrix<GMatrix>) {
+            quadratic_form_in_place(G, P_);
+        } else {
+            const Matrix<NDX, NDX, T>& dense = G;
+            P_ = quadratic_form(dense, P_);
+        }
     }
 
     /**
@@ -888,6 +827,24 @@ private:
 
     // ---- the tick helpers ---------------------------------------------------------------
 
+    /** @brief What the products read a caller's R × NDX matrix @p M as (detail::tick_matrix_t). */
+    template<typename M, size_t R>
+    using TickMatrix = detail::tick_matrix_t<damp::remove_cvref_t<M>, R, NDX, T>;
+
+    /** @brief The predict over @p dt with G = I, F dense or on its pattern: a structured F is applied to P in place, and only the entries Q_c has are added. */
+    template<typename FMatrix>
+    constexpr void carry(const FMatrix& F, const T dt) {
+        const T half = dt * T{0.5};
+        if constexpr (detail::is_pattern_matrix<FMatrix>) {
+            delta_x_ = F * delta_x_;
+            add_noise(half);
+            quadratic_form_in_place(F, P_);
+            add_noise(half);
+        } else {
+            propagate(F, Qc_ * half);
+        }
+    }
+
     /** @brief δx ← F δx and P ← F (P + Q_d) Fᵀ + Q_d: @p half, the step's Q_d, before the transition and after, each exactly symmetric. */
     constexpr void propagate(const Matrix<NDX, NDX, T>& F, const Matrix<NDX, NDX, T>& half) {
         // After an inject δx = 0 and this is a no-op; a correction that has not
@@ -903,7 +860,7 @@ private:
      *
      * H δx stacks the reading on a correction not yet injected; after reset_error_state (δx = 0) it is 0.
      */
-    template<size_t NY, typename HMatrix, typename Gate>
+    template<typename HMatrix, size_t NY, typename Gate>
     constexpr void correct(const ColVec<NY, T>& innovation, const HMatrix& H, const Matrix<NY, NY, T>& R, const Gate& gate) {
         if (!valid()) {
             last_status_ = UpdateStatus::refused;

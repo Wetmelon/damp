@@ -136,6 +136,14 @@ template<typename L>
     }
 }
 
+/** @brief The scalar of the SISO controller @p L, what its step(r, y) returns: a composite's own, by default. */
+template<typename L>
+using law_scalar_t = damp::remove_cvref_t<decltype(damp::declval<L&>().step(0.0F, 0.0F))>;
+
+/** @brief Whether every SISO controller of @p Laws runs in @p T: its step(r, y) on two T returns a T, so a composite converts nothing between them. */
+template<typename T, typename... Laws>
+inline constexpr bool laws_run_in = (damp::is_same_v<damp::remove_cvref_t<decltype(damp::declval<Laws&>().step(T{0}, T{0}))>, T> && ...);
+
 /** @brief The command @p law last gave, its last_command(), which at rest is where its first move starts (u_op about a point); 0 for a law that reports none. */
 template<typename T, typename L>
 [[nodiscard]] constexpr T last_command_of(const L& law) {

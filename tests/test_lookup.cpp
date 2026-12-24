@@ -284,4 +284,20 @@ TEST_SUITE("Lookup tables") {
         a.observe(0.0, 8.0);
         CHECK(a.ys[0] == doctest::Approx(6.0));
     }
+
+    TEST_CASE("every table reads, and every adaptive one learns, in a constant expression") {
+        static_assert(Lut1D<3, double>{{0.0, 10.0, 20.0}, {0.0, 100.0, 0.0}}(5.0) == 50.0);
+        static_assert(Lut2D<2, 2, double>{{0.0, 1.0}, {0.0, 1.0}, {{0.0, 10.0}, {20.0, 30.0}}}(0.5, 0.5) == 15.0);
+        static_assert([] {
+            constexpr SplineSurface<3, 3, double> surface{{0.0, 0.5, 1.0}, {0.0, 0.5, 1.0}, {{0.0, 1.0, 0.0}, {1.0, 2.0, 1.0}, {0.0, 1.0, 0.0}}};
+            return damp::abs(surface(0.5, 0.5) - 2.0) < 1e-12;
+        }());
+        static_assert([] {
+            auto line = AdaptiveLut1D<2, double>::from_lut(Lut1D<2, double>{{0.0, 1.0}, {0.0, 0.0}});
+            line.observe(1.0, 10.0);
+            auto map = AdaptiveLut2D<2, 2, double>::from_lut(Lut2D<2, 2, double>{{0.0, 1.0}, {0.0, 1.0}, {{0.0, 0.0}, {0.0, 0.0}}});
+            map.observe(1.0, 1.0, 10.0);
+            return line(1.0) == 10.0 && map(1.0, 1.0) == 10.0;
+        }());
+    }
 }

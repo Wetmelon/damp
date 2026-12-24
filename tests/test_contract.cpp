@@ -627,6 +627,22 @@ static_assert(ticks_at_compile_time<kSmc, kStsmc, kAdrc, kAdrc1, kAdrcSlewed, kE
 static_assert(ticks_at_compile_time<kChain, kChainNested, kPrefiltered, kPrefilteredPoint, kSeries, kSeriesPoint>);
 static_assert(ticks_at_compile_time<kSum, kSumPoint, kForward, kForwardPoint, kMapped, kMappedPoint, kScheduledPi::table>);
 
+/** @brief Whether each composite and wrapper built from a design in @p T, `Series law{res}`, is deduced to run in it. */
+template<typename T>
+inline constexpr bool deduced_in = detail::laws_run_in<
+    T,
+    decltype(test::Chain{damp::as<T>(kChain)}),
+    decltype(Prefilter{damp::as<T>(kPrefiltered)}),
+    decltype(Series{damp::as<T>(kSeries)}),
+    decltype(Sum{damp::as<T>(kSum)}),
+    decltype(Sum{damp::as<T>(kForward)}),
+    decltype(ActuatorMap{damp::as<T>(kMapped)}),
+    decltype(SmithPredictor{damp::as<T>(kSmith)}),
+    decltype(SmithPredictor{PIController{damp::as<T>(kPiLoop)}, damp::as<T>(kSmith)}),
+    decltype(Scheduled{damp::as<T>(kScheduledPi::table)}),
+    decltype(SwitchedController{PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}})>;
+static_assert(deduced_in<float> && deduced_in<double>);
+
 TEST_SUITE("Runtime contract") {
     TEST_CASE("a recursive filter that cannot run changes nothing and refuses every reading") {
         KF   kf{};

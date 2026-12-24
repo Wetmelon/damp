@@ -38,8 +38,8 @@ using ConstMatrix = PatternMatrix<pattern_of<M>, typename damp::remove_cvref_t<d
  *
  * It is the store a `constexpr` design's `Law<kRes, T>` holds its matrices in: a `PatternMatrix`
  * on the pattern of M's zeros and ones, its other entries constants of the type. So it multiplies
- * a `ColVec` or a `Matrix`, and goes wherever a filter takes a `PatternMatrix`, as
- * `quadratic_form(F, P)` or `eskf.predict(F, dt)`. `dense()` gives the dense matrix, and a
+ * a `ColVec` or a `Matrix`, and goes wherever a `PatternMatrix` does: `quadratic_form(F, P)`, or a
+ * filter's `eskf.predict(F, dt)` and `kf.update(y, C, R)`, with @p M in the filter's scalar. `dense()` gives the dense matrix, and a
  * matrix whose numbers change at run time on a fixed shape is a `PatternMatrix` with members.
  *
  * @code

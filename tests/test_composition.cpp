@@ -29,6 +29,7 @@
 #include "chain_law.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
@@ -92,6 +93,29 @@ TEST_SUITE("Cascade and SwitchedController") {
             sw.set_mode(SwitchMode::Backup);
             return damp::abs(sw.step(0.5, 0.25) - 0.75) < 0.01; // the law switched in starts from the input tracked
         }());
+    }
+
+    TEST_CASE_TEMPLATE("Cascade and SwitchedController run in the scalar of their laws, deduced or named", T, float, double) {
+        using PI = PIController<T>;
+        constexpr auto res = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, 0.01).as<T>();
+
+        Cascade cascade{PI{res}, PI{res}};
+        static_assert(damp::is_same_v<decltype(cascade), Cascade<PI, PI, T>> && damp::is_same_v<Cascade<PI, PI>, Cascade<PI, PI, T>>);
+        static_assert(damp::is_same_v<decltype(cascade.step(T{1}, T{0}, T{0})), T>);
+        static_assert(damp::is_same_v<decltype(Cascade{PI{res}, PI{res}, design::InnerTicks{1}}), Cascade<PI, PI, T>>);
+        PI      outer{res};
+        PI      inner{res};
+        const T third = T{1} / T{3}; // rounds, and not alike in the two scalars
+        CHECK(damp::test::within_ulps(cascade.step(T{1}, third, third), inner.step(outer.step(T{1}, third), third)));
+
+        SwitchedController sw{PI{res}, PI{res}, PI{res}};
+        static_assert(damp::is_same_v<decltype(sw), SwitchedController<PI, PI, PI, T>> && damp::is_same_v<SwitchedController<PI, PI, PI>, SwitchedController<PI, PI, PI, T>>);
+        PI alone{res};
+        CHECK(damp::test::within_ulps(sw.step(T{1}, third), alone.step(T{1}, third)));
+
+        // a switch of laws nests in a cascade, and a controller of the user's own gives its scalar too
+        Cascade nested{sw, GainController<T>{}};
+        static_assert(damp::is_same_v<decltype(nested.step(T{1}, T{0}, T{0})), T>);
     }
 
     TEST_CASE("Cascade and SwitchedController of laws about an operating point start from its u") {

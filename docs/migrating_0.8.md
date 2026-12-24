@@ -177,6 +177,15 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | --- | --- |
 | `template<const auto& P> void fill(PatternMatrix<P, float>& F)` | `template<typename Sparse> void fill(Sparse& F)`, with `Sparse::pattern` for the pattern |
 
+## A composite has one scalar
+
+`Cascade` and `SwitchedController` take the scalar of their laws, so the last template argument, which named it, is not needed. Two laws in two scalars do not compile.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `Cascade<Outer, Inner, double>` | `Cascade<Outer, Inner>`, or `Cascade cascade{outer, inner};` |
+| `design::series(law, filter)`, the law in `double` and the filter in `float` | `design::series(law.as<float>(), filter)`, and so `prefilter`, `feedforward`, and `augment` |
+
 ## A result that holds a model is named by the model's type
 
 A call does not change. Only code that writes one of these types out does, such as a member that holds the result.

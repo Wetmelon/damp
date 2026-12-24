@@ -238,4 +238,15 @@ TEST_SUITE("spectral") {
             CHECK(ha.thd() == doctest::Approx(0.1).epsilon(1e-6));
         }
     }
+
+    TEST_CASE("HarmonicAnalyzer ticks in a constant expression") {
+        static_assert([] {
+            HarmonicAnalyzer<2, double> analyzer(50.0, 1e-3, 20); // one period of the fundamental
+            bool                        done = false;
+            for (int k = 0; k < 20; ++k) {
+                done = analyzer.push(damp::cos(2.0 * std::numbers::pi * 0.05 * k));
+            }
+            return done && damp::abs(analyzer.amplitude(1) - 1.0) < 1e-9 && damp::abs(analyzer.amplitude(2)) < 1e-9;
+        }());
+    }
 }

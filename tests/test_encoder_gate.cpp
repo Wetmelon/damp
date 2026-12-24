@@ -188,4 +188,16 @@ TEST_SUITE("Encoder gate") {
         const EncoderVerdict v = gate.update(tracker, SplitReal<float>(1.0F), 1e-3F);
         CHECK(v != EncoderVerdict::Accepted); // the first reading cannot pass an unlocked gate
     }
+
+    TEST_CASE("EncoderGate ticks in a constant expression") {
+        static_assert([] {
+            EncoderGate<double>     gate{cfg};
+            EncoderTracker<double>  tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-4)};
+            const SplitReal<double> at{1000, 0.0};
+            static_cast<void>(gate.update(tracker, at, dt));
+            static_cast<void>(gate.update(tracker, at, dt));
+            const EncoderVerdict third = gate.update(tracker, at, dt);
+            return third == EncoderVerdict::Resync && gate.update(tracker, at, dt, false) != EncoderVerdict::Accepted && gate.update(tracker, at, dt) == EncoderVerdict::Accepted;
+        }());
+    }
 }

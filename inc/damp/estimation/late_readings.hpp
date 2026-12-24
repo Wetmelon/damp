@@ -49,6 +49,10 @@ concept replayable_filter = requires(Filter& f, const Filter& held, const ColVec
     held.model();
 };
 
+/** @brief Whether every sensor's h of @p Hs takes its state and its input in the filter's scalar @p T. */
+template<typename T, typename... Hs>
+inline constexpr bool readings_in = (damp::is_same_v<typename model_shape<Hs>::scalar, T> && ...);
+
 /** @brief No step length held: a discrete model has none. */
 struct NoStepLength {};
 
@@ -145,6 +149,11 @@ public:
     static constexpr size_t NU = Filter::NU; ///< Inputs
 
     using T = damp::remove_cvref_t<decltype(damp::declval<const Filter&>().sample_time())>; ///< Scalar type
+
+    static_assert(
+        detail::readings_in<T, Hs...>,
+        "LateReadings gives every sensor's h(x, u) the filter's state: write each h in the filter's scalar, a ColVec<NX, float> and a ColVec<NU, float> for a filter in float."
+    );
 
     /** @brief Says whether @p H is one of the sensors named: only their readings can be held and applied again. */
     template<typename H>

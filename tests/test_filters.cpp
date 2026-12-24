@@ -1409,4 +1409,21 @@ TEST_SUITE("Section sums against their taps") {
         CHECK(f.gains().b_dc == doctest::Approx(g.b0 + g.b1).epsilon(1e-6));
         CHECK(f.gains().a_dc == 0.0F);
     }
+
+    TEST_CASE("LowPass and Delay tick in a constant expression") {
+        static_assert([] {
+            LowPass low{design::lowpass<3>({.cutoff = 50.0}, 1e-3)};
+            double  y = 0.0;
+            for (int k = 0; k < 200; ++k) {
+                y = low.step(1.0);
+            }
+            return damp::abs(y - 1.0) < 1e-6;
+        }());
+        static_assert([] {
+            Delay<4, double> delay{2};
+            static_cast<void>(delay.step(1.0));
+            static_cast<void>(delay.step(2.0));
+            return delay.step(3.0) == 1.0;
+        }());
+    }
 } // TEST_SUITE

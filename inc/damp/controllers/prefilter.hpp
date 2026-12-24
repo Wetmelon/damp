@@ -131,7 +131,7 @@ template<typename Inner, typename FilterDesign>
     );
     static_assert(kFilter, "design::prefilter(law, filter) takes a filter's design second: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
     if constexpr (kLaw && kFilter) {
-        using T = damp::remove_cvref_t<decltype(detail::law_period(law))>;
+        using T = detail::design_scalar_t<Inner>;
         PrefilterResult<T, Inner, FilterDesign> out{.law = law, .filter = filter, .Ts = detail::law_period(law)};
 
         const auto f = detail::signal_filter(filter);

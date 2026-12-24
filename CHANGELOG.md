@@ -69,6 +69,7 @@ and [known limitations](docs/known_limitations.md)).
 - `KalmanFilter::set_measurement_noise(R)`, and `set_process_noise(Q)` on `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and `DelayedInsNavigator`, replace the noise at run time, false with nothing changed for one that is not a covariance.
 - `design::InitialEstimate{x0}` takes a `ColVec`, on every design and filter that takes the option.
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
+- A filter's tick takes a `ConstMatrix` wherever it takes a matrix it multiplies by: `eskf.predict(F, dt)`, its H and its reset's G, and a `KalmanFilter`'s Φ, B, C, and D. An `ErrorStateKalmanFilter` of 6 states then predicts in about a quarter of the instructions.
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).
 - `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
 - `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `InsNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).
@@ -147,6 +148,8 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `Cascade cascade{outer, inner}` and `SwitchedController` run in the scalar of their laws, where they took `float` and two laws in `double` did not compile. Two laws in two scalars are refused with a message.
+- `design::schedule` holds its points in its designs' scalar: a table of designs in `float` deduces a law in `float`, and integer points, `{0, 500, 1000}`, compile.
 - On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0` (#774).
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
 - `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).

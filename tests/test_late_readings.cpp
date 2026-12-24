@@ -173,7 +173,8 @@ void check_against_on_time(const auto& reading, const auto& noise, size_t latenc
     auto         on_time = make_filter<Filter, Model, T>();
     auto         as_if_now = on_time; // what a filter does without LateReadings: the late reading, on the present estimate
     LateReadings late{on_time, Lookback<8>{}, Rate<T>{}, Slow{}};
-    double       worst_as_if_now = 0.0;
+    static_assert(damp::is_same_v<typename decltype(late)::T, T>); // the filter's scalar
+    double worst_as_if_now = 0.0;
 
     const int lag = static_cast<int>(latency);
     for (int k = 1; k <= 400; ++k) {

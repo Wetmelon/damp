@@ -104,4 +104,15 @@ TEST_SUITE("Timing") {
         CHECK_FALSE(to.tick(3'000'000'000u));
         CHECK(to.tick(2'000'000'000u));
     }
+
+    TEST_CASE("every timing block ticks in a constant expression") {
+        static_assert([] {
+            Stopwatch<int> watch;
+            watch.tick(2);
+            watch.tick(3);
+            Timeout<int>  timeout{2};
+            Periodic<int> periodic{2};
+            return watch.elapsed() == 5 && !timeout.tick(1) && timeout.tick(1) && !periodic(1) && periodic(1);
+        }());
+    }
 }
