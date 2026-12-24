@@ -53,6 +53,12 @@ constexpr auto       kMpc = design::mpc<10, 3>(
     kMotor, 0.02, design::MPCCost{.Qy = diag(100.0, 0.0), .Rdu = 1e-4}, design::ActuatorLimits{.lower = {-6.0}, .upper = {6.0}}, design::TrackedOutputs{{0}}
 );
 
+// The PI with a term beside it, the same with the term retuned, and with a second term
+constexpr auto kLead = design::lead_lag({.K = 2.0, .z = 1.0, .p = 5.0}, kTs);
+constexpr auto kSum = design::augment(kPi, kLead);
+constexpr auto kSumRetuned = design::augment(kPi, design::lead_lag({.K = 2.5, .z = 1.0, .p = 5.0}, kTs));
+constexpr auto kSumOfTwo = design::augment(kPi, kLead, kLead);
+
 // A PI shaped on the lag, without and with a Require, which carries its margins
 constexpr auto kShaped = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0});
 constexpr auto kRequired = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0}, design::Require{.phase_margin = 30});
@@ -143,6 +149,8 @@ TEST_SUITE("Design report") {
         static_assert(law_crc<float>(kNotch) != 0U && law_crc<float>(kLowPass) != 0U && law_crc<float>(kTable) != 0U && law_crc<float>(kMpc) != 0U);
         // a result with margins checks the result alone
         static_assert(law_crc<float>(kRequired) == law_crc<float>(kShaped));
+        // A sum's terms, one or more, are each in it.
+        static_assert(law_crc<float>(kSum) != law_crc<float>(kSumRetuned) && law_crc<float>(kSum) != law_crc<float>(kSumOfTwo));
 
         const auto* volatile res = &kPi; // at run time, from the same result
         CHECK(law_crc<float>(*res) == kPiCrc);

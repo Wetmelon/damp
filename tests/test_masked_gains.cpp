@@ -72,7 +72,7 @@ TEST_SUITE("Masked gains") {
         static_assert(std::is_empty_v<detail::MaskedOf<kZero>>); // an all-zero matrix: nothing to hold
         static_assert(sizeof(detail::MaskedOf<kTwoAxis>) == 4 * sizeof(float));
         static_assert(!Held::constant && Folded::constant);
-        static_assert(std::is_same_v<Held, PatternMatrix<detail::nonzero_pattern<kSparse>, double>>); // the public class, its default members
+        static_assert(std::is_same_v<Held, detail::PatternMatrix<detail::nonzero_pattern<kSparse>, double>>); // the public class's store, its default members
     }
 
     TEST_CASE("the masked product is the dense one, for members, constants and a full pattern") {

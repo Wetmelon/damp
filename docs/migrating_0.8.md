@@ -131,6 +131,14 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | `damp/estimation/friction_identification.hpp` | `damp/identification/friction.hpp` |
 | `damp/estimation/sqrt_covariance.hpp`, for `UpdateStatus` or `InnovationGate` | `damp/estimation/update_status.hpp`, `damp/estimation/innovation_gate.hpp`. The rest was internal, and is in `detail/` |
 
+## A function that takes a `PatternMatrix` takes its type
+
+`PatternMatrix<kF, T>` is spelled as it was, and is now an alias, so a function template can no longer deduce the pattern `kF` from it.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `template<const auto& P> void fill(PatternMatrix<P, float>& F)` | `template<typename Sparse> void fill(Sparse& F)`, with `Sparse::pattern` for the pattern |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

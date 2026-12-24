@@ -39,6 +39,7 @@
 #include "damp/backend.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
+#include "damp/detail/named_constant.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp {
@@ -85,6 +86,33 @@ struct law_dense<Res, T> {
 /** @brief A design some family deploys as a Law. */
 template<const auto& Res, typename T>
 concept law_design = requires { typename law_dense<Res, T>::type; };
+
+/** @brief The design @p Res as its Law and everything below it name it: itself, where it is made at start-up and has no numbers to name it by. */
+template<const auto& Res, typename T>
+[[nodiscard]] consteval const auto& law_named() {
+    return Res;
+}
+
+/** @brief The result alone of a design with a Require, without the margins it met, which no Law reads. */
+template<const auto& Res>
+inline constexpr design_t<Res> result_alone = Res;
+
+/**
+ * @brief A `constexpr` one: by the name that holds its type and its numbers (named), which no other
+ *        file's kRes has
+ *
+ * An overload, not an `if constexpr` in one function, which clang refuses as Law's default argument
+ * where @p Res is a `static constexpr` local of a function template.
+ */
+template<const auto& Res, typename T>
+    requires(law_design<Res, T> && constant_design<Res>)
+[[nodiscard]] consteval const auto& law_named() {
+    if constexpr (damp::is_same_v<design_t<Res>, damp::remove_cvref_t<decltype(Res)>>) {
+        return named<Res>();
+    } else {
+        return named<result_alone<Res>>();
+    }
+}
 
 /** @brief A design whose data stay members on every spelling (law_family's `members`): its Law is its ::Tunable. */
 template<const auto& Res>

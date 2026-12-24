@@ -133,9 +133,11 @@ and [known limitations](docs/known_limitations.md)).
 - The configuration page compares the fast trig's accuracy, size, and estimated cycles with CMSIS-DSP, SLEEF, and CORE-MATH ([#488](https://github.com/Wetmelon/damp/issues/488)).
 - `DAMP_MATH_BACKEND_DAMP`'s `float` sin is within 1.4e-7, six times closer than before, and keeps a small angle's digits; cos, asin, and acos are closer too ([#668](https://github.com/Wetmelon/damp/issues/668), [#677](https://github.com/Wetmelon/damp/issues/677)).
 - `DAMP_MATH_BACKEND_DAMP`'s `double` sin and cos are within 2.2e-16 and 3.4e-16, four and eight times closer than before, and cos(0) is exactly 1 ([#677](https://github.com/Wetmelon/damp/issues/677)).
+- A function of your own that takes a `PatternMatrix` takes its type, `template<typename F>`, where it deduced the pattern, `template<const auto& P>` (#774).
 
 ### Fixed
 
+- On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0` (#774).
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
 - `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).
 - A loop at rest under a table of `design::mpc` designs with a disturbance model stays there when the law switches design: the estimate moves onto the next model with the motion it predicts kept, where the old d̂ took the output off by 3 % on a lag whose gain the table brackets (#718).

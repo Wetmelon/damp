@@ -905,7 +905,7 @@ TEST_SUITE("PID Law") {
     }
 
     TEST_CASE("Law<kRes, float>: the same mode, its gains constants of the type, in flash") {
-        static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI, detail::ConstantGainSet<kPI, float>>, Law<kPI, float>>);
+        static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI, detail::ConstantGainSet<detail::law_named<kPI, float>(), float>>, Law<kPI, float>>);
         //! The gains are constants of the type: the Law stores none of them, so it is smaller than the
         //! runtime of its mode, and it has no set_gains.
         static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));

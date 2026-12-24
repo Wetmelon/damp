@@ -97,7 +97,8 @@ namespace damp {
  *
  * @par Where the design and the law go
  * Put the design and its law in the file that ticks them, both `static`, as above, and let other
- * files call that file's functions. A design that several files must name goes in a header as
+ * files call that file's functions. Two files may each name their design `kRes`: each law runs its
+ * own file's. A design that several files must name goes in a header as
  * `inline constexpr`, and one file defines the law, `constinit Law<kRes, T> law;` (docs/guide.md,
  * "Sharing a design between files").
  *
@@ -146,8 +147,10 @@ namespace damp {
  *
  * @tparam Res The design's result: a named object with static storage
  * @tparam T   The scalar the runtime ticks in, such as `float`
+ * @tparam Design Left out: `kRes` under a name that holds its numbers, so that two files that each
+ *                have a `static constexpr auto kRes` run each its own on every compiler
  */
-template<const auto& Res, typename T>
+template<const auto& Res, typename T, const auto& Design = detail::law_named<Res, T>()>
 struct Law {
     static_assert(sizeof(T) == 0,
                   "Law<kRes, T>: kRes is not a design with a Law. An ESKF's, INS's or relay test's deploys as its runtime built from the result: "
@@ -161,9 +164,9 @@ struct Law {
  * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
  * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
-template<const auto& Res, typename T>
-    requires detail::law_design<Res, T>
-struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>::type>, detail::law_extras<Res, T>::type {};
+template<const auto& Res, typename T, const auto& Design>
+    requires detail::law_design<Design, T>
+struct Law<Res, T, Design> : detail::StartUpLaw<Design, typename detail::law_dense<Design, T>::type>, detail::law_extras<Design, T>::type {};
 
 /**
  * @brief Runs a `constexpr` design as its family's runtime on the design's structure, its gains and
@@ -174,17 +177,17 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>:
  * with a limit that is not a box, does not compile wherever the Law is declared, and the error says
  * which. Nothing is assigned to it.
  */
-template<const auto& Res, typename T>
-    requires(detail::law_design<Res, T> && detail::constant_design<Res> && !detail::member_law_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::constants>::type, T>, detail::law_extras<Res, T>::type {
+template<const auto& Res, typename T, const auto& Design>
+    requires(detail::law_design<Design, T> && detail::constant_design<Design> && !detail::member_law_design<Design>)
+struct Law<Res, T, Design> : detail::ConstantLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::constants>::type, T>, detail::law_extras<Design, T>::type {
     /** @brief Holds the values of the same structure as members, which set_gains and set_limits change within it. */
-    using Tunable = detail::TunableLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::members>::type, T, typename detail::law_extras<Res, T>::type>;
+    using Tunable = detail::TunableLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::members>::type, T, typename detail::law_extras<Design, T>::type>;
 
-    using Dense = detail::law_dense<Res, T>::type; ///< The runtime on dense members, every term held: the type of a member a redesign assigns
+    using Dense = detail::law_dense<Design, T>::type; ///< The runtime on dense members, every term held: the type of a member a redesign assigns
 
-    static_assert(detail::law_runs<Res, T>()); // the error names what does not run
+    static_assert(detail::law_runs<Design, T>()); // the error names what does not run
 
-    using detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::constants>::type, T>::operator=;
+    using detail::ConstantLaw<Design, typename detail::law_runtime<Design, T, detail::Storage::constants>::type, T>::operator=;
 };
 
 /**
@@ -197,18 +200,18 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
  * d̂ (an MHE's DisturbanceLimits) gives a Law without its rows, whose set_limits does not compile with it
  * and which is then not its ::Dense.
  */
-template<const auto& Res, typename T>
-    requires(detail::law_design<Res, T> && detail::member_law_design<Res>)
-struct Law<Res, T> : detail::law_runtime<Res, T, detail::Storage::members>::type {
+template<const auto& Res, typename T, const auto& Design>
+    requires(detail::law_design<Design, T> && detail::member_law_design<Design>)
+struct Law<Res, T, Design> : detail::law_runtime<Design, T, detail::Storage::members>::type {
     /** @brief Names the runtime that this Law is: ::Dense, or that without the rows of a limit the design leaves out. */
-    using Runtime = detail::law_runtime<Res, T, detail::Storage::members>::type;
+    using Runtime = detail::law_runtime<Design, T, detail::Storage::members>::type;
 
-    using Dense = detail::law_dense<Res, T>::type;    ///< The runtime the design runs as, every limit's rows held
-    using Tunable = Law;                              ///< The Law itself: its data are members, which set_limits rewrites
-    static_assert(detail::member_law_runs<Res, T>()); // a constexpr design that failed, or that T cannot hold, does not compile: the error names its status
+    using Dense = detail::law_dense<Design, T>::type;    ///< The runtime the design runs as, every limit's rows held
+    using Tunable = Law;                                 ///< The Law itself: its data are members, which set_limits rewrites
+    static_assert(detail::member_law_runs<Design, T>()); // a constexpr design that failed, or that T cannot hold, does not compile: the error names its status
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{detail::design_for<Runtime, T>(Res)} {}
+    constexpr Law() : Runtime{detail::design_for<Runtime, T>(Design)} {}
 
     using Runtime::operator=;
 };
