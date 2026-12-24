@@ -568,13 +568,15 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
  * @brief The outputs @p held picks, as a map of what a law reads: of y through a filter (@p Read held),
  *        @p held itself, or on a measured state of [x; u], from the plant @p sys's C and D
  */
-template<LawFilter Read, size_t NZ, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto tracked_map_of(const Matrix<NZ, NY, T>& held, const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<LawFilter Read, size_t NZ, StateSpaceModel Sys>
+[[nodiscard]] constexpr auto tracked_map_of(const Matrix<NZ, Sys::outputs, typename Sys::scalar>& held, const Sys& sys) {
     if constexpr (Read == LawFilter::held) {
         static_cast<void>(sys);
         return held;
     } else {
-        Matrix<NZ, NX + NU, T> map{};
+        constexpr size_t                          NX = Sys::states;
+        constexpr size_t                          NU = Sys::inputs;
+        Matrix<NZ, NX + NU, typename Sys::scalar> map{};
         mat::block<NZ, NX>(map, 0, 0) = held * sys.C;
         mat::block<NZ, NU>(map, 0, NX) = held * sys.D;
         return map;

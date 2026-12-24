@@ -289,7 +289,7 @@ template<PlantModel P, typename Inner, typename... Opts>
         constexpr size_t NU = detail::plant_inputs<P>;
         constexpr size_t NY = detail::plant_outputs<P>;
         constexpr size_t NXS = detail::plant_states<P> + detail::delay_states<Delay, NU, NY>;
-        constexpr size_t NC = detail::law_shape<Inner>::NX;
+        constexpr size_t NC = detail::law_model_t<Inner>::states;
         constexpr size_t NR = detail::InnerLaw<Inner>::references;
         constexpr size_t kDriven = detail::listed_by<kind::DrivenReferences, Opts...>;
         constexpr size_t kMeasured = detail::listed_by<kind::OuterOutputs, Opts...>;

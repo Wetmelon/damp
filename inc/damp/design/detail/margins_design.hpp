@@ -793,13 +793,17 @@ enum class LoopPlant : uint8_t {
  * reads (holds_what_it_reads), and with invalid_parameter where a continuous loop reads an output
  * with a feedthrough, which forms an algebraic loop.
  */
-template<LoopPlant Plant = LoopPlant::any, typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T, typename Own>
-constexpr LoopMarginsResult<NU, T>
-margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLaw<StateSpace<NC, NB, NU, T>, Own>& loop_block, size_t whole = 0) {
+template<LoopPlant Plant = LoopPlant::any, StateSpaceModel Sys, typename R, StateSpaceModel Law, typename Own>
+constexpr LoopMarginsResult<Sys::inputs, typename Sys::scalar>
+margins_of_loop(const Sys& sys, const R& res, const LoopLaw<Law, Own>& loop_block, size_t whole = 0) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NC = Law::states;
+    using T = Sys::scalar;
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
     constexpr size_t NR = InnerLaw<R>::references;
-    constexpr size_t NZ = NB - NR;
+    constexpr size_t NZ = Law::inputs - NR;
     const auto       readings = loop_readings<R, NZ>(sys);
     const auto&      S = readings.S;
     const auto&      F = readings.F;
@@ -892,7 +896,7 @@ constexpr LoopMarginsResult<Sys::inputs, typename Sys::scalar> margins_on_plant(
         if (kSampled || sys.Ts != T{0}) {
             return refused<Out>(DesignStatus::invalid_sample_time);
         }
-        return margins_of_loop(StateSpace<Sys::states, NU, Sys::outputs, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, res, law);
+        return margins_of_loop(sys, res, law);
     }
     const auto sampled = plant_at_inner_period(sys, Ts, opts...);
     if (sampled.status != DesignStatus::ok) {

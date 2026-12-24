@@ -27,15 +27,16 @@ namespace damp::design::detail {
  *        plant, at z = e^{jωT_s} of a discrete one. A discrete reading is taken before the tick's command,
  *        so its feedthrough is of the command before: C(zI − A)⁻¹B + D z⁻¹.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<damp::complex<T>> plant_response(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, T w) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<damp::complex<typename Sys::scalar>> plant_response(const Sys& sys, typename Sys::scalar w) {
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     if (sys.Ts == T{0}) {
         const auto P = damp::eval_frf(sys, Cplx{T{0}, w});
         return P ? damp::optional<Cplx>{(*P)(0, 0)} : damp::nullopt;
     }
     const auto [sn, cs] = damp::sincos(w * sys.Ts);
-    const auto P = damp::eval_frf(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = sys.Ts}, Cplx{cs, sn});
+    const auto P = damp::eval_frf(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = sys.Ts}, Cplx{cs, sn});
     return P ? damp::optional<Cplx>{(*P)(0, 0) + (sys.D(0, 0) * Cplx{cs, -sn})} : damp::nullopt;
 }
 
@@ -48,8 +49,8 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * the tick's command. Every eigenvalue of the closed loop is inside the unit circle, but for a mode
  * y does not show, which may sit on it (holds_what_it_reads).
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto held_command_certificate(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr auto held_command_certificate(const Sys& sys) {
     return [held = held_command_model(sys)](const auto& law) { return holds_what_it_reads<HiddenModes::at_rest, 1, TimeDomain::discrete>(held.A, held.B, held.C, law); };
 }
 

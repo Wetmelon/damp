@@ -22,9 +22,10 @@
 namespace damp::detail {
 
 /** @brief A law on the error e = r − y as a block from [r; y]: the block @p on_error, its input's column taken for r and negated for y. */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr StateSpace<NX, 2, 1, T> error_law(const StateSpace<NX, 1, 1, T>& on_error) {
-    StateSpace<NX, 2, 1, T> out{.A = on_error.A, .C = on_error.C, .Ts = on_error.Ts};
+template<SisoModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, 2, 1, typename Sys::scalar> error_law(const Sys& on_error) {
+    constexpr size_t                           NX = Sys::states;
+    StateSpace<NX, 2, 1, typename Sys::scalar> out{.A = on_error.A, .C = on_error.C, .Ts = on_error.Ts};
     for (size_t i = 0; i < NX; ++i) {
         out.B(i, 0) = on_error.B(i, 0);
         out.B(i, 1) = -on_error.B(i, 0);
@@ -69,13 +70,13 @@ template<size_t NX, size_t NU, size_t NY, typename T>
  * @brief A filter's model @p sys on the plant's NU inputs: itself, or without the measured
  *        disturbance's columns of B and D after them
  */
-template<size_t NU, size_t NX, size_t NUK, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, NU, NY, T> commanded_model(const StateSpace<NX, NUK, NY, T, NW, NV>& sys) {
-    return StateSpace<NX, NU, NY, T>{
+template<size_t NU, StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, NU, Sys::outputs, typename Sys::scalar> commanded_model(const Sys& sys) {
+    return {
         .A = sys.A,
-        .B = mat::block<NX, NU>(sys.B, 0, 0),
+        .B = mat::block<Sys::states, NU>(sys.B, 0, 0),
         .C = sys.C,
-        .D = mat::block<NY, NU>(sys.D, 0, 0),
+        .D = mat::block<Sys::outputs, NU>(sys.D, 0, 0),
         .Ts = sys.Ts,
     };
 }

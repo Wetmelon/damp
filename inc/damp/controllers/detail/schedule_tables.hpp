@@ -693,8 +693,11 @@ struct MpcRegime {
  * The matrix has full column rank where the design succeeded, so its QR gives it. 0, which leaves the
  * estimate where it is, where the scalar T loses that rank.
  */
-template<size_t ND, size_t NX, size_t NU, size_t NY, typename T>
-constexpr Matrix<NX, NX - ND + NY, T> motion_inverse(const StateSpace<NX, NU, NY, T>& m) {
+template<size_t ND, StateSpaceModel Sys>
+constexpr Matrix<Sys::states, Sys::states - ND + Sys::outputs, typename Sys::scalar> motion_inverse(const Sys& m) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr size_t        NXE = NX - ND;
     Matrix<NXE + NY, NX, T> motion{};
     mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
