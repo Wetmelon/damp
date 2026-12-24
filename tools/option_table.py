@@ -30,7 +30,7 @@ stops the script: a row's marker would not hold for every column.
 A kind that needs others is listed with them, `needs<kind::A, kind::B, one_of<kind::C, kind::D>>`:
 the list takes A, and a call that gives an A gives a B too, and a C or a D. A line under the table
 says so, one for the kinds that need the same, and names the designs where another of the table's
-takes the kind without the need. A group that several lists name has one name in design/options.hpp,
+takes the kind without the need. A group may hold a kind with its needs. A group that several lists name has one name in design/options.hpp,
 `using one_filter = one_of<…>;`, which the script reads as the group.
 
 Every option is spelled design::X (#363), so the matrices name the types bare, and the script fails

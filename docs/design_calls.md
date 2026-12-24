@@ -280,13 +280,14 @@ A filter built from its model takes options too, in its constructor, after the m
 | Option | `trajectory` |
 | --- | --- |
 | `Waypoints` | ✓ |
-| `VelocityLimit` | ✓ |
+| `VelocityLimit` ¹ | ✓ |
 | `AccelerationLimit` | ✓ |
 | `DecelerationLimit` | ✓ |
 | `JerkLimit` | ✓ |
 | `SnapLimit` | ✓ |
-| `Times` | ✓ |
+| `Times` ¹ | ✓ |
 
+- ¹ At most one of `VelocityLimit` and `Times` per call.
 - `Waypoints` needs `Times`.
 - `VelocityLimit` needs `AccelerationLimit`.
 - `AccelerationLimit` needs `VelocityLimit`.

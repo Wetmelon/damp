@@ -279,7 +279,7 @@ template<typename... S, typename... E, typename... Opts>
 [[nodiscard]] constexpr auto trajectory(const StartBoundary<S...>& start, const EndBoundary<E...>& end, const Opts&... opts) {
     using Known = detail::trajectory_options;
     Known::check<Opts...>();
-    if constexpr (Known::numberless<Opts...> && Known::known<Opts...> && Known::unique<Opts...> && Known::apart<Opts...>) { // one error per misuse
+    if constexpr (Known::numberless<Opts...> && Known::known<Opts...> && Known::unique<Opts...> && Known::apart<Opts...> && Known::met<Opts...>) { // one error per misuse
         using Call = detail::MoveCall<StartBoundary<S...>, EndBoundary<E...>, Opts...>;
         detail::refuse_move<Call::fault>();
         if constexpr (Call::fault == detail::MoveFault::none) {

@@ -673,7 +673,7 @@ TEST_SUITE("Refusals") {
         CHECK(!filter_start_fits<2, InitialEstimate<2>, InitialCovariance<3>>);
     }
 
-    TEST_CASE("design::trajectory names the first thing that is wrong with a set of options") {
+    TEST_CASE("design::trajectory names the first thing that is wrong with a set of options its list takes together") {
         using enum detail::MoveFault;
         using detail::MoveCall;
         using P = StartBoundary<double>;
@@ -712,21 +712,12 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<PV, EV, Waypoints<1, Two>, Times<2>>::fault == axes);
 
         CHECK(MoveCall<P, E>::fault == no_timing);
-        CHECK(MoveCall<P, E, V, A, Times<1>>::fault == limits_and_time);
-        CHECK(MoveCall<P, E, V, Times<1>>::fault == limits_and_time);
 
         CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V2, A2>::fault == none);
         CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V, A>::fault == none);
         CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V, A2>::fault == limit_shapes);
         CHECK(MoveCall<P, E, V2, A2>::fault == limit_shapes); // one axis
         CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, VelocityLimit<damp::ColVec<3>>, AccelerationLimit<damp::ColVec<3>>>::fault == limit_shapes);
-
-        CHECK(MoveCall<P, E, V>::fault == unmet); // what the list says each limit needs (test_option_table.cpp)
-        CHECK(MoveCall<P, E, A, J>::fault == unmet);
-        CHECK(MoveCall<P, E, V, J>::fault == unmet);
-        CHECK(MoveCall<P, E, V, A, S>::fault == unmet);
-        CHECK(MoveCall<P, E, V, DecelerationLimit<double>>::fault == unmet);
-        CHECK(MoveCall<P, E, Waypoints<3, double>>::fault == unmet);
 
         CHECK(MoveCall<PVA, E, V, A>::fault == end_past_limits);
         CHECK(MoveCall<PVA, E, V, A, J, S>::fault == end_past_limits);
@@ -741,6 +732,5 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<P, E, Waypoints<3, double>, Times<4>>::fault == order);
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<5>>::fault == times_count); // with the start's
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<1>>::fault == times_count);
-        CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == unmet); // Waypoints go with Times
     }
 }

@@ -526,6 +526,17 @@ class Needs(unittest.TestCase):
         self.assertEqual(data and data["needs"], {"Cost": {"any": [["Noise", "Rule"]], "title": "Needs Noise, RuleA, or RuleB"}, "Limits": {"any": [["Cost"], ["Noise"]], "title": "Needs Cost and Noise"}})
         self.assertEqual(data and (data["groups"], data["chips"]), ([["Noise", "Rule"]], ["Cost", "Limits"]))
 
+    def test_group(self) -> None:
+        """A group may hold a kind with its needs, and one whose kinds have rows of their own stays there, its kinds apart."""
+        listed = Listed("one_of<kind::Noise, needs<kind::Limits, kind::Cost>>, kind::Cost")
+        self.assertEqual((listed.kinds, listed.groups, listed.needs), (["Noise", "Limits", "Cost"], [["Noise", "Limits"]], {"Limits": [["Cost"]]}))
+        x = library()
+        x.design("one", "StateSpace<T> sys, Opts... opts")
+        for row, groups, apart, chips in (("A", [["Noise", "Limits"]], [], ["Cost"]), ("B", [], [["Noise", "Limits"]], ["Noise", "Limits", "Cost"])):
+            with mock.patch.object(gen_site, "BUILDER_ROW", {"Noise": "A", "Limits": row}):
+                data = gen_site.builder_data(gen_site.Design("one", x.corpus()), listed, LABELS, {})
+            self.assertEqual(data and (data["groups"], data["apart"], data["chips"]), (groups, apart, chips))
+
     def test_matrix(self) -> None:
         """A line for the kinds that need the same, on the designs it names where another takes the kind alone."""
         lines = lambda **lists: needs_lines(list(lists), {d: Listed(s, self.ANY) for d, s in lists.items()}, ["Limits", "Noise", "Cost", "Rule"], LABELS, {"Rule": "a tuning rule"})  # noqa: E731

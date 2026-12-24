@@ -278,6 +278,7 @@
         const open = k => takes(k) && mates(k).every(Boolean);
         const title = (k, said) => open(k) ? said : takes(k) ? D.needs[k].title : "Available only with Ts: delays are discretized with the continuous plant";
         const put = (k, on) => {
+            if (on) (D.apart || []).filter(g => g.includes(k)).flat().forEach(o => o !== k && put(o, false)); // exclude each other from rows of their own: a move's limits and its Times
             const g = D.groups.findIndex(ks => ks.includes(k));
             if (g >= 0) st.pick[g] = on ? k : "";
             else if (on) st.on.add(k);

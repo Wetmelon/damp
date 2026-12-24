@@ -163,7 +163,7 @@ template<typename T, size_t K, typename... D>
 
 /** @brief The options design::trajectory takes, after the move's two ends. */
 using trajectory_options = option_set<
-    needs<kind::Waypoints, kind::Times>, kind::Times, needs<kind::VelocityLimit, kind::AccelerationLimit>, needs<kind::AccelerationLimit, kind::VelocityLimit>,
+    needs<kind::Waypoints, kind::Times>, one_of<kind::Times, needs<kind::VelocityLimit, kind::AccelerationLimit>>, needs<kind::AccelerationLimit, kind::VelocityLimit>,
     needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>, needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>,
     needs<kind::SnapLimit, kind::JerkLimit>>;
 
@@ -187,12 +187,10 @@ enum class MoveProfile : uint8_t { trapezoidal,
                                    scurve,
                                    snap_limited };
 
-/** @brief What is wrong with a call of design::trajectory whose options are each of a kind that it takes. */
+/** @brief What is wrong with a call of design::trajectory whose options pass its list's check (trajectory_options): limits with a time do not. */
 enum class MoveFault : uint8_t {
     none,
     axes,            ///< An entry of a kind or a size that the start's position does not go with
-    limits_and_time, ///< Both limits and a time
-    unmet,           ///< An option without one that it needs: trajectory_options' check has said which
     no_timing,       ///< Neither limits nor a time
     limit_shapes,    ///< Numbers and ColVecs among the limits
     end_past_limits, ///< A derivative at an end that the profile cannot hold
@@ -270,10 +268,6 @@ struct MoveCall {
             Position::kind == EntryKind::unknown || Position::kind == EntryKind::zero || !Start::template fits<kAxes> || !End::template fits<kAxes> || !waypoints_fit<Via, kAxes>
         ) {
             return MoveFault::axes;
-        } else if constexpr (kLimited && kTimed) {
-            return MoveFault::limits_and_time;
-        } else if constexpr (!trajectory_options::met<Opts...>) {
-            return MoveFault::unmet;
         } else if constexpr (!kLimited && !kTimed) {
             return MoveFault::no_timing;
         } else if constexpr (kLimited) {
@@ -300,7 +294,7 @@ struct MoveCall {
     }();
 };
 
-/** @brief The compile-time refusal of a call with the fault @p kFault, but one that its options' check has refused (unmet). */
+/** @brief The compile-time refusal of a call with the fault @p kFault. */
 template<MoveFault kFault>
 consteval void refuse_move() {
     static_assert(
@@ -316,7 +310,6 @@ consteval void refuse_move() {
         "design::trajectory needs to know when: limits for the least time, VelocityLimit{...} and AccelerationLimit{...}, or "
         "Times{...} of your own."
     );
-    static_assert(kFault != MoveFault::limits_and_time, "design::trajectory takes limits, for the least time, or Times, and not both.");
     static_assert(
         kFault != MoveFault::end_past_limits,
         "design::trajectory: an end gives more than the limits can hold. A trapezoidal move holds a position and a velocity, and so does a "

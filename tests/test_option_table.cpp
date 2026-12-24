@@ -133,21 +133,29 @@ inline constexpr bool one_group = (Set::template excludes<First, Rest> && ...) &
 template<typename Set, typename Last>
 inline constexpr bool one_group<Set, Last> = Set::template takes<Last>;
 
-/** @brief @p Entry is a kind with what it needs, detail::needs<kind::A, kind::B, …>. */
+/** @brief How many kinds with what they need, detail::needs<kind::A, kind::B, …>, the entry @p Entry holds: itself, or a group's. */
 template<typename Entry>
-inline constexpr bool is_need = false;
+inline constexpr size_t need_count = 0;
 template<typename... Kinds>
-inline constexpr bool is_need<detail::needs<Kinds...>> = true;
+inline constexpr size_t need_count<detail::needs<Kinds...>> = 1;
+template<typename... Entries>
+inline constexpr size_t need_count<detail::one_of<Entries...>> = (need_count<Entries> + ...);
 
-/** @brief @p Need is one of @p Entries. */
+/** @brief The entry @p Entry is @p Need, or a group that holds it. */
+template<typename Need, typename Entry>
+inline constexpr bool holds_need = std::is_same_v<Need, Entry>;
 template<typename Need, typename... Entries>
-inline constexpr bool among = (std::is_same_v<Need, Entries> || ...);
+inline constexpr bool holds_need<Need, detail::one_of<Entries...>> = (std::is_same_v<Need, Entries> || ...);
+
+/** @brief @p Need is one of @p Entries, or in a group of theirs. */
+template<typename Need, typename... Entries>
+inline constexpr bool among = (holds_need<Need, Entries> || ...);
 
 /** @brief The list @p Set, an option_set, has exactly the entries @p Needs among those that say what a kind needs. */
 template<typename Set, typename... Needs>
 inline constexpr bool needs_exactly = false;
 template<typename... Entries, typename... Needs>
-inline constexpr bool needs_exactly<detail::option_set<Entries...>, Needs...> = (size_t{0} + ... + (is_need<Entries> ? size_t{1} : size_t{0})) == sizeof...(Needs) && (among<Needs, Entries...> && ...);
+inline constexpr bool needs_exactly<detail::option_set<Entries...>, Needs...> = (size_t{0} + ... + need_count<Entries>) == sizeof...(Needs) && (among<Needs, Entries...> && ...);
 
 /** @brief r is held by a target, with integrators, an estimated d, or each on its own outputs. */
 template<typename Set>
@@ -433,6 +441,10 @@ static_assert(!detail::mpc_options::met<Load> && !detail::mpc_options::met<Late>
 static_assert(!detail::kalman_options::met<LoadLimits> && detail::kalman_options::met<LoadLimits, Load> && detail::kalman_options::met<Late>);
 static_assert(!detail::kalman_options::met<LoadLimits, detail::Absent>); // a disturbance model passed on as left out is none
 static_assert(!detail::mhe_options::met<LoadLimits> && detail::mhe_options::met<LoadLimits, Load>);
+static_assert(detail::trajectory_options::excludes<kind::Times, kind::VelocityLimit> && !detail::trajectory_options::excludes<kind::VelocityLimit, kind::AccelerationLimit>);
+static_assert(!detail::trajectory_options::apart<VelocityLimit<>, Times<1>> && !detail::trajectory_options::apart<VelocityLimit<>, AccelerationLimit<>, Times<1>>);
+static_assert(detail::trajectory_options::apart<AccelerationLimit<>, Times<1>> && !detail::trajectory_options::met<AccelerationLimit<>, Times<1>>); // every limit needs the VelocityLimit, so none goes with Times
+static_assert(!detail::trajectory_options::unique<VelocityLimit<>, VelocityLimit<>> && !detail::trajectory_options::unique<Times<1>, Times<2>>);
 static_assert(!detail::trajectory_options::met<VelocityLimit<>> && !detail::trajectory_options::met<AccelerationLimit<>, JerkLimit<>>);
 static_assert(detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, DecelerationLimit<>>);
 static_assert(!detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, SnapLimit<>> && detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, JerkLimit<>, SnapLimit<>>);

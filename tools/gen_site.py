@@ -2144,8 +2144,9 @@ def kind_types(kind: str, c: Corpus, labels: dict[str, str]) -> list[ET.Element]
 
 
 def exclusive_sets(types: dict[str, list], groups: list[list[str]]) -> list[list[str]]:
-    """The sets of option kinds a call takes one type of at most: the groups that exclude each other, then each kind of several types.
-    @p types gives each kind's types."""
+    """The sets of option kinds a call takes one type of at most, each a choice in one row: the groups that exclude each other, but one whose
+    kinds are in several rows of BUILDER_ROWS (a move's Times beside its limits), then each kind of several types. @p types gives each kind's types."""
+    groups = [g for g in groups if len({BUILDER_ROW.get(k, "More") for k in g}) == 1]
     grouped = {k for g in groups for k in g}
     return [[k for k in g if k in types] for g in groups] + [[k] for k in types if k not in grouped and len(types[k]) > 1]
 
@@ -2191,13 +2192,14 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "title": plain_text(brief(f, c)),
         })
     forms.sort(key=lambda f: not f["sampled"])  # the form with Ts first, the builder's default
-    grouped = {k for g in listed.groups for k in g}
+    sets = exclusive_sets({k: v["types"] for k, v in kinds.items()}, listed.groups)
     return {
         "forms": forms,
         "spec": spec,
-        "groups": exclusive_sets({k: v["types"] for k, v in kinds.items()}, listed.groups),
+        "groups": sets,
+        "apart": [g for g in listed.groups if g not in sets],  # in rows of their own, where choosing one takes the others away
         "needs": needs_data(kinds, listed.needs),
-        "chips": [k for k in kinds if k not in grouped and len(kinds[k]["types"]) == 1],
+        "chips": [k for k in kinds if not any(k in g for g in sets)],
         "order": list(kinds),
         "kinds": kinds,
         "rows": list(BUILDER_ROWS),
