@@ -199,8 +199,9 @@ template<size_t NX, typename T>
  *
  * @note Compare with MATLAB®'s pzmap(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] PoleZeroMap<T> pzmap(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] PoleZeroMap<typename Sys::scalar> pzmap(const Sys& sys) {
+    using T = Sys::scalar;
     PoleZeroMap<T> r = pzmap(sys.A);
     const auto     z = transmission_zeros(sys);
     if (z.success) {
@@ -276,8 +277,10 @@ template<typename T>
  * @brief The closed-loop A of the SISO plant @p sys under u = −k y, A − k/(1 + kD)·B C, or nullopt where 1 + kD is lost to
  *        round-off: a closed-loop pole at infinity, from the direct feedthrough
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> closed_loop_a(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T k) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> closed_loop_a(const Sys& sys, typename Sys::scalar k) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const T d = sys.D(0, 0);
     // 1 + k·D is dimensionless: "zero" means lost to round-off in that sum.
     const T den = T{1} + k * d;
@@ -310,11 +313,12 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  *
  * @note Compare with MATLAB®'s r = rlocus(sys, k).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-RootLocusResult<T> rlocus(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  gains
+template<SisoModel Sys>
+RootLocusResult<typename Sys::scalar> rlocus(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& gains
 ) {
+    using T = Sys::scalar;
     RootLocusResult<T> result;
     result.gains.reserve(gains.size());
     result.poles.reserve(gains.size());

@@ -1900,7 +1900,8 @@ FixedGainObserver(const design::ObserverResult<S, T, Spec, Init>&)
     -> FixedGainObserver<detail::fixed_gain_shape(S), T, detail::HeldObserver<detail::design_observer_parts<Spec>>>;
 
 /** @brief From the model and an innovation gain, with the estimate it starts from or not: FixedGainObserver obs{sys, M, design::InitialEstimate{x0}}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const Opts&...) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
+template<StateSpaceModel Sys, typename... Opts>
+FixedGainObserver(const Sys&, const Matrix<Sys::states, Sys::outputs, typename Sys::scalar>&, const Opts&...)
+    -> FixedGainObserver<ObserverShape{.nx = Sys::states, .nu = Sys::inputs, .ny = Sys::outputs}, typename Sys::scalar>;
 
 } // namespace damp

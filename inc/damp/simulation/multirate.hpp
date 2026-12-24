@@ -245,20 +245,24 @@ TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
  * The other arguments and the options are simulate_two_rate's.
  */
 template<
-    size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, typename T, typename Outer, typename Inner, typename Solver,
-    size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, typename... Opts>
-TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    Outer&&                                  outer,
-    std::size_t                              outer_div,
-    Inner&&                                  inner,
-    std::size_t                              inner_div,
-    const Solver&                            fine_solver,
-    T                                        Ts_base,
-    const ColVec<NX, T>&                     x0,
-    const damp::pair<T, T>&                  t_span,
+    StateSpaceModel Sys, typename Outer, typename Inner, typename Solver,
+    size_t          NR = detail::tick_rows<typename Sys::scalar, Outer, typename Sys::scalar, ColVec<Sys::outputs, typename Sys::scalar>>, typename... Opts>
+TwoRateSimulationResult<Sys::states, Sys::inputs, Sys::outputs, NR, typename Sys::scalar> simulate_two_rate_lti(
+    const Sys&                                                    sys,
+    Outer&&                                                       outer,
+    std::size_t                                                   outer_div,
+    Inner&&                                                       inner,
+    std::size_t                                                   inner_div,
+    const Solver&                                                 fine_solver,
+    typename Sys::scalar                                          Ts_base,
+    const ColVec<Sys::states, typename Sys::scalar>&              x0,
+    const damp::pair<typename Sys::scalar, typename Sys::scalar>& t_span,
     const Opts&... opts
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     const auto plant = [&](T /*t*/, const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NX, T> {
         return sys.A * x + sys.B * u;
     };

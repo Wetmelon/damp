@@ -81,7 +81,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - **Breaking:** one name for one thing: a law's filter is `.estimator` in its design's result as on the law, `QPIterations` takes `.max_iterations`, and the maps of a `StateFeedforward` and an `OutputInverse` are private.
-- **Breaking:** the functions on a linear model take one `StateSpaceModel Sys` in place of six sizes, and a result that holds a model is named by its type, `DiscretizationResult<StateSpace<2, 1, 1>>`; the calls do not change.
+- **Breaking:** the functions on a linear model take one `StateSpaceModel Sys` in place of six sizes, and a result that holds a model is named by its type, `DiscretizationResult<StateSpace<2, 1, 1>>`; a call changes only where it spells the sizes.
 - **Breaking:** `Law<kRes, T>` of an MPC holds its QP's data in flash, and in RAM only its memory and the limits that `set_limits` moves: a sixth of the RAM or less on the examples. On a measured state it no longer takes a design assigned to it, which `::Dense` does (#487).
 - **Breaking:** `Law<kRes, T>` of an MHE holds its QP's data in flash too, a ninth of the RAM on the balancer's estimator, and an MHE without a `RecursiveArrival` factors nothing on a tick. A design made at start-up, or one that is assigned to, deploys as `::Dense` (#487).
 - `design::mhe` refuses (`singular`) a design with a window that does not factor while it fills, where its estimator refused those first readings, and one deployed in `float` refuses none of them (#487).

@@ -2030,13 +2030,17 @@ constexpr DesignStatus first_failure(S... statuses) {
  * @brief The continuous stage cost of a design from @p sys at `Ts`: the plant, its outputs and the
  *        disturbance's continuous channel @p Bd_c; off on a discrete plant (@p D plant).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
-[[nodiscard]] constexpr MpcContinuousCost<NX, NU, NY, ND, T> mpc_continuous_cost(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const Matrix<NX, ND, T>&                 Bd_c,
-    T                                        Ts,
-    const damp::array<DelaySplit<T>, NU>&    inputs = {}
+template<Domain D, StateSpaceModel Sys, size_t ND>
+[[nodiscard]] constexpr MpcContinuousCost<Sys::states, Sys::inputs, Sys::outputs, ND, typename Sys::scalar> mpc_continuous_cost(
+    const Sys&                                                        sys,
+    const Matrix<Sys::states, ND, typename Sys::scalar>&              Bd_c,
+    typename Sys::scalar                                              Ts,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::inputs>& inputs = {}
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     MpcContinuousCost<NX, NU, NY, ND, T> out{};
     if constexpr (D == Domain::sampled) {
         out = MpcContinuousCost<NX, NU, NY, ND, T>{.A = sys.A, .B = sys.B, .Bd = Bd_c, .C = sys.C, .D = sys.D, .Ts = Ts, .on = true, .inputs = inputs};
@@ -2180,23 +2184,27 @@ constexpr Matrix<NXL + NU, NY, T> steady_state_of_outputs(const Matrix<NXT, NREF
  *        takes over the horizon on NMP inputs (a DisturbancePreview: every one; 0: none).
  */
 template<
-    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH,
-    size_t NCL, size_t NCLP, size_t NM, typename Held, typename Point = NoPoint, typename Delay = NoDelay>
+    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, StateSpaceModel Sys, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
+    typename Held, typename Point = NoPoint, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto mpc_measured(
-    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
-    T                                                  Ts,
-    const MPCStageCost<NU, NY, T>&                     weights,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& constraints,
-    const MPCTerminalChoice<NY, T>&                    terminal,
-    const damp::optional<size_t>&                      budget,
-    const damp::array<size_t, NUI>&                    integers,
-    const damp::array<size_t, NH>&                     holds,
-    const MPCCoupling<NCL, NCLP, NU, NY, T>&           coupling,
-    const MeasuredDisturbance<NX, NM, T>&              measured,
-    const Held&                                        held,
-    const Point&                                       point = Point{},
-    const Delay&                                       delay = Delay{}
+    const Sys&                                                                     sys,
+    typename Sys::scalar                                                           Ts,
+    const MPCStageCost<Sys::inputs, Sys::outputs, typename Sys::scalar>&           weights,
+    const MPCConstraintSet<Sys::inputs, NXC, NYC, typename Sys::scalar, NDU, NCL>& constraints,
+    const MPCTerminalChoice<Sys::outputs, typename Sys::scalar>&                   terminal,
+    const damp::optional<size_t>&                                                  budget,
+    const damp::array<size_t, NUI>&                                                integers,
+    const damp::array<size_t, NH>&                                                 holds,
+    const MPCCoupling<NCL, NCLP, Sys::inputs, Sys::outputs, typename Sys::scalar>& coupling,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>&              measured,
+    const Held&                                                                    held,
+    const Point&                                                                   point = Point{},
+    const Delay&                                                                   delay = Delay{}
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr size_t   NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
     constexpr size_t   NID = input_delay_states<Delay>;
     constexpr MpcShape S{
@@ -2220,7 +2228,7 @@ template<
         .parts = part_if(point_outputs<Point> > 0, Holds::point),
     };
     using Law = MPCArtifacts<S, T>;
-    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Held, NX, NU, NY, NW, Delay, NM, T>>(), point, held_map_of<NY, T>(held)));
+    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Held, Sys, Delay, NM>>(), point, held_map_of<NY, T>(held)));
     using Result = MPCResult<Law, NoEstimator, Target>;
     const auto m = sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
@@ -2259,29 +2267,33 @@ template<
  *        Absent for none).
  */
 template<
-    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
+    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, StateSpaceModel Sys, typename Filter, typename Spec,
     typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
     typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Absent, typename Start = Absent>
 [[nodiscard]] constexpr auto mpc_estimated_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
-    T                                                  Ts,
-    const MPCStageCost<NU, NY, T>&                     weights,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& constraints,
-    const MPCTerminalChoice<NY, T>&                    terminal,
-    const damp::optional<size_t>&                      budget,
-    const damp::array<size_t, NUI>&                    integers,
-    const damp::array<size_t, NH>&                     holds,
-    const MPCCoupling<NCL, NCLP, NU, NY, T>&           coupling,
-    const Filter&                                      filter,
-    const Spec&                                        spec,
-    const Held&                                        held,
-    const MeasuredDisturbance<NX, NM, T>&              measured,
-    const Point&                                       point = Point{},
-    const Delay&                                       delay = Delay{},
-    const DisturbanceBox&                              disturbance_limits = DisturbanceBox{},
-    const Start&                                       start = Start{}
+    const Sys&                                                                     sys,
+    typename Sys::scalar                                                           Ts,
+    const MPCStageCost<Sys::inputs, Sys::outputs, typename Sys::scalar>&           weights,
+    const MPCConstraintSet<Sys::inputs, NXC, NYC, typename Sys::scalar, NDU, NCL>& constraints,
+    const MPCTerminalChoice<Sys::outputs, typename Sys::scalar>&                   terminal,
+    const damp::optional<size_t>&                                                  budget,
+    const damp::array<size_t, NUI>&                                                integers,
+    const damp::array<size_t, NH>&                                                 holds,
+    const MPCCoupling<NCL, NCLP, Sys::inputs, Sys::outputs, typename Sys::scalar>& coupling,
+    const Filter&                                                                  filter,
+    const Spec&                                                                    spec,
+    const Held&                                                                    held,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>&              measured,
+    const Point&                                                                   point = Point{},
+    const Delay&                                                                   delay = Delay{},
+    const DisturbanceBox&                                                          disturbance_limits = DisturbanceBox{},
+    const Start&                                                                   start = Start{}
 ) {
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>; // the disturbance model's, its walk checked by check_disturbance
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, Sys::process_noises>; // the disturbance model's, its walk checked by check_disturbance
     constexpr size_t NID = input_delay_states<Delay>;
     constexpr size_t NXL = NX + (NID * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
@@ -2296,7 +2308,7 @@ template<
     const auto share = offset_free_share<NY, T>(aim, Absent{}, spec); // the tracked outputs d̂ corrects
     const auto map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
-    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>>(), point, map));
+    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, Sys, Delay, NM>>(), point, map));
     constexpr MpcShape S{
         .nx = NX,
         .nu = NU,
@@ -2360,14 +2372,24 @@ template<
  *        InvariantSet's (none without one), about the operating point @p point (point_of's: an
  *        OperatingPoint, or NoPoint).
  */
-template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Point, typename... Opts>
-[[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Point& point, const Opts&... opts) {
+template<Domain D, size_t NP, size_t NC, StateSpaceModel Sys, typename Point, typename... Opts>
+[[nodiscard]] constexpr auto mpc_with(
+    const Sys&                                                           sys,
+    typename Sys::scalar                                                 Ts,
+    const MPCStageCost<Sys::inputs, Sys::outputs, typename Sys::scalar>& weights,
+    const Point&                                                         point,
+    const Opts&... opts
+) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated ? LawFilter::held : LawFilter::none, Opts...>()
-                             && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>();
+                             && check_disturbance<Sys, kKalman ? Walk::read : Walk::unread, Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Absent, Opts...>, Opts...>;
-    constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
+    constexpr bool   kFilterCount = filter_spec_sized<FilterOption, Sys, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;
     const auto       constraints = constraint_set<NU, T>(opts...);
     const auto       terminal = terminal_choice(weights.Qy, opts...);
@@ -2381,13 +2403,13 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       disturbance_limits = option<kind::DisturbanceLimits>(Absent{}, opts...);                                            // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
         if constexpr (kModelFits) {
-            static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
+            static_cast<void>(check_filter_spec_size<FilterOption, Sys, Opts...>());
         }
         static_cast<void>(point);
         return mpc_measured<D, NP, NC, NT_max, NMP>(sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max, NMP>(
-            noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
+            noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<Sys>(opts...),
             option<kind::Disturbance>(Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Absent{}, opts...)
         );
     } else {

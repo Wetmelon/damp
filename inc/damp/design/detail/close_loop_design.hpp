@@ -107,20 +107,20 @@ consteval bool check_close_loop() {
         );
         return false;
     } else {
-        using Law = law_shape<R>;
+        using Law = law_model_t<R>;
         using Delay = decltype(delays_of(damp::declval<const Opts&>()...));
         constexpr size_t NR = InnerLaw<R>::references;
         constexpr size_t NY = plant_outputs<P>;
-        constexpr size_t NZ = Law::NU - NR;
+        constexpr size_t NZ = Law::inputs - NR;
         constexpr size_t kInnerListed = listed_by<kind::InnerOutputs, Opts...>;
         constexpr bool   kReads = InnerLaw<R>::reads_state;
-        constexpr bool   kInputs = Law::NY == plant_inputs<P>;
+        constexpr bool   kInputs = Law::outputs == plant_inputs<P>;
         constexpr bool   kState = !kReads || NZ == plant_states<P> + delay_states<Delay, plant_inputs<P>, NY>;
         constexpr bool   kOutputs = kReads || NZ == ((kInnerListed > 0) ? kInnerListed : NY);
         constexpr bool   kInnerRead = !kReads || option_count<kind::InnerOutputs, Opts...> == 0;
         constexpr bool   kFeeds = listed_by<kind::DrivenReferences, Opts...> <= NR;
         constexpr bool   kOuterRead = listed_by<kind::OuterOutputs, Opts...> <= NY;
-        constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::NY;
+        constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::outputs;
         constexpr bool   kHeld = point_has_states<P, R>;
         constexpr bool   kPlaced = !kHeld || places_point<P, R, NZ>();
         static_assert(kInputs, "The inner law commands the plant's inputs: its design and the plant given to close_loop have the same number of them.");
@@ -162,7 +162,7 @@ template<typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, ty
 [[nodiscard]] constexpr auto close_loop_lists(ClosedLoopModel<P, R, NX, NF, NM, T, Point>& out, const Opts&... opts) {
     constexpr size_t               NR = InnerLaw<R>::references;
     constexpr size_t               NY = plant_outputs<P>;
-    constexpr size_t               NZ = law_shape<R>::NU - NR;
+    constexpr size_t               NZ = law_model_t<R>::inputs - NR;
     constexpr size_t               kDriven = listed_by<kind::DrivenReferences, Opts...>;
     constexpr size_t               kMeasured = listed_by<kind::OuterOutputs, Opts...>;
     constexpr size_t               kRead = listed_by<kind::InnerOutputs, Opts...>;

@@ -291,8 +291,8 @@ TEST_SUITE("Disturbance models") {
         static_assert(outputs_listed<design::OutputDisturbance<2>> == 2);
         static_assert(disturbance_states<design::PlantDisturbance<>, 2, 3, 4> == 4);
         static_assert(disturbance_states<design::CustomDisturbance<5, 3, 1>, 2, 3, 4> == 1);
-        static_assert(design::detail::disturbance_states_in<5, 2, 3, 4, design::KalmanNoise<4, 3>, design::OutputDisturbance<>> == 3);
-        static_assert(design::detail::disturbance_states_in<5, 2, 3, 4, design::KalmanNoise<4, 3>> == 0);
+        static_assert(design::detail::disturbance_states_in<StateSpace<5, 2, 3, double, 4, 3>, design::KalmanNoise<4, 3>, design::OutputDisturbance<>> == 3);
+        static_assert(design::detail::disturbance_states_in<StateSpace<5, 2, 3, double, 4, 3>, design::KalmanNoise<4, 3>> == 0);
     }
 
     TEST_CASE("the controlled outputs: the listed ones, checked, or all") {
@@ -314,9 +314,9 @@ TEST_SUITE("Disturbance models") {
         static_assert(walk_fits<design::InputDisturbance<>, 2, double> && walk_fits<design::InputDisturbance<0, 2>, 2, double>);
         static_assert(!walk_fits<design::InputDisturbance<0, 1>, 2, double> && !walk_fits<design::InputDisturbance<0, 2, float>, 2, double>);
         //! A walk given where nothing reads it is checked for its size only; one where a Kalman filter reads it is required.
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::unread, design::InputDisturbance<>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read, design::InputDisturbance<0, 1>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read>()); // no disturbance model
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::unread, design::InputDisturbance<>>());
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::read, design::InputDisturbance<0, 1>>());
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::read>()); // no disturbance model
     }
 }
 

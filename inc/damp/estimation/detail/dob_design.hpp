@@ -231,9 +231,11 @@ template<size_t N, typename T>
  *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts by ZOH), its z⁻¹
  *        polynomials with the one-sample delay removed, the Q filter of NQ sections, then the kernel
  */
-template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
-constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T>
-dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const DOBSpec<T>& spec, const Opts&... opts) {
+template<size_t NQ, Domain D, SisoModel Sys, typename... Opts>
+constexpr DOBResult<Sys::states, Sys::states + 1, 1, NQ + 1, typename Sys::scalar>
+dob_with(const Sys& sys, typename Sys::scalar Ts, const DOBSpec<typename Sys::scalar>& spec, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     dob_options::check<Opts...>();
     using Result = DOBResult<NX, NX + 1, 1, NQ + 1, T>;
     const auto m = sampled_model(sys, Ts, D);
@@ -274,8 +276,10 @@ using dob_spec = spec_set<kind::DOBSpec>;
  * @brief design::dob once the spec in its slot is read: a DOBSpec, in the
  *        plant's scalar. Anything else there, bare braces included, does not compile.
  */
-template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+template<size_t NQ, Domain D, SisoModel Sys, typename Spec, typename... Opts>
+constexpr DOBResult<Sys::states, Sys::states + 1, 1, NQ + 1, typename Sys::scalar> dob_spec_of(const Sys& sys, typename Sys::scalar Ts, const Spec& spec, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if constexpr (!dob_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);

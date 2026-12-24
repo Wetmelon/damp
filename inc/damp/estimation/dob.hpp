@@ -397,8 +397,8 @@ struct [[nodiscard]] DOBResult {
  * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
  * @see "Robust Motion Control by Disturbance Observer" (Ohnishi et al., 1996)
  */
-template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
+template<size_t NQ = 1, SisoModel Sys, typename Spec = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto dob(const Sys& plant, typename Sys::scalar Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     static_assert(NQ >= 1, "design::dob<NQ>: Q has at least one section.");
     return detail::dob_spec_of<NQ, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -419,9 +419,10 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Sp
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete.
  */
-template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
+template<size_t NQ = 1, SisoModel Sys, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr auto dob(const Sys& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+    using T = Sys::scalar;
     static_assert(NQ >= 1, "design::dob<NQ>: Q has at least one section.");
     return detail::dob_spec_of<NQ, detail::Domain::plant>(sys, T{0}, spec, opts...);
 }

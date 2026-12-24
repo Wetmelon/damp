@@ -206,12 +206,13 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 
 ## A result that holds a model is named by the model's type
 
-A call does not change. Only code that writes one of these types out does, such as a member that holds the result.
+A call does not change, unless it spells the sizes as template arguments. Code that writes one of these types out changes too, such as a member that holds the result.
 
 | 0.7 | 0.8 |
 | --- | --- |
 | `DiscretizationResult<2, 1, 1>`, and `StateScaling`, `StateTransformResult`, `StaircaseFormResult`, `design::BalancedRealizationResult`, and `design::MinimalRealizationResult` | `DiscretizationResult<StateSpace<2, 1, 1>>`, and the same for each |
 | `design::BalancedReductionResult<2, 1, 1>`, a model reduced to two states | `design::BalancedReductionResult<2, StateSpace<3, 1, 1>>`, with the type of the model it was reduced from |
+| `matlab::estim<2, 1, 1>(sys, L)`, `analysis::norm_h2<2, 1, 1>(sys)`, and any other function on a `StateSpace` with its sizes spelled | `matlab::estim(sys, L)` and `analysis::norm_h2(sys)`: they come from the model |
 
 ## The weights and the noise per step are the design's own step
 

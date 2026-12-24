@@ -327,8 +327,11 @@ constexpr MinimalRealizationResult<Sys> feedthrough_only(const Sys& sys) {
  * (A_c, C_c) = (U_cᵀ·A·U_c, C·U_c) in the leading n coordinates; the dual staircase on
  * (A_cᵀ, C_cᵀ) stays inside them because the padding is zero.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto observable_part(const StateSpace<NX, NU, NY, T, NW, NV>& bal, const Matrix<NX, NX, T>& Uc, size_t n, T tol) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr auto observable_part(const Sys& bal, const Matrix<Sys::states, Sys::states, typename Sys::scalar>& Uc, size_t n, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     const Matrix<NX, NX, T> Ac_pad = restrict_A(bal.A, Uc, n);
     const Matrix<NY, NX, T> Cc_pad = restrict_C(bal.C, Uc, n);
     return stability::detail::controllable_subspace(Matrix<NX, NX, T>(Ac_pad.transpose()), Matrix<NX, NY, T>(Cc_pad.transpose()), tol);

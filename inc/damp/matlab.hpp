@@ -826,8 +826,11 @@ template<size_t N, typename T>
  * @param L   Estimator gain
  * @return Estimator StateSpace<NX, NY, NX> (input y, output x̂), with sys.Ts
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr StateSpace<NX, NY, NX, T> estim(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NY, T>& L) noexcept {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr StateSpace<Sys::states, Sys::outputs, Sys::states, typename Sys::scalar>
+estim(const Sys& sys, const Matrix<Sys::states, Sys::outputs, typename Sys::scalar>& L) noexcept {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     return StateSpace{
         .A = sys.A - (L * sys.C),
         .B = L,
@@ -1451,8 +1454,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  *
  * @note Compare with MATLAB®'s pidtune(sys, 'PID', wc).
  */
-template<size_t NX, typename T = double>
-[[nodiscard]] constexpr damp::optional<design::PIDGains<T>> pidtune(const StateSpace<NX, 1, 1, T>& sys, T wc) noexcept {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<design::PIDGains<typename Sys::scalar>> pidtune(const Sys& sys, typename Sys::scalar wc) noexcept {
+    using T = Sys::scalar;
     const auto tuned = design::detail::loop_shape(sys, design::detail::LoopSpec<T>{.crossover = wc});
     if (!tuned.success) {
         return damp::nullopt;

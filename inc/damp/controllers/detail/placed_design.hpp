@@ -123,17 +123,19 @@ consteval bool check_gain_spec_size() {
  *         for a pole that is not finite and the placement kernel's (not_placeable, singular), for a given
  *         gain given_gain_on's (invalid_parameter, not_stabilizable, not_converged)
  */
-template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename In>
+template<typename Result, Domain D, size_t NI, StateSpaceModel Sys, typename Spec, typename In>
 [[nodiscard]] constexpr Result placed_or_given_law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                      sys,
-    T                                                             Ts,
-    const Spec&                                                   spec,
-    const Matrix<NI, NY, T>&                                      Ci,
-    const In&                                                     delay,
-    const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T>* model = nullptr
+    const Sys&                                            sys,
+    typename Sys::scalar                                  Ts,
+    const Spec&                                           spec,
+    const Matrix<NI, Sys::outputs, typename Sys::scalar>& Ci,
+    const In&                                             delay,
+    const sampled_model_t<Sys, In>*                       model = nullptr
 ) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     constexpr size_t NID = input_delay_states<In>;
-    constexpr size_t NXL = NX + (NID * NU); // the law's model: the plant, then the delay states
+    constexpr size_t NXL = Sys::states + (NID * NU); // the law's model: the plant, then the delay states
     constexpr size_t NK = NXL + NI;
     constexpr bool   kGiven = is_given_gain<Spec>;
     const auto       gain_on = [&](const auto& law) { // on the model, in the law's domain
@@ -174,7 +176,7 @@ template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, 
         const auto im = integral_model(m.law.A, m.law.B, m.law.C, m.law.D, Ci, h); // as the LQ design's
         law.A = im.A;
         law.B = im.B;
-        out.integral = IntegralDesign<NI, NXL, NU, NY, T>{Ci, Ci * m.law.C, Ci * m.law.D, h};
+        out.integral = IntegralDesign<NI, NXL, NU, Sys::outputs, T>{Ci, Ci * m.law.C, Ci * m.law.D, h};
     }
     const auto gain = gain_on(law);
     out.K = gain.K;

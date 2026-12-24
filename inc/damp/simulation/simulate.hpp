@@ -764,14 +764,18 @@ SimulationResult<NX, NU, NY, T> simulate_state_feedback(
  * @param x0         Initial state
  * @param t_span     {t0, tf}
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Controller, typename Solver>
-SimulationResult<NX, NU, NY, T> simulate_lti(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    Controller&&                             controller,
-    const Solver&                            solver,
-    const ColVec<NX, T>&                     x0,
-    const damp::pair<T, T>&                  t_span
+template<StateSpaceModel Sys, typename Controller, typename Solver>
+SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> simulate_lti(
+    const Sys&                                                    sys,
+    Controller&&                                                  controller,
+    const Solver&                                                 solver,
+    const ColVec<Sys::states, typename Sys::scalar>&              x0,
+    const damp::pair<typename Sys::scalar, typename Sys::scalar>& t_span
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     // Specialized path so y can include D·u (the generic simulate() output map
     // is y = f(x) only).
     ColVec<NU, T> u_current{};
@@ -830,21 +834,23 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
  * @param t_span       {t0, tf}
  * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint
  */
-template<size_t NX, size_t NW, size_t NV, typename T, typename Controller, typename Solver, typename... Opts>
-SimulationResult<NX, 1, 1, T> simulate_lti_siso(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    Controller&                            controller,
-    T                                      r,
-    const Solver&                          fine_solver,
-    T                                      Ts,
-    const ColVec<NX, T>&                   x0,
-    const damp::pair<T, T>&                t_span,
+template<SisoModel Sys, typename Controller, typename Solver, typename... Opts>
+SimulationResult<Sys::states, 1, 1, typename Sys::scalar> simulate_lti_siso(
+    const Sys&                                                    sys,
+    Controller&                                                   controller,
+    typename Sys::scalar                                          r,
+    const Solver&                                                 fine_solver,
+    typename Sys::scalar                                          Ts,
+    const ColVec<Sys::states, typename Sys::scalar>&              x0,
+    const damp::pair<typename Sys::scalar, typename Sys::scalar>& t_span,
     const Opts&... opts
 )
-    requires requires(Controller& c, T a, T b) {
-        { c.step(a, b) } -> std::convertible_to<T>;
+    requires requires(Controller& c, typename Sys::scalar a, typename Sys::scalar b) {
+        { c.step(a, b) } -> std::convertible_to<typename Sys::scalar>;
     }
 {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     auto plant = [&](T /*t*/, const ColVec<NX, T>& x, const ColVec<1, T>& u) -> ColVec<NX, T> {
         return sys.A * x + sys.B * u;
     };
@@ -940,13 +946,17 @@ SimulationResult<NX, NU, NY, T> simulate_discrete_nonlinear(
  * @param x0         Initial state
  * @param n_steps    Number of time steps to simulate
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Controller>
-SimulationResult<NX, NU, NY, T> simulate_discrete(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    Controller&&                             controller,
-    const ColVec<NX, T>&                     x0,
-    size_t                                   n_steps
+template<StateSpaceModel Sys, typename Controller>
+SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> simulate_discrete(
+    const Sys&                                       sys,
+    Controller&&                                     controller,
+    const ColVec<Sys::states, typename Sys::scalar>& x0,
+    size_t                                           n_steps
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     SimulationResult<NX, NU, NY, T> sim;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         sim.success = false; // no time domain: no time labels

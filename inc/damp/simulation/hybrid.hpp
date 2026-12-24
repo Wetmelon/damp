@@ -122,11 +122,11 @@ struct HybridEventAction {
 
 namespace detail {
 
-template<size_t NX, size_t NU, size_t NY, typename T>
-constexpr ColVec<NY, T> output_of(
-    const StateSpace<NX, NU, NY, T>& sys,
-    const ColVec<NX, T>&             x,
-    const ColVec<NU, T>&             u
+template<StateSpaceModel Sys>
+constexpr ColVec<Sys::outputs, typename Sys::scalar> output_of(
+    const Sys&                                       sys,
+    const ColVec<Sys::states, typename Sys::scalar>& x,
+    const ColVec<Sys::inputs, typename Sys::scalar>& u
 ) {
     return sys.C * x + sys.D * u;
 }
@@ -180,17 +180,19 @@ template<size_t NModes, size_t NX, size_t NU, size_t NY, typename T>
  * @brief Advances @p x over the interval from @p t to @p t_next in the mode @p sys, the input @p u held, recording every
  *        h_fine inside it under LogPolicy::FixedStride; false where the fine steps' ZOH map fails
  */
-template<size_t NX, size_t NU, size_t NY, typename T>
+template<StateSpaceModel Sys>
 [[nodiscard]] bool advance_interval(
-    HybridSimulationResult<NX, NU, NY, T>& tr,
-    const StateSpace<NX, NU, NY, T>&       sys,
-    std::size_t                            mode,
-    ColVec<NX, T>&                         x,
-    const ColVec<NU, T>&                   u,
-    T                                      t,
-    T                                      t_next,
-    const HybridSimulationOptions<T>&      options
+    HybridSimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar>& tr,
+    const Sys&                                                                            sys,
+    std::size_t                                                                           mode,
+    ColVec<Sys::states, typename Sys::scalar>&                                            x,
+    const ColVec<Sys::inputs, typename Sys::scalar>&                                      u,
+    typename Sys::scalar                                                                  t,
+    typename Sys::scalar                                                                  t_next,
+    const HybridSimulationOptions<typename Sys::scalar>&                                  options
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const Exact<NX, T> exact{};
     if (options.log != LogPolicy::FixedStride || !damp::finite_positive(options.h_fine)) {
         x = exact_step(exact, sys.A, sys.B, x, u, t_next - t);
@@ -198,7 +200,7 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     }
     // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
     // share one CachedZoh; a shorter final remainder uses Exact.
-    const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, options.h_fine);
+    const auto zoh = CachedZoh<NX, Sys::inputs, T>::from(sys.A, sys.B, options.h_fine);
     if (!zoh.success) {
         return false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
     }
@@ -350,14 +352,15 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
  *
  * Host helper for piecewise-Exact SILs (also used by unit tests).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-ColVec<NX, T> exact_lti_step(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const ColVec<NX, T>&                     x,
-    const ColVec<NU, T>&                     u,
-    T                                        h
+template<StateSpaceModel Sys>
+ColVec<Sys::states, typename Sys::scalar> exact_lti_step(
+    const Sys&                                       sys,
+    const ColVec<Sys::states, typename Sys::scalar>& x,
+    const ColVec<Sys::inputs, typename Sys::scalar>& u,
+    typename Sys::scalar                             h
 ) {
-    Exact<NX, T> exact{};
+    using T = Sys::scalar;
+    Exact<Sys::states, T> exact{};
     return detail::exact_step(exact, sys.A, sys.B, x, u, h);
 }
 
@@ -380,25 +383,26 @@ ColVec<NX, T> exact_lti_step(
  *                 i.e. resolved to a few ULPs of the segment's own time scale.
  * @param max_iter Bisection cap.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename G>
-[[nodiscard]] T locate_zero_crossing_exact(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const ColVec<NX, T>&                     x0,
-    const ColVec<NU, T>&                     u,
-    T                                        t0,
-    T                                        t1,
-    G&&                                      g,
-    T                                        tol = T{0},
-    int                                      max_iter = 200
+template<StateSpaceModel Sys, typename G>
+[[nodiscard]] typename Sys::scalar locate_zero_crossing_exact(
+    const Sys&                                       sys,
+    const ColVec<Sys::states, typename Sys::scalar>& x0,
+    const ColVec<Sys::inputs, typename Sys::scalar>& u,
+    typename Sys::scalar                             t0,
+    typename Sys::scalar                             t1,
+    G&&                                              g,
+    typename Sys::scalar                             tol = typename Sys::scalar{0},
+    int                                              max_iter = 200
 ) {
+    using T = Sys::scalar;
     // Sign tests, not products: ga·gb under/overflows for tiny or huge g.
     const auto same_side = [](T a, T b) { return (a > T{0} && b > T{0}) || (a < T{0} && b < T{0}); };
     const T    t_tol = (tol > T{0}) ? tol : T{4} * eps<T>() * damp::max(damp::abs(t0), damp::abs(t1));
 
-    Exact<NX, T> exact{};
-    T            ta = t0;
-    T            tb = t1;
-    const T      ga = g(x0);
+    Exact<Sys::states, T> exact{};
+    T                     ta = t0;
+    T                     tb = t1;
+    const T               ga = g(x0);
     if (same_side(ga, g(detail::exact_step(exact, sys.A, sys.B, x0, u, t1 - t0)))) {
         return t1; // no sign change — return endpoint
     }

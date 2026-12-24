@@ -727,14 +727,16 @@ struct LoopReadings {
 };
 
 /** @brief What the law of the design @p R reads of the plant @p sys, @p NZ readings: the state where it reads its model's (InnerLaw::reads_state), else every output. */
-template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr LoopReadings<NZ, NX, NU, T> loop_readings(const StateSpace<NX, NU, NY, T>& sys) {
-    LoopReadings<NZ, NX, NU, T> out{};
+template<typename R, size_t NZ, StateSpaceModel Sys>
+[[nodiscard]] constexpr LoopReadings<NZ, Sys::states, Sys::inputs, typename Sys::scalar> loop_readings(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    LoopReadings<NZ, NX, Sys::inputs, T> out{};
     if constexpr (InnerLaw<R>::reads_state) {
         static_assert(NZ == NX, "The law reads the state of its model: give loop_margins the plant it was designed on and the same InputDelay.");
         out.S = Matrix<NZ, NX, T>::identity();
     } else {
-        static_assert(NZ == NY, "The law reads another number of outputs than the plant has: give loop_margins the plant it was designed on.");
+        static_assert(NZ == Sys::outputs, "The law reads another number of outputs than the plant has: give loop_margins the plant it was designed on.");
         out.S = sys.C;
         out.F = sys.D;
     }
@@ -875,8 +877,10 @@ margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLa
  * not agree (plant_at_inner_period) or a continuous law is given a discrete plant, a delay, or a filter,
  * and with margins_of_loop's statuses.
  */
-template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-constexpr LoopMarginsResult<NU, T> margins_on_plant(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const R& res, const Opts&... opts) {
+template<typename R, StateSpaceModel Sys, typename... Opts>
+constexpr LoopMarginsResult<Sys::inputs, typename Sys::scalar> margins_on_plant(const Sys& sys, const R& res, const Opts&... opts) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     using Out = LoopMarginsResult<NU, T>;
     if (!res.success) {
         return refused<Out>(res.status);
@@ -888,7 +892,7 @@ constexpr LoopMarginsResult<NU, T> margins_on_plant(const StateSpace<NX, NU, NY,
         if (kSampled || sys.Ts != T{0}) {
             return refused<Out>(DesignStatus::invalid_sample_time);
         }
-        return margins_of_loop(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, res, law);
+        return margins_of_loop(StateSpace<Sys::states, NU, Sys::outputs, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, res, law);
     }
     const auto sampled = plant_at_inner_period(sys, Ts, opts...);
     if (sampled.status != DesignStatus::ok) {
@@ -938,15 +942,18 @@ template<size_t NU, typename T, typename R, typename Measure, typename... Opts>
  * @brief The design @p res as its options @p opts ask (required_by), its margins measured on the
  *        plant @p sys with the delays among @p opts (margins_on_plant)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename R, typename... Opts>
-[[nodiscard]] constexpr required_t<R, NU, T, Opts...> required(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const R& res, const Opts&... opts) {
+template<StateSpaceModel Sys, typename R, typename... Opts>
+[[nodiscard]] constexpr required_t<R, Sys::inputs, typename Sys::scalar, Opts...> required(const Sys& sys, const R& res, const Opts&... opts) {
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if constexpr (option_count<kind::Require, Opts...> == 0) {
         static_cast<void>(sys);
         (static_cast<void>(opts), ...);
         return res;
     } else {
-        constexpr size_t NZ = law_shape<R>::NU - InnerLaw<R>::references;
-        constexpr bool   kFits = law_shape<R>::NY == NU && (InnerLaw<R>::reads_state || NZ == NY); // else the design refused its call at compile time
+        constexpr size_t NZ = law_model_t<R>::inputs - InnerLaw<R>::references;
+        constexpr bool   kFits = law_model_t<R>::outputs == NU && (InnerLaw<R>::reads_state || NZ == NY); // else the design refused its call at compile time
         if constexpr (!kFits) {
             WithMargins<R, NU, T> out{};
             static_cast<R&>(out) = res;
@@ -1042,8 +1049,8 @@ consteval bool check_loop_margins() {
         );
         return false;
     } else {
-        constexpr bool kInputs = law_shape<R>::NY == plant_inputs<P>;
-        constexpr bool kScalar = damp::is_same_v<typename law_shape<R>::T, plant_scalar_t<P>>;
+        constexpr bool kInputs = law_model_t<R>::outputs == plant_inputs<P>;
+        constexpr bool kScalar = damp::is_same_v<typename law_model_t<R>::scalar, plant_scalar_t<P>>;
         static_assert(kInputs, "The law commands the plant's inputs: its design and the plant given to loop_margins have the same number of them.");
         constexpr bool kFilter = filter_on_reading<R, plant_outputs<P>, Opts...>;
         static_assert(kScalar, "The design and the plant given to loop_margins are in the same scalar: convert one, res.as<U>() or the plant's.");
@@ -1085,7 +1092,7 @@ consteval bool check_fopdt_margins() {
         );
         return false;
     } else {
-        constexpr bool kScalar = damp::is_same_v<typename law_shape<R>::T, T>;
+        constexpr bool kScalar = damp::is_same_v<typename law_model_t<R>::scalar, T>;
         static_assert(kScalar, "The design and the FOPDT given to loop_margins are in the same scalar: convert one, res.as<U>() or the model's.");
         loop_margins_options::check<Opts...>();
         return kScalar;
