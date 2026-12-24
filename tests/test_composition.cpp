@@ -4,21 +4,31 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "damp/backend.hpp"
+#include "damp/controllers/actuator_map.hpp"
+#include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/detail/composite.hpp"
+#include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/detail/limit_options.hpp"
+#include "damp/design/margins.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
+#include "damp/estimation/dob.hpp"
 #include "damp/filters/differentiator.hpp"
+#include "damp/filters/iir_design.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/identification/rls.hpp"
@@ -546,5 +556,106 @@ TEST_SUITE("Composite laws") {
         const T                           y = static_cast<T>(0.1);
         law.track(static_cast<T>(0.6), r, y);
         CHECK(static_cast<double>(law.step(r, y)) == doctest::Approx(0.6).epsilon(1e-5));
+    }
+}
+
+// A design with a Require holds the margins it met beside the law's design: an operator takes the design alone.
+namespace {
+
+constexpr double          kReqTs = 0.01;
+constexpr StateSpace      kReqLag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+constexpr design::Require kReq{.phase_margin = 1.0};
+constexpr auto            kReqSmooth = design::lowpass_2nd({.cutoff = 10.0}, kReqTs);
+constexpr auto            kReqDob = design::dob(kReqLag, kReqTs, design::DOBSpec{.bandwidth = 5.0});
+constexpr auto            kReqIntegral = design::IntegralAction{.Q = 50.0}; // not in the lambda, where clang does not deduce it
+
+// Each family that takes a Require, designed with the options given.
+constexpr auto pi_of = [](const auto&... req) { return design::pid(kReqLag, kReqTs, design::LoopShape{.crossover = 3.0}, req...); };
+constexpr auto lqg_of = [](const auto&... req) {
+    return design::state_feedback(kReqLag, kReqTs, design::LQRCost{.Q = 20.0, .R = 0.1}, design::KalmanNoise{.Q = 1e-2, .R = 1e-4}, kReqIntegral, req...);
+};
+constexpr auto mpc_of = [](const auto&... req) {
+    return design::mpc<10, 2>(kReqLag, kReqTs, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-2, .R = 1e-4}, design::InputDisturbance{.walk = 1.0}, req...);
+};
+constexpr auto adrc_of = [](const auto&... req) { return design::adrc(kReqLag, kReqTs, design::ADRCSpec{.bandwidth = 3.0, .observer_bandwidth = 15.0}, req...); };
+constexpr auto lead_lag_of = [](const auto&... req) { return design::lead_lag(kReqLag, kReqTs, design::LeadLagSpec{.phase_boost = 45.0, .crossover = 1.0, .dc_gain_boost = 10.0}, req...); };
+constexpr auto smith_of = [](const auto&... req) {
+    return design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, kReqTs, design::InputDelay<20>{0.1}, design::SIMC{.tau_c = 0.2}, req...);
+};
+
+constexpr auto prefiltered = [](const auto& law) { return design::prefilter(law, kReqSmooth); };
+constexpr auto filtered = [](const auto& law) { return design::series(law, kReqSmooth); };
+constexpr auto mapped = [](const auto& law) { return design::actuator_map(law, design::DeadZone{.lower = -0.1, .upper = 0.1}); };
+constexpr auto observed = [](const auto& law) { return design::augment(law, kReqDob); };
+constexpr auto fed = [](const auto& law) { return design::feedforward(law, 1.0); };
+constexpr auto beside_a_pi = [](const auto& term) { return design::augment(pi_of(), term); };
+constexpr auto tabled = [](const auto& law) { return design::schedule({0.0, 1.0}, [&](double) { return law; }); };
+
+// Whether the operator gives one type for the family's design with a Require and without.
+template<typename Op, typename Family>
+consteval bool one_type(Op op, Family of) {
+    return damp::is_same_v<decltype(op(of(kReq))), decltype(op(of()))>;
+}
+
+// Runs the operator on the design with a Require and on the one without: one type, and one command, tick by tick.
+template<auto Op, auto Family>
+void check_same_law() {
+    static constexpr auto kWith = Op(Family(kReq));
+    static constexpr auto kPlain = Op(Family());
+    static_assert(damp::is_same_v<decltype(kWith), decltype(kPlain)>);
+    static_assert(kWith.success && kPlain.success);
+    Law<kWith, double>  with;
+    Law<kPlain, double> plain;
+    for (int k = 0; k < 40; ++k) {
+        const double r = (k < 20) ? 1.0 : -0.5;
+        const double y = 0.01 * k;
+        const double u = with.step(r, y);
+        CHECK(damp::abs(u) > 0.0);
+        CHECK(damp::test::within_ulps(u, plain.step(r, y), 8.0, 10.0)); // of the terms, up to 10, which cancel in a sum
+    }
+}
+
+} // namespace
+
+TEST_SUITE("Composites of a design with a Require") {
+    TEST_CASE("design::prefilter: every family's law, and its commands") {
+        static_assert(one_type(prefiltered, lqg_of) && one_type(prefiltered, mpc_of) && one_type(prefiltered, adrc_of));
+        static_assert(one_type(prefiltered, lead_lag_of) && one_type(prefiltered, smith_of));
+        check_same_law<prefiltered, pi_of>();
+    }
+
+    TEST_CASE("design::series: every family's law, and its commands") {
+        static_assert(one_type(filtered, lqg_of) && one_type(filtered, mpc_of) && one_type(filtered, adrc_of));
+        static_assert(one_type(filtered, lead_lag_of) && one_type(filtered, smith_of));
+        check_same_law<filtered, pi_of>();
+    }
+
+    TEST_CASE("design::actuator_map: every family's law, and its commands") {
+        static_assert(one_type(mapped, lqg_of) && one_type(mapped, mpc_of) && one_type(mapped, adrc_of));
+        static_assert(one_type(mapped, lead_lag_of) && one_type(mapped, smith_of));
+        check_same_law<mapped, pi_of>();
+    }
+
+    TEST_CASE("design::augment: every family's law it takes, and a lead-lag as its term") {
+        static_assert(one_type(observed, lqg_of) && one_type(observed, adrc_of) && one_type(observed, lead_lag_of) && one_type(observed, smith_of));
+        check_same_law<observed, pi_of>();
+        check_same_law<beside_a_pi, lead_lag_of>();
+    }
+
+    TEST_CASE("design::feedforward: every family's law it takes, and its commands") {
+        static_assert(one_type(fed, lqg_of) && one_type(fed, adrc_of) && one_type(fed, lead_lag_of) && one_type(fed, smith_of));
+        check_same_law<fed, pi_of>();
+    }
+
+    TEST_CASE("design::schedule: every family's table it takes, and its commands") {
+        static_assert(one_type(tabled, lqg_of) && one_type(tabled, mpc_of) && one_type(tabled, adrc_of));
+        check_same_law<tabled, pi_of>();
+    }
+
+    TEST_CASE("a Require the loop misses fails the composite with its status") {
+        static constexpr auto kMissed = design::prefilter(pi_of(design::Require{.phase_margin = 170.0}), kReqSmooth);
+        static_assert(!kMissed.success && kMissed.status == design::DesignStatus::margins_not_met);
+        static constexpr auto kTable = tabled(pi_of(design::Require{.phase_margin = 170.0}));
+        static_assert(!kTable.success && kTable.status == design::DesignStatus::margins_not_met);
     }
 }

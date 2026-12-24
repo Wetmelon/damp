@@ -163,8 +163,9 @@ using series_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation
  * @see "Modern Anti-windup Synthesis" (Zaccarian & Teel, 2011): the correction as a feedback loop of its own
  */
-template<typename Inner, typename FilterDesign, typename... Opts>
-[[nodiscard]] constexpr auto series(const Inner& law, const FilterDesign& filter, const Opts&... opts) {
+template<typename LawDesign, typename FilterDesign, typename... Opts>
+[[nodiscard]] constexpr auto series(const LawDesign& law, const FilterDesign& filter, const Opts&... opts) {
+    using Inner = detail::design_alone_t<LawDesign>;
     constexpr bool kLaw = detail::one_command<Inner>;
     constexpr bool kFilter = detail::signal_filter_design<FilterDesign>;
     detail::check_map_last<Inner>();
@@ -180,7 +181,7 @@ template<typename Inner, typename FilterDesign, typename... Opts>
         const auto f = detail::signal_filter(filter);
 
         SeriesResult<T, Inner, FilterDesign> out{
-            .law = law,
+            .law = detail::design_alone(law),
             .filter = filter,
             .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)},
             .dc_gain = static_cast<T>(f.dc),

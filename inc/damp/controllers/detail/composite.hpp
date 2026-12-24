@@ -57,6 +57,16 @@ concept composite_result = requires(const R& res) {
 template<typename R, size_t I>
 using part_design_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().template part<I>())>;
 
+/** @brief The design @p r as a composite or a table holds it, what a Law runs: without the margins it met, one designed with a Require. */
+template<typename R>
+[[nodiscard]] constexpr const design_type_of<R>::type& design_alone(const R& r) {
+    return r;
+}
+
+/** @brief The type of design_alone's of @p R. */
+template<typename R>
+using design_alone_t = design_type_of<R>::type;
+
 /** @brief A part the design leaves out: its result and its runtime at once, empty, so it takes no RAM and no code. */
 struct NoPart {
     static constexpr bool                 success = true;                    ///< There is nothing to fail
@@ -797,6 +807,8 @@ inline constexpr bool reference_about_point = !damp::is_same_v<decltype(referenc
 namespace design::detail {
 using ::damp::detail::cascade_design;
 using ::damp::detail::commands_of;
+using ::damp::detail::design_alone;
+using ::damp::detail::design_alone_t;
 using ::damp::detail::design_type;
 using ::damp::detail::explicit_design;
 using ::damp::detail::has_actuator_map;

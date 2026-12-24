@@ -26,16 +26,6 @@ namespace detail {
 
 // ---- a law's design ---------------------------------------------------------------------
 
-/** @brief The design @p r a Law runs: without the margins it met, one designed with a Require. */
-template<typename R>
-[[nodiscard]] constexpr const design_type_of<R>::type& design_alone(const R& r) {
-    return r;
-}
-
-/** @brief The type of design_alone's of @p R. */
-template<typename R>
-using design_alone_t = design_type_of<R>::type;
-
 /** @brief What a law's tick takes after its reference: how many arguments, and which of them its reference is compared with. */
 struct TickArguments {
     size_t count{1};       ///< How many: the measurement alone, or more, as a measured disturbance ahead of it
@@ -277,8 +267,6 @@ template<size_t I, typename First, typename... Rest>
 
 namespace design::detail {
 using ::damp::detail::command_about_point;
-using ::damp::detail::design_alone;
-using ::damp::detail::design_alone_t;
 using ::damp::detail::one_tracked_map;
 using ::damp::detail::points_agree;
 using ::damp::detail::reads_state;

@@ -120,7 +120,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
 template<typename U, size_t NP, typename F, typename... Opts>
 [[nodiscard]] constexpr auto schedule(const U (&points)[NP], F&& design_fn, const Opts&... opts) {
     using P = damp::conditional_t<damp::is_integral_v<U>, double, U>; // {0, 500, 1000} are numbers too
-    using Design = damp::remove_cvref_t<decltype(design_fn(static_cast<P>(points[0])))>;
+    using Design = detail::design_alone_t<damp::remove_cvref_t<decltype(design_fn(static_cast<P>(points[0])))>>;
     static_assert(detail::schedulable_design<Design>,
                   "design::schedule: this design has no scheduled law. The designs scheduled are design::pid, design::state_feedback, "
                   "design::observer, design::kalman, and design::mpc. An explicit MPC's regions are one design's: schedule the design::mpc it is made from.");
@@ -132,7 +132,7 @@ template<typename U, size_t NP, typename F, typename... Opts>
     ScheduleResult<Design, NP, T> res{};
     for (size_t i = 0; i < NP; ++i) {
         res.points(i) = static_cast<T>(points[i]);
-        res.designs[i] = design_fn(static_cast<P>(points[i]));
+        res.designs[i] = detail::design_alone(design_fn(static_cast<P>(points[i])));
     }
     const auto fail = [&res](size_t i, DesignStatus status) {
         res.success = false;
