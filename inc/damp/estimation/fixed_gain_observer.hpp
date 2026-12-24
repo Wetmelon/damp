@@ -335,11 +335,12 @@ private:
     /** @brief The input the plant holds, where D reads it. */
     using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::ObserverSlot::observer_input>;
 
-    static constexpr bool kBoxed = (ND > 0) && Store::boxed;        ///< d̂ is clamped into the observer's own box after each update taken
-    static constexpr bool kBoxHeld = kBoxed && !Store::constant;    ///< The box is a member, which set_limits moves
-    static constexpr bool kFitted = Store::fitted;                  ///< The whitener of a Kalman design's innovation covariance is held: nis() and a gate
-    static constexpr bool kStartHeld = !Store::constant;            ///< x̂₀ is a member, on every store but a Law's constants
-    static constexpr bool kStartMoves = kStartHeld && Store::point; ///< The point moves under x̂₀: an InitialEstimate's stays absolute, and the point itself is the start without one
+    static constexpr bool kBoxed = (ND > 0) && Store::boxed;                   ///< d̂ is clamped into the observer's own box after each update taken
+    static constexpr bool kBoxHeld = kBoxed && !Store::constant;               ///< The box is a member, which set_limits moves
+    static constexpr bool kFitted = Store::fitted;                             ///< The whitener of a Kalman design's innovation covariance is held: nis() and a gate
+    static constexpr bool kReadKept = kFitted || (ND > 0 && !Store::constant); ///< Whether a reading was taken is remembered: for log_likelihood(), and for refit()
+    static constexpr bool kStartHeld = !Store::constant;                       ///< x̂₀ is a member, on every store but a Law's constants
+    static constexpr bool kStartMoves = kStartHeld && Store::point;            ///< The point moves under x̂₀: an InitialEstimate's stays absolute, and the point itself is the start without one
 
     using Box = detail::maybe<kBoxed, typename Store::template DisturbanceBox<ND, T>, detail::ObserverSlot::observer_box>; ///< The box on d̂, where one is held: a member, or a constant of the type
 
@@ -350,7 +351,7 @@ private:
     using Whitener = detail::maybe<kFitted, typename Store::Whitener, detail::ObserverSlot::observer_whitener>;
 
     /** @brief Whether a reading was taken or rejected since the observer was built or reset. */
-    using Weighed = detail::maybe<kFitted, bool, detail::ObserverSlot::observer_reading>;
+    using Weighed = detail::maybe<kReadKept, bool, detail::ObserverSlot::observer_reading>;
 
     /** @brief x̂₀ as stored, where a member. */
     using Start = detail::maybe<kStartHeld, ColVec<NX, T>, detail::ObserverSlot::observer_start>;
@@ -399,7 +400,7 @@ private:
 
     [[no_unique_address]] Point   point_{};                       ///< The operating point the deviations are about (a design that took one)
     UpdateStatus                  last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    [[no_unique_address]] Weighed weighed_{};                     ///< innov_ is a reading's, for log_likelihood() (an observer of a Kalman design)
+    [[no_unique_address]] Weighed weighed_{};                     ///< innov_ is a reading's (kReadKept)
 
     /** @brief Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};
@@ -527,7 +528,9 @@ public:
         shift_box();
         if constexpr (kFitted) {
             W_ = damp::as<T>(detail::dense_of(other.W_));
-            weighed_ = other.weighed_;
+        }
+        if constexpr (kReadKept) {
+            weighed_ = other.has_read();
         }
     }
 
@@ -1179,7 +1182,7 @@ private:
      * unknowns, and where nothing meets them all this is their least squares, in the model's units.
      *
      * Each difference of the two models is formed first, so between equal ones the estimate keeps its bits.
-     * An estimate that no reading has corrected (untaught) stays too: it is the start the application gave,
+     * An estimate that no reading has corrected (has_read) stays too: it is the start the application gave,
      * nothing this model has read, and at start-up the first switch comes before the first reading.
      *
      * @param next     The next model.
@@ -1197,7 +1200,7 @@ private:
     )
         requires(ND > 0 && !Store::constant)
     {
-        if (untaught()) {
+        if (!has_read()) {
             return;
         }
         const StateSpace<NX, NU, NY, T> now = model();
@@ -1224,23 +1227,16 @@ private:
     }
 
     /**
-     * @brief Whether no reading has corrected d̂ since the start or a reset: the innovation is 0, and d̂ is the
-     *        design's start or 0. The innovation alone does not say so, as a reading that repeats at rest
-     *        ends at one of exactly 0, under the d̂ it taught.
+     * @brief Whether a reading was taken or rejected since the start or a reset; true on a store that does not
+     *        remember it, which no switch moves. The estimate does not say so: at rest on a plant that is the
+     *        model, d̂ and the innovation can both be exactly 0.
      */
-    [[nodiscard]] constexpr bool untaught() const
-        requires(ND > 0)
-    {
-        const ColVec<NX, T> start = start_estimate();
-        bool                still = mat::all_of(innov_, [](T v) { return v == T{0}; });
-        for (size_t i = NXE; i < NX; ++i) {
-            T from{0};
-            if constexpr (kAnchored) {
-                from = anchor_.d(i - NXE);
-            }
-            still = still && (x_(i) == -from || x_(i) == start(i) - from); // as reset() and reset(x0) store them
+    [[nodiscard]] constexpr bool has_read() const {
+        if constexpr (kReadKept) {
+            return weighed_;
+        } else {
+            return true;
         }
-        return still;
     }
 
     /**
@@ -1346,7 +1342,7 @@ private:
         innov_ = ColVec<NY, T>{};
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
-        if constexpr (kFitted) {
+        if constexpr (kReadKept) {
             weighed_ = false;
         }
     }
@@ -1420,7 +1416,7 @@ private:
             }
             xhat += M_ * innovation;
             last_status_ = UpdateStatus::ok;
-            if constexpr (kFitted) {
+            if constexpr (kReadKept) {
                 weighed_ = true; // the byte beside last_status_, which the compiler may store with it
             }
         }
