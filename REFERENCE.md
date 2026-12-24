@@ -41,7 +41,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`FeedbackRuntime`](inc/damp/concepts.hpp#L204) | Shared lifecycle of an LQ or MPC runtime: measurement, time update, applied input |
 | [`Holds`](inc/damp/holds.hpp#L30) | Lists the parts a runtime holds beyond its gains, each switched on by an option of its design; combine them with `\|` |
 | [`HoldsLimits`](inc/damp/concepts.hpp#L113) | A law whose run-time limits are read with limits() and set with set_limits(lim) |
-| [`Law`](inc/damp/law.hpp#L146) | Names the runtime a design deploys as: `Law<kRes, float> law;` (+3 more overloads) |
+| [`Law`](inc/damp/law.hpp#L149) | Names the runtime a design deploys as: `Law<kRes, float> law;` (+3 more overloads) |
 | [`optional`](inc/damp/backend.hpp#L191) | The optional of a toolchain with no C++ standard headers (ETL_NO_STL) |
 | [`ParameterEstimator`](inc/damp/concepts.hpp#L267) | Online grey-box parameter estimator: physical parameters + gating |
 | [`ReadsLimits`](inc/damp/concepts.hpp#L102) | A law whose limits are read with limits(): every law's, a `constexpr` design's Law<kRes, T>'s too, whose limits are constants of the type |
@@ -85,11 +85,15 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`DirectQuadrature`](inc/damp/math/transforms.hpp#L111) | Holds a quantity's d and q components, on axes that turn with the rotor or the grid |
 | [`Euler`](inc/damp/math/geometry.hpp#L271) | Holds the three angles of an intrinsic Euler sequence Order, by default `ZYX`: yaw, pitch, and roll |
 | [`EulerOrder`](inc/damp/math/geometry.hpp#L96) | Names the axes of an intrinsic Euler sequence, in the order of its three rotations |
+| [`EulerXYZ`](inc/damp/math/geometry.hpp#L392) | Names the intrinsic X-Y′-Z″ angles, R = Rx(θ₁) Ry(θ₂) Rz(θ₃); not URDF / ROS rpy, which is `EulerZYX` |
+| [`EulerZYX`](inc/damp/math/geometry.hpp#L388) | Names the aerospace yaw, pitch, and roll (ψ, θ, φ), R = Rz(ψ) Ry(θ) Rx(φ); also URDF / ROS rpy as {y, p, r} |
 | [`InstantaneousPower`](inc/damp/math/transforms.hpp#L599) | Holds the instantaneous active power p and reactive power q of a three-phase set |
 | [`MultiTurn`](inc/damp/math/turns.hpp#L238) | Holds an angle over many turns as an int64 count of 2⁻³² turn, exact over ±2³¹ turns |
 | [`Quaternion`](inc/damp/math/geometry.hpp#L407) | Holds a rotation as a unit quaternion (w, x, y, z), composed by the Hamilton product |
+| [`SE3`](inc/damp/math/geometry.hpp#L951) | Names `Transform4` by its group, SE(3) |
 | [`SequenceComponents`](inc/damp/math/transforms.hpp#L684) | Holds the zero-, positive-, and negative-sequence phasors of a three-phase set |
 | [`SinCos`](inc/damp/math/math.hpp#L251) | Holds the sine and cosine of one angle, each by its name, `.sin` and `.cos` |
+| [`SO3`](inc/damp/math/geometry.hpp#L966) | Names `DCM` by its group, SO(3) |
 | [`SplitReal`](inc/damp/math/split_real.hpp#L61) | Holds a real number as an exact integer part and a floating-point remainder |
 | [`Transform4`](inc/damp/math/geometry.hpp#L841) | Holds a rigid transform, a rotation and a translation, as a 4×4 homogeneous matrix |
 | [`TurnPhase`](inc/damp/math/turns.hpp#L150) | Holds an angle on one turn as a uint32 count of 2⁻³² turn, which wraps by overflow |
@@ -157,6 +161,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`Block`](inc/damp/matrix/block.hpp#L74) | Reads and writes a Rows × Cols block of a matrix in place, made by `A.block<R, C>(i, j)` |
 | [`ColVec`](inc/damp/matrix/colvec.hpp#L54) | Holds a column of N entries on the stack: an N×1 Matrix indexed by one subscript |
 | [`ColView`](inc/damp/matrix/views.hpp#L367) | Reads and writes one column of a matrix in place, made by `A.col(j)` |
+| [`ConstMatrix`](inc/damp/matrix/const_matrix.hpp#L54) | Holds a matrix known at compile time as constants of its type, so a product has no term for a 0 and no multiply for a 1 |
 | [`ConvertsExactly`](inc/damp/matrix/matrix_traits.hpp#L77) | Matrix elements of type From convert to To without rounding: the same type, or a real into the complex of its own precision |
 | [`Diagonal`](inc/damp/matrix/views.hpp#L43) | Reads and writes the diagonal of a square matrix in place, made by `A.diagonal()` |
 | [`EigenResult`](inc/damp/matrix/eigen.hpp#L82) | Holds the eigenvalues of a real square matrix and its Schur vectors |
@@ -169,14 +174,14 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`MatrixLike`](inc/damp/matrix/matrix_traits.hpp#L95) | Concept for any type that provides 2D matrix-like element access |
 | [`MatrixLikeOf`](inc/damp/matrix/matrix_traits.hpp#L105) | Concept for a MatrixLike type with specific dimensions |
 | [`NullSpace`](inc/damp/matrix/svd.hpp#L710) | Holds an orthonormal basis of the null space (kernel) of a matrix: the last `dim` columns of `vectors` |
-| [`PatternEntry`](inc/damp/matrix/pattern_matrix.hpp#L52) | Says what an entry of a sparsity pattern is known to be at compile time |
-| [`PatternMatrix`](inc/damp/matrix/pattern_matrix.hpp#L569) | Holds a matrix on a sparsity pattern, storing its values alone, so a product has no term for a 0 and no multiply for a 1 |
+| [`PatternEntry`](inc/damp/matrix/pattern_matrix.hpp#L53) | Says what an entry of a sparsity pattern is known to be at compile time |
+| [`PatternMatrix`](inc/damp/matrix/pattern_matrix.hpp#L751) | Holds a matrix on a sparsity pattern, storing its values alone, so a product has no term for a 0 and no multiply for a 1 |
 | [`QRDecomposition`](inc/damp/matrix/decomposition.hpp#L906) | Holds a thin QR factorization A = QR: Q with orthonormal columns, R upper triangular |
 | [`RowVec`](inc/damp/matrix/rowvec.hpp#L54) | Holds a row of N entries on the stack: a 1×N Matrix indexed by one subscript |
 | [`RowView`](inc/damp/matrix/views.hpp#L231) | Reads and writes one row of a matrix in place, made by `A.row(i)` |
 | [`SamePrecision`](inc/damp/matrix/matrix_traits.hpp#L84) | Two matrix element types mix in one operator without rounding: equal, or a real and the complex of its own precision |
 | [`SingularValuesResult`](inc/damp/matrix/svd.hpp#L97) | Holds the singular values of a matrix, without U and V |
-| [`SparsityPattern`](inc/damp/matrix/pattern_matrix.hpp#L85) | Says which entries of an R × C matrix are exactly 0, exactly 1, or values known only at run time |
+| [`SparsityPattern`](inc/damp/matrix/pattern_matrix.hpp#L86) | Says which entries of an R × C matrix are exactly 0, exactly 1, or values known only at run time |
 | [`SVDResult`](inc/damp/matrix/svd.hpp#L73) | Holds a full singular value decomposition A = U·Σ·Vᴴ |
 | [`SymmetricEigenResult`](inc/damp/matrix/eigen.hpp#L1484) | Holds the eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix, A = V·diag(λ)·Vᴴ |
 | [`SymmetricEigenvaluesResult`](inc/damp/matrix/eigen.hpp#L1506) | Holds the eigenvalues of a symmetric (Hermitian) matrix, without the eigenvectors |
@@ -224,7 +229,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`pseudo_inverse_from_svd`](inc/damp/matrix/svd.hpp#L648) | Forms the Moore–Penrose pseudoinverse A⁺ from an SVD of A, as `pseudo_inverse(A)` does |
 | [`qr_decompose`](inc/damp/matrix/decomposition.hpp#L959) | Factors A = QR with a thin Q, by Householder reflections |
 | [`quadratic_form`](inc/damp/matrix/core.hpp#L1622) | Returns M X Mᵀ for a symmetric X, itself symmetric to the last bit (+1 more overload) |
-| [`quadratic_form_in_place`](inc/damp/matrix/pattern_matrix.hpp#L774) | Replaces a symmetric S with F S Fᵀ in place, skipping every multiply the pattern can |
+| [`quadratic_form_in_place`](inc/damp/matrix/pattern_matrix.hpp#L781) | Replaces a symmetric S with F S Fᵀ in place, skipping every multiply the pattern can |
 | [`rank`](inc/damp/matrix/functions.hpp#L264) | Computes the numerical rank of a matrix, the number of singular values above rel_tol·σₘₐₓ |
 | [`rank_from_svd`](inc/damp/matrix/svd.hpp#L631) | Counts the singular values of an SVD above rel_tol·σₘₐₓ: the numerical rank |
 | [`scale_by_pow2`](inc/damp/matrix/core.hpp#L450) | Multiply x by 2^exp (+1 more overload) |
@@ -239,7 +244,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`symmetric_eigen`](inc/damp/matrix/eigen.hpp#L1694) | Computes the eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix |
 | [`symmetric_eigenvalues`](inc/damp/matrix/eigen.hpp#L1712) | Computes the eigenvalues of a symmetric (Hermitian) matrix, ascending, without the eigenvectors |
 | [`symmetric_product`](inc/damp/matrix/core.hpp#L1653) | A·B where the product is known to be symmetric: its lower triangle, mirrored |
-| [`times_transpose`](inc/damp/matrix/pattern_matrix.hpp#L748) | Returns A Hᵀ for a dense A and a `PatternMatrix` H, with H's terms alone |
+| [`times_transpose`](inc/damp/matrix/pattern_matrix.hpp#L755) | Returns A Hᵀ for a dense A and a `PatternMatrix` H, with H's terms alone |
 | [`transform`](inc/damp/matrix/core.hpp#L1807) | Applies `f` to every entry, B(i, j) = f(A(i, j)), as `std::transform` does to a range |
 | [`two_norm`](inc/damp/matrix/functions.hpp#L131) | Computes the spectral norm ‖A‖₂ = σₘₐₓ(A) of a square matrix, its largest gain |
 | [`vcat`](inc/damp/matrix/concat.hpp#L242) | Stacks matrices with the same number of columns, the first on top: `vcat(A, B)` is [A; B] |
@@ -360,6 +365,9 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`LinearizationResult`](inc/damp/design/linearization.hpp#L392) | Result of nonlinear operating-point linearization: Jacobians A, B, C, D, operating point, drift ẋ = f(x_op, u_op), and status |
 | [`LinearizedModel`](inc/damp/design/plant_model.hpp#L51) | A model linearized about a point: its StateSpace from to_state_space(), the point as operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as at_rest(), and success and status, as design::linearize's LinearizationResult has them |
 | [`LoopShape`](inc/damp/design/pid_design.hpp#L207) | Shapes the open loop C·P to cross the unit circle at ωc with a given phase margin |
+| [`LQGIResult`](inc/damp/controllers/lqgi.hpp#L36) | Names the result of an LQGI design with a `KalmanNoise`: the gain on [x; ξ], the Kalman filter, and the integral action |
+| [`LQGResult`](inc/damp/controllers/lqg.hpp#L38) | Names the result of an LQG design with a `KalmanNoise`: the gain and the steady-state Kalman filter |
+| [`LQIResult`](inc/damp/controllers/lqi.hpp#L38) | Names the result of an LQI design: the gain on [x; ξ], with the delay states of an input delay before ξ, and the integral action |
 | [`LQRCost`](inc/damp/design/lqr_cost.hpp#L65) | Weights the states, the inputs, and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu) dt, or its sum per step on a discrete plant |
 | [`LQRCostResult`](inc/damp/design/riccati.hpp#L1703) | Holds the weights per step of a continuous LQ cost, and the status of the conversion |
 | [`LQRResult`](inc/damp/design/riccati.hpp#L1635) | The bare LQR gain [K, S, e]: what matlab::lqr, dlqr, and lqry return |
@@ -508,6 +516,10 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`LeadLagLimits`](inc/damp/controllers/lead_lag.hpp#L155) | Holds the limits of a lead-lag law: on its output and on the output's move |
 | [`LeadLagSpec`](inc/damp/controllers/lead_lag.hpp#L138) | Specifies a lead and a lag in series at one crossover frequency |
 | [`LeadSpec`](inc/damp/controllers/lead_lag.hpp#L110) | Specifies a lead compensator by its peak phase boost and target crossover frequency |
+| [`LQG`](inc/damp/controllers/lqg.hpp#L94) | Runs an LQG, an LQR on an estimator's estimate: the `StateFeedback` of a design with an estimator and no integrators |
+| [`LQGI`](inc/damp/controllers/lqgi.hpp#L89) | Runs an LQGI, an LQI on an estimator's estimate: the `StateFeedback` of a design with an estimator and integrators |
+| [`LQI`](inc/damp/controllers/lqi.hpp#L89) | Runs an LQI on the measured state: the `StateFeedback` of a design with integrators and no estimator |
+| [`LQR`](inc/damp/controllers/lqr.hpp#L74) | Runs an LQR on the measured state: the `StateFeedback` of a design with no integrators and no estimator |
 | [`LqShape`](inc/damp/controllers/lq_shape.hpp#L42) | Names the sizes of an LQ law and what it holds beyond its gains: the shape of a `design::StateFeedbackResult` and of the `StateFeedback` that runs it |
 | [`MPC`](inc/damp/controllers/mpc.hpp#L952) | Runs a model-predictive controller on the measured state, or on an estimator's estimate of it |
 | [`MPCArtifacts`](inc/damp/controllers/mpc_types.hpp#L414) | Condensed-QP data produced by mpc() (MPCResult::mpc), consumed by damp::MPC |
@@ -518,6 +530,9 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`NoEstimator`](inc/damp/controllers/state_feedback_types.hpp#L53) | The estimator of a law that measures its state: none, an empty type, so a `[[no_unique_address]]` member of it takes no storage |
 | [`OperatingPointLimits`](inc/damp/controllers/esc.hpp#L137) | Bounds an extremum-seeking controller's operating point û |
 | [`OutputLimits`](inc/damp/controllers/mpc_types.hpp#L194) | Constrains the listed plant outputs over an MPC's whole horizon, as soft constraints by default |
+| [`PController`](inc/damp/controllers/pid.hpp#L1738) | Names the proportional controller, a `PIDController` without an integral or a derivative |
+| [`PDController`](inc/damp/controllers/pid.hpp#L1746) | Names the PD controller, a `PIDController` without an integral |
+| [`PIController`](inc/damp/controllers/pid.hpp#L1742) | Names the PI controller, a `PIDController` without a derivative |
 | [`PIDController`](inc/damp/controllers/pid.hpp#L927) | Runs a PID controller with two degrees of freedom, or the P, the PI, or the PD within it |
 | [`PIDGains`](inc/damp/controllers/pid.hpp#L465) | Holds a PID's continuous-time gains, its setpoint weights, its derivative filter, and its tracking time |
 | [`PIDLimits`](inc/damp/controllers/pid.hpp#L424) | Holds the limits of a PID law: on its command, on the command's move, and on its integral term |
@@ -611,6 +626,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`InsState`](inc/damp/estimation/ins_mechanization.hpp#L74) | Holds a strapdown navigation state: orientation, velocity, position, and the IMU's biases |
 | [`KalmanFilter`](inc/damp/estimation/kalman_filter.hpp#L951) | Runs the recursive Kalman filter of a linear model, which propagates the estimate and its covariance each tick |
 | [`KalmanNoise`](inc/damp/estimation/kalman_filter.hpp#L296) | Gives an estimator's process-noise covariance Q (a density on a continuous plant) and each reading's noise covariance R, always a variance and never scaled by Ts |
+| [`KalmanResult`](inc/damp/estimation/kalman_filter.hpp#L600) | The steady-state Kalman filter's design: ObserverResult of the Kalman kind, design::kalman's result (and design::observer's with a KalmanNoise) |
 | [`LimitCycle`](inc/damp/estimation/relay_autotune.hpp#L148) | Configures how many half-periods a relay test discards and averages, and the period-spread tolerance used to declare the oscillation settled |
 | [`MadgwickFilter`](inc/damp/estimation/sensor_fusion.hpp#L1039) | Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer, or the first two alone, by gradient descent |
 | [`MadgwickGains`](inc/damp/estimation/sensor_fusion.hpp#L362) | Gives the gain β of a Madgwick filter directly |
@@ -811,7 +827,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`FrequencyLimits`](inc/damp/filters/sogi.hpp#L511) | Bounds the frequency tracked by a SOGI-FLL or PLL, in Hz |
 | [`Goertzel`](inc/damp/filters/spectral.hpp#L54) | Measures a signal's amplitude and phase at one known frequency, over blocks of samples |
 | [`HarmonicAnalyzer`](inc/damp/filters/spectral.hpp#L217) | Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples |
-| [`LowPass`](inc/damp/filters/lowpass.hpp#L155) | Runs a Butterworth low-pass of order N, as second-order sections in series |
+| [`LowPass`](inc/damp/filters/lowpass.hpp#L158) | Runs a Butterworth low-pass of order N, as second-order sections in series |
 | [`LowPassResult`](inc/damp/filters/lowpass.hpp#L67) | Holds a Butterworth low-pass of order N as its second-order sections, which LowPass runs |
 | [`MedianFilter`](inc/damp/filters/median.hpp#L43) | Removes spikes from a signal by taking the median of its last N samples |
 | [`MovingAverage`](inc/damp/filters/moving_average.hpp#L77) | Averages the last N samples, which smooths a signal and removes a ripple with its harmonics |

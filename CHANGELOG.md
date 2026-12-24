@@ -9,6 +9,18 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-24
+
+0.7.1 fixes one bug: a program built with GCC 14 could run one file's gains in another file's law. Update if you build with GCC 14 and more than one file names its design `kRes`, or any other name they share.
+
+### Changed
+
+- A function of your own that takes a `PatternMatrix` takes its type, `template<typename F>`, where it deduced the pattern, `template<const auto& P>` ([#774](https://github.com/Wetmelon/damp/issues/774)).
+
+### Fixed
+
+- On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0`. The other g++ versions and clang were right ([#774](https://github.com/Wetmelon/damp/issues/774), [known issues](docs/known_issues.md#two-files-constants-of-one-name)).
+
 ## [0.7.0] — 2026-12-21
 
 0.7.0 gives the LQ laws, the linear filters, the MPC, and the MHE one shape value each in place of a positional size list, moves `Law` to `damp/law.hpp`, and adds `BrysonWeights`, the PID about an operating point, an `InitialEstimate` on every estimator, and float filters that settle to their DC gain. Most breaks change only how a runtime type is written out: [docs/migrating_0.7.md](docs/migrating_0.7.md) lists each.
