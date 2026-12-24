@@ -18,6 +18,7 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp::design::detail {
@@ -26,9 +27,27 @@ namespace damp::design::detail {
 template<typename R>
 using law_model_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>;
 
-/** @brief Whether @p R is an LQ law's or an MPC's result. */
+/** @brief Whether @p R is the design of a law with terms added to its command (design::augment, design::feedforward). */
 template<typename R>
-concept state_law_result = requires { R::kReferences; R::kEstimated; };
+concept sum_result = requires(const R& r) { R::parts; r.law; r.terms; };
+
+/** @brief The design whose references, readings, and operating point the loop of @p r has: a sum's law's, or @p r itself. */
+template<typename R>
+[[nodiscard]] constexpr const auto& loop_design(const R& r) {
+    if constexpr (sum_result<R>) {
+        return loop_design(r.law);
+    } else {
+        return r;
+    }
+}
+
+/** @brief The type of loop_design's of @p R. */
+template<typename R>
+using loop_design_t = damp::remove_cvref_t<decltype(loop_design(damp::declval<const R&>()))>;
+
+/** @brief Whether @p R is an LQ law's or an MPC's result, or a sum's with such a law. */
+template<typename R>
+concept state_law_result = requires { loop_design_t<R>::kReferences; loop_design_t<R>::kEstimated; };
 
 /** @brief Whether @p R is a SISO law's result: it holds the limits on its command, its own or its packed PID's (a Smith predictor's), which a filter's, a model's, and a bare gain do not. */
 template<typename R>
@@ -54,9 +73,20 @@ struct InnerLaw<R> {
 /** @brief An LQ law's or an MPC's: its references, the state read where no filter estimates it. */
 template<state_law_result R>
 struct InnerLaw<R> {
-    static constexpr size_t references = R::kReferences;  ///< Its references y_ref, first among its block's inputs
-    static constexpr bool   reads_state = !R::kEstimated; ///< Whether it reads its model's state, not the plant's outputs
+    static constexpr size_t references = loop_design_t<R>::kReferences;  ///< Its references y_ref, first among its block's inputs
+    static constexpr bool   reads_state = !loop_design_t<R>::kEstimated; ///< Whether it reads its model's state, not the plant's outputs
 };
+
+/** @brief Whether the block of the law @p R has a feedthrough of the plant @p sys missing: a sum's whose law reads the state has the output its terms read as C·x. */
+template<typename R, StateSpaceModel Sys>
+[[nodiscard]] constexpr bool misses_feedthrough(const Sys& sys) {
+    if constexpr (sum_result<R> && InnerLaw<R>::reads_state) {
+        return !mat::all_of(sys.D, [](typename Sys::scalar v) { return v == typename Sys::scalar{0}; });
+    } else {
+        static_cast<void>(sys);
+        return false;
+    }
+}
 
 /**
  * @brief The plant at the inner law's period @p Ts, its delays and the filter on its reading in it:

@@ -57,9 +57,15 @@ struct inner_plant_of<P, R, NX, T> {
     using type = StateSpace<NX - law_model_t<R>::states, plant_inputs<P>, law_model_t<R>::inputs - InnerLaw<R>::references, T>; ///< Its model
 };
 
-/** @brief Whether the inner law @p R was designed about an operating point. */
+/** @brief Whether the inner law @p R was designed about an operating point: a sum's, its law. */
 template<typename R>
-inline constexpr bool law_has_point = false;
+inline constexpr bool law_has_point = [] {
+    if constexpr (sum_result<R>) {
+        return law_has_point<loop_design_t<R>>;
+    } else {
+        return false;
+    }
+}();
 
 /** @brief An LQ law's, an MPC's, or a PID's. */
 template<typename R>
@@ -74,7 +80,9 @@ inline constexpr bool law_has_point<R> = damp::remove_cvref_t<decltype(damp::dec
 /** @brief The operating point the inner law @p r was designed about: its own, or its packed PID's (a Smith predictor's). */
 template<typename R>
 [[nodiscard]] constexpr const auto& law_point(const R& r) {
-    if constexpr (requires { r.operating_point; }) {
+    if constexpr (sum_result<R>) {
+        return law_point(loop_design(r));
+    } else if constexpr (requires { r.operating_point; }) {
         return r.operating_point;
     } else {
         return r.pid.operating_point;
@@ -113,7 +121,8 @@ consteval bool check_close_loop() {
         static_assert(
             !damp::is_same_v<R, R>,
             "close_loop(plant, inner, opts...) takes a linear law's design as its inner: the result of design::pid, pr, lead_lag, adrc, smith_predictor, "
-            "state_feedback or mpc, which has a to_state_space()."
+            "state_feedback or mpc, or of design::augment or feedforward on one, which has a to_state_space(). A sum with a repetitive controller has none: "
+            "it would have a state for each sample of the controller's period."
         );
         return false;
     } else if constexpr (InnerLaw<R>::references == 0) {
@@ -244,6 +253,9 @@ constexpr auto closed_inner_loop(
     Matrix<NZ, NU, T>       fed_through{};
     if constexpr (InnerLaw<R>::reads_state) {
         S = Matrix<NZ, NXS, T>::identity();
+        if (misses_feedthrough<R>(sys)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
     } else {
         const Matrix<NZ, NY, T> y_read = *output_selector<NZ, NY, T>(reads);
         S = y_read * sys.C;
@@ -383,7 +395,8 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
         if constexpr (siso_law_result<R>) {
             out.u(0) = static_cast<T>(law_point(inner).y(0)); // r − y_op and y − y_op: r = y_op
         } else {
-            out.u = ColVec<NR, T>(damp::as<T>(inner.reference_map) * damp::as<T>(inner.operating_point.y));
+            const auto& own = loop_design(inner);
+            out.u = ColVec<NR, T>(damp::as<T>(own.reference_map) * damp::as<T>(own.operating_point.y));
         }
         return out;
     } else {

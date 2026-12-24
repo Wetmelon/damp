@@ -30,6 +30,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -932,6 +933,30 @@ public:
     }
 
 private:
+    friend struct detail::Access; // added_command()
+
+    /**
+     * @brief What the block's states (to_state_space) take per unit of a command added to the law's own ahead of
+     *        the plant: the filter predicts with the plant's input, and the integrators take its feedthrough
+     */
+    [[nodiscard]] constexpr auto added_command() const {
+        constexpr size_t NF = kEstimated ? NXE + ND : 0;
+        if constexpr (kIntegral) {
+            Matrix<NF + NI + (kEstimated ? NU : 0), NU, T> out{};
+            if constexpr (kEstimated) {
+                mat::block<NF, NU>(out, 0, 0) = detail::commanded_model<NU>(estimator.sys).B;
+                mat::block<NU, NU>(out, NF + NI, 0) = Matrix<NU, NU, T>::identity();
+            }
+            mat::block<NI, NU>(out, NF, 0) = Matrix<NI, NU, T>(-integral.Ci_u * integral.step);
+            return out;
+        } else if constexpr (kEstimated) {
+            const auto sys = detail::commanded_model<NU>(estimator.sys);
+            return Matrix<NF, NU, T>(mat::block<NF, NU>(detail::current_estimator(sys.A, sys.B, sys.C, sys.D, estimator.M, Ts).B, 0, 0));
+        } else {
+            return Matrix<0, NU, T>{};
+        }
+    }
+
     /**
      * @brief The law with integrators on a measured state: u = C_c ξ + D_c [y_ref; x], C_c = −K_i,
      *        D_c = [0, −K_x], and ξ ← ξ + h·(y_ref − Ci·C·x − Ci·D·u): A_c = I − h·Ci·D·C_c,

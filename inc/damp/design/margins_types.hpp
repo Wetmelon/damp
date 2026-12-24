@@ -45,7 +45,7 @@ namespace damp::design {
  * you gave them, `kPid.margins`. A `design::prefilter`, a `design::feedforward`, or a `design::actuator_map` leaves
  * them as they are. A `design::series` or a `design::augment` does not, as its filter or its terms are in the
  * loop: give the law's design the series' filter too, `MeasurementFilter{filter}`, and the margins are the ones of
- * the loop that runs. What a cascade asks of its two loops together is a `Separation`.
+ * the loop that runs, and measure an `augment` with `design::loop_margins(plant, res)`. What a cascade asks of its two loops together is a `Separation`.
  */
 struct Require {
     using option_kind = kind::Require;              ///< Design option kind

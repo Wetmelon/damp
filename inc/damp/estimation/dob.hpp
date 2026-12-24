@@ -324,6 +324,45 @@ struct [[nodiscard]] DOBResult {
      * @brief Measurement filter Fy = Q·Pₙ⁻¹ as a discrete TF in z (as @ref q_tf)
      */
     [[nodiscard]] constexpr auto fy_tf() const { return detail::zinv_to_tf(fy_num, fy_den); }
+
+    /**
+     * @brief Returns the observer as a discrete state-space block from [u; y] to the disturbance estimate d̂.
+     *
+     * The runtime's tick, with u the plant's input over the period after it and the limits left out. The
+     * states are the plant's inverse's, then a section of Q each. A failed design's is the zero system.
+     */
+    [[nodiscard]] constexpr auto to_state_space() const {
+        constexpr size_t             NW = damp::max(NAn, NBn) - 1; // Pₙ⁻¹'s delay states
+        constexpr size_t             NQ = NQd - 1;
+        StateSpace<NW + NQ, 2, 1, T> out{.Ts = Ts};
+        if (!success) {
+            return out;
+        }
+        //! Pₙ⁻¹ in direct form II, w₀ = y − Σ aᵢwᵢ: x and x_y are what the next stage reads, per state and per y.
+        Matrix<1, NW + NQ, T> x{};
+        T                     x_y = pn_den[0] / pn_num[0];
+        for (size_t i = 0; i < NW; ++i) {
+            const T a = (i + 1 < NBn) ? pn_num[i + 1] / pn_num[0] : T{0};
+            out.A(0, i) = -a;
+            x(0, i) = ((i + 1 < NAn) ? pn_den[i + 1] / pn_num[0] : T{0}) - (x_y * a);
+            if (i + 1 < NW) {
+                out.A(i + 1, i) = T{1};
+            }
+        }
+        out.B(0, 1) = T{1};
+        //! Each section of Q, s = ξ + q·x with ξ⁺ = (1 − q)·s, the first less the input: ξ⁺ − q·u.
+        for (size_t j = 0; j < NQ; ++j) {
+            x *= q_step;
+            x(0, NW + j) = T{1};
+            x_y *= q_step;
+            mat::block<1, NW + NQ>(out.A, NW + j, 0) = Matrix<1, NW + NQ, T>(x * (T{1} - q_step));
+            out.B(NW + j, 1) = x_y * (T{1} - q_step);
+        }
+        out.B(NW, 0) = -q_step;
+        out.C = x;
+        out.D(0, 1) = x_y;
+        return out;
+    }
 };
 
 /**
