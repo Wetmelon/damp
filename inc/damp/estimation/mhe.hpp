@@ -470,7 +470,7 @@ constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{},
 template<MheShape Shape, typename T = float, typename Solver = WarmStartActiveSetSolver>
     requires damp::is_floating_point_v<T>
 class MHE {
-    // the design's sizes (the template parameter is Shape, since S_ and S name the arrival covariance's factor)
+    // the design's sizes (the template parameter is Shape, since S names the arrival covariance's factor)
     static constexpr size_t NX = Shape.nx;   ///< Plant states
     static constexpr size_t NU = Shape.nu;   ///< Plant inputs u
     static constexpr size_t NY = Shape.ny;   ///< Outputs
@@ -481,8 +481,9 @@ class MHE {
     static constexpr size_t ND = Shape.nd;   ///< Disturbance states, last in the estimate (0: none)
     static constexpr size_t NDC = Shape.ndc; ///< Disturbance states with rows on d̂: ND, or 0 on a `constexpr` design's Law without a DisturbanceLimits
 
-    static constexpr bool   kPoint = Shape.about_point(); ///< It runs about an operating point
-    static constexpr size_t NXL = Shape.nxl();            ///< The plant's states, then the input delay states: the late readings' first state on the model
+    static constexpr bool   kPoint = Shape.about_point();           ///< It runs about an operating point
+    static constexpr bool   kRecursive = Shape.recursive_arrival(); ///< It propagates the arrival covariance each tick (a RecursiveArrival)
+    static constexpr size_t NXL = Shape.nxl();                      ///< The plant's states, then the input delay states: the late readings' first state on the model
 
 public:
     /** @brief The design it runs. */
@@ -528,6 +529,15 @@ private:
     };
     using Point = detail::maybe<kPoint, HeldPoint, detail::MheSlot::mhe_point>; ///< The operating point, where the design took one
 
+    /** @brief The arrival covariance a RecursiveArrival propagates, and its weight. */
+    struct HeldArrival {
+        Matrix<NXW, NXW, T>              Ma{};         ///< The arrival gradient map in force, 2P⁻¹
+        Matrix<NXW, NXW, T>              S{};          ///< The covariance's factor, P = S Sᵀ
+        detail::ReadingNoiseScale<NY, T> scale{};      ///< The reciprocals of the reading factor's pivots, taken once: what the measurement update multiplies by
+        bool                             given{false}; ///< The seed has a covariance of its own: P₀ (reset(x0, P0)), or the estimate's (set_state)
+    };
+    using Arrival = detail::maybe<kRecursive, HeldArrival, detail::MheSlot::mhe_arrival>; ///< With a RecursiveArrival; without one the arrival's covariance and its weight are the design's
+
     // ---- members ------------------------------------------------------------------------
 
     // the design and its solver
@@ -549,11 +559,6 @@ private:
     ColVec<NUT, T> u_held_{}; ///< The input of the last predict, which the plant holds
     ColVec<NXK, T> x_hat_{};  ///< What state() returns
 
-    // the arrival weight
-    Matrix<NXW, NXW, T>              Ma_{};            ///< The arrival gradient map in force, 2P⁻¹
-    Matrix<NXW, NXW, T>              S_{};             ///< The arrival covariance's factor, P = S Sᵀ (propagated with a RecursiveArrival)
-    detail::ReadingNoiseScale<NY, T> arrival_scale_{}; ///< The reciprocals of the reading factor's pivots, taken once: what the arrival's measurement update multiplies by
-
     // the statuses
     UpdateStatus last_status_{UpdateStatus::ok};     ///< What the last update did
     QPStatus     last_qp_status_{QPStatus::Success}; ///< The last solve's status
@@ -566,9 +571,9 @@ private:
     size_t empty_{NH + 1}; ///< Window states with no sample yet, the first ones: NH + 1 before the first update, 0 once the window is full
     bool   factors_{true}; ///< The solver holds the factor of H on the samples the window holds (refactor)
     bool   moved_{false};  ///< A predict since the last update, or since the restart
-    bool   given_{false};  ///< The seed has a covariance of its own: P₀ (reset(x0, P0)), or the estimate's (set_state)
 
-    [[no_unique_address]] Point point_{}; ///< The operating point the window's deviations are about (a design that took one)
+    [[no_unique_address]] Arrival arrival_{}; ///< The arrival covariance the tick propagates (a RecursiveArrival)
+    [[no_unique_address]] Point   point_{};   ///< The operating point the window's deviations are about (a design that took one)
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -589,15 +594,15 @@ public:
     constexpr MHE(const Result& result, const Solver& solver = Solver{}) // NOLINT(google-explicit-constructor): assign-from-design
         : art(result),
           qp_(sized(solver)),
-          Ma_(result.M_a),
-          S_(result.arrival_factor),
-          arrival_scale_(detail::reading_noise_scale(result.reading_factor)),
           valid_(result.success && result.limits.valid()) { // limits edited on the result are tested as set_limits tests them
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if constexpr (kPoint) {
             point_ = model_point(result.operating_point);
+        }
+        if constexpr (kRecursive) {
+            arrival_ = {.Ma = result.M_a, .S = result.arrival_factor, .scale = detail::reading_noise_scale(result.reading_factor)};
         }
         hold_limits();
         seed(start_estimate()); // the design's start, its deviation from the point formed once (deviation): else 0, the window's 0 at the point
@@ -633,7 +638,7 @@ public:
         u_held_ = input_deviation(u);
         moved_ = true;
         const ColVec<NXW, T> next = predicted(window_input(u_held_));
-        x_hat_ = absolute(assemble(next, shifted(v_, u_held_), late_after(next)));
+        report(x_hat_, next, shifted(v_, u_held_), late_after(next));
     }
 
     /**
@@ -692,7 +697,7 @@ public:
         }
         c_last_ = window_part_of_z(NH);
         late_ = late_at(NH);
-        x_hat_ = absolute(assemble(c_last_, v_, late_));
+        report(x_hat_, c_last_, v_, late_);
     }
 
     /**
@@ -757,7 +762,9 @@ public:
                 v(i) = us_[kk](NUT + i); // the input delay states over interval kk, as the window read them
             }
         }
-        return absolute(assemble(window_part_of_z(kk), v, late_at(kk)));
+        ColVec<NXK, T> x{};
+        report(x, window_part_of_z(kk), v, late_at(kk));
+        return x;
     }
 
     /**
@@ -777,13 +784,13 @@ public:
         if (!valid_ || !detail::entries_finite(deviation(x_new))) {
             return false;
         }
-        if (art.recursive_arrival) {
+        if constexpr (kRecursive) {
             const Matrix<NXW, NXW, T> S = estimate_factor();
             if (!weigh_arrival(S, NH)) {
                 return false;
             }
-            S_ = S;
-            given_ = given_ || empty_ <= NH; // P∞ before the first sample stays a prediction's
+            arrival_.S = S;
+            arrival_.given = arrival_.given || empty_ <= NH; // P∞ before the first sample stays a prediction's
         }
         forget_samples();
         seed(x_new);
@@ -819,14 +826,18 @@ public:
      * each diagonal entry added to it, or √ε of the largest against P∞ where the entry is 0, as the design takes its noise. The rows and columns of an
      * InputDelay's states are not read, since the inputs applied are known.
      *
+     * The function is absent on a design without a RecursiveArrival, whose arrival is weighted by P∞.
+     *
      * @param x0 The state of the design's model, as `state()` reports it.
      * @param P0 Its covariance.
-     * @return True when the estimator restarted. False, with nothing changed, on a design without a
-     *         RecursiveArrival, on an estimator that is not valid(), for an x0 with an entry that is not finite,
-     *         and for a P0 that is not finite, is not symmetric, or does not factor.
+     * @return True when the estimator restarted. False, with nothing changed, on an estimator that is not
+     *         valid(), for an x0 with an entry that is not finite, and for a P0 that is not finite, is not
+     *         symmetric, or does not factor.
      */
-    [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0, const Matrix<NXK, NXK, T>& P0) {
-        if (!valid_ || !art.recursive_arrival || !detail::entries_finite(deviation(x0))) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0, const Matrix<NXK, NXK, T>& P0)
+        requires kRecursive
+    {
+        if (!valid_ || !detail::entries_finite(deviation(x0))) {
             return false;
         }
         Matrix<NXW, NXW, T> Pw{};
@@ -854,8 +865,8 @@ public:
             return false;
         }
         forget_window(); // the arrival's weight is P0's now, not the design's
-        S_ = *S;
-        given_ = true;
+        arrival_.S = *S;
+        arrival_.given = true;
         seed(x0);
         return true;
     }
@@ -1017,7 +1028,7 @@ public:
     constexpr UpdateStatus last_arrival_status() const { return arrival_status_; }
     /** @brief Returns the covariance of the window's first state in the arrival cost: the steady-state one, or with a RecursiveArrival the propagated one. */
     constexpr Matrix<NXW, NXW, T> arrival_covariance() const {
-        Matrix<NXW, NXW, T> P = detail::covariance_of_factor(S_);
+        Matrix<NXW, NXW, T> P = detail::covariance_of_factor(arrival_factor());
         for (size_t r = 0; r < NXW; ++r) {
             for (size_t c = 0; c < NXW; ++c) {
                 P(r, c) *= art.scale_state(r) * art.scale_state(c);
@@ -1083,7 +1094,7 @@ private:
         if (growing) {
             --empty_; // the first state, its prior, and the weight of it stay, one place back
             bound_first_state();
-            factors_ = refactor(Ma_, empty_);
+            factors_ = refactor(arrival_weight(), empty_);
         }
     }
 
@@ -1103,14 +1114,16 @@ private:
         ys_[NH] = y;
         empty_ = NH;
         hold_limits();
-        if (given_ && moved) {
-            detail::sqrt_time_update<detail::FactorShape::lower>(S_, art.A, art.process_factor);
-            if (weigh_arrival(S_, NH)) {
-                return; // H factored with the weight
+        if constexpr (kRecursive) {
+            if (arrival_.given && moved) {
+                detail::sqrt_time_update<detail::FactorShape::lower>(arrival_.S, art.A, art.process_factor);
+                if (weigh_arrival(arrival_.S, NH)) {
+                    return; // H factored with the weight
+                }
+                arrival_status_ = UpdateStatus::refused;
             }
-            arrival_status_ = UpdateStatus::refused;
         }
-        factors_ = refactor(Ma_, NH);
+        factors_ = refactor(arrival_weight(), NH);
     }
 
     /**
@@ -1125,18 +1138,36 @@ private:
             return;
         }
         const bool reading = mat::all_of(y0, finite);
-        if (!art.recursive_arrival) {
+        if constexpr (kRecursive) {
+            bool taken = reading && detail::correct_estimate(x_bar_, [this, &y0](ColVec<NXW, T>& xb) {
+                return detail::sqrt_measurement_update(arrival_.S, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, art.reading_factor, arrival_.scale);
+            });
+            x_bar_ = (art.A * x_bar_) + (art.Ap_u * u0);
+            detail::sqrt_time_update<detail::FactorShape::lower>(arrival_.S, art.A, art.process_factor);
+            taken = weigh_arrival(arrival_.S, 0) && taken;
+            arrival_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+        } else {
             x_bar_ = reading ? ColVec<NXW, T>((art.Ap_x * x_bar_) + (art.Ap_y * y0) + (art.Ap_u * u0)) : ColVec<NXW, T>((art.A * x_bar_) + (art.Ap_u * u0));
             arrival_status_ = reading ? UpdateStatus::ok : UpdateStatus::refused;
-            return;
         }
-        bool taken = reading && detail::correct_estimate(x_bar_, [this, &y0](ColVec<NXW, T>& xb) {
-            return detail::sqrt_measurement_update(S_, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, art.reading_factor, arrival_scale_);
-        });
-        x_bar_ = (art.A * x_bar_) + (art.Ap_u * u0);
-        detail::sqrt_time_update<detail::FactorShape::lower>(S_, art.A, art.process_factor);
-        taken = weigh_arrival(S_, 0) && taken;
-        arrival_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+    }
+
+    /** @brief The factor of the covariance of the window's first state: P∞'s, or a RecursiveArrival's. */
+    [[nodiscard]] constexpr const Matrix<NXW, NXW, T>& arrival_factor() const {
+        if constexpr (kRecursive) {
+            return arrival_.S;
+        } else {
+            return art.arrival_factor;
+        }
+    }
+
+    /** @brief The arrival gradient map in force, 2P⁻¹: the design's, or a RecursiveArrival's. */
+    [[nodiscard]] constexpr const Matrix<NXW, NXW, T>& arrival_weight() const {
+        if constexpr (kRecursive) {
+            return arrival_.Ma;
+        } else {
+            return art.M_a;
+        }
     }
 
     /**
@@ -1144,7 +1175,9 @@ private:
      *        H's factor for window state @p first, the first with a sample: false, and the weight in
      *        force kept, when it is not finite or H does not factor with it
      */
-    [[nodiscard]] constexpr bool weigh_arrival(const Matrix<NXW, NXW, T>& S, size_t first) {
+    [[nodiscard]] constexpr bool weigh_arrival(const Matrix<NXW, NXW, T>& S, size_t first)
+        requires kRecursive
+    {
         for (size_t i = 0; i < NXW; ++i) {
             if (!damp::finite_positive(S(i, i))) {
                 return false; // a direction of no variance: no weight
@@ -1181,7 +1214,7 @@ private:
         if (!refactor(Ma, first)) {
             return false;
         }
-        Ma_ = Ma;
+        arrival_.Ma = Ma;
         factors_ = true;
         return true;
     }
@@ -1335,9 +1368,12 @@ private:
         return c;
     }
 
-    /** @brief The state on the design's model from the window's part @p c, in the window's units, the input delay states @p v, and the late readings' @p late. */
-    constexpr ColVec<NXK, T> assemble(const ColVec<NXW, T>& c, const ColVec<NXD, T>& v, const ColVec<NXR, T>& late) const {
-        ColVec<NXK, T> x{};
+    /**
+     * @brief Writes into @p x the state on the design's model, absolute, from the window's part @p c, in the
+     *        window's units, the input delay states @p v, and the late readings' @p late: in place, as a copy
+     *        of the whole went through the stack on a design about no point
+     */
+    constexpr void report(ColVec<NXK, T>& x, const ColVec<NXW, T>& c, const ColVec<NXD, T>& v, const ColVec<NXR, T>& late) const {
         for (size_t i = 0; i < NXW; ++i) {
             x(model_index(i)) = c(i) * art.scale_state(i);
         }
@@ -1347,7 +1383,9 @@ private:
         for (size_t i = 0; i < NXR; ++i) {
             x(NXL + i) = late(i);
         }
-        return x;
+        if constexpr (kPoint) {
+            x += point_.x;
+        }
     }
 
     /** @brief Window state @p k of the window's states @p z. */
@@ -1458,8 +1496,10 @@ private:
      * that is not finite. Before the first sample it is the seed's: P₀, taken over the same period, or P∞, which
      * is a prediction's already.
      */
-    constexpr Matrix<NXW, NXW, T> estimate_factor() const {
-        Matrix<NXW, NXW, T> S = S_;
+    constexpr Matrix<NXW, NXW, T> estimate_factor() const
+        requires kRecursive
+    {
+        Matrix<NXW, NXW, T> S = arrival_.S;
         ColVec<NXW, T>      none{}; // the covariance alone: no estimate moves
         for (size_t k = empty_; k <= NH; ++k) {
             if (k > empty_) {
@@ -1470,10 +1510,10 @@ private:
                 taken = taken && reads(k, i);
             }
             if (taken) {
-                static_cast<void>(detail::sqrt_measurement_update(S, none, ColVec<NY, T>{}, art.C, art.reading_factor, arrival_scale_)); // refused: S as it was
+                static_cast<void>(detail::sqrt_measurement_update(S, none, ColVec<NY, T>{}, art.C, art.reading_factor, arrival_.scale)); // refused: S as it was
             }
         }
-        if (moved_ && (given_ || empty_ <= NH)) {
+        if (moved_ && (arrival_.given || empty_ <= NH)) {
             detail::sqrt_time_update<detail::FactorShape::lower>(S, art.A, art.process_factor);
         }
         return S;
@@ -1482,9 +1522,9 @@ private:
     /** @brief Forget the window, the estimate, the held input, and the statuses, and take the design's arrival weight again: reset() without the seed. */
     constexpr void restart() {
         forget_window();
-        if (art.recursive_arrival) {
-            S_ = art.arrival_factor;
-            Ma_ = art.M_a; // H is factored with the next sample, the first of the window
+        if constexpr (kRecursive) {
+            arrival_.S = art.arrival_factor;
+            arrival_.Ma = art.M_a; // H is factored with the next sample, the first of the window
         }
     }
 
@@ -1500,13 +1540,15 @@ private:
     /** @brief Forget the window, the estimate, the held input, and the statuses: restart() without the arrival's weight. */
     constexpr void forget_window() {
         forget_samples();
-        given_ = false;
+        if constexpr (kRecursive) {
+            arrival_.given = false;
+        }
         x_bar_ = ColVec<NXW, T>{};
         c_last_ = ColVec<NXW, T>{};
         v_ = ColVec<NXD, T>{};
         late_ = ColVec<NXR, T>{};
         u_held_ = ColVec<NUT, T>{};
-        x_hat_ = absolute(ColVec<NXK, T>{}); // the point, about one
+        report(x_hat_, c_last_, v_, late_); // 0, or the point about one
         last_status_ = UpdateStatus::ok;
         last_qp_status_ = QPStatus::Success;
         last_iterations_ = 0;
@@ -1624,15 +1666,6 @@ private:
         p.y = op.y;
         p.plant = op;
         return p;
-    }
-
-    /** @brief A state on the design's model from the window's deviation @p dx: absolute, the point's x added about one. */
-    constexpr ColVec<NXK, T> absolute(const ColVec<NXK, T>& dx) const {
-        if constexpr (kPoint) {
-            return ColVec<NXK, T>(dx + point_.x);
-        } else {
-            return dx;
-        }
     }
 
     /**

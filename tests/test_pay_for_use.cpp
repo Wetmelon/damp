@@ -131,6 +131,7 @@ constexpr design::InitialEstimate   kStart{0.1, 0.0};
 constexpr design::DareCost          kDare{};
 constexpr design::HoldSteps         kHold{2, 4};
 constexpr design::QPIterations      kIterations{20};
+constexpr design::RecursiveArrival  kPropagated{};
 
 /** @brief The option of @p With holds RAM on its ::Tunable, and on no store does the design without it hold more. */
 template<const auto& Bare, const auto& With>
@@ -194,6 +195,9 @@ TEST_SUITE("Pay for what you use") {
         static_assert(holds_its_own<kMpcOn<>, kMpcOn<kNoise>> && holds_its_own<kMpcOn<kNoise>, kMpcOn<kNoise, kLateReading>> && holds_its_own<kMpcOn<kBox>, kMpcOn<kBox, kHeldAt>>);
         static_assert(holds_its_own<kMheOn<>, kMheOn<kHeldAt>> && holds_its_own<kMheOn<>, kMheOn<kLateInput>> && holds_its_own<kMheOn<>, kMheOn<kLateReading>> && holds_its_own<kMheOn<>, kMheOn<kMeasured>>);
         static_assert(holds_its_own<kMheOn<>, kMheOn<kWalk>> && holds_its_own<kMheOn<>, kMheOn<kSpeed>>);
+        //! A RecursiveArrival holds its covariance, and without one no store does, ::Dense neither
+        static_assert(holds_its_own<kMheOn<>, kMheOn<kPropagated>> && holds_its_own<kMheOn<kWalk>, kMheOn<kWalk, kPropagated>>);
+        static_assert(sizeof(Law<kMheOn<>, float>) < sizeof(Law<kMheOn<kPropagated>, float>) && sizeof(Law<kMheOn<>, float>::Dense) < sizeof(Law<kMheOn<kPropagated>, float>::Dense));
         static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kHeldAt>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateInput>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateReading>>);
         static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kMeasured>> && holds_its_own<kKalmanOn<>, kKalmanOn<kWalk>> && holds_its_own<kKalmanOn<kWalk>, kKalmanOn<kWalk, kLoad>>);
         static_assert(recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kHeldAt>> && recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kLateReading>> && recursive_holds_no_more<kKalmanOn<>, kKalmanOn<kWalk>>);

@@ -28,9 +28,10 @@ namespace damp {
  *        combine them with `|`.
  */
 enum class Holds : uint16_t {
-    none = 0,           ///< The gains and the memory alone
-    point = 1U << 0,    ///< An operating point (an OperatingPoint option or a linearized plant): readings, references, and commands absolute, deviations inside
-    handover = 1U << 1, ///< A Handover's fade, from the input applied after a track() to the law's own command
+    none = 0,                    ///< The gains and the memory alone
+    point = 1U << 0,             ///< An operating point (an OperatingPoint option or a linearized plant): readings, references, and commands absolute, deviations inside
+    handover = 1U << 1,          ///< A Handover's fade, from the input applied after a track() to the law's own command
+    recursive_arrival = 1U << 2, ///< An MHE's arrival covariance, which the tick propagates (a RecursiveArrival)
 };
 
 namespace detail {

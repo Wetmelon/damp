@@ -38,6 +38,9 @@ enum class MheSlot : uint8_t {
     mhe_point,          ///< MHEResult::operating_point and MHE's (a design about no point)
     mhe_start_absolute, ///< MHEResult::start_absolute (a design about no point, whose start nothing moves)
     mhe_hessian,        ///< MHE's Hessian (the default solver, which runs on the factor of its blocks)
+    mhe_process,        ///< MHEResult::process_factor (a steady-state arrival)
+    mhe_reading,        ///< MHEResult::reading_factor (the same)
+    mhe_arrival,        ///< MHE's arrival covariance (the same)
 };
 
 } // namespace detail
@@ -394,6 +397,10 @@ struct [[nodiscard]] MHEResult {
     /** @brief Whether the start is an InitialEstimate's, about a point. */
     using StartGiven = detail::maybe<S.about_point(), bool, detail::MheSlot::mhe_start_absolute>;
 
+    /** @brief The factor of the noise of N states or readings that a RecursiveArrival's steps read. */
+    template<size_t N, detail::MheSlot Slot>
+    using ArrivalNoise = detail::maybe<S.recursive_arrival(), Matrix<N, N, T>, Slot>;
+
     // the QP's rows
     TwoSidedRows<NZ1, NI, T> A_con{};   ///< Constraint rows: the listed states, with −V·scale_slack/scale_state on the scaled ε for each end, then d̂ (hard), then −ε ≤ 0
     Bounds<NI, T>            b_bound{}; ///< The rows' scaled bounds: the listed states', d̂'s, then 0 for the slack (an unbounded end is a sentinel)
@@ -412,9 +419,10 @@ struct [[nodiscard]] MHEResult {
 
     // the factors
     detail::WindowFactor<NXW, S.nh, T> window{};         ///< The factor of the window's Hessian, by blocks: all but the first block, which the arrival weight sets
-    Matrix<NXW, NXW, T>                arrival_factor{}; ///< Lower-triangular Cholesky factor of P∞ = S·Sᵀ (initial covariance for RecursiveArrival)
-    Matrix<NXW, NXW, T>                process_factor{}; ///< Lower-triangular Cholesky factor of window process covariance Q (for RecursiveArrival)
-    Matrix<S.ny, S.ny, T>              reading_factor{}; ///< Lower-triangular Cholesky factor of measurement covariance R (for RecursiveArrival)
+    Matrix<NXW, NXW, T>                arrival_factor{}; ///< Lower-triangular Cholesky factor of P∞ = S·Sᵀ, the arrival's covariance, which a RecursiveArrival starts from
+
+    [[no_unique_address]] ArrivalNoise<NXW, detail::MheSlot::mhe_process>  process_factor{}; ///< Lower-triangular Cholesky factor of the window's process covariance Q (with a RecursiveArrival)
+    [[no_unique_address]] ArrivalNoise<S.ny, detail::MheSlot::mhe_reading> reading_factor{}; ///< Lower-triangular Cholesky factor of the measurement covariance R (with a RecursiveArrival)
 
     // the limits
     HeldLimits                 limits{};       ///< The limits in force: the design's, or the last set_limits
@@ -425,7 +433,6 @@ struct [[nodiscard]] MHEResult {
 
     // the solve, and the outcome
     size_t       max_qp_iterations{};                 ///< Per-tick QP iteration budget
-    bool         recursive_arrival{false};            ///< True when arrival weight is propagated each tick (RecursiveArrival) instead of fixed at P∞⁻¹
     bool         success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -465,7 +472,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar; refused (singular) when its window factor does not hold in that scalar (detail::mhe_factor_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MHEResult> == 29, "MHEResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .A_con = damp::as<U>(A_con),
             .b_bound = damp::as<U>(b_bound),
@@ -479,15 +486,12 @@ struct [[nodiscard]] MHEResult {
             .C = damp::as<U>(C),
             .window = damp::as<U>(window),
             .arrival_factor = damp::as<U>(arrival_factor),
-            .process_factor = damp::as<U>(process_factor),
-            .reading_factor = damp::as<U>(reading_factor),
             .limits = damp::as<U>(limits),
             .states = states,
             .softness = damp::as<U>(softness),
             .scale_state = ColVec<NXW, U>{damp::as<U>(scale_state)},
             .scale_slack = static_cast<U>(scale_slack),
             .max_qp_iterations = max_qp_iterations,
-            .recursive_arrival = recursive_arrival,
             .success = success,
             .status = status,
             .reading_lag = reading_lag,
@@ -498,6 +502,10 @@ struct [[nodiscard]] MHEResult {
         if constexpr (S.about_point()) {
             out.operating_point = damp::as<U>(operating_point);
             out.start_absolute = start_absolute;
+        }
+        if constexpr (S.recursive_arrival()) {
+            out.process_factor = damp::as<U>(process_factor);
+            out.reading_factor = damp::as<U>(reading_factor);
         }
         //! In the design's own scalar the factor is copied, and the design's certificate stands.
         if (out.success && !damp::is_same_v<U, T> && !detail::mhe_factor_holds(out)) {
@@ -525,7 +533,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 
     /** @brief The design @p res without its rows on d̂. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 29, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 28, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
         const bool bounded = bounds_anything(res.limits.disturbance);
         Result     out{
             .M_a = res.M_a,
@@ -546,7 +554,6 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
             .scale_state = res.scale_state,
             .scale_slack = res.scale_slack,
             .max_qp_iterations = res.max_qp_iterations,
-            .recursive_arrival = res.recursive_arrival,
             .success = res.success && !bounded,
             .status = (res.success && bounded) ? design::DesignStatus::invalid_parameter : res.status,
             .reading_lag = res.reading_lag,
