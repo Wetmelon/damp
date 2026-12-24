@@ -2,7 +2,7 @@
 
 A drive's usual structure: a current loop in the PWM interrupt, and a slower position loop that commands it. The position loop is designed on what it really drives, the current loop closed on the motor, which `design::close_loop` gives as a discrete plant at the outer period. The outer law is then an ordinary state-feedback design on that plant: here an LQGI that reads the encoder and holds the angle under a load.
 
-Numbers match [`servo_cascade_controller.hpp`](servo_cascade_controller.hpp). The sketch and the SIL tick the same `Law<current, float>` and `Law<position, float>`.
+Numbers match [`servo_cascade_controller.hpp`](servo_cascade_controller.hpp). The sketch and the SIL tick the same `Law<drive, float>`.
 
 ## Plant
 
@@ -50,9 +50,30 @@ The model is already discrete at 1 ms, so the call takes no `Ts`.
 - **Integrator.** It holds the angle under a constant load. With a `SetpointWeights` of `b = 0` the integrator alone takes the angle to $`y_{\mathrm{ref}}`$, as MATLAB®'s `lqi` does, so a step does not overshoot.
 - **Limit.** The current reference is clamped to $`\pm i_{max}`$, and the integrator holds against the clamp.
 
+## Both loops as one law
+
+```cpp
+design::cascade(position, current_loop)
+```
+
+The cascade takes the PI, its reference, and the 10 ticks from `current_loop`. The interrupt calls one `step(angle_ref, angle, current)` every 0.1 ms, which runs the LQGI on the first call and every 10th after it, ahead of the PI. While the PI holds the voltage at the supply, or at a clamp reported with `back_calculate`, the cascade tells the LQGI where the current is, so its integrator does not wind up. Two laws ticked by hand leave that out.
+
+The rule of thumb for a cascade is an inner loop five to ten times faster than the outer one. The SIL's file asks for 10, and does not compile with less:
+
+```cpp
+constexpr auto separated = design::cascade(position, current_loop, design::Separation{.min_ratio = 10});
+static_assert(separated);
+```
+
+The current loop's bandwidth is 3196 rad/s and the position loop's 101 rad/s, 31 times slower. The check is in the SIL and not in the sketch because it takes more constant evaluation than clang's default budget allows ([known limitations](../../../docs/known_limitations.md)).
+
+### In two contexts
+
+One law belongs in one interrupt. When the position loop takes too long for the 0.1 ms of the PWM interrupt, run the two laws apart, the current loop in the interrupt and the position loop in a slower task. The designs are there on their own, `drive.outer` and `drive.inner` (here `position` and `current`), each a `Law` of its own: `Law<position, float>` and `Law<current, float>`. What the cascade did is then yours: hand the current reference over in one write, and, while the voltage is on its limit, call `back_calculate` on the position law with the current that the inner loop reached. A reference that the interrupt reads one tick late is a delay that `close_loop` does not model.
+
 ## What the SIL shows
 
-The motor is integrated with RK4 at 100 kHz, with the current loop every 0.1 ms and the position loop every 1 ms before it, as in the sketch's interrupt.
+The motor is integrated with RK4 at 100 kHz, with the cascade's step every 0.1 ms, as in the sketch's interrupt.
 
 | Run | Result |
 | --- | --- |
@@ -73,6 +94,6 @@ The SIL returns nonzero when a result leaves its band.
 
 | File | Role |
 | --- | --- |
-| [`servo_cascade_controller.hpp`](servo_cascade_controller.hpp) | Nameplate, plant, the current PI, `close_loop`, and the position LQGI |
-| [`servo_cascade_sketch.cpp`](servo_cascade_sketch.cpp) | The PWM interrupt: the position loop every 10th tick, then the current loop |
+| [`servo_cascade_controller.hpp`](servo_cascade_controller.hpp) | Nameplate, plant, the current PI, `close_loop`, the position LQGI, and their cascade |
+| [`servo_cascade_sketch.cpp`](servo_cascade_sketch.cpp) | The PWM interrupt: one `step` of the cascade |
 | [`servo_cascade_sil.cpp`](servo_cascade_sil.cpp) | Host SIL with the bands above |

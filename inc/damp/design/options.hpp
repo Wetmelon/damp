@@ -126,6 +126,7 @@ struct DrivenReferences {};      ///< DrivenReferences: the references of an inn
 struct InnerOutputs {};          ///< InnerOutputs: the plant outputs that the inner law of a closed inner loop reads
 struct OuterOutputs {};          ///< OuterOutputs: the plant outputs that the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
+struct Separation {};            ///< Separation: how many times faster than its outer loop a cascade's inner loop is, or the cascade is refused
 struct LogStride {};             ///< LogStride: the integration steps per sample that a sampled simulation records
 struct TickJitter {};            ///< TickJitter: how late the ticks of a sampled simulation fire
 struct Require {};               ///< Require: the margins a law's loop must have on the plant it was designed on, or the design is refused
@@ -902,6 +903,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "DrivenReferences, InnerOutputs, OuterOutputs, and InnerTicks are options of design::close_loop, and the first and the last of design::cascade, not of "
             "this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::Separation>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "Separation is an option of design::cascade, which holds both loops, not of this design: design::cascade(outer, close_loop(plant, inner), Separation{5}) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::ImuMounts>) {

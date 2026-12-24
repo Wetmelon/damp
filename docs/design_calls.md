@@ -187,11 +187,12 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `InnerOutputs` | ✓ |  |
 | `OuterOutputs` | ✓ |  |
 | `InnerTicks` | ✓ | ✓ |
+| `Separation` |  | ✓ |
 <!-- /option-matrix -->
 
 - `close_loop(plant, inner, opts...)` takes no `Ts`: the period is the inner law's, and the model's that times the `InnerTicks`, a count.
 - The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)`, or `mpc<NP, NC>(model, cost, opts...)`.
-- `cascade(outer, inner, opts...)` takes no `Ts` either, and its two options only with the inner law's own design: with the model `close_loop` returns, `cascade(outer, model)`, the inner law, the references driven, and the ticks come from it, and an option does not compile.
+- `cascade(outer, inner, opts...)` takes no `Ts` either, and its `DrivenReferences` and `InnerTicks` only with the inner law's own design: with the model `close_loop` returns, `cascade(outer, model)`, the inner law, the references driven, and the ticks come from it, and either of the two does not compile. A `Separation` takes the model, as it measures both loops, and with the inner law's own design does not compile.
 - `TrackedOutputs` names the output a single-loop inner law (a PID, a PR, a lead-lag, an ADRC, a Smith predictor) reads on a plant with several. A law on the measured state takes none.
 
 ### Loop margins

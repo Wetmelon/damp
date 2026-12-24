@@ -42,7 +42,8 @@ namespace damp::design {
  * with DesignStatus::invalid_parameter.
  *
  * A composite law (`design::prefilter`, `design::cascade`) and a table (`design::schedule`) hold the design
- * without its margins: read those on the design you gave them, `kPid.margins`.
+ * without its margins: read those on the design you gave them, `kPid.margins`. What a cascade asks of its two
+ * loops together is a `Separation`.
  */
 struct Require {
     using option_kind = kind::Require;              ///< Design option kind

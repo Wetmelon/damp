@@ -402,21 +402,45 @@ constexpr void peak_point(ChannelScan<T>& s, const damp::optional<damp::pair<T, 
     }
 }
 
+/** @brief The bandwidth's part of a grid point at @p w, |S| there @p size: where |S| rose past 1/√2 since the last point, refined on @p at (the channel's loop at a frequency). */
+template<typename T, typename At>
+constexpr void band_point(ChannelScan<T>& s, const At& at, T w, T size) {
+    const T kBand = T{1} / damp::sqrt(T{2});
+    if (!s.started) {
+        s.banded = !(size < kBand); // |S| starts above 1/√2: feedback attenuates at no frequency of the grid
+    } else if (!s.banded && !(size < kBand)) {
+        const auto band = [&](T x) -> damp::optional<T> {
+            const auto l = at(x);
+            const auto sx = l ? sensitivities(*l) : damp::nullopt;
+            return sx ? damp::optional<T>{sx->first - kBand} : damp::nullopt;
+        };
+        const auto s_last = sensitivities(s.last);
+        s.m.bandwidth = s_last ? root_between(band, s.last_w, w, s_last->first - kBand, size - kBand) : w;
+        s.banded = true;
+    }
+}
+
+/** @brief What a scan of the grid reads of each channel. */
+enum class LoopScan : uint8_t {
+    margins,   ///< Every margin, the peaks, and the bandwidth
+    bandwidth, ///< The bandwidth alone, the same one: the scan ends once each channel has its own
+};
+
 /**
  * @brief One grid point of channel @p i, its loop @p L at @p w: the crossings since the last point,
  *        each refined on @p at (the channel's loop at a frequency), and the peaks
  */
-template<typename T, typename At>
+template<LoopScan Scan, typename T, typename At>
 constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::complex<T>& L) {
     const auto st = sensitivities(L);
     if (!st) {
         return; // a closed-loop pole on the contour: no point here
     }
-    const T kBand = T{1} / damp::sqrt(T{2});
-    peak_point(s, st, w);
-    if (!s.started) {
-        s.banded = !(st->first < kBand); // |S| starts above 1/√2: feedback attenuates at no frequency of the grid
-    } else {
+    band_point(s, at, w, st->first);
+    if constexpr (Scan == LoopScan::margins) {
+        peak_point(s, st, w);
+    }
+    if (Scan == LoopScan::margins && s.started) {
         const auto mag = [&](T x) -> damp::optional<T> {
             const auto l = at(x);
             return l ? damp::optional<T>{damp::abs(*l) - T{1}} : damp::nullopt;
@@ -444,16 +468,6 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
             if (Lp && Lp->real() < T{0}) {
                 gain_crossing(s, *Lp, wp);
             }
-        }
-        if (!s.banded && !(st->first < kBand)) { // |S| rises past 1/√2
-            const auto band = [&](T x) -> damp::optional<T> {
-                const auto l = at(x);
-                const auto sx = l ? sensitivities(*l) : damp::nullopt;
-                return sx ? damp::optional<T>{sx->first - kBand} : damp::nullopt;
-            };
-            const auto s_last = sensitivities(s.last);
-            s.m.bandwidth = s_last ? root_between(band, s.last_w, w, s_last->first - kBand, st->first - kBand) : w;
-            s.banded = true;
         }
     }
     s.last = L;
@@ -508,9 +522,10 @@ template<typename T, typename At>
  * each peak, |S| and |S − 1/2|, is refined by golden-section search about its grid point: the work
  * is bounded by the grid and kMarginRefineSteps, whatever the loop. Each margin is the smallest of
  * the crossings, so a loop that crosses more than once reports its critical one. The result's own
- * fields are the worst over the channels. Its stability is the caller's.
+ * fields are the worst over the channels. Its stability is the caller's. A LoopScan::bandwidth gives each
+ * channel's bandwidth and the smallest of them, and leaves the margins 0.
  */
-template<size_t N, typename T, typename Loop>
+template<size_t N, LoopScan Scan = LoopScan::margins, typename T, typename Loop>
 constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
     using Cplx = damp::complex<T>;
     constexpr T                    kMax = damp::numeric_limits<T>::max();
@@ -526,6 +541,14 @@ constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
         return L ? channel_loops<N, T>(*L) : damp::nullopt;
     };
 
+    const auto every_banded = [&] {
+        bool banded = true;
+        for (const auto& s : scans) {
+            banded = banded && s.banded;
+        }
+        return banded;
+    };
+
     //! A real L, at ω = 0 and at z = −1: on the negative axis a gain crossing, and the peaks' value there.
     const auto real_point = [&](T w) {
         const auto c = loops_at(w);
@@ -537,7 +560,9 @@ constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
             peak_point(scans[i], sensitivities(L), w);
         }
     };
-    real_point(T{0});
+    if constexpr (Scan == LoopScan::margins) {
+        real_point(T{0});
+    }
 
     constexpr T ratio = static_cast<T>(damp::pow(10.0, kMarginGridDecades / static_cast<double>(kMarginGridPoints - 1)));
     const T     w_lo = w_hi * static_cast<T>(damp::pow(10.0, -static_cast<double>(kMarginGridDecades)));
@@ -545,6 +570,9 @@ constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
     const T     w_end = sampled ? w_hi * (T{1} - damp::sqrt(eps<T>())) : w_hi;
     T           w_k = w_lo;
     for (size_t k = 0; k < kMarginGridPoints; ++k, w_k *= ratio) {
+        if (Scan == LoopScan::bandwidth && every_banded()) {
+            break;
+        }
         const T    w = (k + 1 == kMarginGridPoints) ? w_end : w_k;
         const auto c = loops_at(w);
         if (!c) {
@@ -555,14 +583,22 @@ constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
                 const auto l = loops_at(x);
                 return l ? damp::optional<Cplx>{(*l)[i]} : damp::nullopt;
             };
-            scan_point(scans[i], at, w, (*c)[i]);
+            scan_point<Scan>(scans[i], at, w, (*c)[i]);
         }
+    }
+    LoopMarginsResult<N, T> out{};
+    if constexpr (Scan == LoopScan::bandwidth) {
+        out.bandwidth = kMax;
+        for (size_t i = 0; i < N; ++i) {
+            out.channel[i].bandwidth = scans[i].m.bandwidth;
+            out.bandwidth = damp::min(out.bandwidth, scans[i].m.bandwidth);
+        }
+        return out;
     }
     if (sampled) {
         real_point(w_hi);
     }
 
-    LoopMarginsResult<N, T> out{};
     for (size_t i = 0; i < N; ++i) {
         const auto at = [&](T x) -> damp::optional<Cplx> {
             const auto l = loops_at(x);
@@ -780,8 +816,9 @@ template<typename R, typename Block, typename T>
 
 /** @brief What margins_of_loop knows of its plant by its form. */
 enum class LoopPlant : uint8_t {
-    any, ///< Nothing: it may feed the command through, or have modes its reading does not show
-    lag, ///< An FOPDT's sampled lag, a filter after it on a predictor's: no feedthrough, and no mode at rest that its reading does not show
+    any,    ///< Nothing: it may feed the command through, or have modes its reading does not show
+    closed, ///< A closed loop's inner plant (ClosedLoopModel): close_loop has checked that the law holds what it reads of it, so its stability is not checked again
+    lag,    ///< An FOPDT's sampled lag, a filter after it on a predictor's: no feedthrough, and no mode at rest that its reading does not show
 };
 
 /**
@@ -791,9 +828,9 @@ enum class LoopPlant : uint8_t {
  * The law reads the plant's state where @p R reads its model's state (InnerLaw::reads_state), else
  * every output. Refused with not_stabilizable where the closed loop does not hold what the law
  * reads (holds_what_it_reads), and with invalid_parameter where a continuous loop reads an output
- * with a feedthrough, which forms an algebraic loop.
+ * with a feedthrough, which forms an algebraic loop. A LoopScan::bandwidth gives the bandwidths alone (margins_over).
  */
-template<LoopPlant Plant = LoopPlant::any, StateSpaceModel Sys, typename R, StateSpaceModel Law, typename Own>
+template<LoopPlant Plant = LoopPlant::any, LoopScan Scan = LoopScan::margins, StateSpaceModel Sys, typename R, StateSpaceModel Law, typename Own>
 constexpr LoopMarginsResult<Sys::inputs, typename Sys::scalar>
 margins_of_loop(const Sys& sys, const R& res, const LoopLaw<Law, Own>& loop_block, size_t whole = 0) {
     constexpr size_t NX = Sys::states;
@@ -828,8 +865,10 @@ margins_of_loop(const Sys& sys, const R& res, const LoopLaw<Law, Own>& loop_bloc
     //! with whole periods of delay outside the plant's states, or a predictor's on an FOPDT, the
     //! encirclements of −1.
     constexpr bool kCounted = Plant == LoopPlant::lag && predictor_result<R>;
-    bool           stable = false;
-    if (kCounted || whole > 0) {
+    bool           stable = Plant == LoopPlant::closed;
+    if constexpr (Plant == LoopPlant::closed) {
+        static_cast<void>(res);
+    } else if (kCounted || whole > 0) {
         if constexpr (NU == 1) {
             const auto closes = closes_stable(loop);
             if (!closes) {
@@ -867,7 +906,7 @@ margins_of_loop(const Sys& sys, const R& res, const LoopLaw<Law, Own>& loop_bloc
             w_hi = T{1};
         }
     }
-    Out out = margins_over<NU>(loop, w_hi);
+    Out out = margins_over<NU, Scan>(loop, w_hi);
     out.stable = true;
     set_status(out, DesignStatus::ok);
     return out;

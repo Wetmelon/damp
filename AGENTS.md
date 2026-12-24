@@ -155,6 +155,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A reading whose latency varies | Its age in seconds, `update(…, R, age, gate)`, and `reach()`, the oldest one taken (#703) | a count of predicts, an `update_late` |
 | The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
 | A loop inside another | `DrivenReferences`, `InnerOutputs`, `OuterOutputs`, and `InnerTicks`, options of `design::close_loop`, whose model `design::cascade` reads them from. With an inner law's own design, `cascade` takes `DrivenReferences` and `InnerTicks` itself (#88) | a runtime class of two laws |
+| How much faster an inner loop is than its outer one | `Separation{.min_ratio}`, on `cascade` with the closed loop: a ratio of `loop_margins`' bandwidths, a miss `margins_not_met` as a `Require`'s (#88) | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
 | Noise | `KalmanNoise{.Q, .R}`, on the linear, the nonlinear, and the error-state filters, with `.Q` alone where each reading brings its R | `Qc`, `ErrorStateKalmanFilterSpec` |

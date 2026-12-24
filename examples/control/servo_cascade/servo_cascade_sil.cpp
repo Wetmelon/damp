@@ -5,13 +5,14 @@
 
 /**
  * @file servo_cascade_sil.cpp
- * @brief Motor position cascade — host SIL: the sketch's two laws on the continuous motor, against the closed-loop model the outer law was designed on
+ * @brief Motor position cascade — host SIL: the sketch's law on the continuous motor, against the closed-loop model the outer law was designed on
  *
- * The motor is integrated with RK4 at 100 kHz. Every 0.1 ms the current PI reads the current and
- * sets the voltage; every 1 ms, first, the position LQGI reads the angle and sets the current
- * reference, held over the next 10 current ticks. A small step that clamps nothing runs on the
- * motor and on design::close_loop's model with the same laws, which must agree; then a load
+ * The motor is integrated with RK4 at 100 kHz. Every 0.1 ms the cascade reads the angle and the
+ * current and sets the voltage, its position LQGI on one tick in 10. A small step that clamps nothing runs on the
+ * motor and on design::close_loop's model with the same position law, which must agree; then a load
  * torque must be held off, and a long move must stay on its current limit and not overshoot.
+ * The current loop must be 10 times faster than the position loop, which the compiler checks here
+ * and not in the sketch: a design::Separation is past clang's default budget for constant evaluation.
  * Host only. Flashable path: servo_cascade_sketch.cpp + servo_cascade_controller.hpp.
  */
 
@@ -33,6 +34,9 @@ constexpr double t_load = 0.5;    // [s] when the load torque comes on
 constexpr double t_end = 1.0;     // [s]
 constexpr double kSubStep = 1e-5; // [s] the motor's RK4 step
 
+constexpr auto separated = design::cascade(position, current_loop, design::Separation{.min_ratio = 10});
+static_assert(separated, "the current loop is at least 10 times faster than the position loop");
+
 struct Run {
     std::vector<double> t{};          ///< [s] each RK4 step
     std::vector<double> angle{};      ///< [rad]
@@ -45,26 +49,25 @@ struct Run {
     bool                success{false};
 };
 
-/** @brief The sketch's two laws, fresh, on the continuous motor from rest: a step to @p target, then @p load [N·m] from t_load */
+/** @brief The sketch's law, fresh, on the continuous motor from rest: a step to @p target, then @p load [N·m] from t_load */
 Run run(double target, double load) {
-    Law<current, float>  current_law;
-    Law<position, float> position_law;
-    const auto           dynamics = [load](double t, const ColVec<3>& x, const ColVec<1>& u) -> ColVec<3> {
+    Law<drive, float> law;
+    Run               out{};
+    const auto        dynamics = [load](double t, const ColVec<3>& x, const ColVec<1>& u) -> ColVec<3> {
         ColVec<3> dx = (motor.A * x) + (motor.B * u);
         dx(1) -= (t >= t_load) ? load / J : 0.0; // the load torque on the shaft
         return dx;
     };
     const auto read = [](const ColVec<3>& x) -> ColVec<3> { return x; }; // [i, ω, θ]: each loop reads its own
-    auto       outer = [&](double /*t*/, const ColVec<3>& y) {
-        return ColVec<1>{static_cast<double>(position_law.step(static_cast<float>(target), static_cast<float>(y(2))))};
-    };
-    auto inner = [&](double /*t*/, const ColVec<1>& i_ref, const ColVec<3>& y) {
-        return ColVec<1>{static_cast<double>(current_law.step(static_cast<float>(i_ref(0)), static_cast<float>(y(0))))};
+    auto       tick = [&](double /*t*/, const ColVec<3>& y) {
+        const float v = law.step(static_cast<float>(target), static_cast<float>(y(2)), static_cast<float>(y(0)));
+        out.peak_ref = damp::max(out.peak_ref, static_cast<double>(damp::abs(law.outer().last_command())));
+        return ColVec<1>{static_cast<double>(v)};
     };
     const FixedStepSolver solver(RK4<3>{}, kSubStep);
-    const auto            sim = simulate_two_rate(dynamics, read, outer, kInnerTicks, inner, 1, solver, kTsCurrent, ColVec<3>{}, {0.0, t_end});
+    const auto            sim = simulate_sampled(dynamics, read, tick, solver, kTsCurrent, ColVec<3>{}, {0.0, t_end});
 
-    Run    out{.success = sim.success};
+    out.success = sim.success;
     double peak = 0.0;
     for (size_t k = 0; k < sim.t.size(); ++k) {
         const double err = sim.x[k](2) - target;
@@ -77,9 +80,6 @@ Run run(double target, double load) {
             out.load_err = damp::max(out.load_err, damp::abs(err));
         }
         out.peak_v = damp::max(out.peak_v, damp::abs(sim.u[k](0)));
-    }
-    for (const auto& r : sim.r) {
-        out.peak_ref = damp::max(out.peak_ref, damp::abs(r(0)));
     }
     out.overshoot = damp::max(0.0, 100.0 * (peak - target) / target); // 0 for a response that never passes the target
     out.final_err = damp::abs(sim.x.back()(2) - target);
@@ -107,6 +107,10 @@ double model_gap(const Run& plant, double target) {
 int main() {
     fmt::print("===== Motor position cascade (host SIL, the sketch's laws) =====\n\n");
     fmt::print("current PI at {:.0f} kHz, |v| <= {:.0f} V; position LQGI at {:.0f} kHz on the closed current loop, |i_ref| <= {:.0f} A\n\n", 1e-3 / kTsCurrent, v_max, 1e-3 / kTsPosition, i_max);
+
+    fmt::print(
+        "the current loop's bandwidth is {:.0f} rad/s, the position loop's {:.0f} rad/s: {:.1f} times\n\n", separated.inner_bandwidth, separated.outer_bandwidth, separated.separation
+    );
 
     const auto small = run(0.1, 0.05);
     const auto gap = model_gap(small, 0.1);

@@ -19,7 +19,9 @@
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/sum.hpp"
 #include "damp/design/close_loop.hpp"
+#include "damp/design/margins.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/design/separation.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/access.hpp"
@@ -777,6 +779,95 @@ TEST_SUITE("design::cascade") {
         const auto wrong = design::close_loop(kWinding, design::pid(design::Parallel{.Kp = -50.0, .Ki = -100.0}, kTs));
         REQUIRE(wrong.status == DesignStatus::not_stabilizable);
         CHECK(design::cascade(kOuterAt(kTs), wrong).status == DesignStatus::not_stabilizable);
+    }
+
+    TEST_CASE("a Separation refuses an inner loop that is not that many times faster, and carries the ratio of loop_margins' bandwidths") {
+        // both PIs alone on what they run on: the current's reading of the axis, and the closed current loop
+        constexpr auto        kModel = design::close_loop(kMotorAxis, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{5});
+        constexpr auto        kSeen = StateSpace{.A = kMotorAxis.A, .B = kMotorAxis.B, .C = Matrix{{1.0, 0.0}}};
+        constexpr auto        kInnerMargins = design::loop_margins(kSeen, kCurrent);
+        constexpr auto        kOuterMargins = design::loop_margins(kModel, kSpeed);
+        static constexpr auto kMet = design::cascade(kSpeed, kModel, design::Separation{.min_ratio = 5});
+        static_assert(kModel && kInnerMargins && kOuterMargins && kMet);
+        CHECK(kMet.inner_bandwidth == doctest::Approx(kInnerMargins.bandwidth).epsilon(1e-9));
+        CHECK(kMet.outer_bandwidth == doctest::Approx(kOuterMargins.bandwidth).epsilon(1e-9));
+        CHECK(kMet.separation == doctest::Approx(kInnerMargins.bandwidth / kOuterMargins.bandwidth).epsilon(1e-9));
+
+        // exactly at the ratio it is met, and just past it missed, the ratio found carried all the same
+        constexpr auto kAtRatio = design::cascade(kSpeed, kModel, design::Separation{.min_ratio = kMet.separation});
+        constexpr auto kMissed = design::cascade(kSpeed, kModel, design::Separation{.min_ratio = kMet.separation * (1.0 + 1e-15)});
+        static_assert(kAtRatio);
+        static_assert(!kMissed && kMissed.status == DesignStatus::margins_not_met && kMissed.separation == kMet.separation);
+        const auto missed = design::cascade(kSpeed, kModel, design::Separation{.min_ratio = 2.0 * kMet.separation});
+        CHECK(missed.status == DesignStatus::margins_not_met);
+        CHECK(!Cascade{missed}.valid());
+
+        // the Law is the cascade's without it, and so is every other spelling
+        static constexpr auto kBare = design::cascade(kSpeed, kModel);
+        static_assert(sizeof(Law<kMet, float>) == sizeof(Law<kBare, float>) && sizeof(Law<kMet, float>::Dense) == sizeof(Law<kBare, float>::Dense));
+        static_assert(damp::is_same_v<decltype(kMet.as<float>()), decltype(kBare.as<float>())>);
+        static_assert(damp::is_same_v<decltype(Cascade{kMet}), decltype(Cascade{kBare})>);
+        Law<kMet, float>  law;
+        Law<kBare, float> bare;
+        for (int k = 0; k < 20; ++k) {
+            const float y = 0.01F * static_cast<float>(k);
+            CHECK(law.step(1.0F, y, y) == bare.step(1.0F, y, y));
+        }
+    }
+
+    TEST_CASE("a Separation's own refusals come after the laws' and the loop's, and a loop without a bandwidth has the ratio 0") {
+        constexpr design::Separation kAsked{.min_ratio = 5};
+        constexpr auto               kModel = design::close_loop(kMotorAxis, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{5});
+        const auto                   failed = design::close_loop(kWinding, design::pid(kWinding, kTs, design::PolePlacement{.omega_n = -1.0}));
+        REQUIRE(!failed.inner.success);
+        const auto refused = design::cascade(design::pid(design::Parallel{.Kp = 1.0}, kTs), failed, kAsked);
+        CHECK(refused.status == failed.inner.status);
+        CHECK(refused.separation == 0.0);
+        CHECK(design::cascade(design::pid(design::Parallel{.Kp = 1.0}, kTs), kModel, kAsked).status == DesignStatus::invalid_sample_time);
+        for (const double ratio : {0.0, -1.0, damp::test::runtime_nan()}) {
+            CHECK(design::cascade(kSpeed, kModel, design::Separation{.min_ratio = ratio}).status == DesignStatus::invalid_parameter);
+        }
+        // an outer law that does not hold the closed loop
+        CHECK(design::cascade(design::pid(design::Parallel{.Kp = -5.0, .Ki = -50.0}, 5.0 * kTs), kModel, kAsked).status == DesignStatus::not_stabilizable);
+        // one whose gain at 0 Hz is under 0.41: |S| starts above 1/√2
+        const auto weak = design::cascade(design::pid(design::Parallel{.Kp = 0.001}, 5.0 * kTs), kModel, kAsked);
+        CHECK(weak.status == DesignStatus::margins_not_met);
+        CHECK(weak.outer_bandwidth == 0.0);
+        CHECK(weak.separation == 0.0);
+    }
+
+    TEST_CASE("a Separation on several inputs: the slowest inner command that a driven reference reaches, over the fastest outer command") {
+        const auto met = design::cascade(kSpeeds, kCurrentsLoop, design::Separation{.min_ratio = 1}); // past the tests' budget for constant evaluation
+        const auto outer = design::loop_margins(kCurrentsLoop, kSpeeds);
+        REQUIRE(outer.success);
+        CHECK(met.outer_bandwidth == doctest::Approx(damp::max(outer.channel[0].bandwidth, outer.channel[1].bandwidth)).epsilon(1e-9));
+        CHECK(met.separation == doctest::Approx(met.inner_bandwidth / met.outer_bandwidth));
+
+        // two decoupled currents, the second 20 times cheaper to move: driving the first alone, the second is not asked about
+        const auto uneven = design::state_feedback(windings(0.0), kTs, design::LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1e-3)}, design::IntegralAction{.Q = diag(1.0, 1.0)}, kReadings, kTwoVolts);
+        REQUIRE(uneven.success);
+        const auto one = design::pid(design::Parallel{.Kp = 0.05, .Ki = 0.1}, 5.0 * kTs);
+        const auto at = [&](size_t k) {
+            return design::cascade(one, design::close_loop(axes(0.0), uneven, design::InnerOutputs{0, 1}, design::OuterOutputs{2 + k}, design::DrivenReferences{k}, design::InnerTicks{5}), design::Separation{.min_ratio = 1});
+        };
+        const auto seen = StateSpace{.A = axes(0.0).A, .B = axes(0.0).B, .C = Matrix{{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}}};
+        const auto inner = design::loop_margins(seen, uneven);
+        const auto slow = at(0);
+        const auto fast = at(1);
+        REQUIRE(inner.success);
+        CHECK(inner.channel[1].bandwidth > 3.0 * inner.channel[0].bandwidth);
+        CHECK(slow.inner_bandwidth == doctest::Approx(inner.channel[0].bandwidth).epsilon(1e-9));
+        CHECK(fast.inner_bandwidth == doctest::Approx(inner.channel[1].bandwidth).epsilon(1e-9));
+    }
+
+    TEST_CASE("a Separation on other laws: an inner LQI on its state, an outer LQGI, three loops, and in float") {
+        CHECK(design::cascade(speeds(kStateLoop, 0.0), kStateLoop, design::Separation{.min_ratio = 1}).separation > 1.0);
+        // three loops: each design::cascade checks its own pair
+        const auto outermost = design::cascade(kPosition, kSpeedLoop, design::Separation{.min_ratio = 1});
+        CHECK(outermost.outer_bandwidth == doctest::Approx(design::loop_margins(StateSpace{.A = kSpeedLoop.loop.A, .B = kSpeedLoop.loop.B, .C = kSpeedLoop.loop.C, .Ts = kSpeedLoop.loop.Ts}, kPosition).bandwidth).epsilon(1e-9));
+        const auto in_float = design::cascade(kPosition.as<float>(), kSpeedLoop.as<float>(), design::Separation{.min_ratio = 1});
+        CHECK(in_float.separation == doctest::Approx(outermost.separation).epsilon(1e-2));
+        CHECK(design::cascade(kPosition, kSpeedLoop.as<float>(), design::Separation{.min_ratio = 1}).separation == doctest::Approx(outermost.separation).epsilon(1e-2));
     }
 
     TEST_CASE("it refuses an inner output that the measured state does not give, and a table whose state maps differ") {

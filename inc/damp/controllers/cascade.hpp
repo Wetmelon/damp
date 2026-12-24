@@ -14,9 +14,11 @@
 #include "damp/controllers/detail/cascade_laws.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/design/detail/limit_options.hpp"
+#include "damp/design/detail/separation_design.hpp"
 #include "damp/design/driven_references.hpp" // IWYU pragma: export
 #include "damp/design/inner_ticks.hpp"       // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/separation.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -87,7 +89,7 @@ template<typename Outer, typename Inner, typename... Opts>
 namespace detail {
 
 /** @brief The options design::cascade takes. */
-using cascade_options = option_set<kind::DrivenReferences, kind::InnerTicks>;
+using cascade_options = option_set<kind::DrivenReferences, kind::InnerTicks, kind::Separation>;
 
 /** @brief A closed inner loop, as design::close_loop returns it: the inner law, with the references driven and the ticks. */
 template<typename R>
@@ -119,7 +121,21 @@ inline constexpr bool cascade_takes_inner = commands_of<cascaded_law_t<Inner>> >
 
 /** @brief Whether the options @p Opts have something to say on @p Inner: a closed loop says itself which references are driven, and on which ticks. */
 template<typename Inner, typename... Opts>
-inline constexpr bool cascade_options_apply = sizeof...(Opts) == 0 || !closed_loop_model<Inner>;
+inline constexpr bool cascade_options_apply = option_count<kind::DrivenReferences, Opts...> + option_count<kind::InnerTicks, Opts...> == 0 || !closed_loop_model<Inner>;
+
+/** @brief Whether a Separation among @p Opts has both loops to measure: @p Inner is a closed loop. */
+template<typename Inner, typename... Opts>
+inline constexpr bool separation_has_loops = option_count<kind::Separation, Opts...> == 0 || closed_loop_model<Inner>;
+
+/** @brief Whether a Separation among @p Opts can measure the loop of the outer law @p Outer on @p Inner: a linear law's design, on that closed loop. */
+template<typename Outer, typename Inner, typename... Opts>
+inline constexpr bool separation_measures_outer = [] {
+    if constexpr (option_count<kind::Separation, Opts...> > 0 && closed_loop_model<Inner>) {
+        return closes_on<Outer, damp::remove_cvref_t<decltype(damp::declval<const Inner&>().loop)>>;
+    } else {
+        return true;
+    }
+}();
 
 /** @brief The inner references driven: a closed loop's, those a DrivenReferences lists, or every one. */
 template<typename Inner, typename... Opts>
@@ -146,6 +162,7 @@ consteval bool check_cascade() {
     constexpr bool kOuter = cascade_takes_outer<Outer>;
     constexpr bool kInner = cascade_takes_inner<Inner>;
     constexpr bool kOptions = cascade_options_apply<Inner, Opts...>;
+    constexpr bool kLoops = separation_has_loops<Inner, Opts...>;
     static_assert(kOuter, "design::cascade(outer, inner, opts...) takes the outer law's design first: a SISO law's, an LQ law's, an MPC's, or a composite law's.");
     static_assert(
         kInner,
@@ -153,7 +170,12 @@ consteval bool check_cascade() {
         "to drive: a SISO law, or an LQ law or an MPC with an IntegralAction, a TrackedOutputs, or a disturbance model."
     );
     static_assert(kOptions, "A closed loop (design::close_loop) says which inner references are driven and on how many ticks: give it the DrivenReferences and the InnerTicks, not design::cascade.");
-    if constexpr (kOuter && kInner && kOptions) {
+    static_assert(
+        kLoops,
+        "design::Separation compares the inner loop with the outer one, and an inner law's own design has no plant to close a loop on: give design::cascade the closed loop, "
+        "design::close_loop(plant, inner, opts...), that the outer law was designed on."
+    );
+    if constexpr (kOuter && kInner && kOptions && kLoops) {
         constexpr bool kFits = cascade_commands_fit<Outer, Inner, Opts...>;
         constexpr bool kPoint = cascade_point_known<Outer, Inner>;
         static_assert(
@@ -166,7 +188,13 @@ consteval bool check_cascade() {
             "The inner law measures the state about an operating point, which does not give its outputs' values there: design the outer law about the point too, on the "
             "inner law's closed loop (design::close_loop), which carries it."
         );
-        return kFits && kPoint;
+        constexpr bool kMeasured = !kFits || separation_measures_outer<Outer, Inner, Opts...>;
+        static_assert(
+            kMeasured,
+            "design::Separation measures the outer law's loop on the closed inner loop: the outer law is a linear law's design (design::pid, pr, lead_lag, adrc, smith_predictor, "
+            "state_feedback, or mpc) that reads that loop's outputs, or its state with no InputDelay of the outer design's own."
+        );
+        return kFits && kPoint && kMeasured;
     } else {
         return false;
     }
@@ -274,6 +302,8 @@ constexpr DesignStatus cascade_status(const Result& out) {
  * - `DrivenReferences`: only beside an inner law's own design, as a closed loop names them already. The references left out are
  *   the cascade's own: its tick takes them after the outer law's reference.
  * - `InnerTicks`: only beside an inner law's own design, as a closed loop has its ticks already.
+ * - `Separation`: only with the inner law's closed loop, and an outer law with a linear loop to measure, as
+ *   `design::loop_margins` takes it. The result then carries the ratio found and the two bandwidths, a @ref WithSeparation.
  *
  * @par Errors
  * - `bad_index_lists`: a `DrivenReferences` lists an index out of range, or one twice.
@@ -282,6 +312,9 @@ constexpr DesignStatus cascade_status(const Result& out) {
  * - `invalid_parameter`: `InnerTicks` is 0; the outer law's command and the inner references it drives have other
  *   values at the operating points of the two designs; or a driven reference holds an output that is the
  *   input's too (`D ≠ 0`), of an inner law that measures the state.
+ * - `margins_not_met`: with a `Separation`, the inner loop is not that many times faster than the outer one (the result's
+ *   `separation` says how many), or one of the two has no bandwidth. `invalid_parameter` for a ratio that is not finite and above 0, and
+ *   `not_stabilizable` where the outer law does not hold the closed inner loop.
  * - `not_schedulable`: the inner law is a table of designs (`design::schedule`) on a measured state, and the outputs its references
  *   hold are another map of that state at another point.
  * - Any status of the outer law's design, the inner law's, or the closed loop's that failed, the outer law's first.
@@ -312,7 +345,7 @@ constexpr DesignStatus cascade_status(const Result& out) {
  * @param outer The design of the outer law, one command per inner reference it drives
  * @param inner The inner law's closed loop (`design::close_loop`), or its design: a law with references
  * @param opts  Trailing options, in any order, at most one of each kind
- * @return A @ref CascadeResult, which holds both designs
+ * @return A @ref CascadeResult, which holds both designs, with a `Separation` a @ref WithSeparation, which holds its bandwidths too
  *
  * @see design::close_loop, whose closed loop is the outer design's plant
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: anti-windup by tracking
@@ -331,7 +364,8 @@ template<typename Outer, typename Inner, typename... Opts>
         if constexpr (detail::closed_loop_model<Inner>) {
             own = inner.success ? own : inner.status;
         }
-        return detail::set_composite_status(out, own);
+        detail::set_composite_status(out, own);
+        return detail::separated(out, out.outer, inner, opts...);
     } else {
         return CascadeResult<double, Commands, Inner, 1>{}; // the message says why: nothing further
     }
@@ -428,6 +462,7 @@ inline constexpr auto cascade_tracked = tracked_of<T>(Res.inner, Res.references)
 enum class CascadeSlot : uint8_t {
     outer_move, ///< The base of the outer command's next move (an outer law without an ActuatorRateLimits)
     inner_move, ///< The base of the inner command's next move (an inner law without one)
+    outer_cut,  ///< Whether the outer command's last move was on a limit (an outer law without one)
 };
 
 } // namespace detail
@@ -546,9 +581,10 @@ class Cascade : public detail::CompositeCore<T, Store, 2, 1> {
     [[no_unique_address]] detail::maybe<kMoves<Outer>, Driven, detail::CascadeSlot::outer_move> outer_from_{}; ///< The base of the outer command's next move
     [[no_unique_address]] detail::maybe<kMoves<Inner>, Input, detail::CascadeSlot::inner_move>  from_{};       ///< The base of the inner command's next move
 
-    size_t tick_{0};          ///< The inner tick within the outer one: the outer law runs at 0
-    bool   cut_{false};       ///< The inner law was on a limit in this outer tick, and the outer law told
-    bool   outer_cut_{false}; ///< The outer command is on a limit of its own
+    size_t tick_{0};    ///< The inner tick within the outer one: the outer law runs at 0
+    bool   cut_{false}; ///< The inner law was on a limit in this outer tick, and the outer law told
+
+    [[no_unique_address]] detail::maybe<kMoves<Outer>, bool, detail::CascadeSlot::outer_cut> outer_cut_{}; ///< The outer command was on a limit of its own, where its move has one: a box is read off the command (reference_cut)
 
 public:
     using Command = detail::reported_t<S.commands, T>; ///< The command: a number on an inner law with one input, else a ColVec
@@ -586,8 +622,8 @@ public:
             }
             cut_ = false;
             r_ = outer_step(OuterArguments{}, a...);
-            outer_cut_ = on_limit(outer(), r_, outer_from_);
             if constexpr (kMoves<Outer>) {
+                outer_cut_ = on_limit(outer(), r_, outer_from_);
                 outer_from_ = r_;
             }
         }
@@ -630,12 +666,12 @@ public:
         u_ = u;
         if constexpr (kMoves<Outer>) {
             outer_from_ = y_;
+            outer_cut_ = false;
         }
         if constexpr (kMoves<Inner>) {
             from_ = u_;
         }
         cut_ = false;
-        outer_cut_ = false;
     }
 
     /**
@@ -723,7 +759,13 @@ private:
     friend struct detail::Access; // reference_cut()
 
     /** @brief Whether a law of the cascade was on a limit this outer tick, so the outer law could not hold its reference: what a cascade around it reads. */
-    [[nodiscard]] constexpr bool reference_cut() const { return cut_ || outer_cut_; }
+    [[nodiscard]] constexpr bool reference_cut() const {
+        if constexpr (kMoves<Outer>) {
+            return cut_ || outer_cut_;
+        } else {
+            return cut_ || on_limit(outer(), r_, outer_from_); // only a cascade around this one asks: its Law alone does not compute it
+        }
+    }
 
     // ---- the tick's parts ---------------------------------------------------------------
 
@@ -886,13 +928,13 @@ private:
         u_ = start_of<S.commands>(inner());
         if constexpr (kMoves<Outer>) {
             outer_from_ = r_;
+            outer_cut_ = false;
         }
         if constexpr (kMoves<Inner>) {
             from_ = u_;
         }
         tick_ = 0;
         cut_ = false;
-        outer_cut_ = false;
     }
 };
 

@@ -10,10 +10,11 @@
  * Canonical path for a cascade: design the inner law on its own model, close it on the whole plant
  * with design::close_loop, and design the outer law on that closed loop, a discrete plant at the
  * outer period. The outer law then sees what it really drives: the current reference, through the
- * current loop and the motor, to the angle. The sketch and the SIL tick the same two Laws.
+ * current loop and the motor, to the angle. design::cascade joins the two, and the sketch and the SIL
+ * tick the same Law.
  *
- *   servo_cascade_controller.hpp  — this file (nameplate, plant, the two designs)
- *   servo_cascade_sketch.cpp      — thin setup/ISR: the current loop every tick, the position loop every 10th (float deploy)
+ *   servo_cascade_controller.hpp  — this file (nameplate, plant, the two designs, and their cascade)
+ *   servo_cascade_sketch.cpp      — thin setup/ISR: one step per PWM interrupt (float deploy)
  *   servo_cascade_sil.cpp         — host SIL: the cascade on the continuous motor, checked against the closed-loop model
  *   servo_cascade_derivation.md
  */
@@ -82,5 +83,8 @@ inline constexpr auto position = design::state_feedback(
     design::SetpointWeights{.b = 0.0},
     design::ActuatorLimits{.lower = -i_max, .upper = i_max}
 );
+
+/** @brief Both laws as one: a step per current-loop tick, `step(angle_ref, angle, current)`, the position law on every 10th */
+inline constexpr auto drive = design::cascade(position, current_loop);
 
 } // namespace damp::examples_servo_cascade

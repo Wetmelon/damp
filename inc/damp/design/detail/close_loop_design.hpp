@@ -38,8 +38,24 @@ struct [[nodiscard]] ClosedLoopModel;
 
 namespace detail {
 
+/** @brief The plant of no inner loop. */
+struct NoPlant {};
+
 /** @brief The options design::close_loop takes. */
 using close_loop_options = option_set<kind::DrivenReferences, kind::InnerOutputs, kind::OuterOutputs, kind::InnerTicks, kind::InputDelay, kind::OutputDelay>;
+
+/** @brief The plant that a closed loop of @p NX states on the plant @p P has its inner law @p R on, at the law's period: from its commands to what it reads. */
+template<typename P, typename R, size_t NX, typename T>
+struct inner_plant_of {
+    using type = NoPlant; ///< None, in a call close_loop refused
+};
+
+/** @brief A linear law's: the states of the plant and of its delays, the closed loop's without the law's. */
+template<typename P, typename R, size_t NX, typename T>
+    requires((siso_law_result<R> || state_law_result<R>) && NX > law_model_t<R>::states)
+struct inner_plant_of<P, R, NX, T> {
+    using type = StateSpace<NX - law_model_t<R>::states, plant_inputs<P>, law_model_t<R>::inputs - InnerLaw<R>::references, T>; ///< Its model
+};
 
 /** @brief Whether the inner law @p R was designed about an operating point. */
 template<typename R>
@@ -193,14 +209,15 @@ template<typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, ty
 /**
  * @brief The closed inner loop at the outer period: the plant at the inner law's period, closed on
  *        @p law, from the driven @p references to the @p outputs the outer law reads, its command
- *        held over @p ticks inner ticks
+ *        held over @p ticks inner ticks; that plant, from the commands to what the law reads, is @p inner_plant
  *
  * Refused with plant_at_inner_period's status, invalid_parameter where an output the inner law
  * @p reads or the outer law reads has a feedthrough, not_stabilizable where the inner loop does not
  * hold the modes its readings show (holds_what_it_reads), or resample's status.
  */
-template<typename R, typename P, StateSpaceModel Law, size_t NZ, size_t NF, size_t NM, typename... Opts>
+template<typename R, typename P, StateSpaceModel InnerPlant, StateSpaceModel Law, size_t NZ, size_t NF, size_t NM, typename... Opts>
 constexpr auto closed_inner_loop(
+    InnerPlant&                    inner_plant,
     const P&                       plant,
     const Law&                     law,
     const damp::array<size_t, NZ>& reads,
@@ -209,12 +226,12 @@ constexpr auto closed_inner_loop(
     size_t                         ticks,
     const Opts&... opts
 ) {
+    constexpr size_t NXS = InnerPlant::states;
     constexpr size_t NC = Law::states;
     constexpr size_t NU = Law::outputs;
     using T = Law::scalar;
     constexpr size_t NR = InnerLaw<R>::references;
     constexpr size_t NY = plant_outputs<P>;
-    constexpr size_t NXS = plant_states<P> + delay_states<decltype(delays_of(opts...)), NU, NY>;
     using Result = DiscretizationResult<StateSpace<NXS + NC, NF, NM, T>>;
     const auto sampled = plant_at_inner_period(plant, law.Ts, opts...);
     if (sampled.status != DesignStatus::ok) {
@@ -239,6 +256,7 @@ constexpr auto closed_inner_loop(
     if (!holds_what_it_reads<HiddenModes::left_to_outer, NR, TimeDomain::discrete>(sys.A, sys.B, S, law)) {
         return refused<Result>(DesignStatus::not_stabilizable);
     }
+    inner_plant = {.A = sys.A, .B = sys.B, .C = S, .Ts = law.Ts};
 
     //! The loop from every reference to the plant's states, then the channels the outer law uses.
     const auto                            closed = closed_on<NR>(sys.A, sys.B, S, law);
