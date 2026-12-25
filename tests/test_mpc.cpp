@@ -1052,7 +1052,7 @@ TEST_CASE_TEMPLATE("a Softness is valid in [0, ∞), and works from a thousandth
             CAPTURE(s);
             CAPTURE(over_range);
             const ColVec soft{over_range * s, over_range * s};
-            const auto   res = damp::as<T>(softened(s, {soft, soft}));
+            const auto   res = damp::as<T>(softened(s, {.lower = soft, .upper = soft}));
             REQUIRE(res.success);
             MPC       law{res};
             ColVec<2> x{0.6, 0.6}; // past both limits

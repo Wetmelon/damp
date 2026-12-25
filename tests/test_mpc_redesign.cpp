@@ -43,7 +43,7 @@ constexpr auto coupled = [](double p) {
 constexpr auto soft = [](double p) {
     return design::mpc<8, 3>(
         axis_at(p), kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.1, .Ru = 0.01}, kForce, design::TrackedOutputs{}, design::HoldSteps{1, 2, 5},
-        design::OutputLimits{.outputs = {0}, .lower = {-2.0}, .upper = {0.6}, .softness = {p}}
+        design::OutputLimits{.outputs = {0}, .lower = {-2.0}, .upper = {0.6}, .softness = {.lower = {p}, .upper = {p}}}
     );
 };
 constexpr auto whole = [](double p) {

@@ -23,6 +23,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/named_ends.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"

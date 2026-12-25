@@ -242,7 +242,7 @@ constexpr design::CoupledLimits kCurrent{
     .Ey = kOctagon,
     .lower = {-kSide, -kSide, -kSide, -kSide},
     .upper = {kSide, kSide, kSide, kSide},
-    .softness = {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}}
+    .softness = {.lower = {0.0, 0.0, 0.0, 0.0}, .upper = {0.0, 0.0, 0.0, 0.0}}
 };
 constexpr design::CoupledLimits kUnitCircle{.Eu = kOctagon, .lower = {-kCos, -kCos, -kCos, -kCos}, .upper = {kCos, kCos, kCos, kCos}};
 constexpr design::MPCCost       kSlow{.Qy = 10.0, .Rdu = 0.05};
@@ -292,7 +292,7 @@ TEST_SUITE("MPC with coupled limits") {
 
         // every row hard, where some of the draws have no plan
         const auto hard = design::mpc<8, 3>(
-            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}, .softness = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}},
+            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}, .softness = {.lower = {0.0, 0.0, 0.0}, .upper = {0.0, 0.0, 0.0}}},
             design::TrackedOutputs{}, design::TerminalCost{}
         );
         check_dense<T, 8, 3>(hard, unlimited, Coupled<3>{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.9, -0.7, -0.9}, .upper = {0.9, 0.7, 0.9}}, tol);
@@ -395,7 +395,7 @@ TEST_SUITE("MPC with coupled limits") {
         const double octagon = run(design::mpc<10, 3>(kMotor, kPeriod, cost, kVoltage, design::TrackedOutputs{}, kCurrent));
         CHECK(octagon <= kMax * (1.0 + (std::is_same_v<T, float> ? 1e-5 : 1e-9)));
         CHECK(octagon > 0.99 * kMax); // and as far as its corners
-        const design::OutputLimits box{.outputs = {0, 1}, .lower = {-kMax, -kMax}, .upper = {kMax, kMax}, .softness = {{0.0, 0.0}, {0.0, 0.0}}};
+        const design::OutputLimits box{.outputs = {0, 1}, .lower = {-kMax, -kMax}, .upper = {kMax, kMax}, .softness = {.lower = {0.0, 0.0}, .upper = {0.0, 0.0}}};
         const double               square = run(design::mpc<10, 3>(kMotor, kPeriod, cost, kVoltage, design::TrackedOutputs{}, box));
         CHECK(square > 1.3 * kMax);
     }

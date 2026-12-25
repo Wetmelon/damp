@@ -59,7 +59,7 @@ class Xml:
         ids: dict[str, list[str]] = {"variables": [], "typedefs": [], "functions": []}
         for f in fields:
             ids["variables"].append(f"{name}.{f}")
-            self.out.append(f"<variable>{self.head(f, f'{name}.{f}', name)}<doc><brief>{text('What it is')}</brief></doc>{type_xml('double')}</variable>")
+            self.out.append(f"<variable>{self.head(f, f'{name}.{f}', name)}<doc><brief>{text('What it is')}</brief></doc>{type_xml('detail::NamedEnds' if f == 'named' else 'double')}</variable>")
         if kind:
             ids["typedefs"].append(f"{name}.option_kind")
             self.out.append(f"<typedef>{self.head('option_kind', f'{name}.option_kind', name)}{type_xml('kind::' + kind)}</typedef>")
@@ -186,6 +186,13 @@ class Takers(unittest.TestCase):
             page = gen_site.type_page(rec, "", c, {}, {}, "Specs")[0]
             self.assertIn("<b>&lt;damp/filters/fir.hpp&gt;</b>", page)
             self.assertNotIn("fir_types", page)
+
+    def test_named_ends(self) -> None:
+        """A type's fields leave out its detail::NamedEnds, which refuses a value without a name: no call writes it."""
+        x = Xml()
+        x.record("Limits", "Limits", fields=("named", "lower", "upper"))
+        c = x.corpus()
+        self.assertEqual([f.findtext("name") for f in c.members(c.records["Limits"][0], "variables")], ["lower", "upper"])
 
     def test_types_header_in_a_block(self) -> None:
         """A block page that lists a public header and its types header opens with the public one's brief alone."""

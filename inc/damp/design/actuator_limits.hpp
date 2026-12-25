@@ -40,7 +40,8 @@ namespace damp::design {
  * @struct ActuatorLimits
  * @brief Bounds the command u, per input.
  *
- * Without this option the inputs are unbounded, and an end left out is unbounded too. Write each
+ * Without this option the inputs are unbounded, and an end left out is unbounded too. Name each end:
+ * `ActuatorLimits{12.0}` does not compile, since it does not say which end is 12. Write each
  * end as a number for one input, or as a flat brace list with one entry per input. The ends give the
  * input count and the scalar type: `ActuatorLimits{.lower = -12.0, .upper = 12.0}` for one input,
  * `ActuatorLimits{.lower = {0.0, -1.0}, .upper = {40.0, 1.0}}` for two, or
@@ -83,6 +84,9 @@ template<size_t NU = 1, typename T = double>
 struct ActuatorLimits {
     static constexpr size_t inputs = NU;      ///< Number of bounded inputs
     using option_kind = kind::ActuatorLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // detail::end_left_out reads an end left out as unbounded.
     detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest command per input [units of u]; left out, unbounded
     detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest command per input [units of u]; left out, unbounded
@@ -156,6 +160,9 @@ template<size_t NU = 1, typename T = double>
 struct ActuatorRateLimits {
     static constexpr size_t inputs = NU;          ///< Number of rate-limited inputs
     using option_kind = kind::ActuatorRateLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // A tick's move is the rate times the period, detail::move_bound; a SISO law's clamp is
     // detail::SisoCommand. detail::end_left_out reads an end left out as unbounded.
     detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest rate per input [units of u/s]; left out, unbounded
@@ -218,6 +225,9 @@ template<size_t NU = 1, typename T = double>
 struct IntegralLimits {
     static constexpr size_t inputs = NU;      ///< Number of inputs whose integral share is bounded
     using option_kind = kind::IntegralLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // detail::end_left_out reads an end left out as unbounded.
     detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest share of the integral per input [units of u]; left out, unbounded
     detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest share of the integral per input [units of u]; left out, unbounded
@@ -262,6 +272,9 @@ template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {
     static constexpr size_t disturbances = ND;   ///< Number of bounded disturbance states
     using option_kind = kind::DisturbanceLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // detail::end_left_out reads an end left out as unbounded.
     detail::EndField<ND, T> lower = detail::no_end<ND, T>(damp::numeric_limits<T>::max());  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
     detail::EndField<ND, T> upper = detail::no_end<ND, T>(-damp::numeric_limits<T>::max()); ///< Highest estimate per disturbance state [units of d]; left out, unbounded

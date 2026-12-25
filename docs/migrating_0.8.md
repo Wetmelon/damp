@@ -133,6 +133,19 @@ These names changed and nothing else did: the units and the values are the same,
 | `design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}` | `design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0}` |
 | `IntegralAction<double, double, 1>`, `IntegralAction<design::Unset, double, 0, double>` | `IntegralAction<double, 1>`, `IntegralAction<design::Unset, 0, double>`: the scalar of the limits is gone |
 
+## A limit and a softness name their ends
+
+An `ActuatorLimits`, an `ActuatorRateLimits`, an `IntegralLimits`, a `DisturbanceLimits`, a `ParameterLimits`, an `OptimumLimits`, and a `FrequencyLimits` do not compile without the names of their ends. `ActuatorLimits{12.0}` was a command of at least 12, with no upper limit ([#825](https://github.com/Wetmelon/damp/issues/825)).
+
+The `.softness` of an `OutputLimits`, a `StateLimits`, or a `CoupledLimits` does not compile without the names of its ends. A value alone set the lower end and left the upper one at its default ([#823](https://github.com/Wetmelon/damp/issues/823)).
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `ActuatorLimits{12.0}`, which was a lower end alone | `ActuatorLimits{.lower = -12.0, .upper = 12.0}` for ±12 |
+| `ActuatorLimits{{-1.0}, {1.0}}`, `FrequencyLimits{45.0, 55.0}` | `ActuatorLimits{.lower = -1.0, .upper = 1.0}`, `FrequencyLimits{.lower = 45.0, .upper = 55.0}` |
+| `.softness = 0.0`, `.softness = {0.0}`, which made the lower end hard | `.softness = {.lower = {0.0}, .upper = {0.0}}` for two hard ends, `{.lower = {0.0}}` for the law you had |
+| `.softness = {{a}, {b}}` | `.softness = {.lower = {a}, .upper = {b}}` |
+
 ## A limit on a state is `StateLimits` on every design
 
 `design::DemandLimit` is `design::StateLimits`, the option that `design::mpc` and `design::mhe` take. On `design::state_feedback` it needs `.outer`, as before.

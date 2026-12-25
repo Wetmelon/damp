@@ -37,7 +37,8 @@ namespace design {
  * @brief Sets how readily each end of an OutputLimits or a StateLimits gives way.
  *
  * It holds one value per listed signal and end, in the signal's own units. `0` makes that end hard,
- * and an end left out is `1`. One slack @f$ \varepsilon \ge 0 @f$, shared by every soft end of the
+ * and an end left out is `1`. Name each end: `.softness = 0.0` does not compile, since it does not say
+ * which end is hard. One slack @f$ \varepsilon \ge 0 @f$, shared by every soft end of the
  * QP, moves an end of softness @f$ V @f$ out by @f$ V \varepsilon @f$ at the cost
  * @f$ \rho_\varepsilon \varepsilon^2 @f$. A violation @f$ v @f$ then costs
  * @f$ \rho_\varepsilon (v / V)^2 @f$: twice the softness is a quarter of the cost.
@@ -59,10 +60,13 @@ namespace design {
  * @code
  * constexpr ColVec soft{2.0 * kSpeedMargin, 2.0 * kLean};
  * design::OutputLimits{
- *     .outputs = {1, 2}, .lower = {-kSpeedMargin, -kLean}, .upper = {kSpeedMargin, kLean}, .softness = {soft, soft}};
+ *     .outputs = {1, 2}, .lower = {-kSpeedMargin, -kLean}, .upper = {kSpeedMargin, kLean}, .softness = {.lower = soft, .upper = soft}};
  *
  * // hard floor, soft ceiling
  * design::OutputLimits{.outputs = {0}, .lower = 0.0, .upper = 1.0, .softness = {.lower = {0.0}}};
+ *
+ * // both hard
+ * design::OutputLimits{.outputs = {0}, .lower = 0.0, .upper = 1.0, .softness = {.lower = {0.0}, .upper = {0.0}}};
  * @endcode
  *
  * @note Compare with MATLAB®'s `mpc` `MinECR` and `MaxECR` (equal concern for relaxation), which
@@ -70,6 +74,8 @@ namespace design {
  */
 template<size_t N, typename T = double>
 struct Softness {
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses a value without a name; nothing to set
+
     ColVec<N, T> lower = Matrix<N, 1, T>::constant(T{1}); ///< Softness of each lower bound [signal units], finite and ≥ 0 (0 = hard; default 1)
     ColVec<N, T> upper = Matrix<N, 1, T>::constant(T{1}); ///< Softness of each upper bound [signal units], finite and ≥ 0 (0 = hard; default 1)
 

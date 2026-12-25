@@ -226,6 +226,7 @@ What the gain does not depend on is an option, not part of the cost.
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
 - `KalmanNoise` deduces its sizes from its fields, and a disturbance model its walk's from `.walk`, beside its list.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
+  - Each end is given by its name, and so is a `.softness`'s: `ActuatorLimits{12.0}` does not compile. Its first member, a `detail::NamedEnds`, refuses a value without a name, which would set the lower end alone (#823, #825).
   - One entry is a bare number, `-0.5`, and several are a flat list, `{-0.5, -1.0}`.
 - A box inside an option that is not a limit is `.limits`.
 - A list of indices is a C array: `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
