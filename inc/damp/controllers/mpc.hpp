@@ -1160,8 +1160,7 @@ public:
      * @brief Installs another design of `design::mpc` with the same options, in any scalar: adaptive MPC, on a
      *        plant linearized or identified again at run time.
      *
-     * The design is the next model's, `law.set_gains(design_at(model))`, with `design_at` the function that
-     * designs the law in the first place. It brings the QP, the weights and the softness in it, the filter's
+     * The design is the next model's, made by the call that designed the law in the first place. It brings the QP, the weights and the softness in it, the filter's
      * model and gain, and the operating point. The limits in force (`set_limits`), the last command, which the
      * next move starts from, and the estimate stay, as on every law's `set_gains(res)`. With a disturbance model
      * that is right where the plant changed with the model. Where the last model was wrong, d̂ holds what it left
@@ -1171,12 +1170,7 @@ public:
      * `Law<kRes, T>`, whose QP is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
      * An explicit MPC has none, as its regions were solved for one model.
      *
-     * @code
-     * const auto design_at = [](const auto& plant) { return design::mpc<20, 5>(plant, kTs, kCost, kLimits, design::TrackedOutputs{}); };
-     * MPC law{design_at(plant_now())};
-     * // when the plant has changed, and between ticks
-     * if (!law.set_gains(design_at(plant_now()))) { … } // the last design still runs
-     * @endcode
+     * `design::adaptive` makes the redesign for you, from the plant: `law.set_plant(plant)`.
      *
      * A design about an operating point takes one at rest. To linearize a plant along its motion, at a point that is
      * not, design about no point, and give the constant that the linearization leaves,

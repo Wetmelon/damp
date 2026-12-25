@@ -111,6 +111,9 @@ static constexpr auto kRes = design::schedule({0.0, 1.0, 3.0}, [](double p) { re
 namespace schedule_lqg {
 static constexpr auto kRes = design::schedule({0.0, 1.0}, [](double p) { return design::state_feedback(StateSpace{.A = {{-2.0}}, .B = {{2.0 + p}}, .C = {{1.0}}}, kTs, design::LQRCost{.Q = pick(1.0, 100.0), .R = 1.0}, design::KalmanNoise{.Q = 1e-2, .R = 1e-3}); });
 } // namespace schedule_lqg
+namespace adaptive { // the same first design in both files: only the function, which set_plant calls, tells the two laws apart
+static constexpr auto kRes = design::adaptive(1.0, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + ((p - 1.0) * pick(1.0, 5.0)), .Ki = 4.0}, kTs); });
+} // namespace adaptive
 
 // ---- the composites, whose parts are laws of their own --------------------------------------
 
@@ -292,6 +295,7 @@ TwinRun run_all() {
     TWIN_CASE(explicit_mpc, loop);
     TWIN_CASE(schedule, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.04F * static_cast<float>(k))); return table.step(wave(k), wave(k + 3)); }));
     TWIN_CASE(schedule_lqg, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.02F * static_cast<float>(k))); return table.step(wave(k)); }));
+    TWIN_CASE(adaptive, ([](auto& law, int k) { static_cast<void>(k == 0 && law.set_plant(2.0)); return law.step(wave(k), 0.5F * wave(k + 3)); }));
 
     TWIN_CASE(prefilter, loop);
     TWIN_CASE(series, loop);
