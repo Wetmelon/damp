@@ -71,7 +71,9 @@
  * linearization, no set_gains(res) (5), since it computes its gains on the tick, and it has one
  * store (8).
  * The error-state filters, the ESO, the StateVariableFilter, and the EncoderTracker have no table: 10
- * alone is checked on them here.
+ * alone is checked on them here. The PlantParameterEstimator's contract is in
+ * tests/test_parameter_estimator.cpp. It takes no operating point (4), as its model is the plant itself, and no
+ * set_gains(res) (5), as the filter it runs on takes none.
  */
 
 #include <cstddef>

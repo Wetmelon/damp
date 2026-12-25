@@ -67,6 +67,7 @@
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/identification/parameter_estimation.hpp"
+#include "damp/identification/parameter_estimator.hpp"
 #include "damp/identification/relay_autotune.hpp"
 #include "damp/identification/rls.hpp"
 #include "damp/kinematics/serial_arm_pose.hpp"
@@ -358,6 +359,7 @@ static_assert(takes_exactly<detail::madgwick_options, kind::ReferenceFrame>);
 static_assert(takes_exactly<detail::mahony_options, kind::ReferenceFrame>);
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
+static_assert(takes_exactly<detail::parameter_estimator_options, kind::ParameterWalk, kind::ParameterLimits, kind::InitialEstimate, kind::InitialCovariance>);
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::ImuMounts>);
 static_assert(takes_exactly<
@@ -481,6 +483,7 @@ static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimi
 static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec, kind::BrysonWeights>>); // LQRCost, Poles, Gain, or BrysonWeights
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
+static_assert(std::is_same_v<detail::parameter_estimator_spec, detail::kalman_spec>);
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost, kind::BrysonWeights>>);
 static_assert(std::is_same_v<detail::explicit_mpc_spec, detail::spec_set<kind::ExplicitRange>>); // after the MPC design
 static_assert(detail::explicit_mpc_spec::takes<ExplicitRange<2, 1>> && !detail::explicit_mpc_spec::takes<detail::Unspelled> && !detail::explicit_mpc_spec::takes<MPCCost<>>);

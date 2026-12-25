@@ -106,7 +106,8 @@ struct AntiWindup {};            ///< AntiWindup: the tracking time a law's inte
 struct Harmonics {};             ///< Harmonics: a PR law's resonances at harmonics of its fundamental
 struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's robustness filter on its internal model
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
-struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
+struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS or a parameter estimator keeps its parameters in
+struct ParameterWalk {};         ///< ParameterWalk: how fast a parameter estimator's parameters may drift
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter or an MHE's arrival starts from
 struct InnovationGate {};        ///< InnovationGate: the largest normalized innovation squared of a reading a law's filter takes
@@ -430,6 +431,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One Harmonics lists every resonance: Harmonics{{1, 5, 7}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::ParameterLimits>) {
         static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::ParameterWalk>) {
+        static_assert(N <= 1, "One ParameterWalk gives every parameter its walk: ParameterWalk{.walk = {q1, ...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
         static_assert(N <= 1, "One InitialEstimate gives every state or parameter its starting value: InitialEstimate{{x1, ...}}, or InitialEstimate{x0} from a ColVec.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialCovariance>) {
@@ -992,13 +995,19 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::ParameterLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ParameterLimits is an option of design::rls and first_order_plant_estimator, not of this design "
+            "ParameterLimits is an option of design::rls, first_order_plant_estimator, and parameter_estimator, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::ParameterWalk>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "ParameterWalk is an option of design::parameter_estimator, not of this design: a disturbance model has its own .walk "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InitialEstimate>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, and encoder_tracker, of state_feedback and "
+            "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, parameter_estimator, and encoder_tracker, of state_feedback and "
             "mpc with a filter, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and a FixedGainObserver built from a model, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
@@ -1012,7 +1021,7 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "InitialCovariance is an option of design::kalman and of design::observer with a KalmanNoise, the covariance the recursive KalmanFilter starts "
-            "from, of design::mhe with a RecursiveArrival, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and an ErrorStateKalmanFilter built from a model or a noise, not of this design "
+            "from, of design::mhe with a RecursiveArrival, of design::parameter_estimator, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and an ErrorStateKalmanFilter built from a model or a noise, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::SigmaPoints>) {
@@ -1391,7 +1400,7 @@ struct spec_set {
             static_assert(
                 takes<Spec>,
                 "The noise, after the plant (and Ts), names its type: design::kalman(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...), "
-                "design::mhe<NH>(plant, kTs, KalmanNoise{...}, opts...). Bare braces name none (option_of_kinds<the argument given, kind::KalmanNoise>)."
+                "design::mhe<NH>(plant, kTs, KalmanNoise{...}, opts...), design::parameter_estimator(model, nominal, kTs, KalmanNoise{...}, opts...). Bare braces name none (option_of_kinds<the argument given, kind::KalmanNoise>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::MPCCost, kind::BrysonWeights>>) {
             static_assert(

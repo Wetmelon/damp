@@ -36,6 +36,7 @@ consteval int fence_site() {
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/identification/parameter_estimator.hpp"
 #include "damp/identification/rls.hpp"
 #include "damp/kinematics/serial_arm_pose.hpp"
 
@@ -50,6 +51,14 @@ struct Pendulum {
 struct Angle {
     constexpr ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
 };
+
+constexpr auto lag = [](const auto& p) {
+    using T = damp::remove_cvref_t<decltype(p)>::value_type;
+    return StateSpace<1, 1, 1, T>{.A = {{-p[0]}}, .B = {{p[1]}}, .C = {{T{1}}}};
+};
+constexpr auto kFit = design::parameter_estimator(
+    lag, ColVec{1.0, 2.0}, 0.01, design::KalmanNoise{.Q = 1e-3, .R = 1e-4}, design::ParameterWalk{.walk = {1e-3, 1e-3}}, design::ParameterLimits{.lower = {0.1, 0.1}}
+);
 
 constexpr StateSpace kTank{.A = Matrix{{0.9}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}, .Ts = 0.1};
 constexpr auto       kMhe = design::mhe<4>(
@@ -84,6 +93,7 @@ void tick__sogi(SOGI<float>& f, float v, float frequency, float Ts) { static_cas
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
 void tick__differentiator(ExactDifferentiator<float>& f, float v) { f.step(v); }
+void tick__parameter_estimator(Law<kFit, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
 void tick__arm_joint(kinematics::SerialArmPoseFilter<4, float>& f, float y) { f.update_joint(1, y); }
 void tick__arm_position(kinematics::SerialArmPoseFilter<4, float>& f, const Vec3<float>& p) { f.update_position(4, p); }

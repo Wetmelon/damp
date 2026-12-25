@@ -176,6 +176,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). What an MPC's or an MHE's option holds beside its ends (a list, a softness, rows) is the design's, and another is refused. | a public limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
 | The plant, for a law that designs itself again | `design::adaptive(plant, design_at)`, whose law's `set_plant(plant)` is `set_gains(design_at(plant))`, false and nothing changed when refused (#458) | a `set_plant` per family |
+| A plant's parameters, estimated | A function from the parameters to the model, the one `design::adaptive` designs on, in `design::parameter_estimator(model, nominal, Ts, noise)`, whose `parameters()` go to `set_plant`. How fast they drift is `ParameterWalk{.walk}` (#813) | an augmented model by hand |
 | A filter's noise | `process_noise()` and `set_process_noise(Q)`, `measurement_noise()` and `set_measurement_noise(R)`, in the units the filter was given them, false and nothing changed when refused | `process_noise_density()`, `process_noise_covariance()`, `measurement_noise_covariance()` |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
