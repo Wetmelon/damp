@@ -171,6 +171,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `arm-none-eabi-g++` prints no note about its ABI ("changed … in GCC 10.1") on a file that includes `control.hpp`, nor on a PID without `IntegralLimits` (#829).
 - `design::state_feedback` and the terminal cost of `design::mpc` in `float` give the gain that the design in `double` does where an input barely reaches a slow mode. One design in 400 of random plants was a success with a cost up to several times the optimum (#799).
 - `design::kalman` in `float` keeps the digits of a variance much smaller than the others, which could leave `res.P`, and now and then the gain, well off with the design a success. A filter that does not settle in `float` is refused with `not_converged` (#797).
 - `discretize` keeps the digits of an entry far below the others, in `double` as in `float`: on a servo with a lag in its drive, the input's effect on the position came out with the wrong sign in `float`. Called on the device, it takes a fifth of the flash (#795).

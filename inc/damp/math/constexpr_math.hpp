@@ -20,8 +20,8 @@
  * No damp backend coupling: this header includes only freestanding standard
  * headers (`<bit>`, `<cstdint>`, `<limits>`, `<type_traits>`). It does not pull
  * `damp/backend.hpp` (std/ETL vocabulary) or `MathBackend` / libm. π and the
- * `sincos` result type are local; public wrappers map them to `damp::numbers` /
- * `damp::pair` in math.hpp / series_backend.hpp.
+ * `sincos` result type are local; the public wrappers map them to `damp::numbers` and
+ * `damp::SinCos` in math.hpp.
  *
  * Everything here lives in namespace damp::detail and is not part of the public
  * API; call the dispatching wrappers in math.hpp instead. Domain policies

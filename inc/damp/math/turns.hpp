@@ -215,8 +215,8 @@ constexpr SinCos<T> sincos_turns(TurnPhase<T> phase) {
         const auto sc = detail::sincos_phase<T>(phase.count);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos_phase(phase.count);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos_phase(phase.count);
+    return {s, c};
 }
 
 /**

@@ -17,7 +17,6 @@
 
 #include <cmath>
 
-#include "damp/backend.hpp"             // damp::pair (sincos return type)
 #include "damp/math/constexpr_math.hpp" // detail::isfinite (bit-pattern, -ffast-math safe), detail::sincos_turns
 
 namespace damp {
@@ -45,19 +44,13 @@ struct StdMathFallback {
      * @brief Combined sin/cos. Returns {sin(x), cos(x)}. Platform backends should
      * override this with a shared-range-reduction implementation.
      */
-    static damp::pair<T, T> sincos(T x) { return {std::sin(x), std::cos(x)}; }
+    static detail::sincos_result<T> sincos(T x) { return {std::sin(x), std::cos(x)}; } // no std::pair: g++ for Arm prints a -Wpsabi note for one (#829)
 
     /** @brief Returns {sin(2πt), cos(2πt)}, t in turns: \<cmath\> has none, so Damp's own kernel. */
-    static damp::pair<T, T> sincos_turns(T t) {
-        const auto sc = detail::sincos_turns(t);
-        return {sc.sin, sc.cos};
-    }
+    static detail::sincos_result<T> sincos_turns(T t) { return detail::sincos_turns(t); }
 
     /** @brief {sin, cos} of a TurnPhase's count of 2⁻³² turn, which a CORDIC on a 32-bit angle takes as it is. */
-    static damp::pair<T, T> sincos_phase(uint32_t count) {
-        const auto sc = detail::sincos_phase<T>(count);
-        return {sc.sin, sc.cos};
-    }
+    static detail::sincos_result<T> sincos_phase(uint32_t count) { return detail::sincos_phase<T>(count); }
 
     static T sqrt(T x) { return std::sqrt(x); }
     static T abs(T x) { return std::abs(x); }

@@ -339,7 +339,7 @@ inline double fast_cos(double angle_rad) {
 /**
  * @brief Paired sin/cos (float) from one reduction
  */
-inline damp::pair<float, float> fast_sincos(float angle_rad) {
+inline sincos_result<float> fast_sincos(float angle_rad) {
     auto [rad, period_index] = reduce(angle_rad);
     float s = sin_poly(rad);
     float c = cos_poly(rad);
@@ -354,7 +354,7 @@ inline damp::pair<float, float> fast_sincos(float angle_rad) {
 /**
  * @brief Paired sin/cos (double) from one reduction
  */
-inline damp::pair<double, double> fast_sincos(double angle_rad) {
+inline sincos_result<double> fast_sincos(double angle_rad) {
     auto [rad, period_index] = reduce(angle_rad);
     double s = sin_poly(rad);
     double c = cos_poly(rad);

@@ -550,7 +550,8 @@ public:
 
     /** @brief From the composite's design. */
     template<composite_result R>
-    constexpr explicit ClampedComposite(const R& result) : Core(result), cmd_(limited(result)) {}
+    constexpr explicit ClampedComposite(const R& result)
+        : Core(result), cmd_(damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)) {}
 
     /** @brief The limits on the input the plant gets: the design's, or the last ones set_limits took. */
     [[nodiscard]] constexpr design::ActuatorLimits<kCommands, T> actuator_limits() const { return limit_option<design::ActuatorLimits<kCommands, T>>(limits()); }
@@ -613,7 +614,7 @@ public:
                 return false;
             }
             if (!runs) {
-                next.cmd_ = limited(result);
+                next.cmd_ = Record{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
                 next.rest();
             }
             return true;
@@ -698,12 +699,6 @@ private:
     constexpr void rest() {
         pending_ = false;
         static_cast<Op&>(*this).rest();
-    }
-
-    /** @brief The limits of the design @p result, nothing sent yet. */
-    template<typename R>
-    [[nodiscard]] static constexpr Record limited(const R& result) {
-        return Record{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
     }
 
     /** @brief Whether the limit of the option kind @p Kind is held. */

@@ -968,7 +968,8 @@ public:
      * `valid()` false.
      */
     constexpr PIDController(const design::PIDResult<T, Parts>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : i_(integral_within(r.limits.integral)), cmd_(r.limits.actuator, r.limits.actuator_rate, r.Ts) {
+        : cmd_(r.limits.actuator, r.limits.actuator_rate, r.Ts) {
+        hold_integral_within(r.limits.integral);
         if (!r.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -1000,8 +1001,8 @@ public:
         requires(kHeld && detail::pid_mode_covers(Mode, M) && PIDController<U, M, G, P>::kPoint == kPoint && PIDController<U, M, G, P>::kHO == kHO)
     constexpr explicit PIDController(const PIDController<U, M, G, P>& o)
         : dt_(detail::held_or_off<Period>(static_cast<T>(o.period()))),
-          i_(integral_within(damp::as<T>(o.limits().integral))),
           cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
+        hold_integral_within(damp::as<T>(o.limits().integral));
         using From = PIDController<U, M, G, P>;
         valid_ = o.valid_ && admits(damp::as<T>(o.limits())) && take(damp::as<T>(o.gains()), static_cast<T>(o.sample_time()));
         if constexpr (kHO) {
@@ -1389,17 +1390,12 @@ private:
         return true;
     }
 
-    /**
-     * @brief The integral term at rest within the limits @p lim (nothing on a P or a PD, no limits
-     *        where the structure leaves them out): built, not assigned, so a constant initializer can
-     *        copy the design's limits
-     */
-    [[nodiscard]] static constexpr Integral integral_within(const Bounds<1, T>& lim) {
+    /** @brief Takes the limits @p lim on the integral term, where the law holds them as members. */
+    constexpr void hold_integral_within(const Bounds<1, T>& lim) {
         if constexpr (kIntegralLimitHeld) {
-            return Integral{.lim = lim};
+            i_.lim = lim;
         } else {
             static_cast<void>(lim);
-            return Integral{};
         }
     }
 

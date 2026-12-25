@@ -1488,6 +1488,13 @@ struct SearchedObjective {
     }
 };
 
+/** @brief A direction of a line search, and the function's slope along it. */
+template<size_t N, typename T>
+struct Descent {
+    damp::array<T, N> direction{}; ///< The direction
+    T                 slope{0};    ///< The slope along it, at most 0
+};
+
 /** @brief BFGS's estimate of the inverse Hessian of a function of up to N numbers. */
 template<size_t N, typename T>
 struct InverseHessian {
@@ -1504,7 +1511,7 @@ struct InverseHessian {
     }
 
     /** @brief The direction −H·g, or −g from a reset where that does not descend, and the slope along it. */
-    [[nodiscard]] constexpr damp::pair<damp::array<T, N>, T> descent(const damp::array<T, N>& g) {
+    [[nodiscard]] constexpr Descent<N, T> descent(const damp::array<T, N>& g) {
         damp::array<T, N> p{};
         T                 slope = T{0};
         for (size_t i = 0; i < dof; ++i) {
@@ -1633,12 +1640,12 @@ constexpr void search_eigenvectors(const SearchedObjective<NX, NU, E>& objective
         PlacedBasis<NX, NU, E> next{};
         for (size_t ls = 0; ls < 40 && !accepted; ++ls) {
             for (size_t i = 0; i < dof; ++i) {
-                theta_new[i] = theta[i] + (step * descent.first[i]);
+                theta_new[i] = theta[i] + (step * descent.direction[i]);
             }
             s.assemble(s.parameters(theta_new), next.V, next.W);
             if (next.invert()) {
                 f_new = objective.value(next);
-                accepted = f_new <= (f0 + (c1 * step * descent.second));
+                accepted = f_new <= (f0 + (c1 * step * descent.slope));
             }
             step *= static_cast<T>(0.5);
         }
