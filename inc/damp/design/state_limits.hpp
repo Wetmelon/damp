@@ -74,7 +74,7 @@ namespace design {
  */
 template<size_t N, typename T = double>
 struct Softness {
-    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses a value without a name; nothing to set
+    [[no_unique_address]] detail::NamedEnds<T, N> named{}; ///< Refuses a value without a name; nothing to set
 
     ColVec<N, T> lower = Matrix<N, 1, T>::constant(T{1}); ///< Softness of each lower bound [signal units], finite and ≥ 0 (0 = hard; default 1)
     ColVec<N, T> upper = Matrix<N, 1, T>::constant(T{1}); ///< Softness of each upper bound [signal units], finite and ≥ 0 (0 = hard; default 1)

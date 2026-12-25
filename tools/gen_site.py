@@ -844,7 +844,7 @@ class Corpus:
         refuses a value without a name: a call never writes it."""
         ms = [self.by_id[i] for i in (rec.findtext(f"interface/public/{what}") or "").split() if i in self.by_id]
         ms = [self.by_id[i] for m in ms for i in ((m.findtext("members") or "").split() if m.tag == "overloads" else [m.findtext("id") or ""]) if i in self.by_id]  # each overload of a set
-        return sorted((m for m in ms if m.tag != "variable" or type_text(m.find("type")).split("::")[-1] != "NamedEnds"), key=line_of)
+        return sorted((m for m in ms if m.tag != "variable" or "NamedEnds" not in type_text(m.find("type"))), key=line_of)
 
     @functools.cached_property
     def member_functions(self) -> set[str]:

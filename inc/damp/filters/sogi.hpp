@@ -515,10 +515,10 @@ template<typename T = double>
 struct FrequencyLimits {
     using option_kind = kind::FrequencyLimits; ///< Design option kind
 
-    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+    detail::NamedEnds<damp::type_identity_t<T>> named{}; ///< Refuses an end without its name; nothing to set. Its T is not deduced from one
 
-    T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
-    T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
+    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
+    T upper{damp::numeric_limits<T>::max()}; ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
     /** @brief Returns whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
     [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }

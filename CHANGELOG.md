@@ -111,6 +111,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** an `MPCCost` reads its weights in order, and one left out ahead of another is written `{}`, `MPCCost{.Qy = {}, .Rdu = 0.1}`. Inside a template, clang dropped a weight set to a literal, and the design could run on the default weights without a word (#751).
 - **Breaking:** `design::discretize_lqr_cost` and `design::discretize_process_noise` are gone: `design::state_feedback`, `mpc`, `kalman`, `observer`, `mhe`, the EKF, and the UKF take a continuous cost or noise and integrate it over the period themselves (#549).
 - **Breaking:** a limit names its ends, `ActuatorLimits{.lower = -12.0, .upper = 12.0}`, on every limit option: `ActuatorLimits{12.0}` does not compile, where it was a command of at least 12 ([migrating_0.8](docs/migrating_0.8.md)) (#825).
+- **Breaking:** a `Bounds` names its ends too: `Bounds<1>{12.0}` does not compile, where it was the box from 12 up. `Bounds<1>::symmetric(12.0)` is ±12 ([migrating_0.8](docs/migrating_0.8.md)) (#827).
 - **Breaking:** a `.softness` names its ends, `{.lower = {0.0}, .upper = {0.0}}`: `.softness = 0.0` does not compile, where it made the lower end hard and left the upper one soft ([migrating_0.8](docs/migrating_0.8.md)) (#823).
 - **Breaking:** the price of an MPC's soft limits is an option, `design::SlackWeight{1e6}`, in place of `MPCCost::slack_weight` (#702).
 - **Breaking:** `EncoderGateConfig` is `EncoderGateSpec`, and `sim::EventSimConfig` is `sim::HybridSimulationOptions` (#558).
