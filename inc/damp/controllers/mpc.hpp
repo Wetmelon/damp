@@ -1020,6 +1020,7 @@ struct ExplicitMPCResult;
  * | `actuator_limits()` | the limits on `u` in force, as the design's option. On an input of an `IntegerInputs`, they are the integers inside those given | Always |
  * | `actuator_rate_limits()`, `output_limits()`, `state_limits()`, `coupled_limits()` | the limits of each other kind in force, as the design's option with its list, its rows, and its softness | the option among the design's |
  * | `disturbance_limits()` | the limits on d̂ in force | a disturbance model |
+ * | `set_gains(res)` | installs another design of the same options, for a plant that changed (adaptive MPC). The limits in force, the last command, and the estimate stay | a design held in members (`::Tunable`, `::Dense`), and no explicit MPC |
  * | `set_limits(opts...)` | changes the limits given, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for another list, matrix, or softness than the design's, for limits that leave an input of an `IntegerInputs` no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force. A kind the design left out does not compile, but on `::Dense` those on `u` and d̂ do | Always |
  * | `sample_time()` | the sample time of the design | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
@@ -1154,6 +1155,60 @@ public:
     using Core::qp_solver;
     using Core::reset;
     using Core::sample_time;
+
+    /**
+     * @brief Installs another design of `design::mpc` with the same options, in any scalar: adaptive MPC, on a
+     *        plant linearized or identified again at run time.
+     *
+     * The design is the next model's, `law.set_gains(design_at(model))`, with `design_at` the function that
+     * designs the law in the first place. It brings the QP, the weights and the softness in it, the filter's
+     * model and gain, and the operating point. The limits in force (`set_limits`), the last command, which the
+     * next move starts from, and the estimate stay. With a disturbance model the estimate moves so that the
+     * next model predicts the motion the last one did, as on a table's switch (`design::schedule`), so a loop at
+     * rest stays there. A law that is not `valid()` starts on the design, its limits included.
+     *
+     * `Law<kRes, T>`, whose QP is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
+     * An explicit MPC has none, as its regions were solved for one model.
+     *
+     * @code
+     * const auto design_at = [](const auto& plant) { return design::mpc<20, 5>(plant, kTs, kCost, kLimits, design::TrackedOutputs{}); };
+     * MPC law{design_at(plant_now())};
+     * // when the plant has changed, and between ticks
+     * if (!law.set_gains(design_at(plant_now()))) { … } // the last design still runs
+     * @endcode
+     *
+     * A design about an operating point takes one at rest. To linearize a plant along its motion, at a point that is
+     * not, design about no point, and give the constant that the linearization leaves,
+     * @f$ f(x_0, u_0) - A x_0 - B u_0 @f$, as the `.Bd` of a `MeasuredDisturbance` that each tick takes as 1.
+     *
+     * The design runs on the device, and much of its time goes into its own checks. Estimates for a Cortex-M4F at `-O2` in `float`, from an
+     * emulator, with a `TerminalCost`, a limit on u, and one on its moves:
+     *
+     * | Design | Model | Executed | Flash | Stack |
+     * | --- | --- | --- | --- | --- |
+     * | on the measured state | 2 states, 10 steps, 3 moves | 0.10 million instructions | 49 kB | 4.6 kB |
+     * | on the measured state | 4 states, 20 steps, 4 moves | 0.42 million | 44 kB | 9.3 kB |
+     * | a Kalman filter and a disturbance model | 2 states, 10 steps, 3 moves | 0.20 million | 111 kB | 6.2 kB |
+     * | a Kalman filter and a disturbance model | 4 states, 20 steps, 4 moves | 0.83 million | 112 kB | 13 kB |
+     *
+     * That is 1 to 9 ms at 168 MHz, where a tick of these laws takes about 0.1 ms or less. Where it does not fit in a period,
+     * design in a background task, and hand the result to the tick.
+     *
+     * @param result The design, from `design::mpc`.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()` than a running law's, one that lists other outputs, states, or integer inputs, or
+     *         limits other combinations (a `CoupledLimits`' rows), and one with an `InvariantSet` built for other
+     *         limits than those in force.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename QP, typename Observer, typename Target>
+        requires(Core::template takes_redesign<QP>)
+    [[nodiscard]] constexpr bool set_gains(const design::MPCResult<QP, Observer, Target>& result) {
+        const auto& next = detail::design_for<MPC, T>(result);
+        const auto  redesign = detail::redesign_on(*this, next);
+        return (redesign == detail::Redesign::retunes) ? Core::take_redesign(next) : redesign == detail::Redesign::started;
+    }
+
     using Core::set_input_target;
     using Core::set_limits;
     using Core::set_operating_point;

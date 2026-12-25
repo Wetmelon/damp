@@ -1385,6 +1385,74 @@ public:
         }
     }
 
+    // ---- a redesign ---------------------------------------------------------------------
+
+    /** @brief The law takes a redesign whose QP is a @p QP (set_gains): its data are members, and the QP is of its shape, with u rows or without them where it holds none. */
+    template<typename QP>
+    static constexpr bool takes_redesign = !Slots::constant && !kExplicit && detail::with_bounded_inputs(QP::shape, NUC) == S;
+
+    /**
+     * @brief Put the design @p result in force on a law that runs, its memory and its limits kept
+     *        (MPC::set_gains): false, nothing changed, for one it does not take
+     *
+     * The estimate of a filter with a disturbance model moves onto the next model first, as on a table's
+     * switch (refit_filter), and the solver keeps its last active set.
+     */
+    template<typename Observer>
+        requires(!Slots::constant && !kExplicit)
+    [[nodiscard]] constexpr bool take_redesign(const ResultWith<Observer>& result) {
+        const auto& next = result.mpc;
+        const auto& held = art();
+        if (next.Ts != held.Ts || !same_list(next.constraints.y_outputs, held.constraints.y_outputs) || !same_list(next.constraints.x_states, held.constraints.x_states)) {
+            return false;
+        }
+        if constexpr (kInteger) {
+            if (!same_list(next.integer_inputs, held.integer_inputs)) {
+                return false;
+            }
+        }
+        if constexpr (NCL > 0) { // what the ends in force are on
+            if (!(next.coupling.Eu == held.coupling.Eu && next.coupling.Edu == held.coupling.Edu && next.coupling.Ey == held.coupling.Ey)) {
+                return false;
+            }
+        }
+        const Point at = point_of(result);
+        QpData      qp{next};
+        if (!limits_into(qp, limits(), at)) {
+            return false;
+        }
+        if constexpr (estimated) {
+            Estimator filter = estimator;
+            if constexpr (ND > 0) {
+                const auto&                                                sys = result.estimator.sys;
+                const StateSpace<Traits::states, Traits::inputs, NYM, T>   model{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
+                const Matrix<Traits::states, Traits::states - ND + NYM, T> inverse = motion_inverse<ND>(model);
+                if constexpr (kPoint) {
+                    detail::Access::refit(filter, model, filter_input(), inverse, result.operating_point);
+                } else {
+                    detail::Access::refit(filter, model, filter_input(), inverse);
+                }
+            }
+            if (!filter.set_gains(result.estimator)) {
+                return false;
+            }
+            estimator = filter;
+        }
+        point_ = at;
+        art_ = qp;
+        move_ = move_of(art(), art_.limits());
+        target_ = target_of(result.target);
+        y_r_ = held_map(art(), target_);
+        inv_scale_u_ = InvScaleU{reciprocals(art().scale_u)};
+        inv_scale_y_ = output_reciprocals(art());
+        if constexpr (kFree || kInteger) {
+            prepare_solver();
+        } else {
+            qp_.renew(art().H, art().A_con);
+        }
+        return true;
+    }
+
 private:
     /** @brief The design's QP as designed: its bounds and limits in force are art_.bounds() and art_.limits(). */
     [[nodiscard]] constexpr const Artifacts& art() const { return art_.value(); }

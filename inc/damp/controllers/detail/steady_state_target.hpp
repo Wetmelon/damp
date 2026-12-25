@@ -24,7 +24,10 @@
 #include "damp/detail/masked_gains.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
+#include "damp/systems/state_space.hpp"
 
 namespace damp::detail {
 
@@ -344,6 +347,31 @@ private:
 /** @brief Deduce the target from its design, keeping the result's scalar. */
 template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, TargetParts Parts>
 SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, T, Parts>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, Parts>;
+
+/**
+ * @brief The [x̂; d̂] per unit of motion and reading, [x̂⁺ − x̂; ŷ], on a filter's model @p m whose last
+ *        @p ND states are the disturbances: the pseudoinverse of [A − I, B_d; C, C_d], which
+ *        FixedGainObserver::refit multiplies on a switch
+ *
+ * The matrix has full column rank where the design succeeded, so its QR gives it. 0, which leaves the
+ * estimate where it is, where the scalar T loses that rank.
+ */
+template<size_t ND, StateSpaceModel Sys>
+constexpr Matrix<Sys::states, Sys::states - ND + Sys::outputs, typename Sys::scalar> motion_inverse(const Sys& m) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t        NXE = NX - ND;
+    Matrix<NXE + NY, NX, T> motion{};
+    mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
+    for (size_t i = 0; i < NXE; ++i) {
+        motion(i, i) -= T{1};
+    }
+    mat::block<NY, NX>(motion, NXE, 0) = m.C;
+    const auto qr = mat::qr_decompose(motion);
+    const auto inverse = mat::solve(qr.R.upper_triangle(), Matrix<NX, NXE + NY, T>(qr.Q.transpose()));
+    return inverse ? *inverse : Matrix<NX, NXE + NY, T>{};
+}
 
 } // namespace damp::detail
 

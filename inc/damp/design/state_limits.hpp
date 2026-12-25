@@ -267,6 +267,16 @@ StateLimits(const size_t (&)[N], const I (&)[N], L = {}, U = {}, S = {}) -> Stat
 
 namespace detail {
 
+/** @brief Whether two lists of indices are the same, in the same order. */
+template<size_t N>
+[[nodiscard]] constexpr bool same_list(const damp::array<size_t, N>& a, const damp::array<size_t, N>& b) {
+    bool same = true;
+    for (size_t i = 0; i < N; ++i) {
+        same = same && a[i] == b[i];
+    }
+    return same;
+}
+
 /** @brief Whether @p given has the entries of @p held, to the rounding of a product and a quotient by the sample time: a NaN or an Inf is another entry. */
 template<size_t R, size_t C, typename T>
 [[nodiscard]] constexpr bool same_entries(const Matrix<R, C, T>& held, const Matrix<R, C, T>& given) {

@@ -73,16 +73,6 @@ concept selected_design = requires { requires schedule_family<Design>::selects; 
 template<typename Design>
 concept schedulable_design = selected_design<Design> || requires { typename schedule_family<Design>::template gains_t<double>; };
 
-/** @brief Whether two lists of indices are the same, in the same order. */
-template<size_t N>
-[[nodiscard]] constexpr bool same_list(const damp::array<size_t, N>& a, const damp::array<size_t, N>& b) {
-    bool same = true;
-    for (size_t i = 0; i < N; ++i) {
-        same = same && a[i] == b[i];
-    }
-    return same;
-}
-
 /** @brief Whether two boxes are the same, end by end. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool same_box(const Bounds<N, T>& a, const Bounds<N, T>& b) {
@@ -684,31 +674,6 @@ struct MpcRegime {
     [[no_unique_address]] Filter filter{}; ///< The filter's model and gain (empty on the measured state)
     [[no_unique_address]] Refit  refit{};  ///< The model's motion_inverse (empty without a disturbance model)
 };
-
-/**
- * @brief The [x̂; d̂] per unit of motion and reading, [x̂⁺ − x̂; ŷ], on a filter's model @p m whose last
- *        @p ND states are the disturbances: the pseudoinverse of [A − I, B_d; C, C_d], which
- *        FixedGainObserver::refit multiplies on a switch
- *
- * The matrix has full column rank where the design succeeded, so its QR gives it. 0, which leaves the
- * estimate where it is, where the scalar T loses that rank.
- */
-template<size_t ND, StateSpaceModel Sys>
-constexpr Matrix<Sys::states, Sys::states - ND + Sys::outputs, typename Sys::scalar> motion_inverse(const Sys& m) {
-    constexpr size_t NX = Sys::states;
-    constexpr size_t NY = Sys::outputs;
-    using T = Sys::scalar;
-    constexpr size_t        NXE = NX - ND;
-    Matrix<NXE + NY, NX, T> motion{};
-    mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
-    for (size_t i = 0; i < NXE; ++i) {
-        motion(i, i) -= T{1};
-    }
-    mat::block<NY, NX>(motion, NXE, 0) = m.C;
-    const auto qr = mat::qr_decompose(motion);
-    const auto inverse = mat::solve(qr.R.upper_triangle(), Matrix<NX, NXE + NY, T>(qr.Q.transpose()));
-    return inverse ? *inverse : Matrix<NX, NXE + NY, T>{};
-}
 
 /**
  * @brief An MPC's table: one design's QP at a time is in force, since a blend of two QPs is no

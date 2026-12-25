@@ -350,9 +350,9 @@ void control_isr() {
 }
 ```
 
-Limits go the same way: a second set of limits, applied with `set_limits()`. So does a redesign of the same shape, applied with `set_gains(res)` on the laws that take one (a PID, a PR, a lead-lag, SMC, STSMC, ESC, a repetitive controller, the LQ laws, the observers, the ESO, the model inverses). If `set_gains()` refuses the redesign because it changes the structure, fill a second `Law<kRes, T>::Dense` the same way, and have the ISR assign it to the `::Dense` law it ticks. That assignment replaces the law's memory too.
+Limits go the same way: a second set of limits, applied with `set_limits()`. So does a redesign of the same shape, applied with `set_gains(res)` on the laws that take one (a PID, a PR, a lead-lag, SMC, STSMC, ESC, a repetitive controller, the LQ laws, an MPC, the observers, the ESO, the model inverses). If `set_gains()` refuses the redesign because it changes the structure, fill a second `Law<kRes, T>::Dense` the same way, and have the ISR assign it to the `::Dense` law it ticks. That assignment replaces the law's memory too.
 
-A redesign on the device can take far longer than a tick, so run it in the background task and hand over its result. [What it costs on the device](../examples/control/relay_autotune/relay_autotune_derivation.md#what-it-costs-on-the-device) estimates the flash, the stack, and the instructions of a PID's redesign on a Cortex-M4F, with and without a `Require`.
+A redesign on the device can take far longer than a tick, so run it in the background task and hand over its result. [What it costs on the device](../examples/control/relay_autotune/relay_autotune_derivation.md#what-it-costs-on-the-device) estimates the flash, the stack, and the instructions of a PID's redesign on a Cortex-M4F, with and without a `Require`. The table at `MPC::set_gains` in [mpc.hpp](../inc/damp/controllers/mpc.hpp) gives those of an MPC's.
 
 ## Bumpless transfer
 
