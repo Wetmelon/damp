@@ -114,6 +114,17 @@ constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
 }
 
 /**
+ * @brief Holds a measured point of a thermistor: its resistance at a temperature.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = float>
+struct ThermistorPoint {
+    T resistance{};  ///< Resistance [Ω], > 0
+    T temperature{}; ///< Temperature [K], > 0
+};
+
+/**
  * @brief Fits the Steinhart-Hart equation of an NTC thermistor to three calibration points.
  *
  * Designs the Steinhart-Hart coefficients of an NTC thermistor from three
@@ -139,16 +150,18 @@ constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
  * temperature is not finite and positive, or if the system is singular (for example,
  * two resistances are equal).
  *
- * @param p1 Calibration point {resistance [Ω], temperature [K]}.
- * @param p2 Calibration point {resistance [Ω], temperature [K]}.
- * @param p3 Calibration point {resistance [Ω], temperature [K]}.
+ * @param p1 First calibration point.
+ * @param p2 Second calibration point.
+ * @param p3 Third calibration point.
  * @return The coefficients as a @ref design::ThermistorResult (check `success`).
  *
  * @see "Calibration curves for thermistors" (Steinhart & Hart, 1968), Deep-Sea Research 15(4)
  *
  * @code
  * // Three datasheet points, at 0, 25, and 50 °C, fitted at compile time
- * constexpr auto kFit = design::steinhart_hart({32650.0f, 273.15f}, {10000.0f, 298.15f}, {3603.0f, 323.15f});
+ * constexpr auto kFit = design::steinhart_hart(
+ *     {.resistance = 32650.0f, .temperature = 273.15f}, {.resistance = 10000.0f, .temperature = 298.15f}, {.resistance = 3603.0f, .temperature = 323.15f}
+ * );
  * constexpr Thermistor kNtc{kFit}; // a failed fit does not compile
  *
  * // Each tick: a 10 kΩ divider, the thermistor below it, on a 12-bit ratiometric ADC
@@ -159,16 +172,15 @@ constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
  * @endcode
  */
 template<typename T = float>
-constexpr ThermistorResult<T>
-steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
+constexpr ThermistorResult<T> steinhart_hart(const ThermistorPoint<T>& p1, const ThermistorPoint<T>& p2, const ThermistorPoint<T>& p3) {
     for (const auto& p : {p1, p2, p3}) {
-        if (!(p.first > T{0}) || !(p.second > T{0}) || !damp::isfinite(p.first + p.second)) {
+        if (!(p.resistance > T{0}) || !(p.temperature > T{0}) || !damp::isfinite(p.resistance + p.temperature)) {
             return ThermistorResult<T>{};
         }
     }
-    const T l1 = damp::log(p1.first);
-    const T l2 = damp::log(p2.first);
-    const T l3 = damp::log(p3.first);
+    const T l1 = damp::log(p1.resistance);
+    const T l2 = damp::log(p2.resistance);
+    const T l3 = damp::log(p3.resistance);
 
     // Solve [a b c]ᵀ from the 3×3 system  V·x = y,  rows [1, ln(R), ln(R)³].
     const Matrix<3, 3, T> V{
@@ -178,9 +190,9 @@ steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
     };
 
     const Matrix<3, 1, T> y{
-        {T{1} / p1.second},
-        {T{1} / p2.second},
-        {T{1} / p3.second},
+        {T{1} / p1.temperature},
+        {T{1} / p2.temperature},
+        {T{1} / p3.temperature},
     };
 
     const auto x = mat::solve(V, y);

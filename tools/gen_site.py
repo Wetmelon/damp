@@ -323,6 +323,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
         ("Robot kinematics", ["DhChain", "SphericalWristGeometry", "ScaraGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
+        ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
 # The design functions the sidebar folds under More functions, at the end of their topic: helpers, conversions, and variants of a
@@ -498,6 +499,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
         "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
+        "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
         "Classical SISO": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback (MIMO)": "The spec of an LQ law: a cost, Bryson's tolerances, closed-loop poles, or a gain you give.",
         "MPC": "An MPC's cost, the range an explicit MPC covers, and the penalty, tolerances, and iteration cap of the ADMM solver.",

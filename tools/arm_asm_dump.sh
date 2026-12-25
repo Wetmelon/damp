@@ -70,19 +70,7 @@ elif ! command -v arm-none-eabi-g++ >/dev/null 2>&1; then
     skip "no arm-none-eabi-g++ on PATH"
 elif [ -z "$CXX" ]; then
     compiler="arm-none-eabi-g++ $(arm-none-eabi-g++ -dumpfullversion)"
-    # Our other builds have -Wno-psabi, and a user's does not (#829): g++ notes each type of up to four floats with an empty
-    # [[no_unique_address]] member or an empty base, as std::pair has, that a function takes or returns by value.
-    said=$(arm-none-eabi-g++ "$SRC" "$@" -Wpsabi -o "$obj" 2>&1) || {
-        echo "$said" >&2
-        exit 1
-    }
-    [ -z "$said" ] || echo "$said" >&2
-    case "$said" in
-        *" in GCC 10.1"*)
-            echo "arm_asm_dump: a user on Arm sees the note above: take and return the type by reference, or give its empty member no size (detail::NoSize)" >&2
-            exit 1
-            ;;
-    esac
+    sh "$(dirname "$0")/no_abi_note.sh" arm-none-eabi-g++ "$SRC" "$@" -o "$obj"
 else
     command -v "$CXX" >/dev/null 2>&1 || skip "no $CXX"
     version=$("$CXX" -dumpversion 2>/dev/null || true)
