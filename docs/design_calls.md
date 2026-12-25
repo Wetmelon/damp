@@ -181,6 +181,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 <!-- /option-matrix -->
 
 - The form is `schedule(points, design_fn, opts...)`: no plant and no `Ts`, which each point's design takes. The option is for a table of `design::mpc` designs, whose law switches from one to the next: with a table whose gains are interpolated it does not compile.
+- `adaptive(plant, design_at)` takes no option: a design's are in `design_at`, which returns it.
 
 ### Closed inner loops and cascades
 
@@ -366,6 +367,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::augment`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `augment(law, terms..., opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
 | [`design::feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `feedforward(law, ff, opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
 | [`design::actuator_map`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `actuator_map(law, opts...)` | `ActuatorMap` | [controllers/actuator_map.hpp](../inc/damp/controllers/actuator_map.hpp) |
+| [`design::adaptive`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adaptive(plant, design_at)` | `Adaptive` | [controllers/adaptive.hpp](../inc/damp/controllers/adaptive.hpp) |
 | [`design::cascade`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `cascade(outer, inner, opts...)` | `Cascade` | [controllers/cascade.hpp](../inc/damp/controllers/cascade.hpp) |
 | [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |

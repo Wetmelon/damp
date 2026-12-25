@@ -98,6 +98,7 @@
 // --- Core DiD controllers ---------------------------------------------------
 #include "damp/controllers/action_governor.hpp"        // IWYU pragma: export
 #include "damp/controllers/actuator_map.hpp"           // IWYU pragma: export
+#include "damp/controllers/adaptive.hpp"               // IWYU pragma: export
 #include "damp/controllers/adrc.hpp"                   // IWYU pragma: export
 #include "damp/controllers/cascade.hpp"                // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export

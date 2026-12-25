@@ -11,7 +11,7 @@ Which method to use depends on what you want from the model:
 | Friction | The steady forces of a speed sweep, in [`design::fit_friction`](design.fit_friction.html) | `stribeck_force`, as feedforward |
 | A gain and a time constant that drift in service | [`FirstOrderPlantEstimator`](runtime.FirstOrderPlantEstimator.html) | Its `model()` to `design::pid` |
 | Other parameters that drift in service | [`RLS`](runtime.RLS.html) on your own regression, with derivatives from a [`StateVariableFilter`](runtime.StateVariableFilter.html) | Your own redesign |
-| To know when the plant has moved, and when to apply an estimate | A [`ParameterDriftMonitor`](runtime.ParameterDriftMonitor.html), and an [`AdaptationGate`](runtime.AdaptationGate.html) | `set_gains` on the law |
+| To know when the plant has moved, and when to apply an estimate | A [`ParameterDriftMonitor`](runtime.ParameterDriftMonitor.html), and an [`AdaptationGate`](runtime.AdaptationGate.html) | `set_plant` on a [`design::adaptive`](design.adaptive.html) law, or `set_gains` with a design of your own |
 
 A `StateVariableFilter` ([`design::state_variable_filter`](design.state_variable_filter.html)) filters the input and the output alike, so the regression's terms stay consistent. Pass the command apart from the readings, `f.step({y}, {u})`, because it is held over the period and they are not.
 
