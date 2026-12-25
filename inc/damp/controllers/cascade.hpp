@@ -486,6 +486,7 @@ enum class CascadeSlot : uint8_t {
  * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), state_limits() | the inner law's limits, those it has; the outer law's are `outer().actuator_limits()` |
  * | set_limits(opts...) | changes the inner law's limits given, and keeps the others |
  * | last_command() | the command of the last `step`, or the input the last `track` recorded |
+ * | saturated() | the inner law's, on one that has it: whether the last command is at a limit |
  * | last_status() | what the inner law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point() | the inner law's point, which the command is about |
  * | valid(), sample_time() | whether both laws run; the inner law's period |
@@ -708,6 +709,13 @@ public:
 
     /** @brief Returns the command of the last `step(…)`, or the input the last `track(…)` recorded; at rest, the operating point's u, or 0. */
     [[nodiscard]] constexpr Command last_command() const { return reported(u_); }
+
+    /** @brief Returns the inner law's `saturated()`, on one that has it: whether the cascade's last command is at a limit. The outer law's is `outer().saturated()`. */
+    [[nodiscard]] constexpr bool saturated() const
+        requires requires(const Inner& law) { law.saturated(); }
+    {
+        return inner().saturated();
+    }
 
     /** @brief Returns the inner law's ticks per tick of the outer law. */
     [[nodiscard]] constexpr size_t inner_ticks() const { return this->data().inner_ticks; }

@@ -403,6 +403,13 @@ public:
         return part<Output>().last_command();
     }
 
+    /** @brief Whether the output part's last command is at a limit of its own, on a law that says it. */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(kOutput && requires(const OutputPart& law) { law.saturated(); })
+    {
+        return part<Output>().saturated();
+    }
+
     /** @brief What the output part's filter did with the last reading, on a law that runs on one. */
     constexpr UpdateStatus last_status() const
         requires(kOutput && ReportsUpdateStatus<OutputPart>)
@@ -541,6 +548,13 @@ public:
 
     /** @brief The input of the last step, or the one the last track recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+
+    /** @brief Whether that input is at an end of actuator_limits(). Absent where an ActuatorRateLimits is held, as on a SISO law. The law's own limits are law().saturated()'s. */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(!Command::holds_actuator_rate)
+    {
+        return cmd_.saturated();
+    }
 
     /** @brief What the law's filter did with the last reading, on a law that runs on one. */
     constexpr UpdateStatus last_status() const

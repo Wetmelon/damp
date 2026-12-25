@@ -498,6 +498,19 @@ public:
     /** @brief The last command emitted, or the u the last hand_over recorded. */
     [[nodiscard]] constexpr T last() const { return last_; }
 
+    /**
+     * @brief Whether the last command, or the u the last hand_over recorded, is at an end of the actuator box in
+     *        force: a law's saturated()
+     *
+     * Absent where a move limit is held: the base of the last move is overwritten with the command, so
+     * whether that limit cut it is not known, and a member that kept it would cost every such law a word.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(!Shape.actuator_rate)
+    {
+        return Shape.actuator && at_an_end(actuator(), ColVec<1, T>{last_});
+    }
+
     /** @brief The last command, clamped into the actuator box in force: what a tick of no period returns. */
     [[nodiscard]] constexpr T held() const { return saturate(last_); }
 

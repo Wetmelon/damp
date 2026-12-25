@@ -602,6 +602,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
+ * | saturated() | whether the last command is at a limit, on a law without an `ActuatorRateLimits` |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears the resonators, the last command, and a handover's mismatch |
  *
@@ -845,6 +846,17 @@ public:
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+
+    /**
+     * @brief Returns whether the last command is at an end of `actuator_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked.
+     *
+     * Absent on a law that holds an `ActuatorRateLimits`, as every `::Dense` one does: it does not keep where its last move started.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(!Command::holds_actuator_rate)
+    {
+        return cmd_.saturated();
+    }
 
     /** @brief Clears the resonators, the last command, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {

@@ -262,6 +262,12 @@ Every law follows the same contract:
   - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. After construction and after `reset()` it is 0, or the point's `u` on a design about an operating point.
   - The command is then clamped into the actuator limit, which wins where the two do not meet. An MPC has both as rows of its QP instead.
   - The law's memory holds against it as against the actuator limit.
+- **`saturated()`** says whether the last command is at a limit, so that code around the law can hold its own integral or an adaptation.
+  - At a limit is at an end of the `ActuatorLimits`, whether the clamp put the command there or it landed there, or a move that the `ActuatorRateLimits` cut. On a law with several inputs, one of them is enough. A law whose range ends at its rest command, such as a heater's `{.lower = 0.0, .upper = 1.0}`, reads true at rest.
+  - It says so of what `last_command()` reads. After a `track(u, …)` that is `u`. After a `back_calculate(u_sat)` it is still the command on a SISO law and an ADRC, and `u_sat` on an LQ law and an MPC.
+  - No law pays RAM or tick time for it. The base of a move is overwritten by the command, so with an `ActuatorRateLimits` only a law that already knows what that limit cut has it: an MPC, from the rows its last plan had active, and an LQ law with integrators, from the command they asked for. Read it there before the next `predict()`. That record also counts what a `StateLimits` took, and what a `back_calculate` reports cut.
+  - The others leave it out, and calling it does not compile: a SISO law with an `ActuatorRateLimits`, which its `::Dense` form always has a place for, an LQ law with one and no integrators, and an LQR, which keeps no command.
+- **`i_term()`** is the integral's share of the command, in its units, on a PID and on an LQ law with integrators: what the `IntegralLimits` bound.
 - **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does.
   - It takes one option or several, in any order, and keeps the limits that the call leaves out. An end left out is unbounded.
   - It refuses a limit that is not a box: it returns `false`, and of several options it takes none.

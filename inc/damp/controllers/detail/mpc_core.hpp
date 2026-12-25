@@ -1180,6 +1180,37 @@ public:
 
     /** @brief The last command, or after a back_calculate the input it reported: what the next predict holds as the base of the next Δu; a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) last_command() const { return detail::held_command(applied_.applied); }
+
+    /**
+     * @brief Whether the last command is at a limit of the law's: at an end of its ActuatorLimits, on one of its
+     *        inputs, or its move from the input before it at an end of its ActuatorRateLimits
+     *
+     * The ends on u are compared with last_command(), so after a back_calculate it is about the input reported, and
+     * after a track about the input tracked. The plan's command is on an end to the solver's rounding, here a few ulps
+     * of the end and of the input's scale. The move's base is overwritten with the command, so that limit is read off
+     * the active set the solver keeps to start the next solve from: the rows of the plan's first move. It is the last
+     * plan's, as last_qp_status() is: a track solves none, and on a tick without a plan only the ends on u count. An explicit MPC, integer inputs,
+     * and a solver that keeps no active set have no saturated() with an ActuatorRateLimits.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(NDU == 0 || requires { requires detail::Access::has_active_rows<decltype(qp_.solver)>; })
+    {
+        bool at = false;
+        if constexpr (NUC > 0) {
+            const Bounds<NU, T> box = actuator_box(art_.limits());
+            ColVec<NU, T>       tol{};
+            for (size_t j = 0; j < NU; ++j) {
+                tol(j) = T{16} * eps<T>() * (damp::abs(applied_.applied(j)) + damp::abs(art().scale_u(j)));
+            }
+            at = detail::at_an_end(box, applied_.applied, tol);
+        }
+        if constexpr (NDU > 0) {
+            // reset() leaves the solver's hint and clears the iterations: with none, no row was active
+            at = at || (last_qp_status_ == QPStatus::Success && last_iterations_ > 0 && detail::Access::active_row(qp_.solver, MpcRows<S>::du, MpcRows<S>::du + NU));
+        }
+        return at;
+    }
+
     /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it, u_op about an operating point); a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) input_target() const { return detail::held_command(u_target_[0]); }
     /** @brief The input target of every move over the control horizon, as input_target(). */

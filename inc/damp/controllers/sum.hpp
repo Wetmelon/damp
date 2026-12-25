@@ -516,6 +516,7 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * | actuator_limits(), actuator_rate_limits() | the limits on the sum; the law's own are `law().actuator_limits()` |
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command() | the last input returned |
+ * | saturated() | whether that input is at a limit, on a design without an `ActuatorRateLimits` |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether every part runs; their sample period |

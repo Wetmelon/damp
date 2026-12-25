@@ -492,6 +492,7 @@ constexpr auto esc_mppt(const ESCSpec<T>& spec, const Opts&... opts) {
  * | set_limits(opts...) | changes the limits given, and keeps the other |
  * | input(), optimum(), gradient() | the input to apply; û; the gradient estimate |
  * | last_command(), sample_time() | the last input; the sample period |
+ * | saturated() | whether the last input is at an end of its limits |
  * | valid(), reset() | whether the law runs; returns to û₀ with the filters cleared |
  *
  * @tparam T     Scalar type (default: float)
@@ -733,6 +734,9 @@ public:
 
     /** @brief Returns the input of the last `step()`, or the one the last `track()` recorded. Before the first `step` it is `input()`. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+
+    /** @brief Returns whether the last input is at an end of `actuator_limits()`: the dither is cut there, so the gradient reads low. After a `track` it says so of the input tracked. */
+    [[nodiscard]] constexpr bool saturated() const { return detail::at_an_end(actuator_box(), ColVec<1, T>{u_cmd_}); }
 
     /** @brief Returns the estimate û of the optimum, the input at the extremum, without the dither. */
     [[nodiscard]] constexpr T optimum() const { return uhat_; }

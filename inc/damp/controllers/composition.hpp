@@ -85,6 +85,7 @@ enum class SwitchMode : uint8_t {
  * | experiment() | the experiment's controller, to set it up or to read its result |
  * | backup() | the backup controller, to retune it or to read its state |
  * | last_command(), valid(), reset() | the last command; whether all three laws run; resets all three |
+ * | saturated() | whether the last command is at an end of the active law's limits, where none of the three has an `ActuatorRateLimits` |
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: bumpless transfer by tracking
  *
@@ -274,6 +275,17 @@ public:
 
     /** @brief Returns the command of the last `step()`, the one the last `inject()` set, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return last_u_; }
+
+    /**
+     * @brief Returns whether the last command is at an end of the active law's limits.
+     *
+     * Absent where one of the three laws holds an `ActuatorRateLimits`: the switch does not keep where the last move started.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(!detail::tells_limit<design::kind::ActuatorRateLimits, Normal> && !detail::tells_limit<design::kind::ActuatorRateLimits, Experiment> && !detail::tells_limit<design::kind::ActuatorRateLimits, Backup>)
+    {
+        return detail::at_an_end(limits().actuator, ColVec<1, T>{last_u_});
+    }
 
     /** @brief Returns whether all three laws run: each one's `valid()`, with a law that has none counted as running. */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(normal_) && detail::runs(experiment_) && detail::runs(backup_); }

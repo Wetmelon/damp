@@ -890,6 +890,43 @@ public:
     }
 
     /**
+     * @brief Whether the last command is at a limit of the law's: at an end of its ActuatorLimits, on one of its
+     *        inputs, or cut by its ActuatorRateLimits
+     *
+     * It is read off last_command(), so after a back_calculate it is about the input reported, and after a track about
+     * the input tracked. A move limit's base is overwritten with the command, so that cut is read off the command
+     * asked, which the integrators keep to compare with the input applied: a law with a move limit and no integrators
+     * keeps none, and has no saturated(). Nor has an LQR that keeps no command. There, and only there:
+     * - read it after control() or step(), before the next predict(), which moves the command asked with ξ;
+     * - what a back_calculate reports cut, and what a StateLimits took of the command, count too: the law keeps
+     *   one record of what it asked for.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires((kRecord && NDU == 0) || (NI > 0 && NDU > 0))
+    {
+        bool at = Store::actuator_limited && at_an_end(held_actuator(), ColVec<NU, T>(last_command()));
+        if constexpr (NDU > 0) {
+            at = at || command_cut();
+        }
+        return at;
+    }
+
+    /**
+     * @brief The integrators' share of the command, −K_ξ·ξ, an entry per input in u's units, a number on a law with
+     *        one input: what the IntegralLimits bound, without u_op, as a PID's i_term()
+     */
+    [[nodiscard]] constexpr detail::reported_t<NU, T> i_term() const
+        requires(NI > 0)
+    {
+        const ColVec<NU, T> w = integral.share(K);
+        if constexpr (NU == 1) {
+            return w(0);
+        } else {
+            return w;
+        }
+    }
+
+    /**
      * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
      *        then commands from the filter's prediction, and its integrators hold for that tick
      */
@@ -1753,6 +1790,13 @@ private:
      */
     [[nodiscard]] constexpr bool reference_cut() const
         requires(NI > 0 && kDemandTaken && !Demand::kNone)
+    {
+        return command_cut();
+    }
+
+    /** @brief Whether the input applied is another than the command the integrators asked for, past 4·eps of the two, on one of the inputs. */
+    [[nodiscard]] constexpr bool command_cut() const
+        requires(NI > 0)
     {
         bool cut = false;
         for (size_t j = 0; j < NU; ++j) {

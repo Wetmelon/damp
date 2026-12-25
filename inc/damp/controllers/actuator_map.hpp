@@ -398,6 +398,7 @@ struct ActuatorMapSet {
  * | actuator_limits(), actuator_rate_limits() | the actuator's limits, in its unit; the law's own are `law().actuator_limits()` |
  * | set_limits(opts...) | changes the limits given, and keeps the other; refuses limits past the curve's ends |
  * | last_command() | the last command returned, in the actuator's unit |
+ * | saturated() | whether that command is at a limit, on a design without an `ActuatorRateLimits` |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | output_at(u) | what the actuator gives at the command u, in the law's unit |
  * | operating_point(), set_operating_point(op) | the law's point, in the law's unit, and moves it |
