@@ -228,6 +228,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `design::kalman` that succeeds gives a `KalmanFilter` that is `valid()`: rounding left the design's `P` indefinite in about 1.5 % of random `float` designs, with the gain right and the recursive filter dead. A singular `Q` or `R` that rounding made slightly indefinite is now taken too, by the design and the filter alike.
 - An `OperatingPoint` given to `design::series`, `augment`, `feedforward`, or `actuator_map` is refused with a message that points to the law's design, where it gave an extremum-seeking law's (#707).
 - The pages of `design::series` and `augment` say that a `Require` on the law's own design does not cover the filter or the terms, and how to check the loop with the filter in it (#707).
+- In `float`, an `InputDisturbance` on a heavy plant is estimated, where the design refused it with `not_detectable`: at 1 kHz a cart of 10 tonnes with its force in N. The answer no longer depends on the units (#819).
 
 ## [0.7.1] — 2026-12-24
 
