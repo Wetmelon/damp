@@ -23,7 +23,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
+#include "damp/detail/named_ends.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -85,24 +85,6 @@ struct EndList<T, damp::index_sequence<I...>> {
 /** @brief A limit's end, .lower or .upper: a ListField whose list is whole. */
 template<size_t N, typename T>
 using EndField = damp::conditional_t<N == 1, OneEntry<T>, EndList<T, damp::make_index_sequence<N>>>;
-
-/**
- * @brief The first member of a type whose two ends are given by name alone: it refuses a value without a name, which
- *        would set the lower end and leave the upper one at its default (#823)
- *
- * Braces give such a value to the first member, and a named end skips it. A constructor of the type's own could not
- * refuse it: the type would then be no aggregate, and take no `{.lower = …}`.
- */
-struct NamedEnds {
-    constexpr NamedEnds() = default;
-
-    /** @brief Refuses a number, a column, or a list of them. */
-    template<typename... V>
-        requires(sizeof...(V) > 0 && ((FieldNumber<V> || MatrixLike<V>) && ...))
-    constexpr NamedEnds(const V&... /*values*/) { // NOLINT(google-explicit-constructor): the braces' conversion
-        static_assert(sizeof...(V) == 0, "Name each end, {.lower = {...}, .upper = {...}}: a value without a name does not say which end it is for.");
-    }
-};
 
 /** @brief An end left out, @p mark on every entry (end_left_out). */
 template<size_t N, typename T>
@@ -219,11 +201,3 @@ struct FieldBraces {
 };
 
 } // namespace damp::design::detail
-
-namespace damp::detail {
-
-/** @brief No member, counted by hand: the count by braces takes its copy for one, and a design's digest and CRC walk past it. */
-template<>
-inline constexpr size_t member_count<design::detail::NamedEnds> = 0;
-
-} // namespace damp::detail
