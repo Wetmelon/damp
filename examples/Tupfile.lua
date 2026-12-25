@@ -34,6 +34,7 @@ local product_dirs = {
     'control/lpf',
     'control/signal_chain',
     'control/proportional_valve',
+    'control/adaptive_cart',
     'control/workflow_end_to_end',
     'control/adrc',
     'control/heater_mpc',
