@@ -213,15 +213,17 @@ end
 -- Two files that each name their design kRes (#774): law_twins/twins.cpp holds a design per family
 -- that deploys as a Law, and is built twice, with other numbers, then linked and run, at -O0 and at
 -- -Os. make fails when a law ticks with the other file's design, which g++ 14 gave it until a design's
--- name in its Law held its numbers (detail::named).
+-- name in its Law held its numbers (detail::named). At -O0 the file has more sections than a plain
+-- COFF object holds, 32768.
 -- ---------------------------------------------------------------------------
 
+local big_obj = string.find(tup.getconfig('TUP_PLATFORM'), 'win', 1, true) and '-Wa,-mbig-obj ' or ''
 for _, opt in ipairs({ 'O0', 'Os' }) do
     local twins = 'build/law_twins_' .. opt
     for file = 0, 1 do
         tup.rule(
             'law_twins/twins.cpp',
-            CXX .. ' -std=c++20 -' .. opt .. ' -ffunction-sections -fdata-sections ' .. (string.find(CXX, 'clang', 1, true) and CXXFLAGS_CLANG or CXXFLAGS_GCC)
+            CXX .. ' -std=c++20 -' .. opt .. ' -ffunction-sections -fdata-sections ' .. big_obj .. (string.find(CXX, 'clang', 1, true) and CXXFLAGS_CLANG or CXXFLAGS_GCC)
                 .. '-DTWIN=' .. file .. ' -I../inc ' .. WARNINGS .. ' -c %f -o %o',
             twins .. '_' .. file .. '.o'
         )

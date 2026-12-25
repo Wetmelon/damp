@@ -1,4 +1,4 @@
-// expect-error: takes a law with one reference first
+// expect-error: takes a law with a reference first
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A prefilter's two designs in the wrong order (design::detail::prefilter_takes_law).

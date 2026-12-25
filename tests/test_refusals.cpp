@@ -274,7 +274,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::explicit_without_integer_inputs<Real>);
     }
 
-    TEST_CASE("a prefilter takes a filter of one signal, and a law with one reference") {
+    TEST_CASE("a prefilter takes a filter of one signal, or one for each reference, and a law with a reference") {
         using Section = BiquadResult<double>;
         using Pid = PIDResult<double>;
         CHECK(detail::prefilter_takes_filter<Section>);
@@ -289,9 +289,51 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::prefilter_takes_law<Section>);
         const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
         const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
-        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost))>);                   // no reference
-        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}))>); // two
+        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost))>);                  // no reference
+        CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}))>); // two
         CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
+        CHECK(detail::prefilter_takes_filter<PerChannelResult<Section, Through>>);
+        CHECK(!detail::prefilter_takes_filter<PerChannelResult<DeadZone<double>, Through>>);
+    }
+
+    TEST_CASE("a law with several channels takes a per_channel with a part for each, of one kind") {
+        using Section = BiquadResult<double>;
+        using Curve = ActuatorCurve<3, double>;
+        using Zone = DeadZone<double>;
+        CHECK(detail::part_for_each<1, Section>);
+        CHECK(detail::part_for_each<2, PerChannelResult<Section, Through>>);
+        CHECK(!detail::part_for_each<2, Section>);
+        CHECK(!detail::part_for_each<3, PerChannelResult<Section, Through>>);
+        CHECK(!detail::part_for_each<1, PerChannelResult<Section, Through>>);
+
+        CHECK(detail::channel_parts_agree<Section, FirResult<8, float>, Through>);
+        CHECK(detail::channel_parts_agree<Through, Curve, ActuatorCurve<5, float>>);
+        CHECK(detail::channel_parts_agree<Through, Through>);
+        CHECK(!detail::channel_parts_agree<Curve, Zone>);
+        CHECK(!detail::channel_parts_agree<Through, Section, Zone>);
+        CHECK(!detail::channel_parts_agree<Section, PIDResult<double>>);
+        CHECK(detail::filters_channels<PerChannelResult<Through, Through>>);
+        CHECK(!detail::filters_channels<PerChannelResult<Curve, Through>>);
+
+        const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
+        using Two = decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}));
+        using Mpc = decltype(mpc<5, 1>(axes, 0.01, MPCCost{.Qy = diag(1.0, 1.0), .Rdu = diag(1.0, 1.0)}, TrackedOutputs{}));
+        CHECK(detail::stage_commands<Two> == 2);
+        CHECK(detail::stage_commands<Mpc> == 2);
+        CHECK(detail::stage_commands<PrefilterResult<double, Two, PerChannelResult<Section, Section>>> == 2);
+        CHECK(detail::stage_commands<SeriesResult<double, Two, PerChannelResult<Section, Section>>> == 2);
+        CHECK(detail::stage_commands<ActuatorMapResult<double, Two, 0, 0>> == 0); // its commands are in the actuators' units
+        CHECK(detail::stage_commands<PIDResult<double>> == 1);
+        CHECK(detail::stage_commands<Section> == 0);
+
+        CHECK(detail::feedforward_takes_law<Two>);
+        CHECK(!detail::feedforward_takes_law<Mpc>);
+        CHECK(!detail::feedforward_takes_law<decltype(state_feedback(axes, 0.01, cost))>); // no reference
+        CHECK(!detail::sum_takes_law<Two>);                                                // a term pairs one command with one output
+        CHECK(detail::feedforward_matrix<Matrix<2, 2, double>, 2, 2>);
+        CHECK(!detail::feedforward_matrix<Matrix<2, 3, double>, 2, 2>);
+        CHECK(!detail::feedforward_matrix<double, 2, 2>);
     }
 
     TEST_CASE("an augment takes a law with one command and one reference, and terms on the error or one observer, and a feedforward a gain or a filter") {

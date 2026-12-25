@@ -1311,6 +1311,7 @@ using ::damp::detail::one_filter;
 using ::damp::detail::one_of;
 using ::damp::detail::option;
 using ::damp::detail::option_count;
+using ::damp::detail::option_kind_of;
 using ::damp::detail::option_of_kinds;
 using ::damp::detail::option_set;
 using ::damp::detail::option_t;

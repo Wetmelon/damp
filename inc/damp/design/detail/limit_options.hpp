@@ -42,25 +42,26 @@ namespace damp::detail {
 // ---- the storage --------------------------------------------------------------------
 
 /**
- * @brief The limits of a SISO law on its command and on the command's move, as it holds them.
+ * @brief The limits of a law on its command and on the command's move, as it holds them.
  *
  * The laws with these two limits and no other: SMCController, STSMCController, LeadLagController,
- * SwitchedController, and the operators' own clamp (Series, Sum, ActuatorMap). A law with a limit on its
- * memory too has a storage of its own: PIDLimits, PRLimits, and ESCLimits.
+ * SwitchedController, and the operators' own clamp (Series, Sum, ActuatorMap, Feedforward), on each of their
+ * law's commands. A law with a limit on its memory too has a storage of its own: PIDLimits, PRLimits, and ESCLimits.
  *
- * @tparam T Scalar type
+ * @tparam T  Scalar type
+ * @tparam NU The commands
  */
-template<typename T = double>
+template<typename T = double, size_t NU = 1>
 struct CommandLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper], unbounded by default
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second, unbounded by default
+    Bounds<NU, T> actuator{};      ///< The command u [lower, upper], unbounded by default
+    Bounds<NU, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second, unbounded by default
 
     /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
     [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
 
     /** @brief The same limits in another scalar (an unbounded end stays one). */
     template<typename U>
-    [[nodiscard]] constexpr CommandLimits<U> as() const {
+    [[nodiscard]] constexpr CommandLimits<U, NU> as() const {
         return detail::convert<T, U>(*this);
     }
 };

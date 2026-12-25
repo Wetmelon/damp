@@ -137,6 +137,26 @@ namespace cascade {
 static constexpr auto kRes = design::cascade(design::pid(design::Parallel{.Kp = pick(2.0, 6.0), .Ki = 1.0}, 2.0 * kTs), kPi, design::InnerTicks{2});
 }
 
+/// Two commands and two references, a part for each (design::per_channel)
+namespace axes {
+static constexpr auto kLaw = design::state_feedback(StateSpace{.A = {{-1.0, 0.3}, {0.2, -2.0}}, .B = {{1.0, 0.2}, {0.1, 1.5}}, .C = {{1.0, 0.0}, {0.0, 1.0}}}, kTs, design::LQRCost{.Q = diag(4.0, 2.0), .R = diag(1.0, 1.0)}, design::IntegralAction{.Q = diag(2.0, 2.0)});
+} // namespace axes
+namespace per_channel {
+static constexpr auto kRes = design::per_channel(design::notch({.center = pick(10.0, 20.0), .Q = 1.0}, kTs), design::Through{});
+}
+namespace series_axes {
+static constexpr auto kRes = design::series(axes::kLaw, design::per_channel(design::Through{}, design::lowpass_1st({.cutoff = pick(3.0, 20.0)}, kTs)), design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {1.0, pick(1.0, 0.2)}});
+}
+namespace map_axes {
+static constexpr auto kRes = design::actuator_map(axes::kLaw, design::per_channel(design::DeadZone{.lower = -0.1, .upper = pick(0.2, 0.6)}, design::Through{}));
+}
+namespace prefilter_axes {
+static constexpr auto kRes = design::prefilter(axes::kLaw, design::per_channel(design::lowpass_1st({.cutoff = pick(1.0, 20.0)}, kTs), design::Through{}));
+}
+namespace feedforward_axes {
+static constexpr auto kRes = design::feedforward(axes::kLaw, Matrix{{pick(2.0, 0.5), 0.0}, {0.1, 1.5}});
+}
+
 // ---- the estimators and the filters ---------------------------------------------------------
 
 namespace kalman {
@@ -276,6 +296,7 @@ TwinRun run_all() {
     const auto error = [](auto& law, int k) { return law.step(wave(k)); };
     const auto state = [](auto& law, int k) { return law.step(ColVec{wave(k), wave(k + 3)}); };
     const auto tracked_state = [](auto& law, int k) { return law.step(wave(k), ColVec{wave(k + 5), wave(k + 3)}); };
+    const auto both = [](auto& law, int k) { const auto u = law.step(ColVec{wave(k), wave(k + 7)}, ColVec{wave(k + 5), wave(k + 3)}); return u[0] + (2.0F * u[1]); };
     const auto estimate = [](auto& filter, int k) { return filter.step(ColVec{wave(k)}, ColVec{wave(k + 3)})[0]; };
 
     TWIN_CASE(pid, loop);
@@ -306,6 +327,11 @@ TwinRun run_all() {
     TWIN_CASE(augment, loop);
     TWIN_CASE(sum, loop);
     TWIN_CASE(actuator_map, loop);
+    TWIN_CASE(per_channel, ([](auto& filters, int k) { return filters.step(ColVec{wave(k), wave(k + 3)})[0]; }));
+    TWIN_CASE(series_axes, both);
+    TWIN_CASE(map_axes, both);
+    TWIN_CASE(prefilter_axes, both);
+    TWIN_CASE(feedforward_axes, both);
 
     TWIN_CASE(kalman, estimate);
     TWIN_CASE(observer, estimate);

@@ -571,6 +571,7 @@ namespace detail {
 
 /** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, its family's slot>. */
 using ::damp::detail::maybe;
+using ::damp::detail::reported_t;
 using ::damp::detail::stacked;
 
 } // namespace detail

@@ -27,9 +27,13 @@ namespace damp::design::detail {
 template<typename R>
 using law_model_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>;
 
-/** @brief Whether @p R is the design of a law with terms added to its command (design::augment, design::feedforward). */
+/** @brief Whether @p R is the design of a law with terms added to its command, which may read the plant's output (design::augment, design::feedforward with a number or a filter). */
 template<typename R>
-concept sum_result = requires(const R& r) { R::parts; r.law; r.terms; };
+concept terms_result = requires(const R& r) { R::parts; r.law; r.terms; };
+
+/** @brief Whether @p R is the design of a law with something added to its command: terms, or a gain on its references (design::feedforward with a matrix). */
+template<typename R>
+concept sum_result = terms_result<R> || requires(const R& r) { R::parts; r.law; r.gain; };
 
 /** @brief The design whose references, readings, and operating point the loop of @p r has: a sum's law's, or @p r itself. */
 template<typename R>
@@ -80,7 +84,7 @@ struct InnerLaw<R> {
 /** @brief Whether the block of the law @p R has a feedthrough of the plant @p sys missing: a sum's whose law reads the state has the output its terms read as C·x. */
 template<typename R, StateSpaceModel Sys>
 [[nodiscard]] constexpr bool misses_feedthrough(const Sys& sys) {
-    if constexpr (sum_result<R> && InnerLaw<R>::reads_state) {
+    if constexpr (terms_result<R> && InnerLaw<R>::reads_state) {
         return !mat::all_of(sys.D, [](typename Sys::scalar v) { return v == typename Sys::scalar{0}; });
     } else {
         static_cast<void>(sys);

@@ -1,7 +1,7 @@
-// expect-error: run a filter on each ahead of the law's tick
+// expect-error: takes a law with a reference first
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A prefilter on a law that takes no reference, or several (design::detail::prefilter_takes_law).
+// A prefilter on a law that takes no reference (design::detail::prefilter_takes_law).
 #include "plants.hpp"
 
 #ifdef FIXED

@@ -22,4 +22,13 @@ A law's robustness is measured on its plant: [`design::loop_margins`](design.loo
 
 [`design::actuator_map`](design.actuator_map.html) goes last, where the actuator has a dead zone or a gain that varies over its range. The law asks in its own unit, such as a flow, and the tick returns the actuator's command, such as a coil current. The limits are the actuator's, in its own unit, and the law is told what the actuator gives there, so its integral holds. The [proportional valve example](https://github.com/Wetmelon/damp/tree/main/examples/control/proportional_valve) moves a hydraulic cylinder this way.
 
+On a law with several commands or references, [`design::per_channel`](design.per_channel.html) lists one part for each: a filter per command for `design::series`, one per reference for `design::prefilter`, and a curve or a dead zone per command for `design::actuator_map`. `design::Through{}` leaves a channel as it is, and costs nothing. `design::feedforward` takes a matrix there, a row for each command and a column for each reference. Each command is clamped on its own, and the law is told of all of them at once.
+
+| On a law with | One channel | Several |
+| --- | --- | --- |
+| `design::series` | `series(law, notch, limits)` | `series(law, per_channel(notch, Through{}), limits)` |
+| `design::prefilter` | `prefilter(law, smooth)` | `prefilter(law, per_channel(smooth, smooth))` |
+| `design::actuator_map` | `actuator_map(law, curve, zone, limits)` | `actuator_map(law, per_channel(curve, curve), per_channel(zone, Through{}), limits)` |
+| `design::feedforward` | `feedforward(law, 2.0, limits)` | `feedforward(law, Matrix{{2.0, 0.0}, {0.1, 1.5}}, limits)` |
+
 The [concepts](block.concepts-laws-and-estimators.html) name the shapes the runtimes follow, for code written once for any law: `SisoController` is `step(r, y)`, `SisoLaw` the whole contract of a single-loop law (limits, `track`, `last_command`, and `valid`), and `HoldsLimits` a law whose limits are set at run time. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.
