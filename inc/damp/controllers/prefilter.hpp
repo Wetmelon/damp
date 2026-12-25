@@ -205,6 +205,7 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), state_limits() | the law's limits, those it has |
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command() | the law's last command |
+ * | saturated() | the law's, on one that has it: whether that command is at a limit |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether both run; their sample period |

@@ -269,6 +269,9 @@ public:
         }
     }
 
+    /** @brief The integrators' share of the command, w = ∂u/∂ξ·ξ, per input: what hold_share holds in its range. */
+    constexpr ColVec<NU, T> share(const KStore& K) const { return command_move(K, xi); }
+
     // ---- the design ---------------------------------------------------------------------
 
     /** @brief [s] The back-calculation tracking time in force: the design's, or the last redesign's. */
@@ -351,10 +354,10 @@ private:
     /** @brief What the integrators' share of the command is past @p range, taken off ξ through @p map, (∂u/∂ξ)⁺ or the pairing's (hold_share). */
     template<typename Map>
     constexpr void take_past_range(const KStore& K, const Map& map, const Bounds<NU, T>& range) {
-        const ColVec<NU, T> share = command_move(K, xi);
+        const ColVec<NU, T> w = share(K);
         ColVec<NU, T>       cut{};
         for (size_t j = 0; j < NU; ++j) {
-            cut(j) = damp::max(range.lower(j) - share(j), damp::min(range.upper(j) - share(j), T{0}));
+            cut(j) = damp::max(range.lower(j) - w(j), damp::min(range.upper(j) - w(j), T{0}));
         }
         xi += ColVec<NI, T>(map * cut);
     }

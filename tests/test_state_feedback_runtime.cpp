@@ -511,13 +511,13 @@ TEST_SUITE("StateFeedback") {
         sizes_are<kLqrDelayed, kLqr, 2>();
         sizes_are<kLqrMeasured, kLqr>();
         sizes_are<kLqrTrackMeasured, kLqr>();
-        sizes_are<kLqrRate, kLqr, 1>();
+        sizes_are<kLqrRate, kLqr, 2>();
         sizes_are<kLqrFaded, kLqr, 2>();
         sizes_are<kLqrPlaced, kLqr>();
         sizes_are<kLqi>();
         sizes_are<kLqiDelayed, kLqi, 1>();
         sizes_are<kLqiMeasured, kLqi>();
-        sizes_are<kLqiRate, kLqi, 1>();
+        sizes_are<kLqiRate, kLqi, 2>();
         sizes_are<kLqiFaded, kLqi, 2>();
         sizes_are<kLqg>();
         sizes_are<kLqgTrack, kLqg>();

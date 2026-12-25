@@ -672,7 +672,7 @@ public:
         const ColVec<NY, T>&                            innovation,
         const HMatrix&                                  H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R,
-        const InnovationGate<T>&                        gate
+        const design::InnovationGate<T>&                gate
     ) {
         correct<TickMatrix<HMatrix, NY>>(innovation, H, R, gate);
     }

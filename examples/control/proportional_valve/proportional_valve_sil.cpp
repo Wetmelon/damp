@@ -70,7 +70,7 @@ template<typename Tick, typename Lqgi>
     };
     const auto control = [&](double t, const ColVec<1, float>& y) {
         const float  amps = tick(static_cast<float>((t < kLargeAt) ? kSmall : kLarge), y(0));
-        const double share = -kFlow.K(0, 3) * static_cast<double>(lqgi.integral.xi(0));
+        const double share = static_cast<double>(lqgi.i_term());
         if (amps >= static_cast<float>(kCoilMax)) {
             at_landing = landed ? at_landing : share;
             out.wound = damp::max(out.wound, damp::abs(share - at_landing));

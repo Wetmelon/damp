@@ -215,6 +215,7 @@ namespace damp {
  * | Member | What it is | Present |
  * | --- | --- | --- |
  * | `update(m)` | the measurement update: holds the state x, or corrects the estimate with the reading y | Always |
+ * | `update(m, gate)` | the same with one reading behind an `InnovationGate` of its own, in place of the design's | An `InnovationGate` |
  * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | In the forms below |
  * | `control()`, `step(m)` | the regulator | No `y_ref` and no measured d |
  * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | No `y_ref` and no measured d |
@@ -225,8 +226,10 @@ namespace damp {
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | Beside each `step` |
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
- * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
+ * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, `refused` where it was not finite, or `rejected` by an `InnovationGate` | an estimator |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from. After a `back_calculate` it is the input reported, which the next `predict()` uses, but on an `ADRC`, which keeps its command as every SISO law does | A law that keeps it: with integrators, an estimator, delay states, or an `ActuatorRateLimits` (less its feedforward where that limit is all) |
+ * | `saturated()` | whether the last command is at an end of its `ActuatorLimits`, or was cut by its `ActuatorRateLimits` | A law that keeps its command, as `last_command()` |
+ * | `i_term()` | the integrators' share of the command, `−K_ξ·ξ`, which the `IntegralLimits` bound: a number with one input | Integrators |
  * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `state_limits()`, `disturbance_limits()` | the limits in force, each as the design's option, absolute about an operating point | As the table under Limits says |
  * | `set_limits(opts...)` | changes the limits given from the next tick on, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a `StateLimits` this law cannot hold. One that the design of a `::Tunable` left out does not compile | Except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value: an `ADRC`'s too, whose `ADRCSpec` is its design's `adrc_spec` | Always |
@@ -314,12 +317,14 @@ struct StateFeedback
     using Core::back_calculate;
     using Core::disturbance_estimate;
     using Core::gains;
+    using Core::i_term;
     using Core::last_command;
     using Core::last_status;
     using Core::operating_point;
     using Core::predict;
     using Core::reset;
     using Core::sample_time;
+    using Core::saturated;
     using Core::set_gains;
     using Core::state_estimate;
     using Core::valid;

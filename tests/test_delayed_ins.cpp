@@ -362,7 +362,7 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(refused());
         delayed.update_position(p, T{0}, Vec3<T>{nan, T{0}, T{0}});
         CHECK(refused());
-        delayed.update_position(p, T{0}, InnovationGate<T>{nan});
+        delayed.update_position(p, T{0}, design::InnovationGate<T>{nan});
         CHECK(refused());
         delayed.update_position(p, R * T{-1}, T{0});
         CHECK(refused());
@@ -407,9 +407,9 @@ TEST_SUITE("Delayed INS (#636)") {
             delayed.predict(imu, static_cast<T>(kDt));
             clean.predict(imu, static_cast<T>(kDt));
             if (k == 410) {
-                const Vec3<T>           jump = damp::as<T>(Vec3<double>{vehicle.x.p + Vec3<double>{50.0, 0.0, 0.0}});
-                const Vec3<T>           v = damp::as<T>(vehicle.x.v);
-                const InnovationGate<T> gate{static_cast<T>(11.34)};
+                const Vec3<T>                   jump = damp::as<T>(Vec3<double>{vehicle.x.p + Vec3<double>{50.0, 0.0, 0.0}});
+                const Vec3<T>                   v = damp::as<T>(vehicle.x.v);
+                const design::InnovationGate<T> gate{static_cast<T>(11.34)};
                 delayed.update_position(jump, T{0}, gate);
                 delayed.update_velocity(v, isotropic<T>(0.05), T{0}, gate);
                 clean.update_velocity(v, isotropic<T>(0.05), T{0}, gate);

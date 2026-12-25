@@ -33,6 +33,7 @@ enum class SisoSlot : uint8_t {
     siso_actuator,      ///< SisoCommand's box on u (a design without an ActuatorLimits)
     siso_actuator_rate, ///< SisoCommand's box on u's rate (a design without an ActuatorRateLimits)
     siso_move_base,     ///< SisoCommand's base of the next move (no move limit held)
+    siso_move_cut,      ///< SisoCommand's record that the move limit cut the last command (no move limit held)
     siso_point,         ///< SisoCommand's operating point (a design about none, or one whose point is the type's)
     siso_design_point,  ///< A SISO result's operating_point (a design about none)
 };
@@ -275,6 +276,7 @@ class SisoCommand {
     using Actuator = maybe<kActuatorMember, Bounds<1, T>, SisoSlot::siso_actuator>;    ///< The box on u, where held as a member
     using Rate = maybe<kRateMember, MoveLimit<1, T>, SisoSlot::siso_actuator_rate>;    ///< The box on its rate and move, where held as a member
     using Base = maybe<Shape.actuator_rate, T, SisoSlot::siso_move_base>;              ///< The base of the next move, where a move limit is held
+    using MoveCut = maybe<Shape.actuator_rate, bool, SisoSlot::siso_move_cut>;         ///< Whether the move limit cut the last command, where one is held
     using Point = maybe<(Shape.point && !kFixed), SisoPoint<T>, SisoSlot::siso_point>; ///< The operating point, where held as a member
 
 public:
@@ -297,9 +299,10 @@ private:
      */
     [[no_unique_address]] Rate rate_{};
 
-    T                           last_{};  ///< The last command emitted, or the u the last hand_over recorded
-    [[no_unique_address]] Base  base_{};  ///< u_prev: the base of the next move, where a move limit is held
-    [[no_unique_address]] Point point_{}; ///< The operating point: none on a design about none, or where it is the type's
+    T                             last_{};     ///< The last command emitted, or the u the last hand_over recorded
+    [[no_unique_address]] Base    base_{};     ///< u_prev: the base of the next move, where a move limit is held
+    [[no_unique_address]] Point   point_{};    ///< The operating point: none on a design about none, or where it is the type's
+    [[no_unique_address]] MoveCut move_cut_{}; ///< The move limit cut the last command: saturated(), as the base it started from is overwritten with it
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -323,7 +326,8 @@ public:
         : actuator_(held_actuator(damp::as<T>(o.actuator()))),
           rate_(held_rate(damp::as<T>(o.actuator_rate()), Ts)),
           last_(static_cast<T>(o.last())),
-          base_(held_base(static_cast<T>(o.base()))) {
+          base_(held_base(static_cast<T>(o.base()))),
+          move_cut_(held_or_off<MoveCut>(o.move_cut())) {
         if constexpr (Shape.point && !kFixed) {
             const auto from = o.point();
             point_ = {.u = static_cast<T>(from.u), .y = static_cast<T>(from.y)};
@@ -465,7 +469,7 @@ public:
     [[nodiscard]] constexpr T emit(T u) {
         if constexpr (Shape.actuator_rate) {
             const Bounds<1, T> m = actuator_move();
-            return record(moved(u, m.lower(0), m.upper(0)));
+            return record_moved(u, moved(u, m.lower(0), m.upper(0)));
         } else {
             return record(u);
         }
@@ -475,7 +479,7 @@ public:
     [[nodiscard]] constexpr T emit(T u, T dt) {
         if constexpr (Shape.actuator_rate) {
             const Bounds<1, T> r = actuator_rate();
-            return record(moved(u, move_bound(r.lower(0), dt), move_bound(r.upper(0), dt)));
+            return record_moved(u, moved(u, move_bound(r.lower(0), dt), move_bound(r.upper(0), dt)));
         } else {
             static_cast<void>(dt);
             return record(u);
@@ -497,6 +501,21 @@ public:
 
     /** @brief The last command emitted, or the u the last hand_over recorded. */
     [[nodiscard]] constexpr T last() const { return last_; }
+
+    /**
+     * @brief Whether the last command, or the u the last hand_over recorded, is at an end of the actuator box in
+     *        force, or is a command that the move limit cut: a law's saturated()
+     */
+    [[nodiscard]] constexpr bool saturated() const { return move_cut() || (Shape.actuator && at_an_end(actuator(), ColVec<1, T>{last_})); }
+
+    /** @brief Whether the move limit cut the last command: false where none is held, and after a hand_over. */
+    [[nodiscard]] constexpr bool move_cut() const {
+        if constexpr (Shape.actuator_rate) {
+            return move_cut_;
+        } else {
+            return false;
+        }
+    }
 
     /** @brief The last command, clamped into the actuator box in force: what a tick of no period returns. */
     [[nodiscard]] constexpr T held() const { return saturate(last_); }
@@ -532,6 +551,7 @@ public:
         last_ = u;
         if constexpr (Shape.actuator_rate) {
             base_ = u;
+            move_cut_ = false;
         }
     }
 
@@ -590,6 +610,14 @@ private:
             out = base_ + down;
         }
         return out;
+    }
+
+    /** @brief record(@p u), what the move limit made of @p asked, and whether that is another command. */
+    [[nodiscard]] constexpr T record_moved(T asked, T u)
+        requires(Shape.actuator_rate)
+    {
+        move_cut_ = u != asked;
+        return record(u);
     }
 
     /** @brief @p u clamped into the actuator box, recorded as the last command and the next base. */

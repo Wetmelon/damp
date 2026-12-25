@@ -115,10 +115,10 @@ struct runtime_estimator {
  *        which poses its QP about its target, none for an LQ law. Without d both are moot, and the
  *        store is the default's type.
  */
-template<ObserverShape S, typename U, typename Spec, FilterStart Init, typename T, ObserverParts Anchor>
+template<ObserverShape S, typename U, typename Spec, FilterParts Init, typename T, ObserverParts Anchor>
 struct runtime_estimator<design::ObserverResult<S, U, Spec, Init>, T, Anchor> {
     /** @brief The observer and the disturbance, about the design's point where it took one, holding its InitialEstimate's x̂₀. */
-    using type = FixedGainObserver<fixed_gain_shape(S), T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor) | part_if(S.nd > 0, Anchor)>>;
+    using type = FixedGainObserver<fixed_gain_shape(S), T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor) | part_if(S.nd > 0, Anchor) | gate_parts<Init>>>;
 };
 
 /** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T, anchored on a target with d: an MPC's. */
@@ -141,7 +141,9 @@ struct held_estimator {
 /** @brief A FixedGainObserver on any store: the one of its sizes on members. */
 template<ObserverShape S, typename T, typename StoreKind>
 struct held_estimator<FixedGainObserver<S, T, StoreKind>> {
-    using type = FixedGainObserver<S, T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor)>>; ///< The observer of these sizes, on members, about the same plant's point, with the same start; the law holds the box on d̂, and no anchor
+    static constexpr bool kGated = StoreKind::template of<S, T>::gated; ///< Behind its design's gate, which it holds with the whitener
+
+    using type = FixedGainObserver<S, T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor) | part_if(kGated, ObserverParts::gate | ObserverParts::whitener)>>; ///< The observer of these sizes, on members, about the same plant's point, with the same start; the law holds the box on d̂, and no anchor
 };
 
 /** @brief The estimator @p E on members: what an LQ design's filter half runs as (lq_estimator_t), whatever store @p E is on. */

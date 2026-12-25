@@ -576,7 +576,7 @@ constexpr void ins_update_position(
     InsState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
-    const InnovationGate<T>&                   gate,
+    const design::InnovationGate<T>&           gate,
     const Vec3<T>&                             lever_body = Vec3<T>{}
 ) {
     static_cast<void>(detail::ins_correct_position(eskf, x, p_meas, R_pos, lever_body, gate));
@@ -620,7 +620,7 @@ constexpr void ins_update_velocity(
     InsState<T>&                               x,
     const Vec3<T>&                             v_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel,
-    const InnovationGate<T>&                   gate
+    const design::InnovationGate<T>&           gate
 ) {
     static_cast<void>(detail::ins_correct_velocity(eskf, x, v_meas, R_vel, gate));
 }
@@ -658,7 +658,7 @@ constexpr void ins_update_zupt(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt,
-    const InnovationGate<T>&                   gate
+    const design::InnovationGate<T>&           gate
 ) {
     ins_update_velocity(eskf, x, Vec3<T>{T{0}, T{0}, T{0}}, R_zupt, gate);
 }
@@ -708,7 +708,7 @@ constexpr void ins_update_heading(
     InsState<T>&                             x,
     T                                        psi_meas,
     const Matrix<1, 1, T>&                   R_psi,
-    const InnovationGate<T>&                 gate,
+    const design::InnovationGate<T>&         gate,
     NavFrame                                 frame,
     const Vec3<T>&                           body_axis = Vec3<T>{T{1}, T{0}, T{0}}
 ) {
@@ -754,7 +754,7 @@ constexpr void ins_update_orientation(
     InsState<T>&                             x,
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att,
-    const InnovationGate<T>&                 gate
+    const design::InnovationGate<T>&         gate
 ) {
     static_cast<void>(detail::ins_correct_orientation(eskf, x, q_meas, R_att, gate));
 }
@@ -812,7 +812,7 @@ constexpr void ins_update_pose(
     const Quaternion<T>&                       q_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const Matrix<3, 3, T>&                     R_att,
-    const InnovationGate<T>&                   gate,
+    const design::InnovationGate<T>&           gate,
     const Vec3<T>&                             lever_body = Vec3<T>{}
 ) {
     ins_update_position(eskf, x, p_meas, R_pos, gate, lever_body);
@@ -881,8 +881,8 @@ constexpr void ins_update_pose_heading(
     T                                          psi_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const Matrix<1, 1, T>&                     R_psi,
-    const InnovationGate<T>&                   gate_pos,
-    const InnovationGate<T>&                   gate_psi,
+    const design::InnovationGate<T>&           gate_pos,
+    const design::InnovationGate<T>&           gate_psi,
     NavFrame                                   frame,
     const Vec3<T>&                             lever_body = Vec3<T>{},
     const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
@@ -1112,7 +1112,7 @@ public:
      * @param gate       The largest NIS taken, a χ² quantile for 3 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings.
      * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
      */
-    constexpr void update_position(const Vec3<T>& p_meas, const InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
+    constexpr void update_position(const Vec3<T>& p_meas, const design::InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
         update_position(p_meas, R_pos_, gate, lever_body);
     }
 
@@ -1136,7 +1136,7 @@ public:
      * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
      */
     constexpr void update_position(
-        const Vec3<T>& p_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos, const InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}
+        const Vec3<T>& p_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos, const design::InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}
     ) {
         aid([&] { return detail::ins_correct_position(eskf_, x_, p_meas, R_pos, lever_body, gate); });
     }
@@ -1160,7 +1160,7 @@ public:
      * @param R_vel  Covariance of the reading [(m/s)²].
      * @param gate   The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      */
-    constexpr void update_velocity(const Vec3<T>& v_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel, const InnovationGate<T>& gate) {
+    constexpr void update_velocity(const Vec3<T>& v_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel, const design::InnovationGate<T>& gate) {
         aid([&] { return detail::ins_correct_velocity(eskf_, x_, v_meas, R_vel, gate); });
     }
 
@@ -1179,7 +1179,7 @@ public:
      * @param R_zupt Covariance of the zero velocity [(m/s)²].
      * @param gate   The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      */
-    constexpr void update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt, const InnovationGate<T>& gate) { update_velocity(Vec3<T>{}, R_zupt, gate); }
+    constexpr void update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt, const design::InnovationGate<T>& gate) { update_velocity(Vec3<T>{}, R_zupt, gate); }
 
     /**
      * @brief Corrects the state with a heading reading, such as a dual-antenna baseline's or a compass's.
@@ -1203,7 +1203,7 @@ public:
      * @param gate      The largest NIS taken, a χ² quantile for 1 degree of freedom: `{.max_nis = 6.63F}` rejects 1 % of good readings.
      * @param body_axis Direction of the antennas' baseline in the body frame, of any length (default: +x, forward).
      */
-    constexpr void update_heading(T psi_meas, const Matrix<1, 1, T>& R_psi, const InnovationGate<T>& gate, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {
+    constexpr void update_heading(T psi_meas, const Matrix<1, 1, T>& R_psi, const design::InnovationGate<T>& gate, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {
         aid([&] { return detail::ins_correct_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis, gate); });
     }
 
@@ -1226,7 +1226,7 @@ public:
      * @param R_att  Covariance of its rotation error in the body frame [rad²].
      * @param gate   The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      */
-    constexpr void update_orientation(const Quaternion<T>& q_meas, const Matrix<3, 3, T>& R_att, const InnovationGate<T>& gate) {
+    constexpr void update_orientation(const Quaternion<T>& q_meas, const Matrix<3, 3, T>& R_att, const design::InnovationGate<T>& gate) {
         aid([&] { return detail::ins_correct_orientation(eskf_, x_, q_meas, R_att, gate); });
     }
 
@@ -1271,7 +1271,7 @@ public:
         const Quaternion<T>&                       q_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Matrix<3, 3, T>&                     R_att,
-        const InnovationGate<T>&                   gate,
+        const design::InnovationGate<T>&           gate,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
         update_position(p_meas, R_pos, gate, lever_body);
@@ -1326,8 +1326,8 @@ public:
         T                                          psi_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Matrix<1, 1, T>&                     R_psi,
-        const InnovationGate<T>&                   gate_pos,
-        const InnovationGate<T>&                   gate_psi,
+        const design::InnovationGate<T>&           gate_pos,
+        const design::InnovationGate<T>&           gate_psi,
         const Vec3<T>&                             lever_body = Vec3<T>{},
         const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {

@@ -109,6 +109,7 @@ struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight,
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter or an MHE's arrival starts from
+struct InnovationGate {};        ///< InnovationGate: the largest normalized innovation squared of a reading a law's filter takes
 struct SigmaPoints {};           ///< SigmaPoints: where an unscented Kalman filter's sigma points lie, and their weights
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< OrientationEstimate or ScalarEstimate: what a complementary filter estimates
@@ -433,6 +434,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One InitialEstimate gives every state or parameter its starting value: InitialEstimate{{x1, ...}}, or InitialEstimate{x0} from a ColVec.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialCovariance>) {
         static_assert(N <= 1, "One InitialCovariance gives the whole starting covariance: InitialCovariance{.P0 = ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InnovationGate>) {
+        static_assert(N <= 1, "One InnovationGate is the filter's threshold: InnovationGate{.max_nis = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::SigmaPoints>) {
         static_assert(N <= 1, "One SigmaPoints carries the spread and both weights: SigmaPoints{.alpha = ..., .beta = ..., .kappa = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OperatingPoint>) {
@@ -530,6 +533,12 @@ consteval void refuse_unmet() {
             kMet,
             "InitialEstimate starts the law's filter: give one among the options, a KalmanNoise, ObserverPoles, or an ObserverGain. A law on the measured state "
             "estimates nothing."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::InnovationGate, kind::KalmanNoise>>) {
+        static_assert(
+            kMet,
+            "InnovationGate compares a reading's innovation with the covariance that the noise gives it: give the law's filter a KalmanNoise among the options. "
+            "ObserverPoles and an ObserverGain say nothing of the noise."
         );
     } else if constexpr (damp::is_same_v<Need, needs<kind::DisturbanceLimits, kind::Disturbance>>) {
         static_assert(
@@ -991,6 +1000,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, and encoder_tracker, of state_feedback and "
             "mpc with a filter, and of a KalmanFilter, an ExtendedKalmanFilter, an UnscentedKalmanFilter, and a FixedGainObserver built from a model, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::InnovationGate>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "InnovationGate is an option of state_feedback and mpc with a KalmanNoise, not of this design; a filter alone takes it with the reading, update(y, gate) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InitialCovariance>) {

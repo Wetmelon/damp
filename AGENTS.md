@@ -167,7 +167,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights`: a PID's `.b` and `.c`, and on an LQ law with integrators `.b`, the share of y_ref's feedforward | `IntegralAction::reference_weight` |
 | The iterations a tick may take | `QPIterations{.max_iterations}`, the result's `max_iterations`, and `last_iterations()` for the last tick's | `.budget`, `max_qp_iterations` |
-| An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
+| An outlier gate | `InnovationGate`, the update's argument after the reading and its R; on a law an option of its design, which every reading passes, with `update(m, gate)` for one reading (#590) | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
@@ -179,6 +179,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A filter's noise | `process_noise()` and `set_process_noise(Q)`, `measurement_noise()` and `set_measurement_noise(R)`, in the units the filter was given them, false and nothing changed when refused | `process_noise_density()`, `process_noise_covariance()`, `measurement_noise_covariance()` |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
+| Whether a limit holds the last command | `saturated()`, a bool, about what `last_command()` reads (#590). A law with a move limit keeps a flag for it, a word at most, and an LQR that keeps no command has none | a comparison of the command with `actuator_limits()` |
+| The integral's share of the command | `i_term()`, in u's units, an entry per input, on a PID and on an LQ law with integrators (#590) | `−K_ξ·ξ` by hand |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
 | A law's filter | `.estimator`, in the design's result and on the law | a result's `.observer` |

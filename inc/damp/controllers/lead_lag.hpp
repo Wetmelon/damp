@@ -878,6 +878,7 @@ constexpr auto lead_lag(const LeadLagGains<T>& gains, const Opts&... opts) {
  * | actuator_limits(), actuator_rate_limits() | the limits on the output and on its rate, as the design's options |
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command(), sample_time() | the last output; the sample period |
+ * | saturated() | whether the last command is at a limit, on u or on its rate |
  * | valid(), reset() | whether the compensator runs; clears the sections, the last output, and a handover's mismatch |
  *
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the controller's recursion driven
@@ -1094,6 +1095,9 @@ public:
 
     /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+
+    /** @brief Returns whether the last command is at an end of `actuator_limits()`, or was cut by `actuator_rate_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked. */
+    [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
 
     /** @brief Clears every section's memory, the last output, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0, or from the point's u about an operating point. */
     constexpr void reset() {

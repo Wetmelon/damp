@@ -381,12 +381,13 @@ struct StateFeedbackCore {
 
     // the sizes
     using Traits = detail::estimator_traits<Est>;
-    static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = S.nxl();                        ///< The law's model: the plant, then its input delay states
-    static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
-    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings (the law's without a filter)
-    static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
-    static constexpr size_t NR = S.nr();                          ///< The reference y_ref: the tracked outputs (0: none)
+    static constexpr bool   kEstimated = Traits::present;                                                                                                  ///< A filter estimates the state
+    static constexpr bool   kGated = kEstimated && requires(Est& e, const ColVec<NY, T>& y, const design::InnovationGate<T>& gate) { e.update(y, gate); }; ///< The design took an InnovationGate
+    static constexpr size_t NXL = S.nxl();                                                                                                                 ///< The law's model: the plant, then its input delay states
+    static constexpr size_t ND = Traits::ND;                                                                                                               ///< Disturbance states of the estimator
+    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL;                                                                                          ///< The filter's model before d: the law's, then the delay states of late readings (the law's without a filter)
+    static constexpr size_t NIn = kEstimated ? NY : NX;                                                                                                    ///< What update takes: y, or the plant state
+    static constexpr size_t NR = S.nr();                                                                                                                   ///< The reference y_ref: the tracked outputs (0: none)
 
     /** @brief What the ticks take: the forms of detail::TickForms. */
     using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NIn, part_if(NR > 0, TickParts::reference), ColVec<NR, T>>;
@@ -484,6 +485,7 @@ struct StateFeedbackCore {
 
     /** @brief The base of a move limit where no record keeps the input applied. */
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;
+    using MoveCut = detail::maybe<(NDU > 0), bool, detail::LqSlot::move_cut>;
 
     /** @brief The limit on a state's reference (lq_demand.hpp): as the store holds it, a member or constants of the type, and the clamp the command makes per input. */
     using Demand = detail::LqDemand<S, T, typename Store::template Demand<NX + NI, T>>;
@@ -554,6 +556,7 @@ private:
     [[no_unique_address]] HeldMeasured measured_{}; ///< The measured disturbance the last control took, for the filter's next predict (NM > 0)
     [[no_unique_address]] Fade         handover_{}; ///< The mismatch the command fades after a track (Holds::handover)
 
+    [[no_unique_address]] MoveCut                  move_cut_{};   ///< The move limit cut the last command, on an input: saturated(), as the base is overwritten with it (NDU > 0)
     [[no_unique_address]] Validity<Store::checked> valid_{false}; ///< False with no design (default-constructed) and from a refused one; true, in no storage, on a `constexpr` design's Law and ::Tunable
     [[no_unique_address]] Integrated               integrated_{}; ///< The entry of y_ref each integrator reads (kSelected)
     [[no_unique_address]] Point                    point_{};      ///< The operating point the law works about (NYP > 0): members, or constants of the type
@@ -659,14 +662,7 @@ public:
     constexpr void update(const ColVec<NIn, T>& m) {
         if constexpr (kEstimated) {
             estimator.update(m);
-            if constexpr (NI > 0) {
-                if (estimator.last_status() == UpdateStatus::ok) {
-                    integral.y = m;
-                }
-            }
-            if constexpr (ND > 0 && Store::disturbance_limited) {
-                detail::Access::limit_disturbance(estimator, held_disturbance());
-            }
+            read(m);
         } else if constexpr (NID == 0) {
             x_ = m;
         } else {
@@ -674,6 +670,17 @@ public:
                 x_(i) = m(i);
             }
         }
+    }
+
+    /**
+     * @brief update(@p m) behind the gate @p gate in place of the design's InnovationGate: a reading past it is
+     *        rejected, and reaches neither the filter nor the integrators, as one it refuses
+     */
+    constexpr void update(const ColVec<NIn, T>& m, const design::InnovationGate<T>& gate)
+        requires(kGated)
+    {
+        estimator.update(m, gate);
+        read(m);
     }
 
     /**
@@ -758,6 +765,12 @@ public:
      * returned, clamped into its limits.
      */
     constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
+        if constexpr (NDU > 0 && !kKeepsCommand) { // last_command() reads the report from here: another input is no command that the move limit cut
+            for (size_t j = 0; j < NU; ++j) {
+                const T tol = T{4} * eps<T>() * (damp::abs(u_sat(j)) + damp::abs(u_ff(j)));
+                move_cut_ = move_cut_ && damp::abs((u_sat(j) - u_ff(j)) - move_base(j)) <= tol;
+            }
+        }
         if constexpr (kRecord) {
             if constexpr (NI > 0) {
                 for (size_t j = 0; j < NU; ++j) {
@@ -890,7 +903,39 @@ public:
     }
 
     /**
-     * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
+     * @brief Whether the last command is at a limit of the law's, on one of its inputs: at an end of its
+     *        ActuatorLimits, or cut by its ActuatorRateLimits
+     *
+     * It is about what last_command() reads: after a back_calculate the input reported, and after a track the one
+     * tracked. An LQR that keeps no command has none.
+     */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(kRecord || NDU > 0)
+    {
+        bool at = Store::actuator_limited && at_an_end(held_actuator(), ColVec<NU, T>(last_command()));
+        if constexpr (NDU > 0) {
+            at = at || move_cut_;
+        }
+        return at;
+    }
+
+    /**
+     * @brief The integrators' share of the command, −K_ξ·ξ, an entry per input in u's units, a number on a law with
+     *        one input: what the IntegralLimits bound, without u_op, as a PID's i_term()
+     */
+    [[nodiscard]] constexpr detail::reported_t<NU, T> i_term() const
+        requires(NI > 0)
+    {
+        const ColVec<NU, T> w = integral.share(K);
+        if constexpr (NU == 1) {
+            return w(0);
+        } else {
+            return w;
+        }
+    }
+
+    /**
+     * @brief What the filter did with the last reading: ok, refused where it was not finite, or rejected by an InnovationGate. The law
      *        then commands from the filter's prediction, and its integrators hold for that tick
      */
     constexpr UpdateStatus last_status() const
@@ -937,6 +982,9 @@ public:
         }
         if constexpr (NDU > 0 && !kRecord) {
             last_ = point_input(); // the next move from 0, as an MPC's (the point's u about one)
+        }
+        if constexpr (NDU > 0) {
+            move_cut_ = false;
         }
         if constexpr (kHandover) {
             handover_.clear(); // the factor is the design's
@@ -1206,6 +1254,22 @@ private:
     }
 
     // ---- the tick: the law --------------------------------------------------------------
+
+    /** @brief What the law keeps of the reading @p m after its filter's update: the integrators' y where the filter took it, and d̂ in its limits. */
+    constexpr void read(const ColVec<NIn, T>& m)
+        requires kEstimated
+    {
+        if constexpr (NI > 0) {
+            if (estimator.last_status() == UpdateStatus::ok) {
+                integral.y = m;
+            }
+        } else {
+            static_cast<void>(m);
+        }
+        if constexpr (ND > 0 && Store::disturbance_limited) {
+            detail::Access::limit_disturbance(estimator, held_disturbance());
+        }
+    }
 
     /**
      * @brief predict() but the command asked's move: the integrators (LqIntegrators::integrate),
@@ -1622,7 +1686,11 @@ private:
      *        before any clamp) for the integrators.
      */
     constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
-        const ColVec<NU, T> out = clamp_input(moved(u));
+        const auto&         limited = moved(u);
+        const ColVec<NU, T> out = clamp_input(limited);
+        if constexpr (NDU > 0) {
+            move_cut_ = !(limited == u);
+        }
         if constexpr (NI > 0) {
             integral.asked = asked;
         } else {
@@ -1649,12 +1717,7 @@ private:
             ColVec<NU, T>       out = u;
             const Bounds<NU, T> box = actuator_move(); // the rate times T_s, formed when the limit or the period was set
             for (size_t j = 0; j < NU; ++j) {
-                T base{};
-                if constexpr (kRecord) {
-                    base = applied_.applied(j) - applied_.feedforward(j);
-                } else {
-                    base = last_(j);
-                }
+                const T base = move_base(j);
                 const T move = u(j) - base; // an unbounded end is never passed, so no sum with ±max() is formed
                 const T up = box.upper(j);
                 const T down = box.lower(j);
@@ -1665,6 +1728,17 @@ private:
                 }
             }
             return out;
+        }
+    }
+
+    /** @brief u_prev of the input @p j, the base of its next move (moved). */
+    [[nodiscard]] constexpr T move_base(size_t j) const
+        requires(NDU > 0)
+    {
+        if constexpr (kRecord) {
+            return applied_.applied(j) - applied_.feedforward(j);
+        } else {
+            return last_(j);
         }
     }
 
@@ -1701,6 +1775,9 @@ private:
         }
         if constexpr (kHandover) {
             handover_.hand_over(from);
+        }
+        if constexpr (NDU > 0) {
+            move_cut_ = false; // u is another source's
         }
     }
 
@@ -1753,6 +1830,13 @@ private:
      */
     [[nodiscard]] constexpr bool reference_cut() const
         requires(NI > 0 && kDemandTaken && !Demand::kNone)
+    {
+        return command_cut();
+    }
+
+    /** @brief Whether the input applied is another than the command the integrators asked for, past 4·eps of the two, on one of the inputs. */
+    [[nodiscard]] constexpr bool command_cut() const
+        requires(NI > 0)
     {
         bool cut = false;
         for (size_t j = 0; j < NU; ++j) {

@@ -1471,8 +1471,8 @@ TEST_SUITE("LQ limits") {
         static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
         static_assert(sizeof(LQGI{kLqgiRate}) == sizeof(LQGI{kLqgi}) + ((kBoxes + 1) * sizeof(double)));     // and the feedforward
         static_assert(sizeof(LQG{kLqgDistRate}) == sizeof(LQG{kLqgDist}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
-        static_assert(sizeof(Law<kLqrRate, float>) == sizeof(Law<kLqr, float>) + sizeof(float));             // the base of the move
-        static_assert(sizeof(Law<kLqiRate, float>) == sizeof(Law<kLqi, float>) + sizeof(float));             // the feedforward
+        static_assert(sizeof(Law<kLqrRate, float>) <= sizeof(Law<kLqr, float>) + (2 * sizeof(float)));       // the base of the move, and saturated()'s flag
+        static_assert(sizeof(Law<kLqiRate, float>) <= sizeof(Law<kLqi, float>) + (2 * sizeof(float)));       // the feedforward, and the flag
         static_assert(sizeof(Law<kLqgRate, float>) == sizeof(Law<kLqg, float>) + sizeof(float));             // the feedforward
         static_assert(sizeof(Law<kLqgiRate, float>) == sizeof(Law<kLqgi, float>) + sizeof(float));
         static_assert(sizeof(Law<kLqgDistRate, float>) == sizeof(Law<kLqgDist, float>) + sizeof(float));

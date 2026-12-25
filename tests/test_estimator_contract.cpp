@@ -1184,7 +1184,7 @@ struct FromModel {
         static void update(E& e, T y) {
             const T r = static_cast<T>(1e-3);
             if constexpr (A.gate) {
-                e.update(Reading<T>{}, ColVec{y}, r, InnovationGate<T>{.max_nis = T{25}});
+                e.update(Reading<T>{}, ColVec{y}, r, design::InnovationGate<T>{.max_nis = T{25}});
             } else {
                 e.update(Reading<T>{}, ColVec{y}, r);
             }

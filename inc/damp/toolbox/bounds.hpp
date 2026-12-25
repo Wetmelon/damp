@@ -263,6 +263,22 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether the command @p u is at an end of its box @p b, or past it, on one of its inputs: what a law's
+ *        saturated() says of its ActuatorLimits
+ *
+ * A clamp returns the end itself, so it is met exactly; a command that a solver put on the end (an MPC's) meets it to
+ * @p tol, per input. An unbounded end, ∓max(), is never met.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool at_an_end(const Bounds<N, T>& b, const ColVec<N, T>& u, const ColVec<N, T>& tol = ColVec<N, T>{}) {
+    bool at = false;
+    for (size_t i = 0; i < N; ++i) {
+        at = at || u(i) >= b.upper(i) - tol(i) || u(i) <= b.lower(i) + tol(i);
+    }
+    return at;
+}
+
+/**
  * @brief A move limit as a law holds it: the rate box per second, as its ActuatorRateLimits gave it
  *        and actuator_rate_limits() reads it back, and the box of one tick's move at the law's period
  *

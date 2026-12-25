@@ -381,20 +381,20 @@ template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
 /**
  * @brief designed()'s filter: @p filter's design on the sampled model @p m and the disturbance
  *        model's @p channels on it, the measured disturbance's channel @p Bm a known input after u,
- *        about @p point where the design takes one, starting at @p start (NoEstimator where @p filter
+ *        about @p point where the design takes one, starting at @p start, behind @p gate (NoEstimator where @p filter
  *        is Unset: a measured state).
  */
-template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typename Delay, typename Model, typename Channels, typename Channel, typename Point, typename Start>
+template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typename Delay, typename Model, typename Channels, typename Channel, typename Point, typename Start, typename Gate>
 [[nodiscard]] constexpr auto designed_filter(
     const Sys& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay, const Model& m, const Channels& channels, const Channel& Bm, const Point& point,
-    const Start& start
+    const Start& start, const Gate& gate
 ) {
     if constexpr (!is_unset<Filter>) {
         const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m, &channels), Bm); // d a known input after u
         if constexpr (has_point<Point>) {
-            return with_start(with_operating_point<input_delay_states<Delay>>(f, point), start); // its readings and inputs absolute, about the point
+            return with_filter_options(with_operating_point<input_delay_states<Delay>>(f, point), start, gate); // its readings and inputs absolute, about the point
         } else {
-            return with_start(f, start);
+            return with_filter_options(f, start, gate);
         }
     } else {
         static_cast<void>(sys);
@@ -407,6 +407,7 @@ template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typ
         static_cast<void>(Bm);
         static_cast<void>(point);
         static_cast<void>(start);
+        static_cast<void>(gate);
         return NoEstimator{};
     }
 }
@@ -463,7 +464,7 @@ template<Domain D, size_t NM, StateSpaceModel Sys, size_t NI, typename Spec, typ
  */
 template<
     Domain D, StateSpaceModel Sys, size_t NI, LqShape L, typename Filter, typename OffsetFree, typename Track, size_t NM, typename Delay,
-    typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start>
+    typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start, typename Gate>
 [[nodiscard]] constexpr auto designed(
     const Sys&                                                        sys,
     typename Sys::scalar                                              Ts,
@@ -480,7 +481,8 @@ template<
     const DisturbanceBox&                                             disturbance_limits,
     const Point&                                                      point,
     const Share&                                                      share,
-    const Start&                                                      start
+    const Start&                                                      start,
+    const Gate&                                                       gate
 ) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NY = Sys::outputs;
@@ -492,7 +494,7 @@ template<
     const auto     m = sampled_model(sys, Ts, D, delay);                  // the law's, the filter's and the target's model, sampled once
     const auto     channels = model_channels<D>(spec, sys, m, Ts, delay); // the disturbance model's on it, the filter's and the target's
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay);    // d on the model, none on the input's delay states
-    const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, channels, Bm, point, start);
+    const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, channels, Bm, point, start, gate);
     using Estimator = damp::remove_cvref_t<decltype(estimator)>;
     constexpr size_t  NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
     constexpr size_t  NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
@@ -698,6 +700,7 @@ using state_feedback_options = option_set<
     kind::Handover,
     kind::OperatingPoint,
     needs<kind::InitialEstimate, one_filter>,
+    needs<kind::InnovationGate, kind::KalmanNoise>,
     kind::Require>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
@@ -770,6 +773,7 @@ template<Domain D, StateSpaceModel Sys, typename LawGain, typename Point, typena
     const auto handover = option<kind::Handover>(Unset{}, opts...);
     const auto disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     const auto start = option<kind::InitialEstimate>(Unset{}, opts...);                // the filter's x̂₀
+    const auto gate = option<kind::InnovationGate>(Unset{}, opts...);                  // what each reading passes
 
     detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU}, T> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
@@ -781,9 +785,9 @@ template<Domain D, StateSpaceModel Sys, typename LawGain, typename Point, typena
     const auto design = [&](const Integrators<NI, NY, T>& integ, const auto& tracked) {
         const auto share = offset_free_share<NY, T>(target_spec_of(offset_free, tracked), option<kind::IntegralAction>(detail::Absent{}, opts...), offset_free);
         if constexpr (kFilter) {
-            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start);
+            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start, gate);
         } else {
-            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start);
+            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start, gate);
         }
     };
     if constexpr (option_count<kind::IntegralAction, Opts...> > 0) {

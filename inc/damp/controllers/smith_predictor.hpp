@@ -449,6 +449,7 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * | primary() | the primary controller |
  * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
  * | last_command(), sample_time() | the last command; the primary's sample period |
+ * | saturated() | the primary's, on one that has it: whether the last command is at a limit |
  * | valid(), reset() | whether the design and the primary run; clears the models (at rest at the point, about one), the commands, and the primary |
  *
  * @tparam N        Delay states: the longest delay it holds, in samples, the `N` of the
@@ -701,6 +702,13 @@ public:
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+
+    /** @brief Returns the primary law's `saturated()`, on one that has it: whether the last command is at a limit. */
+    [[nodiscard]] constexpr bool saturated() const
+        requires requires(const Primary& law) { law.saturated(); }
+    {
+        return primary_.saturated();
+    }
 
     /** @brief Returns the primary's sample period [s], at which the predictor ticks. */
     [[nodiscard]] constexpr T sample_time() const

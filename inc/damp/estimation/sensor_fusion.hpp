@@ -2002,11 +2002,11 @@ public:
      * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(
-        const Vec3<T>&           accel,
-        const Vec3<T>&           gyro,
-        T                        dt,
-        const InnovationGate<T>& gate,
-        const Vec3<T>&           g_nav = gravity_nav(NavFrame::NED, kStandardGravity<T>)
+        const Vec3<T>&                   accel,
+        const Vec3<T>&                   gyro,
+        T                                dt,
+        const design::InnovationGate<T>& gate,
+        const Vec3<T>&                   g_nav = gravity_nav(NavFrame::NED, kStandardGravity<T>)
     )
         requires(NY == 3)
     {
@@ -2062,13 +2062,13 @@ public:
      * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(
-        const Vec3<T>&           accel,
-        const Vec3<T>&           gyro,
-        const Vec3<T>&           mag,
-        T                        dt,
-        const Vec3<T>&           g_nav,
-        const Vec3<T>&           m_nav,
-        const InnovationGate<T>& gate
+        const Vec3<T>&                   accel,
+        const Vec3<T>&                   gyro,
+        const Vec3<T>&                   mag,
+        T                                dt,
+        const Vec3<T>&                   g_nav,
+        const Vec3<T>&                   m_nav,
+        const design::InnovationGate<T>& gate
     )
         requires(NY == 6)
     {

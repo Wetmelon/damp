@@ -61,7 +61,7 @@ template<typename Design, ObserverShape F, typename T, Holds Parts>
 inline constexpr bool is_filter_design = false;
 
 /** @brief A design::observer result of those sizes, any kind, about a point where the filter runs about one. */
-template<ObserverShape S, typename T, typename Spec, FilterStart Init, ObserverShape F, Holds Parts>
+template<ObserverShape S, typename T, typename Spec, FilterParts Init, ObserverShape F, Holds Parts>
 inline constexpr bool is_filter_design<design::ObserverResult<S, T, Spec, Init>, F, T, Parts> = S.nx == F.nx && S.nu == F.nu && S.ny == F.ny && S.nd == F.nd
                                                                                              && (S.about_point() == has(Parts, Holds::point));
 
@@ -537,6 +537,9 @@ public:
     static constexpr bool   kSomeHeld = NZ > 0 && NZ < NY;       ///< The target holds some outputs, not all: y_r gives the QP's reference on every one
     static constexpr bool   kHeldMeasured = estimated && NM > 0; ///< The filter's next predict holds the measured disturbance the last control took
 
+    /** @brief The design took an InnovationGate: its filter holds what the NIS takes, and every reading passes the gate. */
+    static constexpr bool kGated = estimated && requires(Estimator& filter, const ColVec<NYM, T>& y, const design::InnovationGate<T>& gate) { filter.update(y, gate); };
+
     /** @brief d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits. */
     static constexpr bool kDisturbanceLimit = (ND > 0) && Traits::disturbance_limited;
     static_assert(NZ <= NY, "The target holds at most every output: NZ ≤ NY.");
@@ -675,6 +678,7 @@ private:
     using Search = detail::maybe<kInteger, detail::IntegerSearch<NZ1, NI1, NC * NUI, T>, detail::LqSlot::mpc_search>; ///< The branch and bound's room (none without integer inputs)
     using HeldMeasured = detail::maybe<kHeldMeasured, ColVec<NM, T>, detail::LqSlot::held_measured>;
     using ActuatorMove = detail::maybe<(NDU > 0), typename Slots::template Move<Bounds<NDU, T>, kLimits>, detail::LqSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
+    using MoveCut = detail::maybe<(NDU > 0), bool, detail::LqSlot::move_cut>;                                                             ///< Whether the last move was at an end of the move limit (none without an ActuatorRateLimits)
     using InvScaleU = Slots::template InvScaleU<ColVec<NU, T>>;                                                                           ///< 1/s_u
     using InvScaleY = detail::maybe<(NZ > 0), typename Slots::template InvScaleY<ColVec<NY, T>>, detail::LqSlot::mpc_output_scales>;      ///< 1/s_y, where a reference is scaled (NZ > 0)
 
@@ -700,6 +704,7 @@ private:
     detail::AppliedRecord<NU, T>         applied_{};                         ///< The held input (the base of Δu)
     InputPreview                         u_target_{};                        ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true};               ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
+    [[no_unique_address]] MoveCut        move_cut_{};                        ///< The last command's move was at an end of the limit on Δu, on an input: saturated() (NDU > 0)
     QPStatus                             last_qp_status_{QPStatus::Success}; ///< The last solve's status
     size_t                               last_iterations_{0};                ///< The last solve's iterations
     T                                    last_slack_{0};                     ///< The slack ε of the last solve (last_slack())
@@ -773,9 +778,7 @@ public:
     constexpr void update(const ColVec<NYM, T>& y) {
         if constexpr (estimated) {
             estimator.update(y);
-            if constexpr (kDisturbanceLimit) {
-                detail::Access::limit_disturbance(estimator, disturbance_lim_);
-            }
+            limit_estimate();
         } else if constexpr (NID == 0) {
             x_ = y;
         } else {
@@ -783,6 +786,17 @@ public:
                 x_(i) = y(i); // the plant's state; the delay states are the law's own
             }
         }
+    }
+
+    /**
+     * @brief update(@p y) behind the gate @p gate in place of the design's InnovationGate: a reading past it is
+     *        rejected, and the law plans from the filter's prediction, as after one it refuses
+     */
+    constexpr void update(const ColVec<NYM, T>& y, const design::InnovationGate<T>& gate)
+        requires(kGated)
+    {
+        estimator.update(y, gate);
+        limit_estimate();
     }
 
     /**
@@ -898,7 +912,15 @@ public:
      * the u box. Also seeds the held input for a bumpless transfer from another controller:
      * record the input that controller applied, and the next step moves from it.
      */
-    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) { applied_.record(u_sat, u_ff); }
+    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
+        if constexpr (NDU > 0) { // last_command() reads the report from here: another input's move is not the plan's
+            for (size_t j = 0; j < NU; ++j) {
+                const T tol = T{4} * eps<T>() * (damp::abs(u_sat(j)) + damp::abs(u_ff(j)));
+                move_cut_ = move_cut_ && damp::abs((u_sat(j) - u_ff(j)) - (applied_.applied(j) - applied_.feedforward(j))) <= tol;
+            }
+        }
+        applied_.record(u_sat, u_ff);
+    }
 
     /**
      * @brief One tick: predict(), update(y), then the move.
@@ -958,6 +980,9 @@ public:
             static_cast<void>(u_ref);
         }
         applied_.record(u, ColVec<NU, T>{});
+        if constexpr (NDU > 0) {
+            move_cut_ = false; // u is another source's
+        }
     }
 
     // ---- references and input target ----------------------------------------------------
@@ -1160,6 +1185,9 @@ public:
     /** @brief Reset the controller memory (the held input returns to zero, to u_op about an operating point), and return a state estimate to its start. */
     constexpr void reset() {
         applied_ = detail::AppliedRecord<NU, T>{};
+        if constexpr (NDU > 0) {
+            move_cut_ = false;
+        }
         if constexpr (kHeldMeasured) {
             measured_ = ColVec<NM, T>{};
         }
@@ -1180,6 +1208,25 @@ public:
 
     /** @brief The last command, or after a back_calculate the input it reported: what the next predict holds as the base of the next Δu; a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) last_command() const { return detail::held_command(applied_.applied); }
+
+    /**
+     * @brief Whether the last command is at a limit of the law's, on one of its inputs: at an end of its
+     *        ActuatorLimits, or its move from the input before it at an end of its ActuatorRateLimits
+     *
+     * It is about what last_command() reads: after a back_calculate the input reported, and after a track the one
+     * tracked. A plan is on an end to its solver's tolerance (end_room).
+     */
+    [[nodiscard]] constexpr bool saturated() const {
+        bool at = false;
+        if constexpr (NUC > 0) {
+            at = detail::at_an_end(actuator_box(art_.limits()), applied_.applied, end_room(applied_.applied));
+        }
+        if constexpr (NDU > 0) {
+            at = at || move_cut_;
+        }
+        return at;
+    }
+
     /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it, u_op about an operating point); a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) input_target() const { return detail::held_command(u_target_[0]); }
     /** @brief The input target of every move over the control horizon, as input_target(). */
@@ -1188,7 +1235,7 @@ public:
     constexpr QPStatus last_qp_status() const { return last_qp_status_; }
 
     /**
-     * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
+     * @brief What the filter did with the last reading: ok, refused where it was not finite, or rejected by an InnovationGate. The law
      *        then plans from the filter's prediction
      */
     constexpr UpdateStatus last_status() const
@@ -1692,6 +1739,15 @@ private:
         }
     }
 
+    /** @brief The filter's d̂ in the law's limits, where it has them. */
+    constexpr void limit_estimate()
+        requires estimated
+    {
+        if constexpr (kDisturbanceLimit) {
+            detail::Access::limit_disturbance(estimator, disturbance_lim_);
+        }
+    }
+
     /** @brief What the filter's next predict holds: the input applied, with the measured disturbance the last control took after it. */
     [[nodiscard]] constexpr decltype(auto) filter_input() const {
         if constexpr (kHeldMeasured) {
@@ -1937,13 +1993,24 @@ private:
         return v;
     }
 
+    /** @brief How near an end of a limit the input or the move @p u of a plan is on it: 4·√ε of it and of the input's scale, as an ADMM and an interior-point solver stop about √ε short of a limit, where the active set is on it. */
+    constexpr ColVec<NU, T> end_room(const ColVec<NU, T>& u) const {
+        constexpr T   kNear = T{4} * damp::sqrt(eps<T>());
+        ColVec<NU, T> room{};
+        for (size_t j = 0; j < NU; ++j) {
+            room(j) = kNear * (damp::abs(u(j)) + damp::abs(art().scale_u(j)));
+        }
+        return room;
+    }
+
     /**
      * @brief The command of the move @p du, inside the boxes: the safety clamp guarantees box
      *        feasibility of the applied command. The plan is the total input; a feedforward recorded
      *        with it is added outside the law, so the command is the law's share.
      */
-    constexpr ColVec<NU, T> clamped(ColVec<NU, T> du) const {
+    constexpr ColVec<NU, T> clamped(ColVec<NU, T> du) {
         if constexpr (NDU > 0) {
+            move_cut_ = detail::at_an_end(move_.value(), du, end_room(du));
             du = move_.value().saturate(du); // the rate over the design's Ts, formed with the limits
         }
         if constexpr (NUC > 0) {

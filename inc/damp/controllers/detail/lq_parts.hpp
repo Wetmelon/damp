@@ -61,6 +61,7 @@ enum class LqSlot : uint8_t {
     held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)
     actuator_limit,       ///< StateFeedbackCore's box on u (a design without an ActuatorLimits)
+    move_cut,             ///< StateFeedbackCore's and the MPC's record that the move limit held the last command (no ActuatorRateLimits)
     held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
     demand_box,           ///< LqDemand's box less the operating point, on a limit held as a member (no point)
     handover,             ///< StateFeedbackCore's handover fade (no Handover)

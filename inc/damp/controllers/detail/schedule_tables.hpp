@@ -291,12 +291,15 @@ struct filter_schedule {
     }
 
     /**
-     * @brief Whether @p a and @p b agree in their sample period, their box on d̂, and about no point
+     * @brief Whether @p a and @p b agree in their sample period, their box on d̂, their gate, and about no point
      *        their start (about one, a law's set_operating_point keeps the start absolute)
      */
     [[nodiscard]] static constexpr bool same_rest(const Filter& a, const Filter& b) {
         bool same = a.sys.Ts == b.sys.Ts && same_box(a.limits.disturbance, b.limits.disturbance);
-        if constexpr (has(Filter::kStart, FilterStart::estimate) && !Filter::kPoint) {
+        if constexpr (has(Filter::kStart, FilterParts::gate)) {
+            same = same && a.max_nis == b.max_nis;
+        }
+        if constexpr (has(Filter::kStart, FilterParts::estimate) && !Filter::kPoint) {
             same = same && a.x0 == b.x0;
         }
         return same;
@@ -365,7 +368,7 @@ struct FilterTableGains {
  *        reads. About a point, the plant's point is taken from the point on each design's model and
  *        blended, and the runtime moves to it with set_operating_point, its estimate kept absolute.
  */
-template<ObserverShape S, typename U, typename Spec, FilterStart Init>
+template<ObserverShape S, typename U, typename Spec, FilterParts Init>
 struct schedule_family<design::ObserverResult<S, U, Spec, Init>> {
     using Design = design::ObserverResult<S, U, Spec, Init>;            ///< The point's design
     using Filter = filter_schedule<Design, Design::kKalman ? S.ny : 0>; ///< The model, the gain, and the whitener
@@ -474,10 +477,10 @@ struct lq_filter_schedule {
     using type = NoFilterSchedule; ///< None
 };
 
-/** @brief An LQG's or an LQGI's filter: its model and gain, no whitener (a law's filter reports no NIS). */
-template<ObserverShape S, typename U, typename Spec, FilterStart Init>
+/** @brief An LQG's or an LQGI's filter: its model and gain, and the whitener where the law's filter is behind a gate (without one it reports no NIS). */
+template<ObserverShape S, typename U, typename Spec, FilterParts Init>
 struct lq_filter_schedule<design::ObserverResult<S, U, Spec, Init>> {
-    using type = filter_schedule<design::ObserverResult<S, U, Spec, Init>, 0>; ///< The model and the gain
+    using type = filter_schedule<design::ObserverResult<S, U, Spec, Init>, has(Init, FilterParts::gate) ? S.ny : 0>; ///< The model and the gain, and a gate's whitener
 };
 
 /**

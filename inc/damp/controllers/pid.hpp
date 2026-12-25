@@ -852,6 +852,7 @@ using ::damp::detail::pid_gain_set;
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
  * | last_command(), sample_time() | the last command; the sample period |
+ * | saturated() | whether the last command is at a limit, on u or on its rate |
  * | valid(), reset() | whether the law runs; clears the integral, the derivative, and the last command |
  *
  * @par Algorithm
@@ -1178,6 +1179,9 @@ public:
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+
+    /** @brief Returns whether the last command is at an end of `actuator_limits()`, or was cut by `actuator_rate_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked. */
+    [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
 
     /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0, or from the point's u about an operating point. */
     constexpr void reset() {

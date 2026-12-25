@@ -262,6 +262,12 @@ Every law follows the same contract:
   - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. After construction and after `reset()` it is 0, or the point's `u` on a design about an operating point.
   - The command is then clamped into the actuator limit, which wins where the two do not meet. An MPC has both as rows of its QP instead.
   - The law's memory holds against it as against the actuator limit.
+- **`saturated()`** says whether the last command is at a limit, so that code around the law can hold its own integral or an adaptation.
+  - At a limit is at an end of the `ActuatorLimits`, whether the clamp put the command there or it landed there, or a move that the `ActuatorRateLimits` cut. On a law with several inputs, one of them is enough. A law whose range ends at its rest command, such as a heater's `{.lower = 0.0, .upper = 1.0}`, reads true at rest.
+  - It says so of what `last_command()` reads. After a `track(u, …)` that is `u`. After a `back_calculate(u_sat)` it is still the command on a SISO law and an ADRC, and `u_sat` on an LQ law and an MPC.
+  - A move limit's base is overwritten with the command, so a law with an `ActuatorRateLimits` keeps a flag for whether it cut the last command, one more word of RAM at most. A law without one keeps nothing more.
+  - An LQR on the measured state without a move limit keeps no command, and has neither `last_command()` nor `saturated()`.
+- **`i_term()`** is the integral's share of the command, in its units, on a PID and on an LQ law with integrators: what the `IntegralLimits` bound.
 - **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does.
   - It takes one option or several, in any order, and keeps the limits that the call leaves out. An end left out is unbounded.
   - It refuses a limit that is not a box: it returns `false`, and of several options it takes none.
@@ -401,7 +407,7 @@ Checking readings, references, and reported inputs is the application's job. Use
 
 Check the readings, not the command. Under `-ffast-math` a clamp can turn a NaN command into one of its limits, so a test on `u` before the PWM write never fires while the law's memory holds the NaN.
 
-A law on a filter keeps commanding through a bad reading. The filter refuses it and predicts, the delay states move on, and the command comes from the prediction. An LQGI's integrators hold for that tick. `last_status()`, on every law with a filter, is `refused` until the next reading it takes, so count the refusals: the prediction drifts from the plant while they last. A reference or a reported input is not tested there either.
+A law on a filter keeps commanding through a bad reading. The filter refuses it and predicts, the delay states move on, and the command comes from the prediction. An LQGI's integrators hold for that tick. A glitch, a finite reading far from the prediction, is taken like any other unless the design has a gate: with `InnovationGate{.max_nis = 6.63}` among its options, beside the `KalmanNoise`, the filter rejects it, `last_status()` is `rejected`, and the law goes on the same way. `last_status()`, on every law with a filter, is `refused` until the next reading it takes, so count the refusals: the prediction drifts from the plant while they last. A reference or a reported input is not tested there either.
 
 A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `InsNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 

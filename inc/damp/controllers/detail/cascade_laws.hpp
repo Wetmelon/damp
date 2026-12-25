@@ -18,6 +18,7 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 
@@ -245,6 +246,19 @@ template<typename L>
         return Access::reference_cut(law);
     } else if constexpr (requires { law.law(); }) {
         return reference_cut(law.law());
+    } else {
+        static_cast<void>(law);
+        return false;
+    }
+}
+
+/** @brief Whether the filter of the law @p law, the one a composite holds too, rejected the last reading by its design's InnovationGate. False for a law without a gate, whose filter reports no NIS. */
+template<typename L>
+[[nodiscard]] constexpr bool reading_rejected(const L& law) {
+    if constexpr (requires { law.estimator.nis(); }) {
+        return law.last_status() == UpdateStatus::rejected;
+    } else if constexpr (requires { law.law(); }) {
+        return reading_rejected(law.law());
     } else {
         static_cast<void>(law);
         return false;

@@ -172,11 +172,11 @@ private:
     struct Reading {
         static constexpr size_t NY = detail::model_shape<H>::outputs;
 
-        ColVec<NY, T>           y{};              ///< The reading
-        Matrix<NY, NY, T>       R{};              ///< Its covariance
-        InnovationGate<T>       gate{};           ///< Its gate, where held is gated
-        [[no_unique_address]] H h{};              ///< What predicts it
-        Held                    held{Held::none}; ///< Whether there is one
+        ColVec<NY, T>             y{};              ///< The reading
+        Matrix<NY, NY, T>         R{};              ///< Its covariance
+        design::InnovationGate<T> gate{};           ///< Its gate, where held is gated
+        [[no_unique_address]] H   h{};              ///< What predicts it
+        Held                      held{Held::none}; ///< Whether there is one
     };
 
     /** @brief One period: a predict, then the readings taken before the next. */
@@ -265,7 +265,7 @@ public:
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const InnovationGate<T>& gate) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const design::InnovationGate<T>& gate) {
         take(reading_of(h, y, R, &gate), 0);
     }
 
@@ -297,7 +297,7 @@ public:
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, T age, const InnovationGate<T>& gate) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, T age, const design::InnovationGate<T>& gate) {
         take(reading_of(h, y, R, &gate), predicts_in(age));
     }
 
@@ -494,9 +494,9 @@ private:
 
     /** @brief A reading as it is held, behind @p gate where it has one. */
     template<typename H, size_t NY>
-    [[nodiscard]] static constexpr auto reading_of(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R, const InnovationGate<T>* gate) {
+    [[nodiscard]] static constexpr auto reading_of(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R, const design::InnovationGate<T>* gate) {
         static_assert(holds<H>, "LateReadings applies its readings again after a late one: name each sensor's h at construction, LateReadings filter{ekf, Lookback<N>{}, h1, h2}.");
-        return Reading<H>{.y = y, .R = R, .gate = (gate != nullptr) ? *gate : InnovationGate<T>{}, .h = h, .held = (gate != nullptr) ? Held::gated : Held::ungated};
+        return Reading<H>{.y = y, .R = R, .gate = (gate != nullptr) ? *gate : design::InnovationGate<T>{}, .h = h, .held = (gate != nullptr) ? Held::gated : Held::ungated};
     }
 
     /** @brief Take a reading at its epoch, @p predicts_ago (predicts_in): held, and applied to the present, by running again from the oldest filter when it is late. */

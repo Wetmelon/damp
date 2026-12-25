@@ -59,6 +59,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `design::OperatingPointLimits` | `design::OptimumLimits` |
 | `limits().operating_point` on an `ExtremumSeekingController` | `optimum_limits()` ([below](#a-laws-limits-are-its-designs-options)) |
 | `law.applied()` on an LQ law or an MPC | `law.last_command()`, the same value: the command, or after a `back_calculate` the input it reported. An `ADRC`'s `last_command()` stays the command, and its `applied()` is gone |
+| `InnovationGate<float>{.max_nis = 9.21F}` | `design::InnovationGate{.max_nis = 9.21F}`; braces alone after a reading stay as they are |
 | `.frequency` of `analysis::DiskMarginResult` and `analysis::HinfNormResult` | `.omega` |
 | `.natural_freq` of `analysis::PoleInfo` | `.omega_n` |
 | `.freq_hz` of `design::Tone` and `FrfPoint` | `.frequency` |
