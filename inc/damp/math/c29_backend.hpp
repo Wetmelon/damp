@@ -84,14 +84,14 @@ struct MathBackend<float> : FastMathBackend<float> {
         return __builtin_c29_fast_div_f32(__builtin_c29_i32_pusinf32_m(t), __builtin_c29_i32_pucosf32_m(t));
     }
 
-    static damp::pair<float, float> sincos(float x) { return sincos_turns(x * kTurnsPerRadian); }
+    static detail::sincos_result<float> sincos(float x) { return sincos_turns(x * kTurnsPerRadian); }
 
-    static damp::pair<float, float> sincos_turns(float t) {
+    static detail::sincos_result<float> sincos_turns(float t) {
         return {__builtin_c29_i32_pusinf32_m(t), __builtin_c29_i32_pucosf32_m(t)};
     }
 
     /** @brief The count read as signed, in [−½, ½) turn, so its rounding to float is at most 2⁻²⁶ turn. */
-    static damp::pair<float, float> sincos_phase(uint32_t count) {
+    static detail::sincos_result<float> sincos_phase(uint32_t count) {
         return sincos_turns(static_cast<float>(static_cast<int32_t>(count)) * 0x1p-32f);
     }
 

@@ -444,6 +444,20 @@ template<typename T>
 }
 
 /**
+ * @brief Holds the least and the greatest value, as minmax returns them, under a pair's names
+ *
+ * A struct of its own, as g++ for Arm prints a -Wpsabi note where a function returns a std::pair of two floats (#829).
+ */
+template<typename T>
+struct MinMax {
+    T first{};  ///< The least
+    T second{}; ///< The greatest
+
+    /** @brief Returns whether both ends are the same. */
+    [[nodiscard]] constexpr bool operator==(const MinMax&) const = default;
+};
+
+/**
  * @brief Ordered {min, max} pair returned by value.
  *
  * Unlike std::minmax (which returns a pair of *references* to its arguments and
@@ -451,8 +465,8 @@ template<typename T>
  * this returns by value and is backend-agnostic. Ties return {a, b}.
  */
 template<typename T>
-[[nodiscard]] constexpr pair<T, T> minmax(const T& a, const T& b) {
-    return b < a ? pair<T, T>{b, a} : pair<T, T>{a, b};
+[[nodiscard]] constexpr MinMax<T> minmax(const T& a, const T& b) {
+    return b < a ? MinMax<T>{b, a} : MinMax<T>{a, b};
 }
 
 /**
@@ -464,7 +478,7 @@ template<typename T>
  * as in the standard).
  */
 template<typename T>
-[[nodiscard]] constexpr pair<T, T> minmax(std::initializer_list<T> values) {
+[[nodiscard]] constexpr MinMax<T> minmax(std::initializer_list<T> values) {
     T lo = *values.begin();
     T hi = *values.begin();
     for (const T& v : values) {

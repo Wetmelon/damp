@@ -281,11 +281,11 @@ template<typename T, typename M>
     }
 }
 
-/** @brief The target @p t, whose maps a constant names, or where a design has none (Off) one without a map. */
+/** @brief The target @p t itself, whose maps a constant names, or where a design has none (Off) one without a map. */
 template<typename Target>
-[[nodiscard]] consteval auto target_maps_of(const Target& t) {
+[[nodiscard]] consteval decltype(auto) target_maps_of(const Target& t) {
     if constexpr (requires { t.target_d; }) {
-        return t;
+        return (t); // by reference: g++ for Arm prints a -Wpsabi note for a small one returned by value (#829)
     } else {
         struct NoMaps {
             Target target_d{};     // Off: no map
@@ -729,8 +729,7 @@ public:
           art_(artifacts_of(result, point_)),
           move_(move_of(art(), art_.limits())),
           qp_(make_qp(policy)),
-          target_(target_of(result.target)),
-          y_r_(held_map(art(), target_)),
+          y_r_(held_map(art(), take_target(result.target))),
           inv_scale_u_(reciprocals(art().scale_u)),
           inv_scale_y_(output_reciprocals(art())) {
         refuse_unusable(result);
@@ -1476,8 +1475,7 @@ public:
         point_ = at;
         art_ = qp;
         move_ = move_of(art(), art_.limits());
-        target_ = target_of(result.target);
-        y_r_ = held_map(art(), target_);
+        y_r_ = held_map(art(), take_target(result.target));
         inv_scale_u_ = InvScaleU{reciprocals(art().scale_u)};
         inv_scale_y_ = output_reciprocals(art());
         if constexpr (kFree || kInteger) {
@@ -1628,18 +1626,18 @@ private:
         }
     }
 
-    /** @brief The runtime target from its design, refused only by this constructor; nothing for a regulator without a disturbance. */
-    [[nodiscard]] static constexpr Target target_of(const TargetResult& design) {
-        Target t{};
+    /** @brief Takes the runtime target from its design, refused only by the constructor; nothing for a regulator without a disturbance. @return The target */
+    constexpr const Target& take_target(const TargetResult& design) {
+        target_ = Target{};
         if constexpr (kTarget) {
-            t.target_d = design.target_d;
+            target_.target_d = design.target_d;
             if constexpr (NREF > 0) {
-                t.target_y_ref = design.target_y_ref;
+                target_.target_y_ref = design.target_y_ref;
             }
         } else {
             static_cast<void>(design);
         }
-        return t;
+        return target_;
     }
 
     /** @brief A design the law does not run (failed, or its limits refused) does not compile when constant-evaluated. */

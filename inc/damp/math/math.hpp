@@ -291,8 +291,8 @@ constexpr SinCos<T> sincos(T x) {
         const auto sc = detail::sincos(x);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos(x);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos(x); // a struct of the two, or a backend's pair
+    return {s, c};
 }
 
 /**
@@ -318,8 +318,8 @@ constexpr SinCos<T> sincos_turns(T t) {
         const auto sc = detail::sincos_turns(t);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos_turns(t);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos_turns(t);
+    return {s, c};
 }
 
 /**
