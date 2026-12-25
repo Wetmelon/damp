@@ -29,8 +29,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/detail/channels.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
@@ -182,9 +184,9 @@ struct composite_family : gain_set_family {
     }
 };
 
-/** @brief A part whose set_gains takes a redesign of type @p D, as every family's does but a Smith predictor's, or that has none to take. */
+/** @brief A part whose set_gains takes a redesign of type @p D, as every family's does but a Smith predictor's, or that has none to take, as its redesign has none to give. */
 template<typename P, typename D>
-concept takes_design = damp::is_same_v<P, NoPart> || requires(P& law, const D& design) { law.set_gains(design); };
+concept takes_design = (damp::is_same_v<P, NoPart> && damp::is_empty_v<D>) || requires(P& law, const D& design) { law.set_gains(design); };
 
 /** @brief Install the redesign @p design in the part @p law, as its set_gains(res) does: false, nothing changed, for a design that failed or one the law refuses. */
 template<typename P, typename D>
@@ -495,9 +497,25 @@ private:
     [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
+/** @brief The commands the runtime @p L gives in the scalar @p T: 1 for one whose back_calculate takes a number, as many as its Command holds for another, and 0 for one that has neither. */
+template<typename L, typename T>
+inline constexpr size_t commands_given = [] {
+    if constexpr (requires(L& law, T u) { law.back_calculate(u, u); }) {
+        return size_t{1};
+    } else if constexpr (requires { L::Command::rows(); }) {
+        return L::Command::rows();
+    } else {
+        return size_t{0};
+    }
+}();
+
 /**
- * @brief What a composite with a clamp of its own has beside its tick: the law, part 0, whose command it
- *        changes, the limits on the input the plant gets, and the record of the last one (Series, Sum, ActuatorMap)
+ * @brief What a composite with a clamp of its own has beside its tick: the law, part 0, whose commands it
+ *        changes, the limits on the inputs the plant gets, and the record of the last ones (Series, Sum, ActuatorMap,
+ *        Feedforward)
+ *
+ * On a law with one command each of these is a number, as that law's own is, and on one with several a ColVec, each
+ * channel with a clamp and a record of its own (command_record).
  *
  * The parts learn once a tick what the clamp cut off (@ref pending_): at the start of the next step, or with
  * back_calculate. Told of this clamp on the tick, and of a later one after it, a law with a tracking time would
@@ -514,15 +532,20 @@ class ClampedComposite : public CompositeCore<T, Store, N, N> {
 
 protected:
     using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
-    using Command = SisoCommand<T, Store::Set::siso, Fixed>;                                 ///< The limits held, and the record of the input returned
 
-    static constexpr bool kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
-    static constexpr bool kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
+    static constexpr size_t kCommands = commands_given<Inner, T>;                              ///< The law's commands
+    static constexpr bool   kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
+    static constexpr bool   kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
 
-    [[no_unique_address]] Command cmd_{};          ///< The limits, and the last input returned
-    bool                          pending_{false}; ///< The parts have not learned what became of their last commands
+    using Record = command_record<kCommands, T, Store::Set::siso, Fixed>::type;                                                ///< The limits held, and the record of the input returned
+    using Given = damp::conditional_t<kCommands == 1, T, const damp::conditional_t<kCommands == 1, T, ColVec<kCommands, T>>&>; ///< An input as a member function takes it: a number by value
+
+    [[no_unique_address]] Record cmd_{};          ///< The limits, and the last input returned
+    bool                         pending_{false}; ///< The parts have not learned what became of their last commands
 
 public:
+    using Command = reported_t<kCommands, T>; ///< The command: a number on a law with one, else a ColVec
+
     constexpr ClampedComposite() = default;
 
     /** @brief From the composite's design. */
@@ -530,10 +553,10 @@ public:
     constexpr explicit ClampedComposite(const R& result) : Core(result), cmd_(limited(result)) {}
 
     /** @brief The limits on the input the plant gets: the design's, or the last ones set_limits took. */
-    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return limit_option<design::ActuatorLimits<1, T>>(limits()); }
+    [[nodiscard]] constexpr design::ActuatorLimits<kCommands, T> actuator_limits() const { return limit_option<design::ActuatorLimits<kCommands, T>>(limits()); }
 
     /** @brief The limits on that input's rate, per second: the design's, or the last ones set_limits took. */
-    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
+    [[nodiscard]] constexpr design::ActuatorRateLimits<kCommands, T> actuator_rate_limits() const { return limit_option<design::ActuatorRateLimits<kCommands, T>>(limits()); }
 
     /**
      * @brief Changes the limits given, ActuatorLimits, ActuatorRateLimits, or both, from the next tick on, and
@@ -547,9 +570,9 @@ public:
     }
 
     /** @brief The input of the last step, or the one the last track recorded. */
-    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+    [[nodiscard]] constexpr Command last_command() const { return cmd_.last(); }
 
-    /** @brief Whether that input is at an end of actuator_limits(), or was cut by actuator_rate_limits(). The law's own limits are law().saturated()'s. */
+    /** @brief Whether that input is at an end of actuator_limits(), or was cut by actuator_rate_limits(), on one of its channels. The law's own limits are law().saturated()'s. */
     [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
 
     /** @brief What the law's filter did with the last reading, on a law that runs on one. */
@@ -563,7 +586,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return this->data().Ts; }
 
     /** @brief Record the input the plant received, where a stage after the limits changed it: the parts learn of both clamps at once. */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
+    constexpr void back_calculate(Given u_sat, Given u_ff = Command{}) {
         if (this->valid()) {
             cmd_.applied(u_sat, u_ff);
             tell(u_sat, u_ff);
@@ -623,7 +646,7 @@ protected:
     /** @brief The parts are told of their last commands, once: what the limits made of them, where back_calculate has not said. */
     constexpr void settle() {
         if (pending_) {
-            tell(cmd_.last(), T{0});
+            tell(cmd_.last(), Command{});
         }
     }
 
@@ -642,19 +665,21 @@ protected:
         return true;
     }
 
-    /** @brief The input @p u less the operating point's, formed once; as it is without a point. */
+    /** @brief The @p I-th input @p u less the operating point's, formed once; as it is without a point. */
+    template<size_t I = 0>
     [[nodiscard]] constexpr T deviation(T u) const {
         if constexpr (kPoint) {
-            return formed(u - law().operating_point().u(0));
+            return formed(u - law().operating_point().u(I));
         } else {
             return u;
         }
     }
 
-    /** @brief The deviation @p v plus the operating point's u; as it is without a point. */
+    /** @brief The deviation @p v of the @p I-th input plus the operating point's u; as it is without a point. */
+    template<size_t I = 0>
     [[nodiscard]] constexpr T absolute(T v) const {
         if constexpr (kPoint) {
-            return v + law().operating_point().u(0);
+            return v + law().operating_point().u(I);
         } else {
             return v;
         }
@@ -664,7 +689,7 @@ private:
     friend struct Access; // the hooks the composites read
 
     /** @brief The operator's report, which leaves nothing pending. */
-    constexpr void tell(T u_sat, T u_ff) {
+    constexpr void tell(Given u_sat, Given u_ff) {
         pending_ = false;
         static_cast<Op&>(*this).report(u_sat, u_ff);
     }
@@ -677,26 +702,236 @@ private:
 
     /** @brief The limits of the design @p result, nothing sent yet. */
     template<typename R>
-    [[nodiscard]] static constexpr Command limited(const R& result) {
-        return Command{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
+    [[nodiscard]] static constexpr Record limited(const R& result) {
+        return Record{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
     }
 
     /** @brief Whether the limit of the option kind @p Kind is held. */
     template<typename Kind>
-    static constexpr bool holds_limit = Command::template holds<Kind>;
+    static constexpr bool holds_limit = Record::template holds<Kind>;
 
     /** @brief The limits as the operator stores them. */
-    [[nodiscard]] constexpr CommandLimits<T> limits() const { return cmd_.limits(); }
+    [[nodiscard]] constexpr CommandLimits<T, kCommands> limits() const { return cmd_.limits(); }
 
     /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
-    [[nodiscard]] constexpr bool take_limits(const CommandLimits<T>& lim)
+    [[nodiscard]] constexpr bool take_limits(const CommandLimits<T, kCommands>& lim)
         requires damp::is_same_v<Fixed, void>
     {
         return cmd_.set(lim.actuator, lim.actuator_rate, this->data().Ts);
     }
 
     /** @brief The limits on one tick's move, formed where the limit was set. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
+    [[nodiscard]] constexpr Bounds<kCommands, T> actuator_move() const { return cmd_.actuator_move(); }
+};
+
+/** @brief What a clamp cut off, @p cut, as far as it goes down to @p lower or up to @p upper. */
+template<typename T>
+[[nodiscard]] constexpr T toward(T cut, T lower, T upper) {
+    return damp::clamp(cut, damp::min(lower, T{0}), damp::max(upper, T{0}));
+}
+
+/** @brief What a stage between a law and the limits holds of one channel from one tick to the next. */
+template<typename T>
+struct StageRecord {
+    T asked{}; ///< The law's last command, or the one its last track() took
+    T out{};   ///< What the stage made of it, before the limits
+};
+
+/** @brief What a law is told of one of its commands: the input the plant received, and the part of it that is not the law's. */
+template<typename T>
+struct Told {
+    T u_sat{}; ///< The input
+    T u_ff{};  ///< What was added to the law's command, or taken off it by the stage after it
+};
+
+/** @brief The records of a stage whose data are @p Data, of one channel. */
+template<typename T, typename Data>
+struct stage_records {
+    using type = StageRecord<T>; ///< One
+};
+
+/** @brief Of several, by the data of each: none for one that goes through as it is, NoPart. */
+template<typename T, typename Index, typename... V>
+struct stage_records<T, ChannelSlots<Index, V...>> {
+    using type = ChannelValues<damp::conditional_t<damp::is_same_v<V, NoPart>, NoPart, StageRecord<T>>...>; ///< One each
+};
+
+/**
+ * @brief A law, a stage on each of its commands, and the limits after it: the tick after the law, the handover, and the
+ *        reports, each channel's by the operator's own functions (Series, ActuatorMap)
+ *
+ * The law is told of all its commands at once, by one back_calculate, so what a cut on one of them does to an
+ * integrator that several share is the law's own map. A channel that goes through as it is (design::Through) has no
+ * record, and the law is told of it as without the operator.
+ *
+ * @tparam Op     The operator, with, private and this class its friend, for the I-th channel:
+ *                - `ahead<I>(asked)`: the input for the law's command, before the limits
+ *                - `behind<I>(u, held)`: the law's command that holds the input at @p u, @p held inside the limits
+ *                - `told<I>(u_sat, u_ff)`: what the law is told of the input that the plant received
+ *                - `start<I>(asked)`: the input at the law's command at rest
+ * @tparam Data   What the stage reads of its design, as its Set holds it: a ChannelValues on a law with several commands, in which
+ *                a NoPart is a channel that goes through as it is, for which none of the four is called
+ */
+template<typename Op, typename T, typename Store, size_t N, typename Data>
+class StagedComposite : public ClampedComposite<Op, T, Store, N> {
+    using Clamped = ClampedComposite<Op, T, Store, N>;
+    friend Clamped; // report() and rest()
+    using Channels = damp::make_index_sequence<Clamped::kCommands>;
+
+    static constexpr bool kOne = Clamped::kCommands == 1; ///< The law has one command, a number
+
+    [[no_unique_address]] stage_records<T, Data>::type records_{}; ///< Each channel's last command
+
+public:
+    using Command = Clamped::Command;
+    using Clamped::Clamped;
+    using Clamped::law;
+
+protected:
+    using Clamped::cmd_;
+    using Clamped::pending_;
+    using Given = Clamped::Given;
+
+    /** @brief The @p I-th channel goes through as it is. */
+    template<size_t I>
+    static constexpr bool kPasses = damp::is_same_v<damp::remove_cvref_t<decltype(at_channel<I>(damp::declval<const Data&>()))>, NoPart>;
+
+    /** @brief The @p I-th channel's record. */
+    template<size_t I>
+    [[nodiscard]] constexpr decltype(auto) record() {
+        return at_channel<I>(records_);
+    }
+
+    /** @brief The law's command @p asked through the stage: the input before the limits. */
+    [[nodiscard]] constexpr Command staged(Given asked) {
+        if constexpr (kOne) {
+            return op().template ahead<0>(asked);
+        } else {
+            return each_ahead(asked, Channels{});
+        }
+    }
+
+    /** @brief The law's command that holds the input at @p u, inside the limits: what the law tracks. */
+    [[nodiscard]] constexpr Command holding(Given u) {
+        if constexpr (kOne) {
+            return op().template behind<0>(u, cmd_.saturate(u));
+        } else {
+            return each_behind(u, cmd_.saturate(u), Channels{});
+        }
+    }
+
+    /** @brief The rest of a track: the plant got @p u, not the command @p asked that the law tracked. */
+    constexpr void handed_over(Given u, Given asked) {
+        cmd_.hand_over(u);
+        if constexpr (kOne) {
+            static_cast<void>(asked);
+            pending_ = true;
+        } else {
+            report_tracked(u, asked, Channels{}); // told now, as a channel that goes through keeps no record of it
+        }
+    }
+
+    /** @brief The record of a law that has run no tick: the input at rest, on 0 or the operating point's u. */
+    constexpr void rest() {
+        if constexpr (kOne) {
+            cmd_.hand_over(op().template start<0>(this->absolute(T{0})));
+        } else {
+            cmd_.hand_over(each_start(Channels{}));
+        }
+    }
+
+private:
+    [[nodiscard]] constexpr Op& op() { return static_cast<Op&>(*this); }
+
+    /** @brief The law is told that the plant received @p u_sat, @p u_ff of it added after the operator: of all its commands at once. */
+    constexpr void report(Given u_sat, Given u_ff) {
+        if constexpr (kOne) {
+            const Told<T> told = op().template told<0>(u_sat, u_ff);
+            law().back_calculate(told.u_sat, told.u_ff);
+        } else {
+            report_each(u_sat, u_ff, Channels{});
+        }
+    }
+
+    /** @brief ahead of the @p I-th channel. */
+    template<size_t I>
+    [[nodiscard]] constexpr T one_ahead(T asked) {
+        if constexpr (kPasses<I>) {
+            return asked;
+        } else {
+            return op().template ahead<I>(asked);
+        }
+    }
+
+    /** @brief behind of the @p I-th channel. */
+    template<size_t I>
+    [[nodiscard]] constexpr T one_behind(T u, T held) {
+        if constexpr (kPasses<I>) {
+            static_cast<void>(u);
+            return held;
+        } else {
+            return op().template behind<I>(u, held);
+        }
+    }
+
+    /** @brief told of the @p I-th channel. */
+    template<size_t I>
+    [[nodiscard]] constexpr Told<T> one_told(T u_sat, T u_ff) {
+        if constexpr (kPasses<I>) {
+            return {.u_sat = u_sat, .u_ff = u_ff};
+        } else {
+            return op().template told<I>(u_sat, u_ff);
+        }
+    }
+
+    /** @brief What the law is told of the @p I-th channel after it tracked @p asked and the plant got @p u: that it asked for no more. */
+    template<size_t I>
+    [[nodiscard]] constexpr Told<T> one_tracked(T u, T asked) {
+        if constexpr (kPasses<I>) {
+            return {.u_sat = u, .u_ff = u - asked};
+        } else {
+            static_cast<void>(asked); // the stage's record has it
+            return op().template told<I>(u, T{0});
+        }
+    }
+
+    /** @brief start of the @p I-th channel. */
+    template<size_t I>
+    [[nodiscard]] constexpr T one_start(T asked) {
+        if constexpr (kPasses<I>) {
+            return asked;
+        } else {
+            return op().template start<I>(asked);
+        }
+    }
+
+    /** @brief Each channel's ahead. */
+    template<size_t... I>
+    [[nodiscard]] constexpr Command each_ahead(const Command& asked, damp::index_sequence<I...> /*channels*/) {
+        return Command{one_ahead<I>(asked(I))...};
+    }
+    /** @brief Each channel's behind. */
+    template<size_t... I>
+    [[nodiscard]] constexpr Command each_behind(const Command& u, const Command& held, damp::index_sequence<I...> /*channels*/) {
+        return Command{one_behind<I>(u(I), held(I))...};
+    }
+    /** @brief Each channel's start. */
+    template<size_t... I>
+    [[nodiscard]] constexpr Command each_start(damp::index_sequence<I...> /*channels*/) {
+        return Command{one_start<I>(this->template absolute<I>(T{0}))...};
+    }
+    /** @brief Each channel's told. */
+    template<size_t... I>
+    constexpr void report_each(const Command& u_sat, const Command& u_ff, damp::index_sequence<I...> /*channels*/) {
+        const damp::array<Told<T>, sizeof...(I)> told{one_told<I>(u_sat(I), u_ff(I))...};
+        law().back_calculate(Command{told[I].u_sat...}, Command{told[I].u_ff...});
+    }
+    /** @brief Each channel's one_tracked. */
+    template<size_t... I>
+    constexpr void report_tracked(const Command& u, const Command& asked, damp::index_sequence<I...> /*channels*/) {
+        const damp::array<Told<T>, sizeof...(I)> told{one_tracked<I>(u(I), asked(I))...};
+        law().back_calculate(Command{told[I].u_sat...}, Command{told[I].u_ff...});
+    }
 };
 
 /** @brief A cascade's design (design::cascade): its outer law, its inner law, and the ticks between them. */
@@ -782,15 +1017,7 @@ inline constexpr size_t commands_of = [] {
         return size_t{0}; // a repetitive controller, an add-on whose buffer needs the design itself
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
         using Runtime = law_dense<design_type<R>, double>::type;
-        if constexpr (!ReadsLimits<Runtime>) {
-            return size_t{0};
-        } else if constexpr (requires(Runtime& law, double u) { law.back_calculate(u, u); }) {
-            return size_t{1};
-        } else if constexpr (requires { Runtime::Command::rows(); }) {
-            return Runtime::Command::rows();
-        } else {
-            return size_t{0};
-        }
+        return ReadsLimits<Runtime> ? commands_given<Runtime, double> : size_t{0};
     } else {
         return size_t{0};
     }
@@ -812,6 +1039,61 @@ template<typename R>
 template<typename R>
 inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
 
+/**
+ * @brief The references at the operating point of a law about one, which an operator on them takes them less, and the
+ *        map that moves them with the point (Prefilter, Feedforward)
+ *
+ * @tparam NR The references: with one, `rest` is a number
+ * @tparam NY The plant's outputs
+ */
+template<typename T, size_t NR, size_t NY, Checked C = Checked::at_run_time>
+struct PointReference {
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+
+    Matrix<NR, NY, T> from_y{}; ///< The references' outputs in y
+    reported_t<NR, T> rest{};   ///< The references at the point: from_y·y_op
+
+    /** @brief The set of the design @p res: nullopt for a point that is not finite in T. */
+    template<typename R>
+    [[nodiscard]] static constexpr damp::optional<PointReference> of(const R& res) {
+        const auto&    at = point_design(res);
+        PointReference set{.from_y = damp::as<T>(reference_from_y(at))};
+        set.move_to(damp::as<T>(at.operating_point.y));
+        bool finite = true;
+        for (size_t i = 0; i < NR; ++i) {
+            finite = finite && damp::isfinite(ColVec<NR, T>(set.rest)(i));
+        }
+        return finite ? damp::optional{set} : damp::nullopt;
+    }
+
+    /** @brief The references at the point whose outputs are @p y. */
+    constexpr void move_to(const ColVec<NY, T>& y) {
+        if constexpr (NR == 1) {
+            rest = ColVec<1, T>(from_y * y)(0);
+        } else {
+            rest = ColVec<NR, T>(from_y * y);
+        }
+    }
+};
+
+/** @brief The references at the point of the law's design @p R: none about no point. */
+template<typename R, typename T, Checked C = Checked::at_run_time>
+struct point_reference_set {
+    using type = NoOperatorData<T, C>; ///< Nothing
+};
+
+/** @brief About one: its PointReference. */
+template<typename R, typename T, Checked C>
+    requires reference_about_point<R>
+struct point_reference_set<R, T, C> {
+    using Map = decltype(reference_from_y(point_design(damp::declval<const R&>()))); ///< From y to the references
+    using type = PointReference<T, Map::rows(), Map::cols(), C>;                     ///< The set
+};
+
+/** @brief point_reference_set's type. */
+template<typename R, typename T, Checked C = Checked::at_run_time>
+using point_reference_t = point_reference_set<R, T, C>::type;
+
 } // namespace detail
 
 namespace design::detail {
@@ -823,6 +1105,7 @@ using ::damp::detail::design_type;
 using ::damp::detail::explicit_design;
 using ::damp::detail::has_actuator_map;
 using ::damp::detail::law_dense;
+using ::damp::detail::NoPart;
 using ::damp::detail::observer_design;
 using ::damp::detail::one_command;
 using ::damp::detail::point_design;
@@ -857,6 +1140,30 @@ constexpr void check_map_last() {
         "its feedforward, or its terms, actuator_map(series(law, filter), ActuatorCurve{...}, ActuatorLimits{...})."
     );
 }
+
+/** @brief The compile-time check of the options of an operator on a law with @p N commands: a one-input law's (check_siso_options), or on several the kinds and one of each, as command_limits_of checks the entries. */
+template<size_t N, typename Options, typename... Opts>
+consteval void check_command_options() {
+    if constexpr (N <= 1) {
+        check_siso_options<Options, Opts...>();
+    } else {
+        Options::template check<Opts...>();
+    }
+}
+
+/** @brief The limits among @p opts on @p N commands, in the scalar @p T: unbounded without one. */
+template<size_t N, typename T, typename... Opts>
+[[nodiscard]] constexpr CommandLimits<T, N> command_limits_of(const Opts&... opts) {
+    if constexpr (N == 1) {
+        return {.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
+    } else {
+        return {.actuator = actuator_limits_of<N, T>(opts...), .actuator_rate = actuator_rate_limits_of<N, T>(opts...)};
+    }
+}
+
+/** @brief The commands of the law's design @p R that an operator with limits after it works on: 1 for a law with one, as many as it has, and 0 for what is no law, or one with its actuator's map on it. */
+template<typename R>
+inline constexpr size_t stage_commands = one_command<R> ? size_t{1} : (has_actuator_map<R> ? size_t{0} : ((commands_of<R> > 1) ? commands_of<R> : size_t{0}));
 
 /** @brief The scalar of the design @p R, its sample period's, which its runtime is deduced in. */
 template<typename R>

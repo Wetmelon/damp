@@ -15,7 +15,8 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/controllers/feedforward.hpp" // IWYU pragma: export (design::feedforward with a matrix gives its result)
+#include "damp/design/actuator_limits.hpp"  // IWYU pragma: export
 #include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
@@ -233,6 +234,20 @@ inline constexpr bool augment_takes_terms = sizeof...(Terms) > 0 && ((error_term
 template<typename F>
 inline constexpr bool feedforward_takes = damp::is_arithmetic_v<F> || signal_filter_design<F>;
 
+/** @brief Whether design::feedforward takes the law @p R: one with a command and a reference, or more of either, and neither an MPC, which plans over the actuator's range, nor a cascade, which takes it on one of its laws. */
+template<typename R>
+inline constexpr bool feedforward_takes_law = stage_commands<R> > 0 && references_of<R> > 0 && !cascade_design<R> && !requires(const R& r) { point_design(r).mpc; };
+
+/** @brief Whether @p F is a gain from the @p NR references of a law to its @p NU commands: a matrix with a row for each command and a column for each reference. */
+template<typename F, size_t NU, size_t NR>
+inline constexpr bool feedforward_matrix = [] {
+    if constexpr (damp::MatrixLike<F>) {
+        return F::rows() == NU && F::cols() == NR;
+    } else {
+        return false;
+    }
+}();
+
 /** @brief Whether the law of the design @p R gives a term beside it y at its operating point: it is about none, or it holds the point's one y (a law on a measured state holds no y). */
 template<typename R>
 inline constexpr bool sum_point_known = [] {
@@ -311,7 +326,8 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * that a PID leaves. No part winds up behind the clamp, and none takes up what another one pushes.
  *
  * The law has one command and one reference: a SISO law, or an LQ law of a plant with one input and one
- * tracked output. An MPC is refused, as it plans its inputs over the actuator's range without the terms'
+ * tracked output. A term on the error, or an observer, belongs to one loop, an input paired with an output, which a
+ * coupled plant does not have: there an LQ law's or an MPC's `InputDisturbance` is the observer. An MPC is refused, as it plans its inputs over the actuator's range without the terms'
  * share, and so is a second law with an integral, such as a PID as a term: how two integrals of one error
  * share a command is not determined.
  *
@@ -385,9 +401,10 @@ template<typename Inner, typename... Rest>
  * take F for a saturation. It still gathers r − y while y is on its way, so a step of r overshoots by that
  * much: a `design::prefilter` ahead of the whole law smooths the step for F and the law alike.
  *
- * The law has one command and one reference: a SISO law, or an LQ law of a plant with one input and one
- * tracked output. Such an LQ law feeds its reference forward already, at the gain that holds the output there,
- * so give it a filter with a gain of 0 at DC, or none. An MPC is refused, as it plans its inputs over the
+ * The law is a SISO law, or an LQ law with a tracked output. On an LQ law with several commands or references F is a
+ * matrix, with a row for each command and a column for each reference: `Matrix{{2.0, 0.0}, {0.1, 1.5}}` for two and
+ * two. A filter as F takes a law with one of each. An LQ law with `TrackedOutputs` feeds its reference forward already,
+ * at the gain that holds the output there, so give it a filter with a gain of 0 at DC, or none. An MPC is refused, as it plans its inputs over the
  * actuator's range without F's share. For a feedforward from a planned state or trajectory, use
  * `design::state_feedforward` or `design::output_inverse`, and report its command as `back_calculate`'s `u_ff`.
  *
@@ -399,6 +416,9 @@ template<typename Inner, typename... Rest>
  *
  * static constinit Law<kDrive, float> drive; // both designs and the limits are constants of the type
  * float u = drive.step(r, y);                // each period: 2·r, the PID, the clamp on their sum
+ *
+ * // An LQI with two inputs and two references
+ * constexpr auto kBoth = design::feedforward(kLqi, Matrix{{2.0, 0.0}, {0.1, 1.5}}, design::ActuatorLimits{.lower = {-12.0, -5.0}, .upper = {12.0, 5.0}});
  * @endcode
  *
  * @par Options
@@ -417,32 +437,46 @@ template<typename Inner, typename... Rest>
  * The law is told of the clamp as `design::augment` tells it: of the part of what the clamp cut off that takes
  * its own command toward 0, or the operating point's u, and by no more than takes it there. The rest is F's,
  * which has nothing to unwind, as a stable filter does not wind up. Told of all of it, a law with a short
- * tracking time would discharge its integral by F's excess, and take as long to charge it again.
+ * tracking time would discharge its integral by F's excess, and take as long to charge it again. With several commands
+ * each one's cut is split so, and the law is told of them all at once.
  *
- * @param law  The design of the law, with one command and one reference
- * @param ff   The gain from r to u, a number, or the design of a filter at the law's sample period
+ * @param law  The design of the law, with a reference or several
+ * @param ff   The gain from r to u, a number, or the design of a filter at the law's sample period; with several commands or references a matrix
  * @param opts Trailing options, in any order, at most one of each kind
- * @return A @ref SumResult, which holds both designs and the limits
+ * @return A @ref SumResult, which holds both designs and the limits, or with a matrix a @ref FeedforwardResult
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), ch. 5: feedforward
  */
 template<typename LawDesign, typename Forward, typename... Opts>
 [[nodiscard]] constexpr auto feedforward(const LawDesign& law, const Forward& ff, const Opts&... opts) {
     using Inner = detail::design_alone_t<LawDesign>;
-    constexpr bool kLaw = detail::sum_takes_law<Inner>;
-    constexpr bool kForward = detail::feedforward_takes<Forward>;
+    constexpr size_t NU = detail::stage_commands<Inner>;
+    constexpr size_t NR = detail::references_of<Inner>;
+    constexpr bool   kLaw = detail::feedforward_takes_law<Inner>;
+    constexpr bool   kOne = NU <= 1 && NR <= 1;
+    constexpr bool   kForward = !kOne || detail::feedforward_takes<Forward>;
+    constexpr bool   kMatrix = kOne || detail::feedforward_matrix<Forward, NU, NR>;
     detail::check_map_last<Inner>();
     static_assert(
         kLaw || detail::has_actuator_map<Inner>,
-        "design::feedforward(law, ff, opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
-        "with one input and one tracked output. An MPC plans its inputs without the feedforward's share, and a cascade takes it on its outer or its inner law."
+        "design::feedforward(law, ff, opts...) takes a law with a reference first: a SISO law's design, or an LQ law's with a tracked output (TrackedOutputs{i}, or an IntegralAction). "
+        "An MPC plans its inputs without the feedforward's share, and a cascade takes it on its outer or its inner law."
     );
     static_assert(
         kForward,
         "design::feedforward(law, ff, opts...) runs ff on the reference: a number, the gain from r to u, or a filter's design, a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter."
     );
-    detail::check_siso_options<detail::feedforward_options, Opts...>();
-    if constexpr (kLaw && kForward) {
+    static_assert(
+        !kLaw || kMatrix,
+        "design::feedforward(law, F, opts...) takes the gain from the references to the commands of a law with several of either as a Matrix, with a row for each command and a column for each reference: "
+        "Matrix{{2.0, 0.0}, {0.1, 1.5}} for two and two."
+    );
+    detail::check_command_options<NU, detail::feedforward_options, Opts...>();
+    if constexpr (kLaw && !kOne && kMatrix) {
+        using T = detail::design_scalar_t<Inner>;
+        FeedforwardResult<T, Inner, NU, NR> out{.law = detail::design_alone(law), .gain = damp::as<T>(ff), .limits = detail::command_limits_of<NU, T>(opts...), .Ts = detail::law_period(law)};
+        return detail::set_composite_status(out, (out.limits.valid() && mat::all_of(out.gain, [](const T& v) { return damp::isfinite(v); })) ? DesignStatus::ok : DesignStatus::invalid_parameter);
+    } else if constexpr (kLaw && kOne && kForward) {
         constexpr bool kPoint = detail::sum_point_known<Inner>;
         static_assert(
             kPoint,
@@ -816,7 +850,7 @@ private:
         T       rest{0}; // what no part asked alone
         T       share{0};
         if constexpr (kShares) {
-            const T past = toward(cut, sent - asked_[0], sent - asked_[0]); // what the law alone asked past the input that went out
+            const T past = detail::toward(cut, sent - asked_[0], sent - asked_[0]); // what the law alone asked past the input that went out
             const T held = asked_[0] + past;
             rest = cut - past;
             const T own = reach(rest, down - held, up - held);
@@ -829,7 +863,7 @@ private:
             share = (damp::abs(room) > damp::abs(rest)) ? rest / room : T{1}; // the same fraction of every part's room
             law().back_calculate(u_sat, u_sat - held - (share * own));
         } else {
-            law().back_calculate(u_sat, u_sat - asked_[0] - toward(cut, down - asked_[0], up - asked_[0])); // the law's room is all there is
+            law().back_calculate(u_sat, u_sat - asked_[0] - detail::toward(cut, down - asked_[0], up - asked_[0])); // the law's room is all there is
         }
         each_term([&](auto& term, T asked) {
             using Term = damp::remove_cvref_t<decltype(term)>;
@@ -840,9 +874,6 @@ private:
             }
         });
     }
-
-    /** @brief @p cut, as far as it goes down to @p lower or up to @p upper. */
-    [[nodiscard]] static constexpr T toward(T cut, T lower, T upper) { return damp::clamp(cut, damp::min(lower, T{0}), damp::max(upper, T{0})); }
 
     /** @brief The farthest a part goes in @p cut's direction: down to @p lower or up to @p upper, 0 where its bound is behind it. */
     [[nodiscard]] static constexpr T reach(T cut, T lower, T upper) { return (cut < T{0}) ? damp::min(lower, T{0}) : damp::max(upper, T{0}); }

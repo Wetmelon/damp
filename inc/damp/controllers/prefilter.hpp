@@ -11,7 +11,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/channels.hpp"
 #include "damp/controllers/detail/composite.hpp"
+#include "damp/controllers/per_channel.hpp" // IWYU pragma: export (design::per_channel, for a law with several references)
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -39,11 +41,11 @@ namespace design {
  */
 template<typename T, typename Inner, typename FilterDesign>
 struct [[nodiscard]] PrefilterResult {
-    static constexpr size_t parts = 2;       ///< The law and the filter
-    static constexpr size_t kReferences = 1; ///< The reference r
+    static constexpr size_t parts = 2;                                  ///< The law and the filter
+    static constexpr size_t kReferences = detail::references_of<Inner>; ///< The references the law takes
 
     Inner        law{};                                   ///< The law's design
-    FilterDesign filter{};                                ///< The filter's design
+    FilterDesign filter{};                                ///< The filter's design, or a `per_channel` of them
     T            Ts{};                                    ///< [s] The sample period of both
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -72,13 +74,22 @@ struct [[nodiscard]] PrefilterResult {
 
 namespace detail {
 
-/** @brief Whether design::prefilter takes the filter @p FilterDesign: the design of a filter of one signal. */
+/** @brief Whether design::prefilter takes the filter @p FilterDesign: the design of a filter of one signal, or a per_channel of them. */
 template<typename FilterDesign>
-inline constexpr bool prefilter_takes_filter = signal_filter_design<FilterDesign>;
+inline constexpr bool prefilter_takes_filter = filters_channels<FilterDesign>;
 
-/** @brief Whether design::prefilter takes the law @p R: one with one reference. */
+/** @brief Whether design::prefilter takes the law @p R: one with a reference. */
 template<typename R>
-inline constexpr bool prefilter_takes_law = references_of<R> == 1;
+inline constexpr bool prefilter_takes_law = references_of<R> > 0;
+
+/** @brief Whether the filter @p filter is one for a reference of a law at the period @p Ts [s]: ok, or what is wrong with it. */
+template<typename FilterDesign, typename T>
+constexpr DesignStatus reference_filter_status(const FilterDesign& filter, T Ts) {
+    const auto f = signal_filter(filter);
+    using F = damp::remove_cvref_t<decltype(f.dc)>;
+    const bool fits = f.stable && damp::abs(f.dc - F{1}) <= damp::sqrt(eps<F>()); // past the rounding of its taps, however many
+    return !filter_runs_at(filter, Ts) ? DesignStatus::invalid_sample_time : (fits ? DesignStatus::ok : DesignStatus::bad_filter);
+}
 
 } // namespace detail
 
@@ -92,9 +103,9 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  *
  * The filter is a low-pass (`design::lowpass_1st`, `design::lowpass_2nd`, `design::lowpass<N>`), an
  * FIR filter, or a model of your own (`design::to_coeffs`, `design::second_order_sections`), such as
- * the response you want of the loop. The law has one reference: any SISO law, an LQ law or an MPC
- * with one tracked output, or another composite law. A law with several references is refused at
- * compile time; run a filter of its own on each of them ahead of its tick.
+ * the response you want of the loop. The law is any SISO law, an LQ law or an MPC with a tracked output,
+ * or another composite law. On one with several references, list a filter for each with
+ * `design::per_channel`, and `design::Through{}` for a reference that goes to the law as it is.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -104,6 +115,11 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  *
  * static constinit Law<kLoop, float> loop; // both designs are constants of the type
  * float u = loop.step(r, y);               // each period: the PID takes the filtered r
+ *
+ * // A law with two references, and as many inputs as the plant has
+ * constexpr auto kBoth = design::prefilter(kLqi, design::per_channel(kSmooth, kSmooth));
+ * static constinit Law<kBoth, float> both;
+ * const ColVec<2, float> v = both.step({r0, r1}, x);
  * @endcode
  *
  * @par Errors
@@ -113,8 +129,8 @@ inline constexpr bool prefilter_takes_law = references_of<R> == 1;
  * - `invalid_sample_time`: the filter is designed at another sample period than the law.
  * - Any status of the law's design or the filter's that failed, the law's first.
  *
- * @param law    The design of the law, with one reference
- * @param filter The design of the filter, at the law's sample period
+ * @param law    The design of the law, with a reference or several
+ * @param filter The design of the filter, at the law's sample period, or with several references a `design::per_channel` of one for each
  * @return A @ref PrefilterResult, which holds both designs
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §5.3: setpoint filtering
@@ -126,20 +142,24 @@ template<typename LawDesign, typename FilterDesign>
     constexpr bool kFilter = detail::prefilter_takes_filter<FilterDesign>;
     static_assert(
         kLaw,
-        "design::prefilter(law, filter) takes a law with one reference first: a SISO law's design, or an LQ law's or an MPC's with one tracked output "
-        "(TrackedOutputs{i}, or an IntegralAction). For several references, run a filter on each ahead of the law's tick."
+        "design::prefilter(law, filter) takes a law with a reference first: a SISO law's design, or an LQ law's or an MPC's with a tracked output "
+        "(TrackedOutputs{i}, or an IntegralAction)."
     );
-    static_assert(kFilter, "design::prefilter(law, filter) takes a filter's design second: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter.");
+    static_assert(
+        kFilter,
+        "design::prefilter(law, filter) takes a filter's design second: a low-pass, a biquad, a cascade of them, a first-order section, or an FIR filter, "
+        "or on a law with several references design::per_channel of them, one for each."
+    );
     if constexpr (kLaw && kFilter) {
-        using T = detail::design_scalar_t<Inner>;
-        PrefilterResult<T, Inner, FilterDesign> out{.law = detail::design_alone(law), .filter = filter, .Ts = detail::law_period(law)};
-
-        const auto f = detail::signal_filter(filter);
-        using F = damp::remove_cvref_t<decltype(f.dc)>;
-        const bool fits = f.stable && damp::abs(f.dc - F{1}) <= damp::sqrt(eps<F>()); // past the rounding of its taps, however many
-
-        const DesignStatus own = !detail::same_period(filter.Ts, out.Ts) ? DesignStatus::invalid_sample_time : (fits ? DesignStatus::ok : DesignStatus::bad_filter);
-        return detail::set_composite_status(out, own);
+        constexpr size_t kReferences = detail::references_of<Inner>;
+        if constexpr (detail::check_channels<kReferences, FilterDesign>()) {
+            using T = detail::design_scalar_t<Inner>;
+            PrefilterResult<T, Inner, FilterDesign> out{.law = detail::design_alone(law), .filter = filter, .Ts = detail::law_period(law)};
+            const DesignStatus                      own = detail::first_failed_channel<kReferences>([&](auto i) { return detail::reference_filter_status(detail::part_of_channel<decltype(i)::value>(filter), out.Ts); });
+            return detail::set_composite_status(out, own);
+        } else {
+            return PrefilterResult<double, Inner, FilterDesign>{}; // the message says why: nothing further
+        }
     } else {
         return PrefilterResult<double, Inner, FilterDesign>{}; // the message says why: nothing further
     }
@@ -149,47 +169,14 @@ template<typename LawDesign, typename FilterDesign>
 
 namespace detail {
 
-/** @brief The reference at the operating point of a law about one, which its filter's input is taken less, and the map that moves it with the point. */
-template<typename T, size_t NY, Checked C = Checked::at_run_time>
-struct PrefilterSet {
-    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
-
-    Matrix<1, NY, T> from_y{}; ///< The reference's outputs in y
-    T                rest{};   ///< The reference at the point: from_y·y_op
-
-    /** @brief The set of the design @p res: nullopt for a point that is not finite in T. */
-    template<typename R>
-    [[nodiscard]] static constexpr damp::optional<PrefilterSet> of(const R& res) {
-        const auto&  at = point_design(res);
-        PrefilterSet set{.from_y = damp::as<T>(reference_from_y(at))};
-        set.rest = ColVec<1, T>(set.from_y * damp::as<T>(at.operating_point.y))(0);
-        return damp::isfinite(set.rest) ? damp::optional{set} : damp::nullopt;
-    }
-};
-
-/** @brief The set of a prefilter on the law's design @p R: none about no point. */
-template<typename R, typename T, Checked C = Checked::at_run_time>
-struct prefilter_set {
-    using type = NoOperatorData<T, C>; ///< Nothing
-};
-
-/** @brief About one: its PrefilterSet. */
-template<typename R, typename T, Checked C>
-    requires reference_about_point<R>
-struct prefilter_set<R, T, C> {
-    using type = PrefilterSet<T, decltype(reference_from_y(point_design(damp::declval<const R&>())))::cols(), C>; ///< The set
-};
-
-template<typename R, typename T, Checked C = Checked::at_run_time>
-using prefilter_set_t = prefilter_set<R, T, C>::type;
-
 } // namespace detail
 
 /**
  * @brief Runs a law on a filtered reference, as `design::prefilter` designs it.
  *
  * Call it as you call the law: `step(r, …)` with the arguments of the law's own `step`, `step(r, y)` on a
- * SISO law and `step(r, x)` on an LQI. The law gets the filtered r and the rest as it is.
+ * SISO law and `step(r, x)` on an LQI. The law gets the filtered r and the rest as it is. On a law with several
+ * references r is a `ColVec`.
  *
  * @code
  * static constinit Law<kLoop, float> loop; // kLoop = design::prefilter(kSpeed, kSmooth)
@@ -211,7 +198,7 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * | valid(), sample_time() | whether both run; their sample period |
  * | reset() | the filter and the law at rest |
  * | set_gains(res) | installs another design of `design::prefilter`, or nothing |
- * | law(), filter() | the two parts, each with its own functions |
+ * | law(), filter() | the two parts, each with its own functions; with several references the filter is a `PerChannel`, and `filter().part<1>()` the second one's |
  *
  * @par Handing over
  * `track(u, r, …)` puts the filter at rest at r, so the next `step` at the same arguments starts from u, as
@@ -234,11 +221,19 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
 template<typename T, typename Store>
 class Prefilter : public detail::CompositeCore<T, Store, 2, 0> {
     using Core = detail::CompositeCore<T, Store, 2, 0>;
-    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
+    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>;  ///< The law
+    using Filter = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<1>())>; ///< The filter, or a PerChannel of them
 
-    static constexpr bool kPoint = requires(const Store::Set& set) { set.rest; }; ///< The law is about an operating point
+    static constexpr size_t kReferences = detail::entries_filtered<Filter>;         ///< The references
+    static constexpr bool   kPoint = requires(const Store::Set& set) { set.rest; }; ///< The law is about an operating point
+
+    using References = damp::make_index_sequence<kReferences>;
+    using Vector = damp::conditional_t<kReferences == 1, T, const ColVec<kReferences, T>&>; ///< The references as an argument: a number by value
 
 public:
+    using Reference = detail::reported_t<kReferences, T>;                    ///< The reference: a number on a law with one, else a ColVec
+    using Command = detail::reported_t<detail::commands_given<Inner, T>, T>; ///< The command: a number on a law with one, else a ColVec
+
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs the law of a `constexpr` design, whose type holds it; one without a design is not `valid()`. */
@@ -259,13 +254,17 @@ public:
      * @return The law's command; 0 on a law that is not `valid()`
      */
     template<typename... M>
-        requires requires(Inner& in, T ref, const M&... m) { in.step(ref, m...); }
-    [[nodiscard]] constexpr auto step(T r, const M&... m) {
-        using Command = damp::remove_cvref_t<decltype(law().step(r, m...))>;
+        requires requires(Inner& in, const Reference& ref, const M&... m) { in.step(ref, m...); }
+    [[nodiscard]] constexpr auto step(Vector r, const M&... m) {
+        using Returned = damp::remove_cvref_t<decltype(law().step(r, m...))>;
         if (!this->valid()) {
-            return Command{};
+            return Returned{};
         }
-        return Command(law().step(reference(filter().step(about(r))), m...));
+        if constexpr (kReferences == 1) {
+            return Returned(law().step(reference<0>(filter().step(about<0>(r))), m...));
+        } else {
+            return Returned(law().step(filtered(r, References{}), m...));
+        }
     }
 
     /**
@@ -277,13 +276,13 @@ public:
      * @param m What the law's own `track` takes after its reference: y, or x
      */
     template<typename U, typename... M>
-        requires requires(Inner& in, const U& applied, T ref, const M&... m) { in.track(applied, ref, m...); }
-    constexpr void track(const U& u, T r, const M&... m) {
+        requires requires(Inner& in, const U& applied, const Reference& ref, const M&... m) { in.track(applied, ref, m...); }
+    constexpr void track(const U& u, Vector r, const M&... m) {
         if (!this->valid()) {
             return;
         }
         law().track(u, r, m...);
-        static_cast<void>(filter().reset(about(r))); // the arguments are the application's to check
+        rest_at(r, References{});
     }
 
     /** @brief Records the input the plant received, and what was added to the command before the clamp, as the law's own `back_calculate` does. */
@@ -317,7 +316,7 @@ public:
             if (!law().set_operating_point(op)) {
                 return false;
             }
-            this->data().rest = ColVec<1, T>(this->data().from_y * damp::as<T>(op.y))(0);
+            this->data().move_to(damp::as<T>(op.y));
             return true;
         });
     }
@@ -346,22 +345,83 @@ public:
     [[nodiscard]] constexpr decltype(auto) filter() const { return this->template part<1>(); }
 
 private:
-    /** @brief The reference @p r as the filter takes it: less its value at the point, formed once; as it is without a point. */
+    /** @brief The filter on the @p I-th reference. */
+    template<size_t I>
+    [[nodiscard]] constexpr decltype(auto) filter_of() {
+        auto&& all = filter();
+        return detail::part_of_channel<I>(all);
+    }
+
+    /** @brief The @p I-th reference goes to the law as it is. */
+    template<size_t I>
+    static constexpr bool kPasses = damp::is_same_v<damp::remove_cvref_t<decltype(damp::declval<Prefilter&>().template filter_of<I>())>, detail::NoPart>;
+
+    /** @brief The @p I-th reference @p r as the filter takes it: less its value at the point, formed once; as it is without a point. */
+    template<size_t I>
     [[nodiscard]] constexpr T about(T r) const {
         if constexpr (kPoint) {
-            return detail::formed(r - this->data().rest);
+            return detail::formed(r - detail::at_channel<I>(this->data().rest));
         } else {
             return r;
         }
     }
 
-    /** @brief The filter's output @p v as the law takes its reference: plus the reference's value at the point; as it is without one. */
+    /** @brief The filter's output @p v as the law takes its @p I-th reference: plus the reference's value at the point; as it is without one. */
+    template<size_t I>
     [[nodiscard]] constexpr T reference(T v) const {
         if constexpr (kPoint) {
-            return v + this->data().rest;
+            return v + detail::at_channel<I>(this->data().rest);
         } else {
             return v;
         }
+    }
+
+    /** @brief The @p I-th reference @p r through its filter. */
+    template<size_t I>
+    [[nodiscard]] constexpr T one_filtered(T r) {
+        if constexpr (kPasses<I>) {
+            return r;
+        } else {
+            return reference<I>(filter_of<I>().step(about<I>(r)));
+        }
+    }
+
+    /** @brief The filter on the @p I-th reference at rest on it. */
+    template<size_t I>
+    constexpr void one_at_rest(T r) {
+        if constexpr (kPasses<I>) {
+            static_cast<void>(r);
+        } else {
+            static_cast<void>(filter_of<I>().reset(about<I>(r))); // the arguments are the application's to check
+        }
+    }
+
+    /** @brief The filter on the @p I-th reference as though its input had always been taken less another value at the point, @p from the last one. */
+    template<size_t I>
+    constexpr void one_carried(T from) {
+        if constexpr (!kPasses<I>) {
+            detail::Access::shift_inputs(filter_of<I>(), detail::formed(from - detail::at_channel<I>(this->data().rest)));
+        } else {
+            static_cast<void>(from);
+        }
+    }
+
+    /** @brief The references @p r through their filters. */
+    template<size_t... I>
+    [[nodiscard]] constexpr Reference filtered(const Reference& r, damp::index_sequence<I...> /*references*/) {
+        return Reference{one_filtered<I>(r(I))...};
+    }
+
+    /** @brief Every filter at rest on its reference in @p r. */
+    template<size_t... I>
+    constexpr void rest_at(const Reference& r, damp::index_sequence<I...> /*references*/) {
+        (one_at_rest<I>(detail::at_channel<I>(r)), ...);
+    }
+
+    /** @brief Every filter carried from the references @p from at the last point. */
+    template<size_t... I>
+    constexpr void carry(const Reference& from, damp::index_sequence<I...> /*references*/) {
+        (one_carried<I>(detail::at_channel<I>(from)), ...);
     }
 
     /**
@@ -371,13 +431,13 @@ private:
     template<typename Move>
     [[nodiscard]] constexpr bool carrying_filter(const Move& move) {
         if constexpr (kPoint) {
-            const bool runs = this->valid(); // a filter that has not run starts at rest at the new point
-            const T    from = this->data().rest;
+            const bool      runs = this->valid(); // a filter that has not run starts at rest at the new point
+            const Reference from = this->data().rest;
             if (!move()) {
                 return false;
             }
             if (runs) {
-                detail::Access::shift_inputs(filter(), detail::formed(from - this->data().rest));
+                carry(from, References{});
             }
             return true;
         } else {
@@ -389,7 +449,7 @@ private:
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T, typename Inner, typename FilterDesign>
 Prefilter(const design::PrefilterResult<T, Inner, FilterDesign>&)
-    -> Prefilter<T, detail::dense_composite_store_t<design::PrefilterResult<T, Inner, FilterDesign>, T, detail::prefilter_set_t<Inner, T>>>;
+    -> Prefilter<T, detail::dense_composite_store_t<design::PrefilterResult<T, Inner, FilterDesign>, T, detail::point_reference_t<Inner, T>>>;
 
 namespace detail {
 
@@ -397,11 +457,11 @@ namespace detail {
 template<typename U, typename Inner, typename FilterDesign>
 struct law_family<design::PrefilterResult<U, Inner, FilterDesign>> : composite_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = Prefilter<T, composite_store_t<Res, T, Gains, prefilter_set_t<Inner, T>>>; ///< The runtime on a gain store
+    using runtime = Prefilter<T, composite_store_t<Res, T, Gains, point_reference_t<Inner, T>>>; ///< The runtime on a gain store
     /** @brief The reference at the point. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return prefilter_set_t<Inner, T, Checked::where_declared>::of(Res);
+        return point_reference_t<Inner, T, Checked::where_declared>::of(Res);
     }
 };
 
