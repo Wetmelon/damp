@@ -71,7 +71,7 @@ constexpr double kFloor = -24.0; // an end named outside a template (llvm/llvm-p
     static_assert(is_type<Limits<3>>(Limits{.lower = {0.0, -1.0, -2.0}}));                                                                           \
     static_assert(bounds<3>(Limits{.lower = {0.0, -1.0, -2.0}}, {0.0, -1.0, -2.0}, {kMax, kMax, kMax}));                                             \
     /* by name alone */                                                                                                                              \
-    static_assert(std::is_same_v<decltype(Limits<1>{}.named), design::detail::NamedEnds>);                                                           \
+    static_assert(std::is_same_v<decltype(Limits<1>{}.named), design::detail::NamedEnds<double>>);                                                   \
     static_assert(sizeof(Limits<2, float>) == 4 * sizeof(float));                                                                                    \
     /* none, and a copy */                                                                                                                           \
     static_assert(is_type<Limits<1>>(Limits{}) && bounds<1>(Limits{}, -kMax, kMax));                                                                 \
@@ -166,7 +166,8 @@ TEST_SUITE("Option fields") {
         LIMIT_SPELLINGS(OptimumLimits)
         LISTED_SPELLINGS(OutputLimits, outputs)
         LISTED_SPELLINGS(StateLimits, states)
-        static_assert(std::is_same_v<decltype(FrequencyLimits<>{}.named), design::detail::NamedEnds> && sizeof(FrequencyLimits<float>) == 2 * sizeof(float));
+        static_assert(sizeof(design::detail::NamedEnds<float>) == 0); // an empty class's 1 makes g++ for Arm print a note at every box passed
+        static_assert(std::is_same_v<decltype(FrequencyLimits<>{}.named), design::detail::NamedEnds<double>> && sizeof(FrequencyLimits<float>) == 2 * sizeof(float));
         static_assert(is_type<FrequencyLimits<float>>(FrequencyLimits{.upper = 65.0f}) && FrequencyLimits{.lower = 45.0, .upper = 65.0}.upper == 65.0);
         static_assert(!number_beside_two<double> && !number_on_two_listed<double>);
         static_assert(deduced_in_template<0>());

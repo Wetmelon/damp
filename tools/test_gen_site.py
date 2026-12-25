@@ -59,7 +59,7 @@ class Xml:
         ids: dict[str, list[str]] = {"variables": [], "typedefs": [], "functions": []}
         for f in fields:
             ids["variables"].append(f"{name}.{f}")
-            self.out.append(f"<variable>{self.head(f, f'{name}.{f}', name)}<doc><brief>{text('What it is')}</brief></doc>{type_xml('detail::NamedEnds' if f == 'named' else 'double')}</variable>")
+            self.out.append(f"<variable>{self.head(f, f'{name}.{f}', name)}<doc><brief>{text('What it is')}</brief></doc>{type_xml('detail::NamedEnds<T>' if f == 'named' else 'double')}</variable>")
         if kind:
             ids["typedefs"].append(f"{name}.option_kind")
             self.out.append(f"<typedef>{self.head('option_kind', f'{name}.option_kind', name)}{type_xml('kind::' + kind)}</typedef>")

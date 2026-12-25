@@ -99,7 +99,7 @@ template<typename U, typename T>
  */
 template<size_t N, typename T = double>
 struct Bounds {
-    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+    detail::NamedEnds<T> named{}; ///< Refuses an end without its name; nothing to set
 
     ColVec<N, T> lower = Matrix<N, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower end of each channel's interval, lower(i) ≤ x(i).
     ColVec<N, T> upper = Matrix<N, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper end of each channel's interval, x(i) ≤ upper(i).
