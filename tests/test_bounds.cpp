@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <limits>
+#include <type_traits>
 
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -21,6 +22,7 @@ TEST_CASE("Bounds: default is unbounded (not a zero box)") {
     CHECK(b.contains(ColVec{1e9, -1e9}));
     // The guard on unnamed ends takes no storage (checks/refusals/bounds_unnamed.cpp)
     static_assert(sizeof(Bounds<1, float>) == 2 * sizeof(float) && sizeof(Bounds<3>) == 6 * sizeof(double));
+    static_assert(std::is_empty_v<Bounds<0, float>>); // a law without a limit holds nothing for it
 }
 
 TEST_CASE("Bounds: per-channel saturate and contains") {

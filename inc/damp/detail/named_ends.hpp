@@ -38,8 +38,10 @@ struct NoSize {
  * its ABI changed in GCC 10.1 (-Wpsabi). In an array, so that g++'s -Wpedantic does not look for one of no entries in it.
  *
  * @tparam T The ends' scalar
+ * @tparam N The entries of an end: with none, an empty class, so a box of no channels is one too and a law without that limit
+ *           holds nothing for it
  */
-template<typename T>
+template<typename T, size_t N = 1>
 struct NamedEnds {
     NoSize<T> none[1]; ///< Nothing to set
 
@@ -54,14 +56,24 @@ struct NamedEnds {
 
     /** @brief The same in scalar U. */
     template<typename U>
-    [[nodiscard]] constexpr NamedEnds<U> as() const {
+    [[nodiscard]] constexpr NamedEnds<U, N> as() const {
+        return {};
+    }
+};
+
+/** @brief Ends of no entries: nothing to name. */
+template<typename T>
+struct NamedEnds<T, 0> {
+    /** @brief The same in scalar U. */
+    template<typename U>
+    [[nodiscard]] constexpr NamedEnds<U, 0> as() const {
         return {};
     }
 };
 
 /** @brief No member, counted by hand: the count by braces takes its copy for one, and a design's digest and CRC walk past it. */
-template<typename T>
-inline constexpr size_t member_count<NamedEnds<T>> = 0;
+template<typename T, size_t N>
+inline constexpr size_t member_count<NamedEnds<T, N>> = 0;
 
 } // namespace damp::detail
 
