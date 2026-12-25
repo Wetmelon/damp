@@ -46,13 +46,15 @@ constexpr Cart<double> kHeavy{.m = 3.0, .b = 0.5};
 template<typename Plant>
 constexpr auto kPeriod = static_cast<Plant::scalar>(kTs);
 
+// outside the design functions, which are templates: there clang deduces nothing from a .Q set to a number (docs/known_limitations.md)
+constexpr auto kIntegral = design::IntegralAction{.Q = 100.0};
 constexpr auto kForce = design::ActuatorLimits{.lower = {-20.0}, .upper = {20.0}};
 
 // each family's design call, on a plant or on the cart's own parameters
 constexpr auto mpc_at = [](const auto& plant) { return design::mpc<20, 4>(plant, kPeriod<std::remove_cvref_t<decltype(plant)>>, design::MPCCost{.Qy = 100.0, .Rdu = 0.01}, kForce, design::TrackedOutputs{}); };
 constexpr auto lqgi_at = [](const auto& cart) {
     return design::state_feedback(
-        model(cart), kPeriod<decltype(model(cart))>, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.01}, design::KalmanNoise{.Q = diag(0.0, 1.0), .R = 1e-6}, design::IntegralAction{.Q = 100.0}, kForce
+        model(cart), kPeriod<decltype(model(cart))>, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.01}, design::KalmanNoise{.Q = diag(0.0, 1.0), .R = 1e-6}, kIntegral, kForce
     );
 };
 constexpr auto pid_at = [](const auto& plant) { return design::pid(plant, kPeriod<std::remove_cvref_t<decltype(plant)>>, design::LoopShape{.crossover = 5.0, .mode = PIDMode::PID}, kForce); };

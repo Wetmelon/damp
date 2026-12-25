@@ -152,6 +152,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - GCC 11 and 13.2 cannot constant-evaluate `std::bit_cast` of some `float` constants ("cannot be encoded"). A `float` design does this to test them with `damp::isfinite`. GCC 13.3 can.
 - **Clang 18 to 23 inside a template** (a function template, a member of a class template, or a generic lambda):
   - There, a type without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
+  - A lambda with an `auto` parameter is a template too, such as the design function of `design::adaptive`, `[](const auto& plant) { … }`. Declare such an option as a constant beside it: `constexpr design::IntegralAction kIntegral{.Q = 80.0};`.
   - For example, `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
   - `Bounds` fails in the same way. Name its type there.
   - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template, and `CoupledLimits` when a matrix is set to one, or to a number. It is refused with a message that says so.
