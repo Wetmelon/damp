@@ -42,8 +42,8 @@
  * gains are the table's), and its Law's live filter is on members, so its point moves.
  *
  * Where a family has no such function, its case asserts that (Redesigns, MovesPoint, CopiesOnto),
- * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter and the
- * MHE take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
+ * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter takes
+ * no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
  * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
  *
  * The KalmanFilter runs once more as a time-varying filter, each predict given the period's own Φ on
@@ -486,20 +486,23 @@ struct TimeVarying {
 static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Members<float>, Matrix<2, 2, float>>);
 static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Deployed<float>::Recursive, Matrix<2, 2, float>>);
 
-/** @brief The MHE of design::mhe: its Law, which is its ::Tunable, and ::Dense. */
+/** @brief The MHE of design::mhe: its Law, its ::Tunable, and ::Dense. */
 struct Horizon {
     template<Axes A>
     struct Case : CaseBase<A, kLoads<A>> {
         template<typename T>
         using Deployed = Law<kMhe<A>, T>;
-        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Dense)};
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
         static auto             make(double s) { return mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
         template<typename T>
         static constexpr void with_stores(auto&& run) {
-            Deployed<T>                 law;
-            typename Deployed<T>::Dense dense{damp::as<T>(kMhe<A>)};
-            run(law, dense);
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kMhe<A>)};
+            run(law, tunable, dense);
         }
     };
 };
@@ -512,6 +515,8 @@ struct RecursiveHorizon {
         using Deployed = Law<kRecursiveMhe<A>, T>;
         static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
         static auto             make(double s) { return recursive_mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
         template<typename T>
         static constexpr void with_stores(auto&& run) {
@@ -930,6 +935,8 @@ template<typename R>
 auto& gain_entry(R& res) {
     if constexpr (requires { res.estimator; }) {
         return res.estimator.M(0, 0);
+    } else if constexpr (requires { res.Ap_y; }) {
+        return res.Ap_y(0, 0); // an MHE's
     } else {
         return res.M(0, 0);
     }
