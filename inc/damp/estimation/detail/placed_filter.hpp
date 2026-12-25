@@ -377,7 +377,7 @@ template<Domain D, StateSpaceModel Sys, size_t NP, typename Spec, typename Delay
     constexpr size_t NW = Sys::process_noises;
     using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    static_cast<void>(check_disturbance_count<ND, NY>());
     constexpr size_t NVS = input_delay_states<Delay> * NU;  // the input's delay states, after the plant's
     constexpr size_t NWS = output_delay_states<Delay> * NY; // a late reading's, after those
     constexpr size_t NXK = NX + NVS + NWS + ND;
@@ -451,7 +451,7 @@ template<Domain D, StateSpaceModel Sys, size_t NXG, typename Spec, typename Dela
     constexpr size_t NW = Sys::process_noises;
     using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    static_cast<void>(check_disturbance_count<ND, NY>());
     constexpr size_t NXK = filter_states<NX, NU, NY, ND, Delay>;
     static_assert(NXG == NXK, "The given gain is sized to the filter's model.");
     using Filter = ObserverResult<

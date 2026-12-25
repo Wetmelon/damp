@@ -18,13 +18,18 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/adaptive.hpp" // design_function_holds_nothing
+#include "damp/controllers/adaptive.hpp"   // design_function_holds_nothing
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/field.hpp"
 #include "damp/design/detail/limit_options.hpp"
+#include "damp/design/detail/sampled_model.hpp"
+#include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -118,9 +123,43 @@ consteval bool check_parameter_model() {
     return kModels;
 }
 
+/** @brief The user's own function in a parameter estimator's model function @p F: F itself, or the one that a design put a disturbance model's states on (plant_function). */
+template<typename F>
+struct PlantFunction {
+    using type = F; ///< The function
+};
+/** @brief The function under a disturbance model's states. */
+template<typename F>
+    requires requires { typename F::plant_function; }
+struct PlantFunction<F> {
+    using type = F::plant_function; ///< The function
+};
+/** @brief The function from the parameters to the plant alone in the model function @p F (PlantFunction). */
+template<typename F>
+using plant_function_t = PlantFunction<F>::type;
+
+/** @brief The limits of a parameter estimator as it holds them, unbounded by default: the box θ is clamped into, and the box of its ND disturbances. */
+template<size_t NP, size_t ND, typename T = double>
+struct ParameterEstimatorLimits {
+    Bounds<NP, T> parameters{};  ///< On the parameters (from ParameterLimits)
+    Bounds<ND, T> disturbance{}; ///< On the disturbance estimate d̂, in d's units (from DisturbanceLimits)
+
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return parameters.valid() && disturbance.valid(); }
+
+    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr ParameterEstimatorLimits<NP, ND, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
 /**
  * @brief The model of a parameter estimator's filter, ẋ = A(θ)x + B(θ)u and θ̇ = 0 on z = [x; θ], and its
  *        Jacobian: A(θ) and B(θ) as the model function gives them, and ∂ẋ/∂θ by central differences.
+ *
+ * With a disturbance model, F is the function that the design put d's states on, after the plant's
+ * (design::detail::DisturbedModel): x is then [x; d] here.
  *
  * The covariance of θ decays at `leak`, which the estimate does not: with a walk q, @f$\dot P = q - 2\,\ell P@f$ stops
  * at the prior where @f$\ell = q/(2 P_0)@f$. Without it a θ that nothing excites would wind its covariance up for as
@@ -131,8 +170,8 @@ consteval bool check_parameter_model() {
  */
 template<typename F, size_t NP, typename T>
 struct ParameterModel {
-    using Plant = parameter_model_t<F, NP, T>;  ///< The plant at one θ
-    static constexpr size_t NX = Plant::states; ///< The plant's states
+    using Plant = parameter_model_t<F, NP, T>;  ///< The model function's model at one θ
+    static constexpr size_t NX = Plant::states; ///< Its states: the plant's, then the disturbances'
     static constexpr size_t NU = Plant::inputs; ///< Its inputs
     static constexpr size_t NZ = NX + NP;       ///< The filter's states
 
@@ -193,8 +232,8 @@ struct ParameterModel {
 template<typename F, size_t NP, typename T>
 struct ParameterReading {
     using Model = ParameterModel<F, NP, T>;      ///< The filter's model
-    using Plant = Model::Plant;                  ///< The plant at one θ
-    static constexpr size_t NX = Model::NX;      ///< The plant's states
+    using Plant = Model::Plant;                  ///< The model function's model at one θ
+    static constexpr size_t NX = Model::NX;      ///< Its states
     static constexpr size_t NU = Model::NU;      ///< Its inputs
     static constexpr size_t NY = Plant::outputs; ///< Its outputs
     static constexpr size_t NZ = Model::NZ;      ///< The filter's states
@@ -229,12 +268,66 @@ namespace detail {
 using ::damp::detail::check_parameter_model;
 using ::damp::detail::models_parameters;
 using ::damp::detail::parameter_model_t;
+using ::damp::detail::ParameterEstimatorLimits;
+using ::damp::detail::plant_function_t;
 
-/** @brief The options design::parameter_estimator takes: how θ drifts, the box it stays in, and where the estimate starts. */
-using parameter_estimator_options = option_set<kind::ParameterWalk, kind::ParameterLimits, kind::InitialEstimate, kind::InitialCovariance>;
+/** @brief The options design::parameter_estimator takes: how θ drifts, a disturbance model, the boxes that both stay in, and where the estimate starts. */
+using parameter_estimator_options = option_set<
+    kind::ParameterWalk, kind::ParameterLimits, kind::Disturbance, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::InitialEstimate, kind::InitialCovariance>;
 
 /** @brief The kinds design::parameter_estimator's noise takes: a KalmanNoise, by its type. */
 using parameter_estimator_spec = spec_set<kind::KalmanNoise>;
+
+/**
+ * @brief The model function of a parameter estimator with the disturbance model @p Spec: the plant that @p F makes of the
+ *        parameters, with the disturbances d as states after its own.
+ *
+ * Its channels are Spec's on the plant at θ (model_channels), so an InputDisturbance's B_d is B(θ), and moves with the
+ * parameters. It holds nothing, as F does: Spec's walk goes in the design's process noise.
+ */
+template<typename F, typename Spec>
+struct DisturbedModel {
+    using plant_function = F; ///< The function from the parameters to the plant alone
+
+    /** @brief Returns [A(θ), B_d(θ); 0, 0], [B(θ); 0], [C(θ), C_d(θ)], and D(θ). */
+    template<size_t NP, typename T>
+    constexpr auto operator()(const ColVec<NP, T>& theta) const {
+        const auto plant = F{}(theta);
+        using Sys = damp::remove_cvref_t<decltype(plant)>;
+        const sampled_model_t<Sys, NoDelay> model{.law = without_noise(plant)};
+        const auto                          channels = model_channels<Domain::plant>(Spec{}, plant, model, T{0}, NoDelay{});
+        return disturbance_augment<0>(model.law, channels.Bd, channels.Cd, Matrix<Sys::outputs, 0, T>{});
+    }
+};
+
+/**
+ * @brief Whether a parameter estimator takes the disturbance model @p Spec (or Absent): one whose channel is the model
+ *        function's own at each θ, as DisturbedModel reads it. A CustomDisturbance's is a value that the parameters do
+ *        not move.
+ */
+template<typename Spec>
+inline constexpr bool channel_of_model = !DisturbanceModel<Spec> || instance_of<Spec, InputDisturbance> || instance_of<Spec, OutputDisturbance> || instance_of<Spec, PlantDisturbance>;
+
+/** @brief The compile-time check of the disturbance model among @p Opts on the plant @p Sys of a parameter estimator. @return It takes it, or there is none */
+template<StateSpaceModel Sys, typename... Opts>
+consteval bool check_parameter_disturbance() {
+    using Spec = option_t<kind::Disturbance, Absent, Opts...>;
+    constexpr bool kChannel = channel_of_model<Spec>;
+    static_assert(
+        kChannel,
+        "design::parameter_estimator reads where a disturbance enters from your model function, at each value of the parameters: InputDisturbance{.walk = q} for a load that adds to "
+        "u, OutputDisturbance for an offset on each reading, and in place of a CustomDisturbance a PlantDisturbance, with the function's model naming the channel as its G and H."
+    );
+    if constexpr (kChannel) {
+        if constexpr (check_disturbance<Sys, Walk::read, Opts...>()) {
+            return check_disturbance_count<disturbance_states<Spec, Sys::inputs, Sys::outputs, Sys::process_noises>, Sys::outputs>();
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+}
 
 } // namespace detail
 
@@ -243,36 +336,40 @@ using parameter_estimator_spec = spec_set<kind::KalmanNoise>;
  *
  * @tparam T  The design's scalar
  * @tparam NP The parameters
- * @tparam F  The model function's type, a function object that holds nothing
+ * @tparam F  The model function's type, a function object that holds nothing: yours, with a disturbance model's states put
+ *            on it where the design has one
  */
 template<typename T, size_t NP, typename F>
 struct [[nodiscard]] ParameterEstimatorResult {
     static_assert(detail::check_parameter_model<F, NP, T>());
 
-    using Plant = detail::parameter_model_t<F, NP, T>; ///< The plant at one θ
-    static constexpr size_t NX = Plant::states;        ///< The plant's states
-    static constexpr size_t NU = Plant::inputs;        ///< Its inputs
-    static constexpr size_t NY = Plant::outputs;       ///< Its outputs
-    static constexpr size_t NZ = NX + NP;              ///< The filter's states: the plant's, then the parameters
+    using Plant = detail::parameter_model_t<detail::plant_function_t<F>, NP, T>;   ///< The plant at one θ
+    static constexpr size_t NX = Plant::states;                                    ///< The plant's states
+    static constexpr size_t NU = Plant::inputs;                                    ///< Its inputs
+    static constexpr size_t NY = Plant::outputs;                                   ///< Its outputs
+    static constexpr size_t ND = detail::parameter_model_t<F, NP, T>::states - NX; ///< The disturbances estimated with them, 0 without a disturbance model
+    static constexpr size_t NZ = NX + ND + NP;                                     ///< The filter's states: the plant's, the disturbances, then the parameters
 
-    ColVec<NZ, T>            x0{};                                    ///< The estimate it starts from: the plant's state, then the nominal parameters inside their limits
-    Matrix<NZ, NZ, T>        P0{};                                    ///< The covariance of its error
-    Matrix<NZ, NZ, T>        Q{};                                     ///< The process noise, a density: the plant's, then the parameters' walk
-    Matrix<NY, NY, T>        R{};                                     ///< Each reading's covariance
-    ColVec<NP, T>            size{};                                  ///< The size of each parameter, which the steps of the differences and confidence() are scaled to
-    ColVec<NP, T>            leak{};                                  ///< [1/s] What holds each parameter's variance under its prior
-    detail::RLSLimits<NP, T> limits{};                                ///< The box on θ (from ParameterLimits; unbounded if omitted)
-    T                        Ts{};                                    ///< [s] The period between ticks
-    bool                     success{false};                          ///< status == DesignStatus::ok
-    DesignStatus             status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    using Limits = detail::ParameterEstimatorLimits<NP, ND, T>; ///< The boxes on θ and on d
+
+    ColVec<NZ, T>     x0{};                                    ///< The estimate it starts from: the plant's state, the disturbances, then the nominal parameters inside their limits
+    Matrix<NZ, NZ, T> P0{};                                    ///< The covariance of its error
+    Matrix<NZ, NZ, T> Q{};                                     ///< The process noise, a density: the plant's, the disturbances' walk, then the parameters'
+    Matrix<NY, NY, T> R{};                                     ///< Each reading's covariance
+    ColVec<NP, T>     size{};                                  ///< The size of each parameter, which the steps of the differences and confidence() are scaled to
+    ColVec<NP, T>     leak{};                                  ///< [1/s] What holds each parameter's variance under its prior
+    Limits            limits{};                                ///< The boxes on θ (from ParameterLimits) and on d̂ (from DisturbanceLimits), unbounded if omitted
+    T                 Ts{};                                    ///< [s] The period between ticks
+    bool              success{false};                          ///< status == DesignStatus::ok
+    DesignStatus      status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief Returns the plant at the parameters @p theta, in any scalar the function takes: the model that the estimator runs on. */
+    /** @brief Returns the plant at the parameters @p theta, in any scalar the function takes: your model function's, without a disturbance model's states. */
     template<typename U>
     [[nodiscard]] static constexpr auto model(const ColVec<NP, U>& theta) {
-        return F{}(theta);
+        return detail::plant_function_t<F>{}(theta);
     }
 
     /** @brief Returns the same design in another scalar; refused with bad_weights where a covariance does not factor in it. */
@@ -316,10 +413,12 @@ constexpr Matrix<NP, NP, T> parameter_walk_of(const Opts&... opts) {
     return out;
 }
 
-/** @brief Whether the start among @p Opts fits an estimator of NX states and NP parameters: an InitialEstimate of the states, and an InitialCovariance on [x; θ]. */
-template<size_t NX, size_t NP, typename... Opts>
-inline constexpr bool parameter_start_fits = option_t<kind::InitialEstimate, InitialEstimate<NX>, Opts...>::parameters == NX
-                                          && option_t<kind::InitialCovariance, InitialCovariance<NX + NP>, Opts...>::states == NX + NP;
+/** @brief Whether the start among @p Opts fits an estimator of NX states, ND disturbances, and NP parameters: an InitialEstimate of x or of [x; d], and an InitialCovariance on [x; d; θ]. */
+template<size_t NX, size_t ND, size_t NP, typename... Opts>
+inline constexpr bool parameter_start_fits = [] {
+    constexpr size_t given = option_t<kind::InitialEstimate, InitialEstimate<NX>, Opts...>::parameters;
+    return (given == NX || given == NX + ND) && option_t<kind::InitialCovariance, InitialCovariance<NX + ND + NP>, Opts...>::states == NX + ND + NP;
+}();
 
 /** @brief Whether an RK4 step of @p Ts follows every mode of @p A: |λ|·Ts at most 2.5, inside the step's region of stability. */
 template<size_t N, typename T>
@@ -345,26 +444,35 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
     using Result = ParameterEstimatorResult<T, NP, F>;
     using Plant = Result::Plant;
     constexpr size_t NX = Result::NX;
+    constexpr size_t ND = Result::ND;
     constexpr size_t NZ = Result::NZ;
+    constexpr size_t NXD = NX + ND;                                                                  // where the parameters start
+    constexpr size_t NS = option_t<kind::InitialEstimate, InitialEstimate<NX>, Opts...>::parameters; // x̂₀ alone, or with d̂₀
 
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const Bounds<NP, T> box = parameter_box_of<NP, T>(opts...);
-    const ColVec<NX, T> start = initial_estimate_of<NX, T>(opts...);
-    if (!entries_finite(nominal) || !box.valid() || !entries_finite(start)) {
+    const typename Result::Limits limits{
+        .parameters = parameter_box_of<NP, T>(opts...),
+        .disturbance = disturbance_limits_of<ND, T>(option<kind::DisturbanceLimits>(Unset{}, opts...)),
+    };
+    const ColVec<NS, T> start = initial_estimate_of<NS, T>(opts...);
+    if (!entries_finite(nominal) || !limits.valid() || !entries_finite(start)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
 
-    // the start: the plant's state, then the nominal parameters, and by default half of each one's size as its 1σ
-    Result              out{.limits = {box}, .Ts = Ts};
-    const ColVec<NP, T> theta = box.saturate(nominal);
-    mat::block<NX, 1>(out.x0, 0, 0) = start;
+    // the start: the plant's state, d, then the nominal parameters, and by default half of each one's size as its 1σ
+    Result              out{.limits = limits, .Ts = Ts};
+    const ColVec<NP, T> theta = limits.parameters.saturate(nominal);
+    mat::block<NS, 1>(out.x0, 0, 0) = start;
+    if constexpr (ND > 0) {
+        mat::block<ND, 1>(out.x0, NX, 0) = limits.disturbance.saturate(ColVec<ND, T>(mat::block<ND, 1>(out.x0, NX, 0)));
+    }
     out.P0 = Matrix<NZ, NZ, T>::identity();
     for (size_t i = 0; i < NP; ++i) {
         const T sigma = T{0.5} * theta[i];
-        out.x0[NX + i] = theta[i];
-        out.P0(NX + i, NX + i) = sigma * sigma;
+        out.x0[NXD + i] = theta[i];
+        out.P0(NXD + i, NXD + i) = sigma * sigma;
     }
     if constexpr (option_count<kind::InitialCovariance, Opts...> > 0) {
         out.P0 = damp::as<T>(the<kind::InitialCovariance>(opts...).P0);
@@ -374,7 +482,7 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
     }
 
     // the model at the start, and the noise on ẋ through its G
-    const Plant plant = F{}(theta);
+    const Plant plant = Result::model(theta);
     if (!plant.is_continuous() || !finite_model(plant)) {
         return refused<Result>(plant.is_continuous() ? DesignStatus::non_finite_model : DesignStatus::invalid_sample_time);
     }
@@ -385,15 +493,27 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
     const auto given = damp::as<T>(noise);
     const auto walk = parameter_walk_of<NP, T>(opts...);
     mat::block<NX, NX>(out.Q, 0, 0) = quadratic_form(model.G, given.Q);
-    mat::block<NP, NP>(out.Q, NX, NX) = walk;
+    mat::block<NP, NP>(out.Q, NXD, NXD) = walk;
     out.R = quadratic_form(model.H, given.R);
+    if constexpr (ND > 0) { // d's walk, and whether the readings tell d from x, as design::kalman asks
+        const auto drift = the<kind::Disturbance>(opts...).walk;
+        if (!mat::all_of(drift, [](T v) { return damp::isfinite(v); }) || !mat::cholesky(drift)) {
+            return refused<Result>(DesignStatus::bad_weights);
+        }
+        mat::block<ND, ND>(out.Q, NX, NX) = drift;
+        const auto     disturbed = F{}(theta);
+        constexpr auto NY = Result::NY;
+        if (!augment_detectable<NX, NY, ND, T>(plant.A, plant.C, mat::block<NX, ND>(disturbed.A, 0, NX), mat::block<NY, ND>(disturbed.C, 0, NX), T{0})) {
+            return refused<Result>(DesignStatus::not_detectable);
+        }
+    }
     if (!factorable_covariance(given.Q) || !factorable_covariance(given.R) || !factorable_covariance(out.Q) || !factorable_covariance(out.R)) {
         return refused<Result>(DesignStatus::bad_weights);
     }
 
     // each parameter's size, and the leak that holds its variance at its prior, or at its size where it starts as known
     for (size_t i = 0; i < NP; ++i) {
-        const T prior = out.P0(NX + i, NX + i);
+        const T prior = out.P0(NXD + i, NXD + i);
         out.size[i] = damp::max(damp::abs(theta[i]), damp::sqrt(prior));
         if (!damp::finite_positive(out.size[i] * out.size[i])) {
             return refused<Result>(DesignStatus::invalid_parameter);
@@ -429,12 +549,14 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
  *                                                          design::ParameterLimits{.lower = {0.2, 0.0}, .upper = {10.0, 5.0}});
  * static constinit Law<kLoop, float> law;
  * static constinit Law<kFit, float>  fit;
- * static constinit AdaptationGate    gate{0.8F, ColVec{10.0F, 5.0F}};
+ * // settled for 0.2 s, 10 % off the parameters that the law is designed on, and known to 12 %
+ * constexpr AdaptationGateSpec kWhen{.size = {1.0, 1.0}, .min_confidence = 0.4, .settled_count = 20, .worthwhile_share = 0.1};
+ * static constinit AdaptationGate<2, float> gate{kWhen, kNominal};
  *
  * float tick(float r, float y) {
  *     fit.update(y);
- *     if (time_to_adapt() && gate.evaluate(fit.valid(), fit.confidence(), fit.parameters()).allow_update) {
- *         if (!law.set_plant(fit.parameters())) { } // refused: the last design runs on
+ *     if (gate.evaluate(fit.valid(), fit.confidence(), fit.parameters()).allow_update) {
+ *         if (!law.set_plant(gate.accepted_parameters())) { } // refused: the last design runs on
  *     }
  *     const float u = law.step(r, y);
  *     fit.predict(u);
@@ -445,15 +567,15 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
  * The plant has to move for its parameters to show. A mass shows where the force changes, and a friction where the
  * speed does. At rest nothing shows them. The estimate can then drift inside its limits, above all where the command
  * feeds the readings' noise back and `.Q` is larger than the noise that is there, while its covariance grows with the
- * walk and `confidence()` falls. An AdaptationGate keeps such an estimate out of the law. After a rest, or after a
- * step of a parameter, the estimate takes a moment to arrive while `confidence()` already rises, so wait until it has
- * settled too. Two parameters that enter the model only as a ratio, such as a motor's constant and its inertia, are
- * never told apart: estimate the ratio.
+ * walk and `confidence()` falls. An AdaptationGate keeps such an estimate out of the law by its `.min_confidence`. After a
+ * rest, or after a step of a parameter, the estimate takes a moment to arrive while `confidence()` already rises, so give
+ * the gate a `.settled_count` too. Two parameters that enter the model only as a ratio, such as a motor's constant and its
+ * inertia, are never told apart: estimate the ratio.
  *
- * What the model leaves out goes into the parameters. A slope or a dry friction reads as mass. Give the load a state
- * of its own in the model function, a force d that adds to u with no dynamics of its own, and its drift in
- * `KalmanNoise::Q`, and give the law the plant without it. `examples/control/adaptive_cart/` does, on a cart whose mass
- * triples.
+ * What the model leaves out goes into the parameters: a slope or a dry friction reads as mass, and no less confidently
+ * than the right mass would. An `InputDisturbance{.walk = q}` estimates such a load beside them, a force d that adds to
+ * u, and `disturbance_estimate()` reads it. The law keeps the plain model, as its integrator takes the load up.
+ * `examples/control/adaptive_cart/` does it on a cart whose mass triples.
  *
  * The model is linear in x at each θ. For one that is not, write an ExtendedKalmanFilter on your own [x; θ], as
  * `examples/estimation/joint_inertia/` does.
@@ -474,19 +596,31 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
  *   them once, and then follows a change ever more slowly.
  * - `ParameterLimits`: the box that θ is clamped into after each reading taken, and at the start. Keep a parameter that
  *   the model divides by above 0, such as a mass.
- * - `InitialEstimate`: the plant's state that the estimate starts from, NX entries. The parameters start from
- *   `nominal`.
- * - `InitialCovariance`: the covariance of the start's error on [x; θ], NX + NP rows. Left out, it is 1 on each
- *   state, and a 1σ of half of its nominal value on each parameter. A nominal of 0 has no size, so it needs one.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`: the filter estimates [x; d; θ], with the disturbances d
+ *   between the plant's state and the parameters. Where d enters comes from your function at each θ, so an
+ *   InputDisturbance is a force on whatever mass the estimate has. The `walk`, a density in (units of d)²/s, says how
+ *   fast d may move. Keep it as small as the load allows: at a steady speed a load and a viscous friction look alike, and
+ *   a d that may move fast takes the friction's share. The readings must detect d, so ND ≤ NY, else it does not compile.
+ * - `CustomDisturbance`: does not compile here, as its B_d would not move with the parameters. Name the channel as the
+ *   model's G and H in your function, and give a PlantDisturbance.
+ * - `DisturbanceLimits`: the box that d̂ is clamped into after each reading taken, and at the start.
+ * - `InitialEstimate`: the plant's state that the estimate starts from, NX entries, or NX + ND with d̂₀ last (left out,
+ *   0). The parameters start from `nominal`.
+ * - `InitialCovariance`: the covariance of the start's error on [x; d; θ], NX + ND + NP rows, or NX + NP without a
+ *   disturbance model. Left out, it is 1 on each state and on each disturbance, and a 1σ of half of its nominal value on
+ *   each parameter. A nominal of 0 has no size, so it needs one.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, the function returns a discrete model, or a pole at the
  *   nominal parameters is faster than 2.5/Ts, which the filter's RK4 step does not follow.
  * - `invalid_parameter`: a nominal parameter is not finite, or is 0 without an `InitialCovariance` that gives its 1σ, a
- *   `ParameterLimits` is not a box, an `InitialEstimate` entry is not finite, or an `InitialCovariance` is not
- *   positive semidefinite and finite.
+ *   `ParameterLimits` or a `DisturbanceLimits` is not a box, an `InitialEstimate` entry is not finite, or an
+ *   `InitialCovariance` is not positive semidefinite and finite.
  * - `non_finite_model`: the model at the nominal parameters has an entry that is not finite.
- * - `bad_weights`: `.Q`, `.R`, or the walk is not positive semidefinite and finite.
+ * - `bad_weights`: `.Q`, `.R`, or the parameters' walk is not positive semidefinite and finite, or a disturbance model's
+ *   `walk` is not positive definite.
+ * - `not_detectable`: the readings do not tell the disturbance from the plant's state at the nominal parameters, such as an
+ *   OutputDisturbance on a position that integrates.
  *
  * @par Algorithm
  * An ExtendedKalmanFilter runs on @f$z = [x; \theta]@f$ with
@@ -495,6 +629,9 @@ constexpr ParameterEstimatorResult<T, NP, F> parameter_estimator_design(const Co
  * @f]
  * Its Jacobian takes A(θ) and C(θ) from your function, and the derivatives by θ from central differences with a step
  * of ∛ε of each parameter, about 0.5 % in float. A parameter of any size is then differenced as well as one near 1.
+ *
+ * With a disturbance model x is [x; d] there, with @f$\dot d = w_d@f$, and d enters through @f$B_d(\theta)@f$ and
+ * @f$C_d(\theta)@f$: B and D of your function's model for an InputDisturbance.
  *
  * With a walk q, the variance of a parameter that nothing excites grows toward its prior and stops there,
  * @f$\dot P = q\,(1 - P/P_0)@f$, as RLS caps its covariance. A walk alone would grow it for as long as the plant
@@ -518,23 +655,30 @@ constexpr auto parameter_estimator(const F& model, const ColVec<NP, T>& nominal,
         "names. Wrap a function by its name, [](const auto& p) { return my_model(p); }."
     );
     if constexpr (kEmpty) {
-        using Result = ParameterEstimatorResult<T, NP, F>;
         if constexpr (detail::check_parameter_model<F, NP, T>()) {
+            using Plant = detail::parameter_model_t<F, NP, T>;
+            using Spec = detail::option_t<kind::Disturbance, detail::Absent, Opts...>;
             detail::parameter_estimator_options::check<Opts...>();
-            constexpr bool kStart = detail::parameter_start_fits<Result::NX, NP, Opts...>;
-            static_assert(
-                kStart,
-                "A parameter estimator's InitialEstimate is the plant's state, one entry per state, as the parameters start from the nominal ones, and its "
-                "InitialCovariance's .P0 is on [x; theta], a row and a column per state and then per parameter."
-            );
-            if constexpr (detail::parameter_estimator_spec::check<Noise>() && kStart) {
-                if constexpr (detail::check_noise_size<typename Result::Plant, Noise>()) {
-                    return detail::parameter_estimator_design<F>(nominal, Ts, noise, opts...);
+            if constexpr (detail::check_parameter_disturbance<Plant, Opts...>()) {
+                using Function = damp::conditional_t<DisturbanceModel<Spec>, detail::DisturbedModel<F, Spec>, F>;
+                using Result = ParameterEstimatorResult<T, NP, Function>;
+                constexpr bool kStart = detail::parameter_start_fits<Result::NX, Result::ND, NP, Opts...>;
+                static_assert(
+                    kStart,
+                    "A parameter estimator's InitialEstimate is the plant's state, one entry per state, then optionally one per disturbance, as the parameters start from the nominal "
+                    "ones, and its InitialCovariance's .P0 is on [x; d; theta], a row and a column per state, then per disturbance where it has a model of one, and then per parameter."
+                );
+                if constexpr (detail::parameter_estimator_spec::check<Noise>() && kStart) {
+                    if constexpr (detail::check_noise_size<Plant, Noise>()) {
+                        return detail::parameter_estimator_design<Function>(nominal, Ts, noise, opts...);
+                    } else {
+                        return Result{};
+                    }
                 } else {
                     return Result{};
                 }
             } else {
-                return Result{};
+                return ParameterEstimatorResult<T, NP, F>{};
             }
         } else {
             return false; // the message says why: nothing further
@@ -565,6 +709,8 @@ constexpr auto parameter_estimator(const F& model, const ColVec<NP, T>& nominal,
  * }
  * @endcode
  *
+ * A design with a disturbance model estimates the load beside them, `disturbance_estimate()`.
+ *
  * A reading that is not finite is refused (`last_status()`), and the parameters stay while the state moves on with
  * the next `predict`. `valid()` is false on a failed design, and after a prediction that is not finite, until a `reset()`.
  *
@@ -573,17 +719,18 @@ constexpr auto parameter_estimator(const F& model, const ColVec<NP, T>& nominal,
  *
  * @par Cost
  * Each tick calls your model function 7 + 4·NP times: 5 + 2·NP times in `predict` and 2 + 2·NP in `update`. The rest
- * is the ExtendedKalmanFilter's work on NX + NP states. `Law<kFit, T>` holds its numbers in RAM, as the filter does,
- * and so do its `::Tunable` and `::Dense`. A `Law` of a design without a ParameterLimits holds no box and has no clamp.
+ * is the ExtendedKalmanFilter's work on NX + NP states, and one more per disturbance. `Law<kFit, T>` holds its numbers in
+ * RAM, as the filter does, and so do its `::Tunable` and `::Dense`. A `Law` holds a box, and has a clamp, only for a
+ * ParameterLimits or a DisturbanceLimits that its design has.
  *
  * @tparam T     Scalar type, float or double
  * @tparam NP    The parameters
- * @tparam F     The model function's type
- * @tparam Parts Whether it holds a box on the parameters
+ * @tparam F     The model function's type, with a disturbance model's states put on it where the design has one
+ * @tparam Parts Whether it holds a box on the parameters, and one on the disturbances
  *
  * @see design::parameter_estimator
  */
-template<typename T, size_t NP, typename F, detail::EstimateParts Parts = detail::EstimateParts::box>
+template<typename T, size_t NP, typename F, detail::EstimateParts Parts = detail::EstimateParts::box | detail::EstimateParts::disturbance_box>
 class PlantParameterEstimator {
     // ---- preamble -----------------------------------------------------------------------
 
@@ -594,18 +741,27 @@ class PlantParameterEstimator {
     using Filter = ExtendedKalmanFilter<Model, T>;      ///< The filter
 
 public:
-    static constexpr size_t NX = Reading::NX; ///< The plant's states
-    static constexpr size_t NU = Reading::NU; ///< Its inputs
-    static constexpr size_t NY = Reading::NY; ///< Its outputs
-    static constexpr size_t NZ = Reading::NZ; ///< The estimate's entries: the plant's states, then the parameters
+    static constexpr size_t NX = detail::parameter_model_t<detail::plant_function_t<F>, NP, T>::states; ///< The plant's states
+    static constexpr size_t NU = Reading::NU;                                                           ///< Its inputs
+    static constexpr size_t NY = Reading::NY;                                                           ///< Its outputs
+    static constexpr size_t ND = Reading::NX - NX;                                                      ///< The disturbances, 0 without a disturbance model
+    static constexpr size_t NZ = Reading::NZ;                                                           ///< The estimate's entries: the plant's states, the disturbances, then the parameters
 
 private:
+    static constexpr size_t NXD = NX + ND; ///< Where the parameters start
+
+    using Limits = detail::ParameterEstimatorLimits<NP, ND, T>;                                                    ///< The limits
+    static constexpr bool kBox = has(Parts, detail::EstimateParts::box);                                           ///< A box on θ is held
+    static constexpr bool kDisturbanceBox = ND > 0 && has(Parts, detail::EstimateParts::disturbance_box);          ///< A box on d̂ is held
+    using DisturbanceBox = detail::maybe<kDisturbanceBox, Bounds<ND, T>, detail::EstimateSlot::disturbance_limit>; ///< The box on d̂, where one is held
+
     // ---- members ------------------------------------------------------------------------
 
-    Filter            ekf_{}; ///< The filter on [x; θ]
+    Filter            ekf_{}; ///< The filter on [x; θ], or [x; d; θ]
     Matrix<NY, NY, T> R_{};   ///< Each reading's covariance
 
-    [[no_unique_address]] detail::estimate_box_t<NP, T, Parts> limits_{}; ///< The box on θ, where one is held
+    [[no_unique_address]] detail::estimate_box_t<NP, T, Parts> limits_{};       ///< The box on θ, where one is held
+    [[no_unique_address]] DisturbanceBox                       disturbances_{}; ///< The box on d̂, where one is held
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -622,7 +778,7 @@ public:
     /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and at run time leaves it not valid(). */
     constexpr PlantParameterEstimator(const design::ParameterEstimatorResult<T, NP, F>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ekf_(filter_of(result)), R_(result.R) {
-        static_cast<void>(detail::take_estimate_box(limits_, result.limits.parameters)); // a design's box is one
+        static_cast<void>(take_limits(result.limits)); // a design's boxes are ones
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -678,11 +834,26 @@ public:
     /** @brief Returns the estimate of the plant's state. */
     constexpr ColVec<NX, T> state_estimate() const { return detail::leading<NX>(ekf_.state()); }
 
-    /** @brief Returns the whole estimate, the plant's state and then the parameters. */
+    /**
+     * @brief Returns the estimate of a disturbance model's d: a number for one disturbance, else a ColVec.
+     *
+     * With an `InputDisturbance` it is in the units of u and adds to u.
+     */
+    [[nodiscard]] constexpr detail::reported_t<ND, T> disturbance_estimate() const
+        requires(ND > 0)
+    {
+        if constexpr (ND == 1) {
+            return ekf_.state()[NX];
+        } else {
+            return disturbances(ekf_.state());
+        }
+    }
+
+    /** @brief Returns the whole estimate: the plant's state, the disturbances of a disturbance model, and then the parameters. */
     [[nodiscard]] constexpr const ColVec<NZ, T>& state() const { return ekf_.state(); }
 
     /** @brief Returns the covariance of the parameters' error, in their units squared. */
-    constexpr Matrix<NP, NP, T> parameter_covariance() const { return Matrix<NP, NP, T>(mat::block<NP, NP>(ekf_.covariance(), NX, NX)); }
+    constexpr Matrix<NP, NP, T> parameter_covariance() const { return Matrix<NP, NP, T>(mat::block<NP, NP>(ekf_.covariance(), NXD, NXD)); }
 
     /** @brief Returns the covariance of the whole estimate's error, in the order of `state()`. */
     constexpr Matrix<NZ, NZ, T> covariance() const { return ekf_.covariance(); }
@@ -701,7 +872,7 @@ public:
         for (size_t i = 0; i < NP; ++i) {
             T variance{0};
             for (size_t j = 0; j < NZ; ++j) {
-                variance += S(NX + i, j) * S(NX + i, j);
+                variance += S(NXD + i, j) * S(NXD + i, j);
             }
             trace += variance / (ekf_.model().size[i] * ekf_.model().size[i]);
         }
@@ -727,7 +898,8 @@ public:
 
     /**
      * @brief Restarts from an estimate, with the covariance of the design's start.
-     * @param z0 The plant's state and then the parameters, as `state()` gives them. The parameters are clamped into their limits.
+     * @param z0 The plant's state, the disturbances of a disturbance model, and then the parameters, as `state()` gives them.
+     *           The parameters and the disturbances are clamped into their limits.
      * @return True when it restarted. False, with nothing changed, for an entry that is not finite, or on a failed design.
      */
     [[nodiscard]] constexpr bool reset(const ColVec<NZ, T>& z0) { return detail::entries_finite(z0) && ekf_.reset(limited(z0)); }
@@ -752,12 +924,20 @@ public:
     /** @brief Returns the limits on the parameters in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
     [[nodiscard]] constexpr design::ParameterLimits<NP, T> parameter_limits() const { return detail::limit_option<design::ParameterLimits<NP, T>>(limits()); }
 
+    /** @brief Returns the limits on the disturbance estimate in force, as `parameter_limits()` those on the parameters. */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
+    }
+
     /**
-     * @brief Changes the limits on the parameters, from the next reading taken (the estimate is not moved now).
+     * @brief Changes the limits, from the next reading taken (the estimate is not moved now).
      *
-     * It takes `ParameterLimits`, as the design does. An end left out is unbounded. Refused (false, nothing changed)
-     * for an end that is NaN or ±Inf, or a lower end above its upper one. On a `Law` whose design left the limits out
-     * it does not compile, and `::Dense` takes them.
+     * It takes `ParameterLimits` and, with a disturbance model, `DisturbanceLimits`, one or both, as the design does, and
+     * keeps the kind left out. An end left out is unbounded. Refused (false, nothing changed) for an end that is NaN or
+     * ±Inf, or a lower end above its upper one. A limit that the design of a `Law` left out does not compile, and
+     * `::Dense` takes it.
      *
      * @param opts The new limits
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -765,7 +945,7 @@ public:
     template<typename... Opts>
         requires(sizeof...(Opts) > 0)
     [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
-        return detail::set_limit_options<detail::option_set<design::kind::ParameterLimits>>(*this, opts...);
+        return detail::set_limit_options<detail::option_set<design::kind::ParameterLimits, design::kind::DisturbanceLimits>>(*this, opts...);
     }
 
 private:
@@ -784,17 +964,24 @@ private:
     /** @brief The function that predicts a reading. */
     constexpr Reading reading() const { return Reading{.size = ekf_.model().size}; }
 
-    /** @brief @p z with its parameters clamped into their limits. */
+    /** @brief The disturbances of the estimate @p z. */
+    static constexpr ColVec<ND, T> disturbances(const ColVec<NZ, T>& z) { return ColVec<ND, T>(mat::block<ND, 1>(z, NX, 0)); }
+
+    /** @brief @p z with its parameters and its disturbances clamped into their limits. */
     constexpr ColVec<NZ, T> limited(const ColVec<NZ, T>& z) const {
-        const ColVec<NP, T> theta = detail::clamp_estimate(limits_, Model::parameters(z));
-        ColVec<NZ, T>       out = z;
-        mat::block<NP, 1>(out, NX, 0) = theta;
+        ColVec<NZ, T> out = z;
+        if constexpr (kBox) {
+            mat::block<NP, 1>(out, NXD, 0) = limits_.saturate(Model::parameters(z));
+        }
+        if constexpr (kDisturbanceBox) {
+            mat::block<ND, 1>(out, NX, 0) = disturbances_.saturate(disturbances(z));
+        }
         return out;
     }
 
-    /** @brief Clamps the parameters into their limits after a reading taken: a refused or a rejected one changes nothing. */
+    /** @brief Clamps the parameters and the disturbances into their limits after a reading taken: a refused or a rejected one changes nothing. */
     constexpr void hold_limits() {
-        if constexpr (has(Parts, detail::EstimateParts::box)) {
+        if constexpr (kBox || kDisturbanceBox) {
             if (last_status() == UpdateStatus::ok) {
                 static_cast<void>(ekf_.set_state(limited(ekf_.state()))); // refused only where an entry is not finite, and then valid() is false
             }
@@ -803,15 +990,17 @@ private:
 
     // ---- limit helpers ------------------------------------------------------------------
 
-    /** @brief Whether the box is held: a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
+    /** @brief Whether the box of a kind is held: a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
     template<typename Kind>
-    static constexpr bool holds_limit = has(Parts, detail::EstimateParts::box);
+    static constexpr bool holds_limit = damp::is_same_v<Kind, design::kind::DisturbanceLimits> ? kDisturbanceBox : kBox;
 
     /** @brief Returns the limits as the estimator stores them (detail::Access). */
-    [[nodiscard]] constexpr detail::RLSLimits<NP, T> limits() const { return {.parameters = detail::estimate_box<NP, T>(limits_)}; }
+    [[nodiscard]] constexpr Limits limits() const { return {.parameters = detail::estimate_box<NP, T>(limits_), .disturbance = detail::estimate_box<ND, T>(disturbances_)}; }
 
     /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
-    [[nodiscard]] constexpr bool take_limits(const detail::RLSLimits<NP, T>& lim) { return detail::take_estimate_box(limits_, lim.parameters); }
+    [[nodiscard]] constexpr bool take_limits(const Limits& lim) {
+        return lim.valid() && detail::take_estimate_box(limits_, lim.parameters) && detail::take_estimate_box(disturbances_, lim.disturbance);
+    }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -826,9 +1015,10 @@ struct law_family<design::ParameterEstimatorResult<U, NP, F>> {
     static constexpr bool refused_by_scalar = true; ///< `.as<T>()` refuses a covariance that does not factor in T
 
     template<const auto& Res, typename T>
-    using dense = PlantParameterEstimator<T, NP, F>; ///< The estimator, its box held
+    using dense = PlantParameterEstimator<T, NP, F>; ///< The estimator, its boxes held
     template<const auto& Res, typename T>
-    using tunable = PlantParameterEstimator<T, NP, F, part_if(bounds_anything(Res.limits.parameters), EstimateParts::box)>; ///< The same, with a box where the design gives one
+    using tunable = PlantParameterEstimator<
+        T, NP, F, part_if(bounds_anything(Res.limits.parameters), EstimateParts::box) | part_if(bounds_anything(Res.limits.disturbance), EstimateParts::disturbance_box)>; ///< The same, with a box where the design gives one
     template<const auto& Res, typename T>
     using constant = tunable<Res, T>; ///< The same
 };

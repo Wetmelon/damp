@@ -820,7 +820,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, and mhe with a disturbance model, and "
+            "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, mhe, and parameter_estimator with a disturbance model, and "
             "of design::adrc, dob, and innovation_dob, not of this design; clamp an ESO's where you use it, disturbance_estimate() "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
@@ -855,7 +855,7 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "A disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) is an option of design::state_feedback, mpc, "
-            "observer, kalman and mhe, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "observer, kalman, mhe, and parameter_estimator, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::MeasuredDisturbance>) {
         static_assert(
