@@ -22,6 +22,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 using damp::test::joint_limits;
 
 namespace {
@@ -77,7 +78,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{50.0, -30.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({120.0, 120.0}, {2000.0, 2000.0});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
         REQUIRE(mv.valid());
         REQUIRE(mv.profile().joints.reachable);
 
@@ -112,7 +113,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{40.0, 30.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({1e4, 1e4}, {1e6, 1e6});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{50.0, 400.0, 400.0, 4000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{50.0, 400.0, 400.0, 4000.0}, jl)};
         REQUIRE(mv.valid());
         CHECK(mv.profile().scale == doctest::Approx(1.0)); // joints never bind -> path feed governs
     }
@@ -125,7 +126,7 @@ TEST_SUITE("cartesian_move") {
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({500.0, 4.0}, {5000.0, 80.0});
         // θ turns over about 5 mm of a 106 mm line, so the grid is fine: a point every 0.05 mm.
-        const auto mv = Trajectory{design::cartesian_move<2049>(path, polar_ik, path.length(), TrajectoryLimits<double>{300.0, 2000.0, 2000.0, 20000.0}, jl)};
+        const auto mv = Trajectory{test::cartesian_move<2049>(path, polar_ik, path.length(), AxisLimits<double>{300.0, 2000.0, 2000.0, 20000.0}, jl)};
         REQUIRE(mv.valid());
 
         // Path preserved despite the polar nonlinearity.
@@ -147,7 +148,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{40.0, -20.0, 0.0}; // skims, doesn't cross, the origin
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({80.0, 3.0}, {1500.0, 60.0});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, polar_ik, path.length(), TrajectoryLimits<double>{250.0, 1500.0, 1500.0, 15000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, polar_ik, path.length(), AxisLimits<double>{250.0, 1500.0, 1500.0, 15000.0}, jl)};
         REQUIRE(mv.valid());
         const double h = 1e-6;
         for (int k = 1; k < 40; ++k) {
@@ -163,9 +164,9 @@ TEST_SUITE("cartesian_move") {
     }
 
     TEST_CASE("invalid inputs report failure") {
-        const LinearPath<double>                       path({0.0, 0.0, 0.0}, {10.0, 0.0, 0.0});
-        const damp::array<TrajectoryLimits<double>, 2> bad{}; // no limits
-        const auto                                     mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{100.0, 400.0, 400.0, 4000.0}, bad)};
+        const LinearPath<double>     path({0.0, 0.0, 0.0}, {10.0, 0.0, 0.0});
+        const design::JointLimits<2> bad{}; // no limits
+        const auto                   mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{100.0, 400.0, 400.0, 4000.0}, bad)};
         CHECK_FALSE(mv.valid());
     }
 
@@ -177,7 +178,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{50.0, -30.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({1e5, 1e5}, {500.0, 500.0});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
         REQUIRE(mv.valid());
         REQUIRE(mv.profile().joints.reachable);
         CHECK(mv.profile().scale > 1.0); // genuinely derated, by acceleration
@@ -201,12 +202,12 @@ TEST_SUITE("cartesian_move") {
     }
 
     TEST_CASE("reachability propagates from the IK over the swept path") {
-        const auto                     jl = joint_limits<double>({500.0, 8.0}, {5000.0, 160.0});
-        const TrajectoryLimits<double> pl{300.0, 2000.0, 2000.0, 20000.0};
+        const auto               jl = joint_limits<double>({500.0, 8.0}, {5000.0, 160.0});
+        const AxisLimits<double> pl{300.0, 2000.0, 2000.0, 20000.0};
 
         // A path that leaves the r <= 100 workspace is refused, and holds its start.
         const LinearPath<double> outside({10.0, 0.0, 0.0}, {200.0, 0.0, 0.0});
-        const auto               mv_out = Trajectory{design::cartesian_move<128>(outside, polar_ik_bounded, outside.length(), pl, jl)};
+        const auto               mv_out = Trajectory{test::cartesian_move<128>(outside, polar_ik_bounded, outside.length(), pl, jl)};
         CHECK_FALSE(mv_out.valid());
         CHECK_FALSE(mv_out.profile().joints.reachable);
         CHECK(mv_out.eval(1.0)[0].position == 10.0);
@@ -214,7 +215,7 @@ TEST_SUITE("cartesian_move") {
 
         // A path that stays inside the workspace is reachable.
         const LinearPath<double> inside({10.0, 0.0, 0.0}, {80.0, 0.0, 0.0});
-        const auto               mv_in = Trajectory{design::cartesian_move<128>(inside, polar_ik_bounded, inside.length(), pl, jl)};
+        const auto               mv_in = Trajectory{test::cartesian_move<128>(inside, polar_ik_bounded, inside.length(), pl, jl)};
         CHECK(mv_in.valid());
         CHECK(mv_in.profile().joints.reachable);
     }
@@ -246,7 +247,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{50.0, -30.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({120.0, 120.0}, {2000.0, 2000.0});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
         REQUIRE(mv.valid());
 
         const auto s0 = mv.eval(0.0);
@@ -266,7 +267,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{60.0, 35.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({120.0, 5.0}, {2000.0, 80.0});
-        const auto               mv = Trajectory{design::cartesian_move<128>(path, polar_ik, path.length(), TrajectoryLimits<double>{200.0, 1200.0, 1200.0, 15000.0}, jl)};
+        const auto               mv = Trajectory{test::cartesian_move<128>(path, polar_ik, path.length(), AxisLimits<double>{200.0, 1200.0, 1200.0, 15000.0}, jl)};
         REQUIRE(mv.valid());
         const double h = 1e-6;
         for (int k = 1; k < 40; ++k) {
@@ -288,7 +289,7 @@ TEST_SUITE("cartesian_move") {
         const Vec3<double>       B{40.0, 30.0, 0.0};
         const LinearPath<double> path(A, B);
         const auto               jl = joint_limits<double>({120.0, 120.0}, {2000.0, 2000.0});
-        auto                     mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
+        auto                     mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
         REQUIRE(mv.valid());
         const double D = mv.duration();
 
@@ -331,7 +332,7 @@ TEST_SUITE("cartesian_move") {
             }
         };
         const auto jl = joint_limits<float>({1.0F}, {2.0F});
-        const auto mv = Trajectory{design::cartesian_move<128>(PathF{}, IkF{}, 2.0F, TrajectoryLimits<float>{1.0F, 2.0F, 2.0F, 20.0F}, jl)};
+        const auto mv = Trajectory{test::cartesian_move<128>(PathF{}, IkF{}, 2.0F, AxisLimits<float>{1.0F, 2.0F, 2.0F, 20.0F}, jl)};
         REQUIRE(mv.valid());
         CHECK(mv.profile().scale == doctest::Approx(1.0F).epsilon(1e-3)); // the joint is the path
         float worst_a = 0.0F;
@@ -356,7 +357,7 @@ TEST_SUITE("cartesian_move") {
             const auto        path = [&](T s) { return Vec3<T>{amp[0] * damp::sin(freq[0] * s), amp[1] * damp::cos(freq[1] * s), T{0}}; };
             const auto        ik = [](const Vec3<T>& p) { return kinematics::JointSolution<2, T>{damp::array<T, 2>{p[0], p[1]}, kReached}; };
             const auto        lim = joint_limits<T>({uniform(0.2, 1.0), uniform(0.2, 1.0)}, {uniform(0.2, 4.0), uniform(0.2, 4.0)});
-            const Trajectory  mv{design::cartesian_move<64>(path, ik, T{2}, TrajectoryLimits<T>{T{4}, T{20}, T{20}, T{200}}, lim)};
+            const Trajectory  mv{test::cartesian_move<64>(path, ik, T{2}, AxisLimits<T>{T{4}, T{20}, T{20}, T{200}}, lim)};
             REQUIRE(mv.valid());
             const auto use = damp::test::limit_use(mv, lim, 1789);
             used = std::max({used, use.velocity, use.acceleration});
@@ -367,11 +368,11 @@ TEST_SUITE("cartesian_move") {
     }
 
     TEST_CASE("a failed move holds the path start") {
-        const Vec3<double>                             A{10.0, 5.0, 0.0};
-        const Vec3<double>                             B{40.0, 30.0, 0.0};
-        const LinearPath<double>                       path(A, B);
-        const damp::array<TrajectoryLimits<double>, 2> jl{}; // no limits
-        const auto                                     mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), TrajectoryLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
+        const Vec3<double>           A{10.0, 5.0, 0.0};
+        const Vec3<double>           B{40.0, 30.0, 0.0};
+        const LinearPath<double>     path(A, B);
+        const design::JointLimits<2> jl{}; // no limits
+        const auto                   mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), AxisLimits<double>{200.0, 800.0, 800.0, 8000.0}, jl)};
         CHECK_FALSE(mv.valid());
         const auto q0 = corexy_ik(A);
         const auto st = mv.eval(0.5);
@@ -380,24 +381,24 @@ TEST_SUITE("cartesian_move") {
     }
 
     TEST_CASE("what is not finite is refused, and an IK that returns it reaches nothing") {
-        const double                   nan = damp::test::runtime_nan<double>();
-        const double                   inf = damp::test::runtime_inf<double>();
-        const LinearPath<double>       path({0.0, 0.0, 0.0}, {40.0, 30.0, 0.0});
-        const TrajectoryLimits<double> pl{200.0, 800.0, 800.0, 8000.0};
-        const auto                     jl = joint_limits<double>({120.0, 120.0}, {2000.0, 2000.0});
+        const double             nan = damp::test::runtime_nan<double>();
+        const double             inf = damp::test::runtime_inf<double>();
+        const LinearPath<double> path({0.0, 0.0, 0.0}, {40.0, 30.0, 0.0});
+        const AxisLimits<double> pl{200.0, 800.0, 800.0, 8000.0};
+        const auto               jl = joint_limits<double>({120.0, 120.0}, {2000.0, 2000.0});
         for (const double bad : {nan, inf, -inf}) {
             auto l = jl;
-            l[1].max_velocity = bad;
-            CHECK_FALSE(Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), pl, l)}.valid());
-            CHECK_FALSE(Trajectory{design::cartesian_move<128>(path, corexy_ik, bad, pl, jl)}.valid());
+            l.velocity[1] = bad;
+            CHECK_FALSE(Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), pl, l)}.valid());
+            CHECK_FALSE(Trajectory{test::cartesian_move<128>(path, corexy_ik, bad, pl, jl)}.valid());
             const auto broken = [bad](const Vec3<double>& p) {
                 return kinematics::JointSolution<2, double>{damp::array<double, 2>{p[0], (p[0] > 20.0) ? bad : p[1]}, kReached};
             };
-            const auto mv = Trajectory{design::cartesian_move<128>(path, broken, path.length(), pl, jl)};
+            const auto mv = Trajectory{test::cartesian_move<128>(path, broken, path.length(), pl, jl)};
             CHECK_FALSE(mv.valid());
             CHECK_FALSE(mv.profile().joints.reachable);
         }
-        auto mv = Trajectory{design::cartesian_move<128>(path, corexy_ik, path.length(), pl, jl)};
+        auto mv = Trajectory{test::cartesian_move<128>(path, corexy_ik, path.length(), pl, jl)};
         (void)mv.step(nan);
         (void)mv.step(inf);
         CHECK(mv.time() == 0.0);
@@ -407,8 +408,8 @@ TEST_SUITE("cartesian_move") {
         const auto ik = [](const Vec3<T>& p) { return kinematics::JointSolution<3, T>{damp::array<T, 3>{p[0], p[1], p[2]}, kReached}; };
         const auto jl = joint_limits<T>({T{1}, T{1}, T{1}}, {T{100}, T{100}, T{100}});
 
-        const TrajectoryLimits<T> pl{T{1}, T{4}, T{4}, T{40}};
-        std::mt19937              gen{618};
+        const AxisLimits<T> pl{T{1}, T{4}, T{4}, T{40}};
+        std::mt19937        gen{618};
 
         std::uniform_real_distribution<double> coordinate{-2.0, 2.0};
         for (int i = 0; i < 200; ++i) {
@@ -421,7 +422,7 @@ TEST_SUITE("cartesian_move") {
             }
             const LinearPath<T> path(from, to);
             const Vec3<T>       tip = path(path.length());
-            const auto          mv = Trajectory{design::cartesian_move<8>(path, ik, path.length(), pl, jl)};
+            const auto          mv = Trajectory{test::cartesian_move<8>(path, ik, path.length(), pl, jl)};
             REQUIRE(mv.valid());
             const auto last = mv.eval(mv.duration());
             const auto first = mv.eval(T{0});
@@ -437,10 +438,10 @@ TEST_SUITE("cartesian_move") {
         // t/K at the end may round below the nominal duration, where the profile still decelerates.
         const auto ik = [](const Vec3<float>& p) { return kinematics::JointSolution<1, float>{damp::array<float, 1>{p[0]}, kReached}; };
         for (int i = 1; i < 200; ++i) {
-            const LinearPath<float>       path({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
-            const TrajectoryLimits<float> pl{1.0f, 4.0f, 4.0f, 40.0f};
-            const auto                    jl = joint_limits<float>({0.9f / (1.0f + (0.01f * static_cast<float>(i)))}, {100.0f});
-            const auto                    mv = Trajectory{design::cartesian_move<32>(path, ik, path.length(), pl, jl)};
+            const LinearPath<float> path({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+            const AxisLimits<float> pl{1.0f, 4.0f, 4.0f, 40.0f};
+            const auto              jl = joint_limits<float>({0.9f / (1.0f + (0.01f * static_cast<float>(i)))}, {100.0f});
+            const auto              mv = Trajectory{test::cartesian_move<32>(path, ik, path.length(), pl, jl)};
             REQUIRE(mv.valid());
             CAPTURE(i);
             CHECK(mv.eval(mv.duration())[0].velocity == 0.0f);

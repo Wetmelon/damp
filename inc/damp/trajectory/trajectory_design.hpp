@@ -14,6 +14,7 @@
 #include "damp/design/options.hpp"
 #include "damp/trajectory/detail/move_design.hpp"
 #include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
+#include "damp/trajectory/move_limits.hpp"       // IWYU pragma: export
 #include "damp/trajectory/polynomial.hpp"        // IWYU pragma: export
 #include "damp/trajectory/scurve.hpp"            // IWYU pragma: export
 #include "damp/trajectory/spline.hpp"            // IWYU pragma: export
@@ -91,85 +92,6 @@ template<typename P, typename... Rest>
 Waypoints(P, Rest...) -> Waypoints<1 + sizeof...(Rest), P>;
 template<typename P, size_t N>
 Waypoints(damp::array<P, N>) -> Waypoints<N, P>;
-
-/**
- * @brief Limits the velocity of a move, |v| ≤ max.
- *
- * On several axes a number limits the speed along the line, so it needs axes of one unit, as X, Y, and Z are. A ColVec
- * limits each axis, and is what axes of different units need, or an axis slower than the others.
- *
- * @tparam L A number or a ColVec, deduced
- */
-template<typename L = double>
-struct VelocityLimit {
-    using option_kind = kind::VelocityLimit; ///< Design option kind
-
-    L max{}; ///< Greatest |v| [LU/s], > 0
-};
-
-/**
- * @brief Limits the acceleration of a move, |a| ≤ max, where it speeds up, and where it slows down unless a DecelerationLimit is there.
- *
- * With a VelocityLimit it gives a trapezoidal move, whose acceleration steps. A JerkLimit takes the step out.
- *
- * @tparam L A number or a ColVec, as the VelocityLimit's
- */
-template<typename L = double>
-struct AccelerationLimit {
-    using option_kind = kind::AccelerationLimit; ///< Design option kind
-
-    L max{}; ///< Greatest |a| [LU/s²], > 0
-};
-
-/**
- * @brief Limits the acceleration where a move slows down, for an axis that brakes harder or softer than it speeds up.
- *
- * It goes by whether the speed falls, and not by the sign of the acceleration, so it is the same limit in both directions.
- *
- * @tparam L A number or a ColVec, as the VelocityLimit's
- */
-template<typename L = double>
-struct DecelerationLimit {
-    using option_kind = kind::DecelerationLimit; ///< Design option kind
-
-    L max{}; ///< Greatest |a| while the speed falls [LU/s²], > 0
-};
-
-/**
- * @brief Limits the jerk of a move, |j| ≤ max, which makes it an S-curve.
- *
- * The acceleration then ramps, and the machine is excited less than by a trapezoidal move's steps.
- *
- * @tparam L A number or a ColVec, as the VelocityLimit's
- */
-template<typename L = double>
-struct JerkLimit {
-    using option_kind = kind::JerkLimit; ///< Design option kind
-
-    L max{}; ///< Greatest |j| [LU/s³], > 0
-};
-
-/**
- * @brief Smooths an S-curve further, by limiting its snap, the rate of its jerk, which otherwise steps.
- *
- * Most machines do not need it. Start with a JerkLimit, and if the machine still rings try design::input_shaper first, which
- * takes out the frequency that it rings at.
- *
- * It is not like the other limits:
- * - It smooths the move, and does not find the fastest one. The move is the average of an S-curve over a short window, within
- *   about 5 % of the usual snap-limited profile's time.
- * - It is slow to plan, 17 to 34 times the work of an S-curve. Make the move `constexpr`, or plan it at start-up, and
- *   not on a tick.
- * - It takes a new target only at rest or at a steady speed, and refuses a start that speeds up or slows down.
- *
- * @tparam L A number or a ColVec, as the VelocityLimit's
- */
-template<typename L = double>
-struct SnapLimit {
-    using option_kind = kind::SnapLimit; ///< Design option kind
-
-    L max{}; ///< Greatest |snap| [LU/s⁴], > 0
-};
 
 /**
  * @brief Sets when a move passes each of its Waypoints and arrives at its end, in place of limits.

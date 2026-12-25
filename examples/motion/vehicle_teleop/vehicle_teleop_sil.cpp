@@ -36,14 +36,13 @@ struct Use {
     float jerk = 0.0F;
 
     void add(float velocity_before, const trajectory::JerkLimitedAxis<float>& axis) {
-        const auto  lim = axis.limits();
         const float a = axis.state().acceleration;
         if (velocity_before * a < 0.0F) {
-            deceleration = damp::max(deceleration, damp::abs(a) / lim.max_deceleration);
+            deceleration = damp::max(deceleration, damp::abs(a) / axis.deceleration_limit().max);
         } else {
-            acceleration = damp::max(acceleration, damp::abs(a) / lim.max_acceleration);
+            acceleration = damp::max(acceleration, damp::abs(a) / axis.acceleration_limit().max);
         }
-        jerk = damp::max(jerk, damp::abs(axis.last_jerk()) / lim.max_jerk);
+        jerk = damp::max(jerk, damp::abs(axis.last_jerk()) / axis.jerk_limit().max);
     }
 
     [[nodiscard]] bool within() const { return damp::max(damp::max(acceleration, deceleration), jerk) <= 1.0F + 1e-4F; }

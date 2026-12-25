@@ -21,6 +21,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 
 namespace {
 
@@ -44,7 +45,7 @@ struct StepAudit {
     double drift{0.0};    // |Δvelocity − acceleration·Ts| in ulps of the velocity
     double velocity{0.0}; // |velocity| against max_velocity
 
-    void step(const AxisState<T>& before, const AxisState<T>& after, const TrajectoryLimits<T>& lim, T Ts_) {
+    void step(const AxisState<T>& before, const AxisState<T>& after, const AxisLimits<T>& lim, T Ts_) {
         volatile T   reads[4] = {before.velocity, before.acceleration, after.velocity, after.acceleration};
         const double v0 = static_cast<double>(reads[0]);
         const double a0 = static_cast<double>(reads[1]);
@@ -63,8 +64,18 @@ struct StepAudit {
 
 // Limits that are the same speeding up and slowing down.
 template<typename T>
-constexpr TrajectoryLimits<T> symmetric(T velocity, T acceleration, T jerk) {
+constexpr AxisLimits<T> symmetric(T velocity, T acceleration, T jerk) {
     return {.max_velocity = velocity, .max_acceleration = acceleration, .max_deceleration = acceleration, .max_jerk = jerk};
+}
+
+// An axis under four limits, and those limits put on one that runs.
+template<typename T>
+[[nodiscard]] constexpr JerkLimitedAxis<T> axis_with(const AxisLimits<T>& lim, T dt, const AxisGains<damp::type_identity_t<T>>& gains) {
+    return {dt, gains, design::VelocityLimit{lim.max_velocity}, design::AccelerationLimit{lim.max_acceleration}, design::DecelerationLimit{lim.max_deceleration}, design::JerkLimit{lim.max_jerk}};
+}
+template<typename T>
+[[nodiscard]] constexpr bool set_limits(JerkLimitedAxis<T>& axis, const AxisLimits<T>& lim) {
+    return axis.set_limits(design::VelocityLimit{lim.max_velocity}, design::AccelerationLimit{lim.max_acceleration}, design::DecelerationLimit{lim.max_deceleration}, design::JerkLimit{lim.max_jerk});
 }
 
 } // namespace
@@ -89,14 +100,14 @@ TEST_SUITE("Online OTG") {
             const double n_gain = rng.log_between(2.0, 200.0);                            // ticks in a time constant of the approach
             const double accel = vmax / (dt * n_speed);
 
-            const TrajectoryLimits<T> lim{
+            const AxisLimits<T> lim{
                 .max_velocity = static_cast<T>(vmax),
                 .max_acceleration = static_cast<T>(accel),
                 .max_deceleration = static_cast<T>(accel * rng.log_between(0.3, 3.0)),
                 .max_jerk = static_cast<T>(accel / (dt * n_jerk)),
             };
             const AxisGains<T> gains{.bandwidth = static_cast<T>(1.0 / (dt * n_gain)), .min_deceleration = static_cast<T>((axis_k % 3 == 0) ? 0.2 * accel : 0.0)};
-            JerkLimitedAxis    axis{lim, static_cast<T>(dt), gains};
+            JerkLimitedAxis    axis{axis_with(lim, static_cast<T>(dt), gains)};
             REQUIRE(axis.valid());
             REQUIRE(axis.reset({.velocity = static_cast<T>(rng.between(-0.9, 0.9) * vmax)}));
             StepAudit<T> audit{};
@@ -139,13 +150,13 @@ TEST_SUITE("Online OTG") {
         StepAudit<T> audit{};
         double       worst_value = 0.0;
         for (int axis_k = 0; axis_k < 100; ++axis_k) {
-            const TrajectoryLimits<T> lim{
+            const AxisLimits<T> lim{
                 .max_velocity = T{1},
                 .max_acceleration = static_cast<T>(rng.log_between(2.0, 50.0)),
                 .max_deceleration = static_cast<T>(rng.log_between(2.0, 50.0)),
                 .max_jerk = static_cast<T>(rng.log_between(50.0, 5000.0)),
             };
-            JerkLimitedAxis axis{lim, dt, {.bandwidth = T{10}}};
+            JerkLimitedAxis axis{axis_with(lim, dt, {.bandwidth = T{10}})};
             REQUIRE(axis.valid());
             T jerk{0};
             for (int k = 0; k < 3000; ++k) {
@@ -169,12 +180,12 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE_TEMPLATE("a velocity limit lowered while the axis speeds up is met under the jerk cap", T, float, double) {
-        TrajectoryLimits<T> lim = symmetric(T{2}, T{4}, T{40});
-        const T             dt = static_cast<T>(1e-3);
-        JerkLimitedAxis     axis{lim, dt, {.bandwidth = T{5}}};
+        AxisLimits<T>   lim = symmetric(T{2}, T{4}, T{40});
+        const T         dt = static_cast<T>(1e-3);
+        JerkLimitedAxis axis{axis_with(lim, dt, {.bandwidth = T{5}})};
         REQUIRE(axis.reset({.velocity = T{1}, .acceleration = T{3}})); // unloading the acceleration takes 3²/(2·40) = 0.11 more
         lim.max_velocity = static_cast<T>(0.5);
-        REQUIRE(axis.set_limits(lim));
+        REQUIRE(set_limits(axis, lim));
         StepAudit<T> audit{};
         double       peak = 0.0;
         for (int k = 0; k < 4000; ++k) {
@@ -191,11 +202,11 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE_TEMPLATE("a small step on a large value lands, where a tick moves it by less than an ulp", T, float, double) {
-        const TrajectoryLimits<T> lim = symmetric(T{1000}, T{2}, T{20});
+        const AxisLimits<T> lim = symmetric(T{1000}, T{2}, T{20});
         for (const double period : {1e-3, 1e-4, 1e-5}) {
             CAPTURE(period);
             const T         dt = static_cast<T>(period);
-            JerkLimitedAxis axis{lim, dt, {.bandwidth = T{3}}};
+            JerkLimitedAxis axis{axis_with(lim, dt, {.bandwidth = T{3}})};
             REQUIRE(axis.reset({.velocity = T{1000}}));
             const T      target = static_cast<T>(999.95);
             StepAudit<T> audit{};
@@ -217,7 +228,7 @@ TEST_SUITE("Online OTG") {
         const double scales[3] = {1e-3, 1.0, 1e3};
         for (int i = 0; i < 3; ++i) {
             const double    sc = scales[i];
-            JerkLimitedAxis axis{symmetric(1.0 * sc, 2.0 * sc, 20.0 * sc), 1e-3, {.bandwidth = 5.0}};
+            JerkLimitedAxis axis{axis_with(symmetric(1.0 * sc, 2.0 * sc, 20.0 * sc), 1e-3, {.bandwidth = 5.0})};
             double          worst = 0.0;
             double          prev = 0.0;
             for (int k = 0; k < 2000; ++k) {
@@ -233,8 +244,8 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE("a lowered cap is ramped down to under the jerk limit, not stepped onto") {
-        TrajectoryLimits<float> lim = symmetric(2.0f, 4.0f, 40.0f);
-        JerkLimitedAxis         axis{lim, 1e-3f, {.bandwidth = 5.0f}};
+        AxisLimits<float> lim = symmetric(2.0f, 4.0f, 40.0f);
+        JerkLimitedAxis   axis{axis_with(lim, 1e-3f, {.bandwidth = 5.0f})};
         for (int k = 0; k < 4000; ++k) {
             (void)axis.step(5.0f); // beyond the cap: lands on it
         }
@@ -242,7 +253,7 @@ TEST_SUITE("Online OTG") {
         CHECK(axis.state().acceleration == 0.0f);
 
         lim.max_velocity = 0.5f;
-        REQUIRE(axis.set_limits(lim));
+        REQUIRE(set_limits(axis, lim));
         float prev = axis.state().velocity;
         for (int k = 0; k < 4000; ++k) {
             const float v = axis.step(2.0f);
@@ -255,10 +266,10 @@ TEST_SUITE("Online OTG") {
 
     TEST_CASE("braking and reversing keep their own limits, in either direction") {
         // Brakes at 4 and speeds up at 1: the reversal unloads the braking before zero.
-        const TrajectoryLimits<double> lim{.max_velocity = 1.0, .max_acceleration = 1.0, .max_deceleration = 4.0, .max_jerk = 50.0};
+        const AxisLimits<double> lim{.max_velocity = 1.0, .max_acceleration = 1.0, .max_deceleration = 4.0, .max_jerk = 50.0};
         for (const double way : {1.0, -1.0}) {
             CAPTURE(way);
-            JerkLimitedAxis axis{lim, 1e-3, {.bandwidth = 20.0}};
+            JerkLimitedAxis axis{axis_with(lim, 1e-3, {.bandwidth = 20.0})};
             REQUIRE(axis.reset({.velocity = way}));
             double braking = 0.0;
             double reversing = 0.0;
@@ -273,7 +284,7 @@ TEST_SUITE("Online OTG") {
             CHECK(axis.state().velocity == -way);
         }
         // A raw jerk keeps them too.
-        JerkLimitedAxis axis{lim, 1e-3, {.bandwidth = 20.0}};
+        JerkLimitedAxis axis{axis_with(lim, 1e-3, {.bandwidth = 20.0})};
         REQUIRE(axis.reset({.velocity = 1.0}));
         double reversing = 0.0;
         for (int k = 0; k < 3000; ++k) {
@@ -286,7 +297,7 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE("the axis follows its target as a lag of its bandwidth, where no limit holds it") {
-        JerkLimitedAxis axis{symmetric(1.0, 10.0, 1e6), 1e-3, {.bandwidth = 3.0}};
+        JerkLimitedAxis axis{axis_with(symmetric(1.0, 10.0, 1e6), 1e-3, {.bandwidth = 3.0})};
         (void)axis.step(1.0);
         CHECK(axis.state().acceleration == doctest::Approx(3.0).epsilon(1e-6));
         for (int k = 1; k < 1000; ++k) {
@@ -296,7 +307,7 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE("the least deceleration holds toward a stop only, and where it still stops on it") {
-        JerkLimitedAxis axis{symmetric(1.0, 3.0, 1e6), 1e-2, {.bandwidth = 3.0, .min_deceleration = 0.8}};
+        JerkLimitedAxis axis{axis_with(symmetric(1.0, 3.0, 1e6), 1e-2, {.bandwidth = 3.0, .min_deceleration = 0.8})};
         REQUIRE(axis.reset({.velocity = 0.2}));
         (void)axis.step(0.0); // the lag alone asks for 0.6
         CHECK(axis.state().acceleration == doctest::Approx(-0.8).epsilon(1e-9));
@@ -314,7 +325,7 @@ TEST_SUITE("Online OTG") {
     TEST_CASE("a stop unloads once, with no overshoot and no jerk the other way") {
         for (const double from : {1.0, -1.0}) {
             CAPTURE(from);
-            JerkLimitedAxis axis{symmetric(1.0, 3.0, 25.0), 1e-2, {.bandwidth = 3.0, .min_deceleration = 0.8}};
+            JerkLimitedAxis axis{axis_with(symmetric(1.0, 3.0, 25.0), 1e-2, {.bandwidth = 3.0, .min_deceleration = 0.8})};
             REQUIRE(axis.reset({.velocity = from}));
             bool   unloading = false;
             double jerk_back = 0.0;
@@ -334,9 +345,9 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE("an acceleration of your own lands on the target, and turns back from it under the limits") {
-        const TrajectoryLimits<double> lim = symmetric(1.0, 3.0, 25.0);
-        JerkLimitedAxis                lag{lim, 1e-2, {.bandwidth = 2.0}};
-        JerkLimitedAxis                own{lim, 1e-2, {.bandwidth = 50.0}};
+        const AxisLimits<double> lim = symmetric(1.0, 3.0, 25.0);
+        JerkLimitedAxis          lag{axis_with(lim, 1e-2, {.bandwidth = 2.0})};
+        JerkLimitedAxis          own{axis_with(lim, 1e-2, {.bandwidth = 50.0})};
         REQUIRE(lag.reset({.velocity = 0.5}));
         REQUIRE(own.reset({.velocity = 0.5}));
         (void)lag.step(0.0);
@@ -360,7 +371,7 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE("the override that leaves the axis slowest wins over the target, and no other does") {
-        JerkLimitedAxis axis{symmetric(1.0, 5.0, 100.0), 1e-3, {.bandwidth = 10.0}};
+        JerkLimitedAxis axis{axis_with(symmetric(1.0, 5.0, 100.0), 1e-3, {.bandwidth = 10.0})};
         for (int k = 0; k < 2000; ++k) {
             (void)axis.step(1.0);
         }
@@ -381,11 +392,11 @@ TEST_SUITE("Online OTG") {
     }
 
     TEST_CASE_TEMPLATE("what is not finite moves nothing, and what is out of range is refused", T, float, double) {
-        const T                   nan = damp::test::runtime_nan<T>();
-        const T                   inf = damp::test::runtime_inf<T>();
-        const T                   dt = static_cast<T>(1e-3);
-        const TrajectoryLimits<T> lim = symmetric(T{1}, T{2}, T{20});
-        JerkLimitedAxis           axis{lim, dt, {.bandwidth = T{5}}};
+        const T             nan = damp::test::runtime_nan<T>();
+        const T             inf = damp::test::runtime_inf<T>();
+        const T             dt = static_cast<T>(1e-3);
+        const AxisLimits<T> lim = symmetric(T{1}, T{2}, T{20});
+        JerkLimitedAxis     axis{axis_with(lim, dt, {.bandwidth = T{5}})};
         REQUIRE(axis.reset({.velocity = static_cast<T>(0.25), .acceleration = static_cast<T>(0.125)}));
         for (const T bad : {nan, inf, -inf}) {
             (void)axis.step(bad);
@@ -396,10 +407,10 @@ TEST_SUITE("Online OTG") {
             CHECK(axis.state().acceleration == static_cast<T>(0.125));
             CHECK_FALSE(axis.set_gains({.bandwidth = bad}));
             CHECK_FALSE(axis.set_gains({.bandwidth = T{1}, .min_deceleration = bad}));
-            TrajectoryLimits<T> l = lim;
+            AxisLimits<T> l = lim;
             l.max_jerk = bad;
-            CHECK_FALSE(axis.set_limits(l));
-            CHECK_FALSE(JerkLimitedAxis{lim, bad, {.bandwidth = T{5}}}.valid());
+            CHECK_FALSE(set_limits(axis, l));
+            CHECK_FALSE(axis_with(lim, bad, {.bandwidth = T{5}}).valid());
             JerkLimitedAxis<T> other = axis;
             CHECK_FALSE(other.reset({.velocity = bad}));
             CHECK(other.state().velocity == static_cast<T>(0.25));
@@ -408,34 +419,56 @@ TEST_SUITE("Online OTG") {
         CHECK_FALSE(axis.set_gains({}));
         CHECK_FALSE(axis.set_gains({.bandwidth = T{-1}}));
         CHECK(axis.gains().bandwidth == T{5});
-        CHECK(axis.limits().max_jerk == lim.max_jerk);
+        CHECK(axis.jerk_limit().max == lim.max_jerk);
 
         (void)axis.step(T{1}, damp::array<T, 2>{nan, T{-20}}); // the candidate that is finite wins
         CHECK(axis.override_active());
         CHECK(damp::isfinite(axis.state().velocity));
 
-        // A limit left out is refused, and the axis holds until it has all four.
-        JerkLimitedAxis unlimited{TrajectoryLimits<T>{.max_velocity = T{1}, .max_acceleration = T{2}, .max_jerk = T{20}}, dt, {.bandwidth = T{5}}};
+        // A limit of 0 is refused, and the axis holds until each is above it.
+        JerkLimitedAxis unlimited{axis_with(symmetric(T{1}, T{2}, T{0}), dt, {.bandwidth = T{5}})};
         CHECK_FALSE(unlimited.valid());
         CHECK(unlimited.step(T{1}) == T{0});
-        CHECK(unlimited.set_limits(lim));
+        CHECK(unlimited.set_limits(design::JerkLimit{T{20}}));
         CHECK(unlimited.valid());
         CHECK(unlimited.step(T{1}) > T{0});
-        JerkLimitedAxis no_gain{lim, dt, AxisGains<T>{}};
+        JerkLimitedAxis no_gain{axis_with(lim, dt, AxisGains<T>{})};
         CHECK_FALSE(no_gain.valid());
         CHECK(no_gain.set_gains({.bandwidth = T{5}}));
         CHECK(no_gain.valid());
     }
 
+    TEST_CASE("set_limits keeps the limits left out, and an axis without a DecelerationLimit brakes at its AccelerationLimit") {
+        JerkLimitedAxis axis{1e-3f, {.bandwidth = 5.0f}, design::JerkLimit{20.0}, design::VelocityLimit{1.0}, design::AccelerationLimit{2}}; // in any order, of any number type
+        REQUIRE(axis.valid());
+        CHECK(axis.deceleration_limit().max == 2.0f);
+        REQUIRE(axis.set_limits(design::AccelerationLimit{1.0f}));
+        CHECK(axis.deceleration_limit().max == 1.0f);
+        CHECK(axis.velocity_limit().max == 1.0f);
+        CHECK(axis.jerk_limit().max == 20.0f);
+
+        // With one of its own, the two are apart from then on.
+        REQUIRE(axis.set_limits(axis.velocity_limit(), design::DecelerationLimit{4.0f}));
+        REQUIRE(axis.set_limits(design::AccelerationLimit{3.0f}));
+        CHECK(axis.acceleration_limit().max == 3.0f);
+        CHECK(axis.deceleration_limit().max == 4.0f);
+
+        // One that is refused changes none of them.
+        CHECK_FALSE(axis.set_limits(design::VelocityLimit{0.5f}, design::JerkLimit{-1.0f}));
+        CHECK(axis.velocity_limit().max == 1.0f);
+        CHECK(axis.jerk_limit().max == 20.0f);
+        CHECK(axis.valid());
+    }
+
     TEST_CASE("an axis is built at compile time") {
-        constexpr JerkLimitedAxis axis{symmetric(1.0f, 2.0f, 20.0f), 1e-3f, {.bandwidth = 5.0f}};
+        constexpr JerkLimitedAxis axis{axis_with(symmetric(1.0f, 2.0f, 20.0f), 1e-3f, {.bandwidth = 5.0f})};
         static_assert(axis.valid() && axis.state().velocity == 0.0f && axis.sample_time() == 1e-3f);
     }
 
     TEST_CASE("JerkLimitedAxis ticks in a constant expression, toward a velocity, on an acceleration, and on a jerk") {
         static_assert([] {
-            const TrajectoryLimits<double> lim = symmetric(1.0, 2.0, 20.0);
-            JerkLimitedAxis                axis{lim, 0.01, {.bandwidth = 5.0}};
+            const AxisLimits<double> lim = symmetric(1.0, 2.0, 20.0);
+            JerkLimitedAxis          axis{axis_with(lim, 0.01, {.bandwidth = 5.0})};
             for (int k = 0; k < 300; ++k) {
                 static_cast<void>(axis.step(0.5));
             }

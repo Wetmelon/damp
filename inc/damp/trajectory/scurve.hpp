@@ -18,6 +18,7 @@
 #include "damp/detail/segment.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
+#include "damp/trajectory/detail/axis_limits.hpp"
 #include "damp/trajectory/detail/profile_rules.hpp"
 #include "damp/trajectory/detail/scurve_average.hpp"
 #include "damp/trajectory/detail/scurve_move.hpp"
@@ -254,7 +255,7 @@ struct ScurveProblem {
 /** @brief The move between two states, or why there is none to plan. */
 template<typename T>
 [[nodiscard]] constexpr ScurveProblem<T>
-scurve_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
+scurve_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const AxisLimits<T>& limits) {
     ScurveProblem<T> problem{};
     const T          h = end.position - start.position;
     if (!limits.valid_jerk_limited() || !holds_boundary<3>(start) || !holds_boundary<3>(end) || !damp::isfinite(h)) {
@@ -292,7 +293,7 @@ constexpr ScurveResult<T> unplanned_scurve(const MoveEnd<T>& start, const MoveEn
 
 /** @brief Lays the phases out in @p prof and certifies them: the integrated state lands on the target, to the rounding that formed it. */
 template<typename T, size_t N>
-constexpr void plan_phases(ScurveResult<T>& prof, const damp::array<ScurvePhase<T>, N>& phases, const trajectory::TrajectoryLimits<T>& limits) {
+constexpr void plan_phases(ScurveResult<T>& prof, const damp::array<ScurvePhase<T>, N>& phases, const AxisLimits<T>& limits) {
     const T    J = limits.max_jerk;
     const auto at_end = lay_out(prof, phases, J);
 
@@ -311,7 +312,7 @@ constexpr void plan_phases(ScurveResult<T>& prof, const damp::array<ScurvePhase<
 
 /** @brief Whether every phase of @p prof starts within its limits, or within what its start leaves no choice of. */
 template<typename T>
-[[nodiscard]] constexpr bool keeps(const ScurveResult<T>& prof, const trajectory::TrajectoryLimits<T>& limits) {
+[[nodiscard]] constexpr bool keeps(const ScurveResult<T>& prof, const AxisLimits<T>& limits) {
     const T slack = T{1} + damp::sqrt(damp::eps<T>());
     const T a = damp::abs(prof.start_acceleration);
     const T speed = damp::max(limits.max_velocity, damp::abs(prof.start_velocity) + (static_cast<T>(0.5) * a * (a / limits.max_jerk)));
@@ -363,9 +364,9 @@ template<typename T>
  */
 template<typename T = double>
 constexpr ScurveResult<T> scurve(
-    const MoveEnd<T>&                      start,
-    const MoveEnd<T>&                      end,
-    const trajectory::TrajectoryLimits<T>& limits
+    const MoveEnd<T>&    start,
+    const MoveEnd<T>&    end,
+    const AxisLimits<T>& limits
 ) {
     ScurveResult<T> prof = detail::unplanned_scurve(start, end);
     const auto      problem = detail::scurve_problem(start, end, limits);
@@ -401,9 +402,9 @@ constexpr ScurveResult<T> scurve(
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
 constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
-    const damp::array<MoveEnd<T>, NAxes>&                      starts,
-    const damp::array<MoveEnd<T>, NAxes>&                      targets,
-    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>& limits
+    const damp::array<MoveEnd<T>, NAxes>&    starts,
+    const damp::array<MoveEnd<T>, NAxes>&    targets,
+    const damp::array<AxisLimits<T>, NAxes>& limits
 ) {
     damp::array<ScurveResult<T>, NAxes>          axes{};
     damp::array<detail::ScurveProblem<T>, NAxes> problems{};
@@ -419,7 +420,7 @@ constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
 
 /** @brief Whether the phases of @p prof end at its target at rest, and keep the limits at each phase's start, to rounding. */
 template<typename T>
-[[nodiscard]] constexpr bool holds_average(const SnapLimitedResult<T>& prof, const damp::optional<TrajectoryState<T>>& at_end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+[[nodiscard]] constexpr bool holds_average(const SnapLimitedResult<T>& prof, const damp::optional<TrajectoryState<T>>& at_end, const AxisLimits<T>& limits, T max_snap) {
     if (!at_end || !damp::isfinite(prof.duration)) {
         return false;
     }
@@ -460,7 +461,7 @@ template<typename T>
  * @see "FIR filters for online trajectory planning with time- and frequency-domain specifications" (Biagiotti & Melchiorri, 2012), the average of an S-curve as a snap-limited move
  */
 template<typename T>
-constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveEnd<T>& end, const AxisLimits<T>& limits, T max_snap) {
     SnapLimitedResult<T> prof{};
     prof.start_position = start.position;
     prof.start_velocity = start.velocity;
@@ -478,9 +479,9 @@ constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveE
     }
 
     const T    half = static_cast<T>(0.5);
-    const auto shortest = [&](const trajectory::TrajectoryLimits<T>& kept) {
+    const auto shortest = [&](const AxisLimits<T>& kept) {
         const auto plan = [&](T jerk, T window) {
-            trajectory::TrajectoryLimits<T> with = kept;
+            AxisLimits<T> with = kept;
             with.max_jerk = jerk;
             const T late = half * window * start.velocity;
             const T early = half * window * end.velocity;
@@ -494,7 +495,7 @@ constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveE
     };
     auto averaged = shortest(limits);
     if (averaged.reverses && damp::abs(limits.max_acceleration - limits.max_deceleration) > T{0}) {
-        trajectory::TrajectoryLimits<T> lower = limits;
+        AxisLimits<T> lower = limits;
         lower.max_acceleration = damp::min(limits.max_acceleration, limits.max_deceleration);
         lower.max_deceleration = lower.max_acceleration;
         averaged = shortest(lower);

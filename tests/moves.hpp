@@ -26,21 +26,21 @@ using design::detail::trapezoidal;
 
 /// From rest to rest, in the least time.
 template<typename T>
-[[nodiscard]] constexpr design::TrapezoidalResult<T> trapezoidal(T from, T to, const trajectory::TrajectoryLimits<T>& lim) {
+[[nodiscard]] constexpr design::TrapezoidalResult<T> trapezoidal(T from, T to, const damp::detail::AxisLimits<T>& lim) {
     return design::trajectory(
         design::StartBoundary{from}, design::EndBoundary{to}, design::VelocityLimit{lim.max_velocity}, design::AccelerationLimit{lim.max_acceleration},
         design::DecelerationLimit{lim.max_deceleration}
     );
 }
 template<typename T>
-[[nodiscard]] constexpr design::ScurveResult<T> scurve(T from, T to, const trajectory::TrajectoryLimits<T>& lim) {
+[[nodiscard]] constexpr design::ScurveResult<T> scurve(T from, T to, const damp::detail::AxisLimits<T>& lim) {
     return design::trajectory(
         design::StartBoundary{from}, design::EndBoundary{to}, design::VelocityLimit{lim.max_velocity}, design::AccelerationLimit{lim.max_acceleration},
         design::DecelerationLimit{lim.max_deceleration}, design::JerkLimit{lim.max_jerk}
     );
 }
 template<typename T, typename S>
-[[nodiscard]] constexpr design::SnapLimitedResult<T> snap_limited(T from, T to, const trajectory::TrajectoryLimits<T>& lim, S max_snap) {
+[[nodiscard]] constexpr design::SnapLimitedResult<T> snap_limited(T from, T to, const damp::detail::AxisLimits<T>& lim, S max_snap) {
     return design::trajectory(
         design::StartBoundary{from}, design::EndBoundary{to}, design::VelocityLimit{lim.max_velocity}, design::AccelerationLimit{lim.max_acceleration},
         design::DecelerationLimit{lim.max_deceleration}, design::JerkLimit{lim.max_jerk}, design::SnapLimit{max_snap}

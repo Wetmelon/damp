@@ -14,11 +14,25 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/trajectory/detail/axis_limits.hpp"
+#include "damp/trajectory/move_limits.hpp"      // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
 
+namespace damp::detail {
+
+/** @brief The options a JerkLimitedAxis takes, in its constructor and in set_limits: its limits. */
+using jerk_limited_axis_options = option_set<kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit>;
+
+} // namespace damp::detail
+
 namespace damp::trajectory {
+
+namespace detail {
+using ::damp::detail::jerk_limited_axis_options;
+} // namespace detail
 
 /** @brief Holds an online axis's velocity and acceleration. */
 template<typename T = float>
@@ -53,8 +67,9 @@ struct AxisGains {
  * @brief Follows a moving velocity target on one axis, under velocity, acceleration, and jerk limits.
  *
  * @code
- * constexpr trajectory::TrajectoryLimits<float> kLimits{.max_velocity = 1.0f, .max_acceleration = 2.0f, .max_deceleration = 4.0f, .max_jerk = 20.0f};
- * static constinit trajectory::JerkLimitedAxis axis{kLimits, 1e-3f, {.bandwidth = 5.0f}};
+ * static constinit trajectory::JerkLimitedAxis axis{
+ *     1e-3f, {.bandwidth = 5.0f}, design::VelocityLimit{1.0f}, design::AccelerationLimit{2.0f}, design::DecelerationLimit{4.0f}, design::JerkLimit{20.0f}
+ * };
  * const float v = axis.step(stick); // every 1 ms: the velocity to command
  * @endcode
  *
@@ -69,9 +84,10 @@ struct AxisGains {
  * The first two also take override jerks, from a virtual wall, a tip-over guard, or a fault ramp: the one that
  * leaves the axis slowest wins over the target. All of them share the axis's one state, so none winds up.
  *
- * The axis stops on its target, and on ±max_velocity, without passing it wherever the limits leave the room.
- * `max_acceleration` holds where it speeds up and `max_deceleration` where it slows down, in either direction. An
- * axis outside a limit, which was lowered or which reset() put it past, comes back under it at `max_jerk`.
+ * Its limits are the options that design::trajectory takes, each a number. The axis stops on its target, and on ± the
+ * velocity limit, without passing it wherever the limits leave the room. The AccelerationLimit holds where it speeds up, and
+ * the DecelerationLimit where it slows down, in either direction. An axis outside a limit, which was lowered or which
+ * reset() put it past, comes back under it at the jerk limit.
  *
  * It is kinematics alone, with no mass and no force: a friction or a dead-zone inverse (toolbox/conditioning.hpp)
  * goes after it.
@@ -94,14 +110,21 @@ public:
      * What is out of range does not compile under constant evaluation; at run time it leaves the
      * axis not valid(), and every step holds its state.
      *
-     * @param limits Velocity, acceleration, deceleration, and jerk limits, all four
-     * @param Ts     Sample period [s]
-     * @param gains  How it goes to its target
+     * @param Ts    Sample period [s]
+     * @param gains How it goes to its target
+     * @param opts  Its limits, in any order: a design::VelocityLimit, a design::AccelerationLimit, and a design::JerkLimit, and a
+     *              design::DecelerationLimit where it brakes harder or softer than it speeds up
      */
-    constexpr JerkLimitedAxis(const TrajectoryLimits<T>& limits, T Ts, const AxisGains<T>& gains)
-        : limits_(limits), gains_(gains), k_(limits, Ts), Ts_(Ts) {
+    template<typename... Opts>
+    constexpr JerkLimitedAxis(T Ts, const AxisGains<T>& gains, const Opts&... opts)
+        : limits_(limits_from(detail::AxisLimits<T>{}, opts...)), gains_(gains), k_(limits_, Ts), Ts_(Ts) {
+        static_assert(
+            detail::jerk_limited<Opts...> || !Known::template known<Opts...>, // another option has its own message
+            "JerkLimitedAxis stops within its limits: give it a VelocityLimit, an AccelerationLimit, and a JerkLimit, and a DecelerationLimit where it brakes "
+            "harder or softer than it speeds up."
+        );
         valid_ = detail::design_runs(damp::finite_positive(Ts), design::DesignStatus::invalid_sample_time)
-              && detail::design_runs(k_.valid(limits) && gains.valid(), design::DesignStatus::invalid_parameter);
+              && detail::design_runs(k_.valid(limits_) && gains.valid(), design::DesignStatus::invalid_parameter);
     }
 
     /** @brief Returns true when the axis has limits, a period, and gains it can move with. */
@@ -114,15 +137,31 @@ public:
     [[nodiscard]] constexpr bool override_active() const { return override_active_; }
     /** @brief Returns the sample period [s]. */
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
-    /** @brief Returns the limits in use. */
-    [[nodiscard]] constexpr const TrajectoryLimits<T>& limits() const { return limits_; }
-    /** @brief Returns the gains in use. */
-    [[nodiscard]] constexpr const AxisGains<T>& gains() const { return gains_; }
 
     // ---- limits and gains ---------------------------------------------------------------
 
-    /** @brief Replaces the limits, false with nothing changed where one is not positive and finite. The axis comes under a lowered one at max_jerk. */
-    [[nodiscard]] constexpr bool set_limits(const TrajectoryLimits<T>& limits) {
+    /** @brief Returns the velocity limit in use. */
+    [[nodiscard]] constexpr design::VelocityLimit<T> velocity_limit() const { return {.max = limits_.max_velocity}; }
+    /** @brief Returns the acceleration limit in use. */
+    [[nodiscard]] constexpr design::AccelerationLimit<T> acceleration_limit() const { return {.max = limits_.max_acceleration}; }
+    /** @brief Returns the deceleration limit in use, the acceleration limit where none was given. */
+    [[nodiscard]] constexpr design::DecelerationLimit<T> deceleration_limit() const { return {.max = limits_.max_deceleration}; }
+    /** @brief Returns the jerk limit in use. */
+    [[nodiscard]] constexpr design::JerkLimit<T> jerk_limit() const { return {.max = limits_.max_jerk}; }
+    /** @brief Returns the gains in use. */
+    [[nodiscard]] constexpr const AxisGains<T>& gains() const { return gains_; }
+
+    /**
+     * @brief Replaces the limits given, and keeps the others. The axis comes under a lowered one at the jerk limit.
+     *
+     * An axis without a DecelerationLimit brakes at its AccelerationLimit, so a new AccelerationLimit is for both.
+     *
+     * @param opts The limits to replace, as the constructor takes them
+     * @return True when they are in force. False, with nothing changed, where one is not positive and finite.
+     */
+    template<typename... Opts>
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        const auto  limits = limits_from(limits_, opts...);
         const Steps k{limits, Ts_};
         if (!k.valid(limits)) {
             return false;
@@ -166,7 +205,7 @@ public:
     /**
      * @brief Runs one tick toward a target velocity.
      *
-     * A target beyond ±max_velocity is taken as the limit, and one that is not finite holds the axis.
+     * A target beyond ± the velocity limit is taken as the limit, and one that is not finite holds the axis.
      * @param target Target velocity [LU/s]
      * @return The velocity after the tick
      */
@@ -202,7 +241,7 @@ public:
      * @brief Runs one tick at an acceleration from a generator of your own, and lands on the target.
      *
      * The acceleration is held to the limits and to what still stops on the target, and away from
-     * it to what still stops on ±max_velocity. Within 0.01 % of max_velocity of the target the axis
+     * it to what still stops on ± the velocity limit. Within 0.01 % of that limit of the target the axis
      * lands whatever the acceleration is. One that is not finite, or such a target, holds the axis.
      *
      * @param acceleration Wanted acceleration [LU/s²]
@@ -224,7 +263,7 @@ public:
     }
 
     /**
-     * @brief Runs one tick at a jerk, held to the limits: it stops on ±max_velocity and on no target.
+     * @brief Runs one tick at a jerk, held to the limits: it stops on ± the velocity limit and on no target.
      *
      * A jerk that is not finite holds the axis.
      * @return The velocity after the tick
@@ -238,6 +277,21 @@ public:
     }
 
 private:
+    using Known = detail::jerk_limited_axis_options;
+
+    /** @brief @p limits with those among @p opts in place: another option, or a ColVec, does not compile. */
+    template<typename... Opts>
+    [[nodiscard]] static constexpr detail::AxisLimits<T> limits_from(const detail::AxisLimits<T>& limits, const Opts&... opts) {
+        Known::template check<Opts...>();
+        if constexpr (Known::template known<Opts...> && Known::template unique<Opts...>) {
+            static_assert(detail::number_limits<Opts...>, "JerkLimitedAxis is one axis, so each of its limits is a number: give each axis its own.");
+            if constexpr (detail::number_limits<Opts...>) {
+                return detail::limits_with(limits, opts...);
+            }
+        }
+        return limits;
+    }
+
     /** @brief What a tick reads of the limits and the period, computed where they are set. */
     struct Steps {
         T da{};       // the most the acceleration moves in a tick, max_jerk·Ts
@@ -247,7 +301,7 @@ private:
         T close{};    // the distance from the target within which the axis lands on it
         T rest{};     // a target this near 0 is 0, to rounding
 
-        constexpr Steps(const TrajectoryLimits<T>& limits, T Ts)
+        constexpr Steps(const detail::AxisLimits<T>& limits, T Ts)
             : da(limits.max_jerk * Ts), rate(T{1} / Ts), unload(T{8} * rate / da), close(static_cast<T>(1e-4) * limits.max_velocity), rest(T{64} * damp::numeric_limits<T>::epsilon() * limits.max_velocity) {
             // The ticks at max_acceleration, max_acceleration − da, … and down to 0, each times Ts.
             const T n = whole(limits.max_acceleration / da);
@@ -255,7 +309,7 @@ private:
         }
 
         /** @brief Whether the limits were in range, and what is stored of them finite. */
-        [[nodiscard]] constexpr bool valid(const TrajectoryLimits<T>& limits) const {
+        [[nodiscard]] constexpr bool valid(const detail::AxisLimits<T>& limits) const {
             return limits.valid_jerk_limited() && damp::finite_positive(da) && damp::finite_positive(rate) && damp::finite_positive(unload * limits.max_velocity) && damp::finite_positive(crossing);
         }
     };
@@ -382,14 +436,14 @@ private:
         return x_.velocity;
     }
 
-    AxisState<T>        x_{};
-    TrajectoryLimits<T> limits_{};
-    AxisGains<T>        gains_{};
-    Steps               k_;
-    T                   Ts_{};
-    T                   last_jerk_{T{0}};
-    bool                override_active_{false};
-    bool                valid_{false};
+    AxisState<T>          x_{};
+    detail::AxisLimits<T> limits_{};
+    AxisGains<T>          gains_{};
+    Steps                 k_;
+    T                     Ts_{};
+    T                     last_jerk_{T{0}};
+    bool                  override_active_{false};
+    bool                  valid_{false};
 };
 
 } // namespace damp::trajectory

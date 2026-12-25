@@ -14,10 +14,12 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/kinematics/solution.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/trajectory/move_limits.hpp"      // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
 
 namespace damp::trajectory {
@@ -227,7 +229,7 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
     using Joints = kinematics::JointSolution<NJoints, T>;
     static_assert(
         damp::convertible_to<decltype(ik(path(length))), Joints>,
-        "the inverse kinematics of a path planner returns a kinematics::JointSolution<NJoints, T>, one value for each of the joint limits and "
+        "the inverse kinematics of a path planner returns a kinematics::JointSolution<NJoints, T>, one value for each joint of the JointLimits and "
         "whether they answer it: every inverse() in damp/kinematics/ does, and your own returns {.values = {...}, .status = kinematics::SolutionStatus::ok}"
     );
     const auto solve = [&path, &ik](T s, damp::array<T, NJoints>& q) {
@@ -273,20 +275,29 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
     return p;
 }
 
-/** @brief Whether every joint's limits are positive and finite. */
-template<size_t NJoints, typename T>
-[[nodiscard]] constexpr bool valid_limits(const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& limits) {
-    bool ok = true;
-    for (const auto& joint : limits) {
-        ok = ok && joint.valid();
-    }
-    return ok;
+/** @brief A call limits the joints: a JointLimits is among @p Opts. */
+template<typename... Opts>
+inline constexpr bool joints_limited = option_count<kind::JointLimits, Opts...> > 0;
+
+/** @brief Refuses a call of design::cartesian_move or design::topp whose options @p Opts hold no JointLimits. */
+template<typename... Opts>
+consteval void refuse_unlimited_joints() {
+    static_assert(
+        joints_limited<Opts...>, "design::cartesian_move and design::topp keep each joint within its limits: give JointLimits{.velocity = {...}, .acceleration = {...}}, an entry per joint."
+    );
 }
 
-/** @brief The acceleration a planner holds a joint to in both directions: the lower of its two limits, as anywhere on a path it may speed up or slow down. */
-template<typename T>
-[[nodiscard]] constexpr T either_way(const trajectory::TrajectoryLimits<T>& joint) {
-    return damp::min(joint.max_acceleration, joint.max_deceleration);
+/** @brief The JointLimits among @p opts, in the move's scalar: each entry of any number type converts. */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr auto joint_limits(const Opts&... opts) {
+    const auto        given = the<kind::JointLimits>(opts...);
+    constexpr size_t  N = decltype(given)::joints;
+    JointLimits<N, T> limits{};
+    for (size_t j = 0; j < N; ++j) {
+        limits.velocity[j] = static_cast<T>(given.velocity[j]);
+        limits.acceleration[j] = static_cast<T>(given.acceleration[j]);
+    }
+    return limits;
 }
 
 } // namespace detail

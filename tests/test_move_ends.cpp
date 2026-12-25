@@ -22,6 +22,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 
 namespace {
 
@@ -124,8 +125,8 @@ void check_planners(const design::detail::MoveEnd<T>& start, const design::detai
         check_ends("quintic_spline", test::quintic_spline(times, points, from, to), start, end, T{1024});
     }
 
-    const T                   speed = (T{2} * damp::abs(end.position - start.position) / duration) + (T{2} * (damp::abs(start.velocity) + damp::abs(end.velocity)));
-    const TrajectoryLimits<T> limits{
+    const T             speed = (T{2} * damp::abs(end.position - start.position) / duration) + (T{2} * (damp::abs(start.velocity) + damp::abs(end.velocity)));
+    const AxisLimits<T> limits{
         .max_velocity = speed,
         .max_acceleration = T{8} * speed / duration,
         .max_deceleration = T{6} * speed / duration,
@@ -259,12 +260,12 @@ TEST_SUITE("Move ends") {
 
     TEST_CASE_TEMPLATE("a path's move holds the path's ends, at the speeds asked for", T, float, double) {
         using Two = TwoJoints<T>;
-        const TrajectoryLimits<T> feed{.max_velocity = T(1), .max_acceleration = T(10), .max_deceleration = T(10), .max_jerk = T(300)};
-        check_path_ends(design::cartesian_move<32>(&Two::path, &Two::ik, Two::kLength, feed, Two::limits()), T(0), T(0));
+        const AxisLimits<T> feed{.max_velocity = T(1), .max_acceleration = T(10), .max_deceleration = T(10), .max_jerk = T(300)};
+        check_path_ends(test::cartesian_move<32>(&Two::path, &Two::ik, Two::kLength, feed, Two::limits()), T(0), T(0));
         check_path_ends(design::topp<32>(&Two::path, &Two::ik, Two::kLength, Two::limits()), T(0), T(0));
         for (const T v : {T(0.1), T(0.23), T(0.37), T(1e-25)}) { // the last one's square is below what float holds
             CAPTURE(v);
-            check_path_ends(design::topp<32>(&Two::path, &Two::ik, Two::kLength, Two::limits(), {.start = v, .end = T(0.7) * v}), v, T(0.7) * v);
+            check_path_ends(design::topp<32>(&Two::path, &Two::ik, Two::kLength, Two::limits(), design::PathSpeeds{.start = v, .end = T(0.7) * v}), v, T(0.7) * v);
         }
     }
 
@@ -281,7 +282,7 @@ TEST_SUITE("Move ends") {
             const double                     v = std::pow(10.0, rnd(-3.0, 3.0));
             const double                     a = v * std::pow(10.0, rnd(-1.0, 2.0));
             const double                     x = rnd(-1.0, 1.0) * std::pow(10.0, rnd(-2.0, 3.0));
-            const TrajectoryLimits<T>        lim{T(v), T(a), T(a * rnd(0.4, 1.6)), T(a * std::pow(10.0, rnd(-1.0, 2.0)))};
+            const AxisLimits<T>              lim{T(v), T(a), T(a * rnd(0.4, 1.6)), T(a * std::pow(10.0, rnd(-1.0, 2.0)))};
             const T                          v0 = (i % 4 == 0) ? T(0) : ((i % 4 == 1) ? lim.max_velocity : T(v * rnd(-1.0, 1.0)));
             const T                          v1 = (i % 3 == 0) ? v0 : ((i % 3 == 1) ? T(0) : T(v * rnd(-1.0, 1.0)));
             const design::detail::MoveEnd<T> start{T(x), v0};
@@ -299,7 +300,7 @@ TEST_SUITE("Move ends") {
             // Beside a longer move, which it waits for
             const damp::array<design::detail::MoveEnd<T>, 2> starts{start, {}};
             const damp::array<design::detail::MoveEnd<T>, 2> ends{end, {T(v * v / a)}};
-            const damp::array<TrajectoryLimits<T>, 2>        limits{lim, lim};
+            const damp::array<AxisLimits<T>, 2>              limits{lim, lim};
             const auto                                       both = [&](const auto& s) { return arrived(s[0], ends[0]) && arrived(s[1], ends[1]); };
             CHECK(ends_at(test::trapezoidal(starts, ends, limits), both));
             CHECK(ends_at(test::scurve(starts, ends, limits), both));

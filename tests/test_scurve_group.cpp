@@ -29,6 +29,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 
 namespace {
 
@@ -50,7 +51,7 @@ template<size_t N, typename T>
 struct Axes {
     damp::array<design::detail::MoveEnd<T>, N> start{};
     damp::array<design::detail::MoveEnd<T>, N> end{};
-    damp::array<TrajectoryLimits<T>, N>        limits{};
+    damp::array<AxisLimits<T>, N>              limits{};
 
     auto plan() const { return test::scurve(start, end, limits); }
 
@@ -87,11 +88,11 @@ Axes<N, T> any_axes(Random& rnd, bool to_rest) {
     Axes<N, T>   axes{};
     const double pace = rnd.decades(-2.0, 1.0);
     for (size_t i = 0; i < N; ++i) {
-        const double                   v = rnd.decades(-2.0, 2.0);
-        const double                   a = v / pace * rnd.decades(-0.5, 1.0);
-        const TrajectoryLimits<double> lim{v, a, a * rnd(0.4, 1.6), a / pace * rnd.decades(0.0, 2.0)};
-        const double                   least = std::min(lim.max_acceleration, lim.max_deceleration);
-        const auto                     state = [&](double past) {
+        const double             v = rnd.decades(-2.0, 2.0);
+        const double             a = v / pace * rnd.decades(-0.5, 1.0);
+        const AxisLimits<double> lim{v, a, a * rnd(0.4, 1.6), a / pace * rnd.decades(0.0, 2.0)};
+        const double             least = std::min(lim.max_acceleration, lim.max_deceleration);
+        const auto               state = [&](double past) {
             const double speed = past * v * rnd(-1.0, 1.0);
             const double most = 0.98 * std::min(least, std::sqrt(2.0 * lim.max_jerk * std::max(0.0, v - std::abs(speed))));
             return design::detail::MoveEnd<double>{.velocity = speed, .acceleration = (rnd(0.0, 1.0) < 0.3) ? 0.0 : (past * most * rnd(-1.0, 1.0))};
@@ -206,8 +207,8 @@ TEST_SUITE("S-curve group") {
     TEST_CASE_TEMPLATE("an axis blocks the times between a ramp that bends and one that comes round again", T, float, double) {
         // From 1 to 1.09 with an acceleration of 1 at both ends, over the distance of a direct ramp of about 0.1 s. A
         // longer one bends at most until 0.137 s, and after that the axis has to stop, go back, and come again.
-        const TrajectoryLimits<T>        lim{T(2), T(3), T(3), T(10)};
-        const TrajectoryLimits<T>        quick{T(1), T(1e3), T(1e3), T(1e6)};
+        const AxisLimits<T>              lim{T(2), T(3), T(3), T(10)};
+        const AxisLimits<T>              quick{T(1), T(1e3), T(1e3), T(1e6)};
         const design::detail::MoveEnd<T> from{.velocity = T(1), .acceleration = T(1)};
         const design::detail::MoveEnd<T> to{.position = T(0.1045), .velocity = T(1.09), .acceleration = T(1)};
         const T                          own = test::scurve(from, to, lim).duration;
@@ -233,7 +234,7 @@ TEST_SUITE("S-curve group") {
         Random                                     rnd{};
         const T                                    dt = T(1e-3);
         const T                                    slack = T(1) + (damp::is_same_v<T, float> ? T(1e-4) : T(1e-9));
-        const damp::array<TrajectoryLimits<T>, 3>  limits{{{T(1), T(6), T(4), T(80)}, {T(0.5), T(2), T(2), T(40)}, {T(2), T(9), T(12), T(300)}}};
+        const damp::array<AxisLimits<T>, 3>        limits{{{T(1), T(6), T(4), T(80)}, {T(0.5), T(2), T(2), T(40)}, {T(2), T(9), T(12), T(300)}}};
         damp::array<design::detail::MoveEnd<T>, 3> now{};
         Trajectory                                 move{test::scurve(now, damp::array<design::detail::MoveEnd<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
         auto                                       ref = move.eval(T(0));
@@ -254,7 +255,7 @@ TEST_SUITE("S-curve group") {
             const auto next = move.step(dt);
             for (size_t i = 0; i < 3; ++i) {
                 CAPTURE(i);
-                const TrajectoryLimits<T>& lim = limits[i];
+                const AxisLimits<T>& lim = limits[i];
                 CHECK(damp::abs(next[i].acceleration - ref[i].acceleration) <= lim.max_jerk * dt * slack);
                 CHECK(damp::abs(next[i].velocity - ref[i].velocity) <= damp::max(lim.max_acceleration, lim.max_deceleration) * dt * slack);
                 CHECK(damp::abs(next[i].position - ref[i].position) <= (lim.max_velocity * dt * slack) + (T(4) * damp::numeric_limits<T>::epsilon()));
@@ -265,8 +266,8 @@ TEST_SUITE("S-curve group") {
     }
 
     TEST_CASE_TEMPLATE("axes that do not move, or are there already", T, float, double) {
-        const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};
-        const auto                three = [&](const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end) {
+        const AxisLimits<T> lim{T(1), T(5), T(4), T(60)};
+        const auto          three = [&](const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end) {
             return Axes<3, T>{{{{T(2)}, start, {T(-1), T(0.2)}}}, {{{T(2)}, end, {T(0.5)}}}, {{lim, lim, lim}}};
         };
         // A resting axis beside a moving one stays where it is
@@ -304,8 +305,8 @@ TEST_SUITE("S-curve group") {
 
     TEST_CASE_TEMPLATE("a group with an axis that cannot be planned is refused, and holds its start", T, float, double) {
         using enum design::DesignStatus;
-        const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};
-        const Axes<2, T>          good{{{{T(1), T(0.3)}, {T(2)}}}, {{{T(3)}, {T(4)}}}, {{lim, lim}}};
+        const AxisLimits<T> lim{T(1), T(5), T(4), T(60)};
+        const Axes<2, T>    good{{{{T(1), T(0.3)}, {T(2)}}}, {{{T(3)}, {T(4)}}}, {{lim, lim}}};
         REQUIRE(good.plan().success);
         const auto refused = [&](auto&& change) {
             Axes<2, T> axes = good;
@@ -335,8 +336,8 @@ TEST_SUITE("S-curve group") {
     }
 
     TEST_CASE("a constexpr group deploys as its Law, its plan in flash") {
-        static constexpr TrajectoryLimits<double> kLimits{0.5, 2.0, 2.0, 40.0};
-        static constexpr auto                     kMoves = test::scurve(
+        static constexpr AxisLimits<double> kLimits{0.5, 2.0, 2.0, 40.0};
+        static constexpr auto               kMoves = test::scurve(
             damp::array<design::detail::MoveEnd<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<design::detail::MoveEnd<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
         );
         static_assert(kMoves.success);

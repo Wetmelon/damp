@@ -23,14 +23,14 @@ namespace {
 
 /** What a motor used of its limits, 1 at the limit. */
 double share(const TrajectoryState<float>& m) {
-    return damp::max(damp::abs(static_cast<double>(m.velocity)) / kMotor.max_velocity, damp::abs(static_cast<double>(m.acceleration)) / kMotor.max_acceleration);
+    return damp::max(damp::abs(static_cast<double>(m.velocity)) / kMotorSpeed, damp::abs(static_cast<double>(m.acceleration)) / kMotorAccel);
 }
 
 /** How long motor @p j alone would take to the line's start [s]. */
 constexpr double alone(size_t j) {
     return design::trajectory(
-               design::StartBoundary{kParked.values[j]}, design::EndBoundary{kAtFrom.values[j]}, design::VelocityLimit{kMotor.max_velocity},
-               design::AccelerationLimit{kMotor.max_acceleration}, design::JerkLimit{kMotorJerk}
+               design::StartBoundary{kParked.values[j]}, design::EndBoundary{kAtFrom.values[j]}, design::VelocityLimit{kMotorSpeed},
+               design::AccelerationLimit{kMotorAccel}, design::JerkLimit{kMotorJerk}
     )
         .duration;
 }

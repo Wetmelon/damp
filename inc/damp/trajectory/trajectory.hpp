@@ -24,7 +24,8 @@
  * | jerk_limited_axis.hpp | `JerkLimitedAxis`: an axis that follows a moving target, with nothing planned |
  * | cam.hpp | `design::cam_profile`, `CamFollower`, and `ElectronicGear`: an axis that follows another |
  * | input_shaper.hpp | `design::input_shaper`: a command filter that leaves a flexible mode at rest |
- * | trajectory_types.hpp | `TrajectoryLimits`, `TrajectoryState`, and `Jet` |
+ * | move_limits.hpp | the limits these take: `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, `SnapLimit`, and `JointLimits` |
+ * | trajectory_types.hpp | `TrajectoryState` and `Jet` |
  * | joint_path.hpp | `LinearPath`, and the joints along a path as the two path planners store them |
  *
  * The runtimes and the shared types are in `damp::trajectory`, and the design calls and their results in
@@ -37,6 +38,7 @@
 #include "damp/trajectory/jerk_limited_axis.hpp" // IWYU pragma: export
 #include "damp/trajectory/joint_path.hpp"        // IWYU pragma: export
 #include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
+#include "damp/trajectory/move_limits.hpp"       // IWYU pragma: export
 #include "damp/trajectory/polynomial.hpp"        // IWYU pragma: export
 #include "damp/trajectory/scurve.hpp"            // IWYU pragma: export
 #include "damp/trajectory/spline.hpp"            // IWYU pragma: export

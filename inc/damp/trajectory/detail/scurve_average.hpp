@@ -100,7 +100,7 @@ template<typename T>
  * of a fixed number of steps.
  */
 template<typename T>
-[[nodiscard]] constexpr auto shortest_average(const auto& plan, T h, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+[[nodiscard]] constexpr auto shortest_average(const auto& plan, T h, const AxisLimits<T>& limits, T max_snap) {
     const T    accel = damp::min(limits.max_acceleration, limits.max_deceleration);
     const T    only_jerks = static_cast<T>(2.0 / 3.0) * max_snap * damp::cbrt(damp::abs(h) * static_cast<T>(0.5));
     const T    to_speed = damp::cbrt(static_cast<T>(0.5) * max_snap * damp::sqrt(limits.max_velocity));

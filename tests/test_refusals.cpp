@@ -60,6 +60,7 @@
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/trajectory/topp.hpp"
 #include "damp/trajectory/trajectory_design.hpp"
 #include "doctest.h"
 
@@ -722,6 +723,29 @@ TEST_SUITE("Refusals") {
         CHECK(filter_start_fits<2, InitialEstimate<2, float, damp::ColVec<2, float>>>);
         CHECK(!filter_start_fits<2, InitialEstimate<1>>);
         CHECK(!filter_start_fits<2, InitialEstimate<2>, InitialCovariance<3>>);
+    }
+
+    TEST_CASE("a tool's path and an online axis take their limits as numbers, and need each") {
+        using V = VelocityLimit<double>;
+        using A = AccelerationLimit<float>;
+        using D = DecelerationLimit<int>;
+        using J = JerkLimit<double>;
+        using V2 = VelocityLimit<damp::ColVec<2>>;
+        CHECK(detail::jerk_limited<V, A, J>);
+        CHECK(detail::jerk_limited<JointLimits<2>, J, D, A, V>);
+        CHECK(!detail::jerk_limited<A, J, D>);
+        CHECK(!detail::jerk_limited<V, J, D>); // a DecelerationLimit is not the AccelerationLimit too
+        CHECK(!detail::jerk_limited<V, A>);
+        CHECK(!detail::jerk_limited<>);
+
+        CHECK(detail::number_limits<V, A, D, J, JointLimits<2>, PathSpeeds<>>); // the others are not the tool's
+        CHECK(detail::number_limits<>);
+        CHECK(!detail::number_limits<V2, A, J>);
+        CHECK(!detail::number_limits<V, A, JerkLimit<damp::ColVec<1>>>);
+
+        CHECK(detail::joints_limited<PathSpeeds<>, JointLimits<1>>);
+        CHECK(!detail::joints_limited<V, A, J>);
+        CHECK(!detail::joints_limited<>);
     }
 
     TEST_CASE("design::trajectory names the first thing that is wrong with a set of options its list takes together") {

@@ -16,6 +16,7 @@
 using namespace damp;
 using namespace damp::kinematics;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 
 namespace {
 
@@ -56,8 +57,8 @@ void check_move(const Move& move, const LinearPath<T>& path, T tol) {
         damp::array<T, 4> q{};
         for (size_t j = 0; j < 4; ++j) {
             q[j] = state[j].position;
-            velocity_use = damp::max(velocity_use, damp::abs(state[j].velocity) / lim[j].max_velocity);
-            acceleration_use = damp::max(acceleration_use, damp::abs(state[j].acceleration) / lim[j].max_acceleration);
+            velocity_use = damp::max(velocity_use, damp::abs(state[j].velocity) / lim.velocity[j]);
+            acceleration_use = damp::max(acceleration_use, damp::abs(state[j].acceleration) / lim.acceleration[j]);
         }
         const Pose<T> tool = ik.arm.forward(q);
         const Vec3<T> d = static_cast<const Vec3<T>&>(tool.translation) - start;
@@ -81,11 +82,11 @@ void check_move(const Move& move, const LinearPath<T>& path, T tol) {
 TEST_SUITE("motion_pack") {
 
     TEST_CASE_TEMPLATE("a SCARA's tool runs a straight line through its numerical inverse", T, float, double) {
-        const T                   tol = damp::is_same_v<T, float> ? T(2e-5) : T(5e-9); // in double, the joints' interpolation between 128 grid points
-        const LinearPath<T>       path({T(0.5), T(-0.2), T(0.25)}, {T(0.3), T(0.35), T(0.3)});
-        const TrajectoryLimits<T> tool{.max_velocity = T(3), .max_acceleration = T(20), .max_deceleration = T(20), .max_jerk = T(400)};
+        const T             tol = damp::is_same_v<T, float> ? T(2e-5) : T(5e-9); // in double, the joints' interpolation between 128 grid points
+        const LinearPath<T> path({T(0.5), T(-0.2), T(0.25)}, {T(0.3), T(0.35), T(0.3)});
+        const AxisLimits<T> tool{.max_velocity = T(3), .max_acceleration = T(20), .max_deceleration = T(20), .max_jerk = T(400)};
 
-        const auto cartesian = Trajectory{design::cartesian_move<128>(path, ScaraIk<T>{}, path.length(), tool, scara_limits<T>())};
+        const auto cartesian = Trajectory{test::cartesian_move<128>(path, ScaraIk<T>{}, path.length(), tool, scara_limits<T>())};
         REQUIRE(cartesian.valid());
         CHECK(cartesian.profile().scale > T(1));
         check_move(cartesian, path, tol);
@@ -99,7 +100,7 @@ TEST_SUITE("motion_pack") {
     TEST_CASE("a line that leaves the arm's reach is refused by both planners") {
         const LinearPath<double> path({0.5, -0.2, 0.25}, {0.9, 0.0, 0.25}); // the links reach 0.7 m
         const auto               lim = scara_limits<double>();
-        CHECK_FALSE(Trajectory{design::cartesian_move<128>(path, ScaraIk<double>{}, path.length(), TrajectoryLimits<double>{1.0, 5.0, 5.0, 100.0}, lim)}.valid());
+        CHECK_FALSE(Trajectory{test::cartesian_move<128>(path, ScaraIk<double>{}, path.length(), AxisLimits<double>{1.0, 5.0, 5.0, 100.0}, lim)}.valid());
         CHECK_FALSE(Trajectory{design::topp<64>(path, ScaraIk<double>{}, path.length(), lim)}.valid());
     }
 

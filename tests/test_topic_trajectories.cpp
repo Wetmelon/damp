@@ -53,8 +53,7 @@ constexpr auto              kPark = design::trajectory(design::StartBoundary{0.2
 constinit Law<kPark, float> park; // each tick: ref = park.step(dt)
 
 // A target that moves as you go, such as a joystick's speed: one tick at a time, under the same limits
-constexpr TrajectoryLimits kJog{.max_velocity = 0.5f, .max_acceleration = 2.0f, .max_deceleration = 2.0f, .max_jerk = 40.0f};
-constinit JerkLimitedAxis  jog{kJog, static_cast<float>(kTs), {.bandwidth = 20.0f}};
+constinit JerkLimitedAxis jog{static_cast<float>(kTs), {.bandwidth = 20.0f}, kSpeed, kAccel, kJerk};
 
 // A gantry in X, Y, and Z: a straight line from rest to rest, with a slower Z
 constexpr auto kLift = design::trajectory(

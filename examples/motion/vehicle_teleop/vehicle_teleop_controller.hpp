@@ -25,12 +25,12 @@ namespace damp::examples_vehicle_teleop {
 
 inline constexpr float kTs = 0.01F; // [s], the radio's frame rate
 
-// 1 s to full speed and 0.4 s to a stop from it, and a fast yaw [1/s, 1/s²]
-inline constexpr trajectory::TrajectoryLimits<float> kTravel{.max_velocity = 1.0F, .max_acceleration = 1.0F, .max_deceleration = 2.5F, .max_jerk = 25.0F};
-inline constexpr trajectory::TrajectoryLimits<float> kYaw{.max_velocity = 1.0F, .max_acceleration = 4.0F, .max_deceleration = 4.0F, .max_jerk = 60.0F};
-
 // The axis closes on its stick at 8 rad/s, and stops at 0.8 full speeds a second at least
 inline constexpr trajectory::AxisGains<float> kGains{.bandwidth = 8.0F, .min_deceleration = 0.8F};
+
+// The axes at rest, in full speeds: 1 s to full speed and 0.4 s to a stop from it, and a fast yaw
+inline constexpr trajectory::JerkLimitedAxis kTravel{kTs, kGains, design::VelocityLimit{1.0F}, design::AccelerationLimit{1.0F}, design::DecelerationLimit{2.5F}, design::JerkLimit{25.0F}};
+inline constexpr trajectory::JerkLimitedAxis kYaw{kTs, kGains, design::VelocityLimit{1.0F}, design::AccelerationLimit{4.0F}, design::JerkLimit{60.0F}};
 
 /** @brief A stick reading in [-1, 1] as a velocity: 8 % of dead zone at the center, then a soft curve; one that is not finite is centered. */
 [[nodiscard]] constexpr float shape_stick(float stick) {
@@ -40,8 +40,8 @@ inline constexpr trajectory::AxisGains<float> kGains{.bandwidth = 8.0F, .min_dec
 
 /** @brief A tracked rover: a travel stick and a yaw stick to its two tracks. */
 struct Rover {
-    trajectory::JerkLimitedAxis<float> travel{kTravel, kTs, kGains};
-    trajectory::JerkLimitedAxis<float> yaw{kYaw, kTs, kGains};
+    trajectory::JerkLimitedAxis<float> travel{kTravel};
+    trajectory::JerkLimitedAxis<float> yaw{kYaw};
 
     /** @brief One tick: the tracks' speeds in [-1, 1]. */
     constexpr io::DrivePair<float> step(float travel_stick, float yaw_stick) {
@@ -51,9 +51,9 @@ struct Rover {
 
 /** @brief A mecanum base: the same axes and one more, to the side. */
 struct MecanumBase {
-    trajectory::JerkLimitedAxis<float> forward{kTravel, kTs, kGains};
-    trajectory::JerkLimitedAxis<float> strafe{kTravel, kTs, kGains};
-    trajectory::JerkLimitedAxis<float> yaw{kYaw, kTs, kGains};
+    trajectory::JerkLimitedAxis<float> forward{kTravel};
+    trajectory::JerkLimitedAxis<float> strafe{kTravel};
+    trajectory::JerkLimitedAxis<float> yaw{kYaw};
 
     /** @brief One tick: the wheels' speeds in [-1, 1]. */
     constexpr io::HolonomicOutput<float> step(float forward_stick, float strafe_stick, float yaw_stick) {

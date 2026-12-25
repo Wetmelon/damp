@@ -96,6 +96,7 @@
 #include "damp/toolbox/conditioning.hpp"
 #include "damp/toolbox/thermistor.hpp"
 #include "damp/toolbox/timing.hpp"
+#include "damp/trajectory/detail/axis_limits.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -1390,8 +1391,8 @@ TEST_SUITE("NaN guards") {
             }
 
             CHECK(smooth_sign(static_cast<T>(0.3), bad) == T{1}); // the plain sign
-            CHECK_FALSE(trajectory::TrajectoryLimits<T>{.max_velocity = bad, .max_acceleration = T{1}, .max_deceleration = T{1}}.valid());
-            CHECK_FALSE(trajectory::TrajectoryLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = bad}.valid_jerk_limited());
+            CHECK_FALSE(damp::detail::AxisLimits<T>{.max_velocity = bad, .max_acceleration = T{1}, .max_deceleration = T{1}}.valid());
+            CHECK_FALSE(damp::detail::AxisLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = bad}.valid_jerk_limited());
             CHECK(wrap(T{1}, T{0}, bad) == T{0});
             CHECK_FALSE(isfinite(wrap(bad, T{0}, T{1}))); // not folded into the interval (#689)
             CHECK_FALSE(isfinite(wrap_pi(bad)));
@@ -1403,7 +1404,7 @@ TEST_SUITE("NaN guards") {
             CHECK(unwrapper.update(bad).value() == held);
         }
         CHECK(smooth_sign(static_cast<T>(-0.3), numeric_limits<T>::denorm_min()) == T{-1}); // a band too narrow to invert: the plain sign
-        CHECK(trajectory::TrajectoryLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = T{1}}.valid_jerk_limited());
+        CHECK(damp::detail::AxisLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = T{1}}.valid_jerk_limited());
         CHECK(scaled_deadband(T{1}, static_cast<T>(0.5)) == doctest::Approx(1.0));
         CHECK(ntc.kelvin(T{10000}) == doctest::Approx(298.15));
     }
