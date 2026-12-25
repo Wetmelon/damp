@@ -12,6 +12,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/detail/limit_options.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/options.hpp"
@@ -513,6 +514,9 @@ struct SOGIFLLSpec {
 template<typename T = double>
 struct FrequencyLimits {
     using option_kind = kind::FrequencyLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 

@@ -127,6 +127,9 @@ template<size_t NP = 1, typename T = double>
 struct ParameterLimits {
     static constexpr size_t parameters = NP;   ///< Number of bounded parameters
     using option_kind = kind::ParameterLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // detail::end_left_out reads an end left out as unbounded.
     detail::EndField<NP, T> lower = detail::no_end<NP, T>(damp::numeric_limits<T>::max());  ///< Lower bound per parameter [units of θ]; unbounded if omitted
     detail::EndField<NP, T> upper = detail::no_end<NP, T>(-damp::numeric_limits<T>::max()); ///< Upper bound per parameter [units of θ]; unbounded if omitted

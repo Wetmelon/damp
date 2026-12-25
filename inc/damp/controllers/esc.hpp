@@ -141,6 +141,9 @@ template<size_t N = 1, typename T = double>
 struct OptimumLimits {
     static constexpr size_t inputs = N;      ///< Number of bounded inputs (must be 1)
     using option_kind = kind::OptimumLimits; ///< Design option kind
+
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     // detail::end_left_out reads an end left out as unbounded.
     detail::EndField<N, T> lower = detail::no_end<N, T>(damp::numeric_limits<T>::max());  ///< Lower bound on û [units of u]; unbounded if omitted
     detail::EndField<N, T> upper = detail::no_end<N, T>(-damp::numeric_limits<T>::max()); ///< Upper bound on û [units of u]; unbounded if omitted
