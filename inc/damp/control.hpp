@@ -155,6 +155,7 @@
 #include "damp/identification/frequency_response.hpp"    // IWYU pragma: export
 #include "damp/identification/friction.hpp"              // IWYU pragma: export
 #include "damp/identification/parameter_estimation.hpp"  // IWYU pragma: export
+#include "damp/identification/parameter_estimator.hpp"   // IWYU pragma: export
 #include "damp/identification/relay_autotune.hpp"        // IWYU pragma: export
 #include "damp/identification/rls.hpp"                   // IWYU pragma: export
 #include "damp/identification/state_variable_filter.hpp" // IWYU pragma: export

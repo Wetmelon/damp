@@ -111,8 +111,7 @@ struct RLSGains {
 
 /**
  * @struct ParameterLimits
- * @brief Projects a recursive least-squares parameter estimate θ into element-wise bounds after
- *        each update.
+ * @brief Keeps an estimator's parameters θ inside bounds, one pair per parameter, after each update.
  *
  * Use it for a bound the physics gives, such as a positive mass or a pole inside the unit circle.
  * An estimate from poorly excited data may not respect such a bound on its own. Write each end as

@@ -131,6 +131,7 @@ namespace damp {
  * | `design::dob`, `design::innovation_dob` | `DOB`, `InnovationDOB` | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::complementary`, `design::madgwick`, `design::mahony` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, the last without an integral at `Ki = 0` | `set_gains(g)`, `set_gains(res)` |
  * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
+ * | `design::parameter_estimator` | `PlantParameterEstimator`, on members on every spelling, and without a box on the parameters where the design gives none | `set_limits(opts...)`, which the `Law` has too |
  * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
  * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FirFilter` | `set_gains(res)` |
  * | `design::input_shaper` (`damp/trajectory/input_shaper.hpp`, outside `control.hpp`) | `trajectory::InputShaper` | `set_gains(res)` |

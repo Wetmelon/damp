@@ -186,6 +186,9 @@ static constexpr auto kRes = design::madgwick(design::MadgwickGains{.beta = pick
 namespace mahony {
 static constexpr auto kRes = design::mahony({.Kp = pick(0.5, 8.0), .Ki = 0.05});
 }
+namespace parameters { // the same numbers in both files: the model function tells the two apart
+static constexpr auto kRes = design::parameter_estimator([](const ColVec<1, float>& p) { return StateSpace<1, 1, 1, float>{.A = {{-p[0]}}, .B = {{static_cast<float>(pick(1.0, 3.0)) * p[0]}}, .C = {{1.0F}}}; }, ColVec{2.0F}, static_cast<float>(kTs), design::KalmanNoise{.Q = 1e-2F, .R = 1e-4F});
+} // namespace parameters
 namespace rls {
 static constexpr auto kRes = design::rls<2>({.memory = pick(0.05, 5.0), .p0 = 1.0}, kTs);
 }
@@ -295,7 +298,7 @@ TwinRun run_all() {
     TWIN_CASE(explicit_mpc, loop);
     TWIN_CASE(schedule, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.04F * static_cast<float>(k))); return table.step(wave(k), wave(k + 3)); }));
     TWIN_CASE(schedule_lqg, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.02F * static_cast<float>(k))); return table.step(wave(k)); }));
-    TWIN_CASE(adaptive, ([](auto& law, int k) { static_cast<void>(k == 0 && law.set_plant(2.0)); return law.step(wave(k), 0.5F * wave(k + 3)); }));
+    TWIN_CASE(adaptive, ([](auto& running, int k) { static_cast<void>(k == 0 && running.set_plant(2.0)); return running.step(wave(k), 0.5F * wave(k + 3)); }));
 
     TWIN_CASE(prefilter, loop);
     TWIN_CASE(series, loop);
@@ -322,6 +325,7 @@ TwinRun run_all() {
 #endif
     TWIN_CASE(madgwick, ([](auto& filter, int k) { filter.step(Vec3<float>{0.1F, wave(k), 0.0F}, Vec3<float>{1.0F, 0.0F, 9.0F}, 0.01F); return filter.orientation().y(); }));
     TWIN_CASE(mahony, ([](auto& filter, int k) { filter.step(Vec3<float>{0.1F, wave(k), 0.0F}, Vec3<float>{1.0F, 0.0F, 9.0F}, 0.01F); return filter.orientation().y(); }));
+    TWIN_CASE(parameters, ([](auto& fit, int k) { return fit.step(ColVec{wave(k)}, ColVec{wave(k + 3)})[0]; }));
     TWIN_CASE(rls, ([](auto& rls, int k) { rls.update(ColVec{wave(k), wave(k + 3)}, 2.0F * wave(k)); return rls.state().theta(0); }));
     TWIN_CASE(plant_estimator, ([](auto& plant, int k) { plant.update(wave(k), wave(k + 3)); return plant.pole(); }));
     TWIN_CASE(drift_monitor, ([](auto& monitor, int k) { monitor.update(1.0F + wave(k)); return monitor.drift_score(); }));

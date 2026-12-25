@@ -21,7 +21,7 @@
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
  * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0)`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
- * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator  |
+ * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator, PlantParameterEstimator |
  *
  * Naming convention the concepts encode: estimators say `predict` (time update)
  * and `update` (measurement update), an LQ or MPC law says `control` for its command, and `step`
