@@ -81,7 +81,7 @@ static_assert(reads_saturation<kLqrRate> && reads_saturation<kLqi> && reads_satu
 static_assert(reads_saturation<kMpc> && reads_saturation<kMpcRate> && reads_saturation<kMpcFilter>);
 static_assert(!ReadsSaturation<Law<kLqr, float>> && !KeepsCommand<Law<kLqr, float>> && KeepsCommand<Law<kLqrRate, float>>);
 // A law without a move limit holds nothing for it.
-static_assert(sizeof(Law<kPid, float>) + (2 * sizeof(float)) == sizeof(Law<kPidRate, float>)); // the base of the move, and the bool
+static_assert(sizeof(Law<kPidRate, float>) <= sizeof(Law<kPid, float>) + (2 * sizeof(float))); // the base of the move, and at most a word for the bool
 static_assert(ReadsIntegral<Law<kLqi, float>> && ReadsIntegral<Law<kLqgi, float>::Dense> && !ReadsIntegral<Law<kLqr, float>> && !ReadsIntegral<Law<kLqg, float>>);
 
 /** @brief @p check on each store of the design: Law, ::Tunable, and ::Dense. */

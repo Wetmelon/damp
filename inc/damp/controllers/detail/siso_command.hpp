@@ -301,8 +301,8 @@ private:
 
     T                             last_{};     ///< The last command emitted, or the u the last hand_over recorded
     [[no_unique_address]] Base    base_{};     ///< u_prev: the base of the next move, where a move limit is held
-    [[no_unique_address]] MoveCut move_cut_{}; ///< The move limit cut the last command: saturated(), as the base it started from is overwritten with it
     [[no_unique_address]] Point   point_{};    ///< The operating point: none on a design about none, or where it is the type's
+    [[no_unique_address]] MoveCut move_cut_{}; ///< The move limit cut the last command: saturated(), as the base it started from is overwritten with it
 
 public:
     // ---- constructors -------------------------------------------------------------------

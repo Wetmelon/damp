@@ -265,7 +265,7 @@ Every law follows the same contract:
 - **`saturated()`** says whether the last command is at a limit, so that code around the law can hold its own integral or an adaptation.
   - At a limit is at an end of the `ActuatorLimits`, whether the clamp put the command there or it landed there, or a move that the `ActuatorRateLimits` cut. On a law with several inputs, one of them is enough. A law whose range ends at its rest command, such as a heater's `{.lower = 0.0, .upper = 1.0}`, reads true at rest.
   - It says so of what `last_command()` reads. After a `track(u, …)` that is `u`. After a `back_calculate(u_sat)` it is still the command on a SISO law and an ADRC, and `u_sat` on an LQ law and an MPC.
-  - A move limit's base is overwritten with the command, so a law with an `ActuatorRateLimits` keeps one word for whether it cut the last command, and so does every `::Dense` one, which has room for that limit. A law without one keeps nothing more.
+  - A move limit's base is overwritten with the command, so a law with an `ActuatorRateLimits` keeps a flag for whether it cut the last command, one more word of RAM at most. A law without one keeps nothing more.
   - An LQR on the measured state without a move limit keeps no command, and has neither `last_command()` nor `saturated()`.
 - **`i_term()`** is the integral's share of the command, in its units, on a PID and on an LQ law with integrators: what the `IntegralLimits` bound.
 - **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does.

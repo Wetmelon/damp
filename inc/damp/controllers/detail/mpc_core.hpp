@@ -700,11 +700,11 @@ private:
     [[no_unique_address]] HeldMap        y_r_{};                             ///< The target's outputs per unit reference (0 < NZ < NY)
     [[no_unique_address]] InvScaleU      inv_scale_u_{};                     ///< 1/s_u: the inputs into the QP's scaled units, formed where the law is built
     [[no_unique_address]] InvScaleY      inv_scale_y_{};                     ///< 1/s_y: the references into the QP's scaled units (NZ > 0)
-    [[no_unique_address]] MoveCut        move_cut_{};                        ///< The last command's move was at an end of the limit on Δu, on an input: saturated() (NDU > 0)
     [[no_unique_address]] HeldMeasured   measured_{};                        ///< The measured disturbance the last control took, for the filter's next predict (with a filter and NM > 0)
     detail::AppliedRecord<NU, T>         applied_{};                         ///< The held input (the base of Δu)
     InputPreview                         u_target_{};                        ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true};               ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
+    [[no_unique_address]] MoveCut        move_cut_{};                        ///< The last command's move was at an end of the limit on Δu, on an input: saturated() (NDU > 0)
     QPStatus                             last_qp_status_{QPStatus::Success}; ///< The last solve's status
     size_t                               last_iterations_{0};                ///< The last solve's iterations
     T                                    last_slack_{0};                     ///< The slack ε of the last solve (last_slack())

@@ -179,7 +179,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A filter's noise | `process_noise()` and `set_process_noise(Q)`, `measurement_noise()` and `set_measurement_noise(R)`, in the units the filter was given them, false and nothing changed when refused | `process_noise_density()`, `process_noise_covariance()`, `measurement_noise_covariance()` |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
-| Whether a limit holds the last command | `saturated()`, a bool, about what `last_command()` reads (#590). A law with a move limit keeps one word for it, and an LQR that keeps no command has none | a comparison of the command with `actuator_limits()` |
+| Whether a limit holds the last command | `saturated()`, a bool, about what `last_command()` reads (#590). A law with a move limit keeps a flag for it, a word at most, and an LQR that keeps no command has none | a comparison of the command with `actuator_limits()` |
 | The integral's share of the command | `i_term()`, in u's units, an entry per input, on a PID and on an LQ law with integrators (#590) | `−K_ξ·ξ` by hand |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |

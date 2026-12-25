@@ -547,7 +547,6 @@ private:
     [[no_unique_address]] Period         period_{};          ///< [s] The design's Ts, where no part holds it (0 on a law built from a gain alone)
     [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and on its move at the period (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
-    [[no_unique_address]] MoveCut        move_cut_{};        ///< The move limit cut the last command, on an input: saturated(), as the base is overwritten with it (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators' share of the command, ∂u/∂ξ·ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
     [[no_unique_address]] Demand         demand_{};          ///< The limit on a state's reference, what it takes of K, and its box about the point (default off)
@@ -557,6 +556,7 @@ private:
     [[no_unique_address]] HeldMeasured measured_{}; ///< The measured disturbance the last control took, for the filter's next predict (NM > 0)
     [[no_unique_address]] Fade         handover_{}; ///< The mismatch the command fades after a track (Holds::handover)
 
+    [[no_unique_address]] MoveCut                  move_cut_{};   ///< The move limit cut the last command, on an input: saturated(), as the base is overwritten with it (NDU > 0)
     [[no_unique_address]] Validity<Store::checked> valid_{false}; ///< False with no design (default-constructed) and from a refused one; true, in no storage, on a `constexpr` design's Law and ::Tunable
     [[no_unique_address]] Integrated               integrated_{}; ///< The entry of y_ref each integrator reads (kSelected)
     [[no_unique_address]] Point                    point_{};      ///< The operating point the law works about (NYP > 0): members, or constants of the type
