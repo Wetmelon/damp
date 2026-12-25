@@ -29,13 +29,6 @@ inline constexpr double kTs = 2e-3;         // [s] 500 Hz control
 inline constexpr double kForceMax = 60.0;   // [N] the drive's
 inline constexpr double kEncoderStd = 2e-5; // [m] the position's noise per reading, 1σ
 
-// When the law is designed again: on an estimate that the motion supports, that has settled, and that is worth it
-inline constexpr double   kConfidence = 0.4;   // the least confidence(): the parameters known to about 12 % of the empty cart's, together
-inline constexpr ColVec   kLargest{8.0, 40.0}; // the largest change that is taken: more is no payload
-inline constexpr double   kSettled = 0.05;     // the mass stays within 5 % of itself
-inline constexpr unsigned kSettledTicks = 100; // for 0.2 s
-inline constexpr double   kWorthwhile = 0.1;   // and is 10 % off the one in force
-
 /** @brief The parameters that are not known: p = [mass kg, friction N·s/m], here of the empty cart. */
 inline constexpr ColVec kEmpty{2.0, 5.0};
 
@@ -47,23 +40,6 @@ inline constexpr auto cart = [](const auto& p) {
         .B = {{T{0}}, {T{1} / p[0]}},
         .C = {{T{1}, T{0}}},
     };
-};
-
-/**
- * @brief The same cart with a load, a force d that adds to u and drifts, as a third state: what the estimator runs on
- *
- * A slope or a dry friction that the model left out would read as mass. The law needs no such state: its integrator
- * takes the load up.
- */
-inline constexpr auto loaded_cart = [](const auto& p) {
-    using T = damp::remove_cvref_t<decltype(p)>::value_type;
-    const auto             plant = cart(p);
-    StateSpace<3, 1, 1, T> out{};
-    mat::block<2, 2>(out.A, 0, 0) = plant.A;
-    mat::block<2, 1>(out.A, 0, 2) = plant.B;
-    mat::block<2, 1>(out.B, 0, 0) = plant.B;
-    mat::block<1, 2>(out.C, 0, 0) = plant.C;
-    return out;
 };
 
 // Declared outside the design function, a template to clang, which deduces nothing from a .Q set to a number there
@@ -79,29 +55,42 @@ inline constexpr auto kLoop = design::adaptive(kEmpty, [](const auto& p) {
 });
 
 /**
- * @brief The estimator of p and of the load, from the force and the position
+ * @brief The estimator of p and of a load, from the force and the position, on the model that the law is designed on
  *
- * The noise is a force that the model misses, on the speed, and the load's drift. The walk lets the mass drift by
- * about 0.14 kg in 1 s and the friction by 0.22 N·s/m. A payload is a far larger step, and the readings carry it.
+ * The load is a force d that adds to u, about 2 N of drift in 1 s: a slope or a dry friction that the model leaves out
+ * would read as mass without it. The law estimates none, as its integrator takes the load up.
+ * The walk lets the mass drift by about 0.14 kg in 1 s and the friction by 0.22 N·s/m. A payload is a far larger
+ * step, and the readings carry it.
  */
 inline constexpr auto kFit = design::parameter_estimator(
-    loaded_cart,
+    cart,
     kEmpty,
     kTs,
-    design::KalmanNoise{.Q = diag(0.0, 1e-3, 5.0), .R = kEncoderStd * kEncoderStd},
+    design::KalmanNoise{.Q = diag(0.0, 1e-3), .R = kEncoderStd * kEncoderStd},
+    design::InputDisturbance{.walk = 5.0},
     design::ParameterWalk{.walk = {0.02, 0.05}},
     design::ParameterLimits{.lower = {1.0, 0.0}, .upper = {12.0, 50.0}}
 );
 
+/**
+ * @brief When the law is designed again: on an estimate that the motion supports, that has settled, and that is worth it
+ *
+ * The friction counts as 40 N·s/m, a third of the law's own gain on the speed: one that is 1 or 2 N·s/m off is worth no design.
+ */
+inline constexpr AdaptationGateSpec kWhen{
+    .max_step = {8.0, 40.0}, // [kg, N·s/m] more is no payload
+    .size = {2.0, 40.0},     // [kg, N·s/m] what a share is of, at least
+    .min_confidence = 0.4,   // the parameters known to about 12 % of the empty cart's, together
+    .settled_count = 100,    // for 0.2 s within 5 %
+    .worthwhile_share = 0.1  // and 10 % off the set in force
+};
+
 /** @brief What the firmware runs: the law, the estimator beside it, and the rule between the two. */
 template<typename T>
 struct AdaptiveCart {
-    Law<kLoop, T>        law{};                                                    ///< The LQGI
-    Law<kFit, T>         fit{};                                                    ///< The mass, the friction, and the load
-    AdaptationGate<2, T> gate{static_cast<T>(kConfidence), damp::as<T>(kLargest)}; ///< What an estimate needs to reach the law
-    T                    in_force{static_cast<T>(kEmpty[0])};                      ///< [kg] The mass that the law is designed on
-    T                    settling{static_cast<T>(kEmpty[0])};                      ///< [kg] The mass that the estimate has been near
-    unsigned             ticks{0};                                                 ///< for so many ticks
+    Law<kLoop, T>        law{};               ///< The LQGI
+    Law<kFit, T>         fit{};               ///< The mass, the friction, and the load
+    AdaptationGate<2, T> gate{kWhen, kEmpty}; ///< When an estimate reaches the law, which starts on the empty cart's
 
     /** @brief One tick: the position @p y read [m], and the force for the position @p r [N] */
     constexpr T step(T r, T y) {
@@ -112,7 +101,7 @@ struct AdaptiveCart {
     }
 
     /**
-     * @brief Designs the law again once the estimate has settled on a mass worth it, and the gate allows it: whether it did
+     * @brief Designs the law again where the gate allows the estimate: whether it did
      *
      * Call it each period after the force is written. The design takes many ticks' work, so where it does not fit in what is
      * left of a period, make it in a background task, `next = kLoop.design_at(p)`, and install it between ticks,
@@ -120,17 +109,7 @@ struct AdaptiveCart {
      */
     constexpr bool adapt() {
         const ColVec<2, T> p = fit.parameters();
-        const auto         off = [&p](T mass, double share) { return damp::abs(p[0] - mass) > static_cast<T>(share) * mass; };
-        if (off(settling, kSettled)) {
-            settling = p[0];
-            ticks = 0;
-        }
-        ticks = damp::min(ticks + 1U, kSettledTicks);
-        if (ticks < kSettledTicks || !off(in_force, kWorthwhile) || !gate.evaluate(fit.valid(), fit.confidence(), p).allow_update || !law.set_plant(p)) {
-            return false; // the last design runs on
-        }
-        in_force = p[0];
-        return true;
+        return gate.evaluate(fit.valid(), fit.confidence(), p).allow_update && law.set_plant(p); // refused: the last design runs on
     }
 };
 

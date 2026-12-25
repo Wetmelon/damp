@@ -689,15 +689,21 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("an adaptation gate never allows a set, a confidence or a threshold that is not finite (#514)", T, float, double) {
         const ColVec<2, T> good{T{1}, T{2}};
         for (const T bad : non_finite<T>()) {
-            AdaptationGate<2, T> gate{static_cast<T>(0.5), ColVec<2, T>{T{1}, T{1}}};
+            AdaptationGate<2, T> gate{{.max_step = {T{1}, T{1}}, .min_confidence = static_cast<T>(0.5)}};
             CHECK_FALSE(gate.evaluate(true, bad, good).allow_update);
             CHECK_FALSE(gate.evaluate(true, T{1}, ColVec<2, T>{T{1}, bad}).allow_update); // the first set, with nothing to compare it with
             CHECK_FALSE(gate.has_accepted());
             CHECK(gate.evaluate(true, T{1}, good).allow_update);
             CHECK_FALSE(gate.evaluate(true, T{1}, ColVec<2, T>{bad, T{2}}).allow_update);
             CHECK(gate.accepted_parameters()(0) == T{1});
-            CHECK_FALSE((AdaptationGate<2, T>{bad, ColVec<2, T>{T{1}, T{1}}}.evaluate(true, T{1}, good).allow_update));
-            CHECK_FALSE((AdaptationGate<2, T>{T{0}, ColVec<2, T>{T{1}, bad}}.evaluate(true, T{1}, good).allow_update));
+            const auto first = [&good](const AdaptationGateSpec<2, T>& spec) { return AdaptationGate{spec}.evaluate(true, T{1}, good).allow_update; };
+            CHECK(first({.max_step = {T{1}, T{1}}, .size = {T{1}, T{1}}, .min_confidence = T{1}, .settled_count = 1, .settled_share = T{1}, .worthwhile_share = T{1}}));
+            CHECK_FALSE(first({.min_confidence = bad}));
+            CHECK_FALSE(first({.max_step = {T{1}, bad}}));
+            CHECK_FALSE(first({.size = {bad, T{1}}}));
+            CHECK_FALSE(first({.settled_share = bad}));
+            CHECK_FALSE(first({.worthwhile_share = bad}));
+            CHECK_FALSE(AdaptationGate<2, T>{{}, {T{1}, bad}}.evaluate(true, T{1}, good).allow_update); // a set to start on that is not one
         }
         CHECK(AdaptationGate<2, T>{}.evaluate(true, T{0}, good).allow_update);
     }

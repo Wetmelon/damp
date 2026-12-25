@@ -227,6 +227,14 @@ A call does not change, unless it spells the sizes as template arguments. Code t
 | `design::BalancedReductionResult<2, 1, 1>`, a model reduced to two states | `design::BalancedReductionResult<2, StateSpace<3, 1, 1>>`, with the type of the model it was reduced from |
 | `matlab::estim<2, 1, 1>(sys, L)`, `analysis::norm_h2<2, 1, 1>(sys)`, and any other function on a `StateSpace` with its sizes spelled | `matlab::estim(sys, L)` and `analysis::norm_h2(sys)`: they come from the model |
 
+## An `AdaptationGate` takes a spec
+
+Its settings have names, and two new ones: `.settled_count`, with `.settled_share`, waits for an estimate that has settled, and `.worthwhile_share` for one that is worth a new design. Both are off when left out. With either, call `evaluate()` once a period.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}};` | `AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5f, 0.1f}, .min_confidence = 0.8f}};` |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

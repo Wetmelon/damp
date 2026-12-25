@@ -19,8 +19,8 @@
  *
  * Two pieces turn an estimate into an action. `ParameterDriftMonitor` watches a model's residual
  * and says when the plant has moved away from it. `AdaptationGate` decides whether a new set of
- * estimates is safe to apply to what uses it: a PID's gains, `PRController::set_frequency`, or a
- * redesign. Gated updates are the default; continuous adaptation is the gate held open.
+ * estimates is safe to apply to what uses it, has settled, and is worth it: a PID's gains,
+ * `PRController::set_frequency`, or a redesign. Gated updates are the default; continuous adaptation is the gate held open.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -46,12 +46,14 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/update_status.hpp" // IWYU pragma: export
 #include "damp/identification/rls.hpp"       // IWYU pragma: export
 #include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 
@@ -813,28 +815,104 @@ template<typename T>
 ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> ParameterDriftMonitor<T>;
 
 /**
- * @brief Decides whether a new set of parameter estimates is safe to apply, from its confidence and its change.
+ * @brief Sets what an AdaptationGate asks of a set of parameters before it allows it. A rule left out is off.
  *
- * Put it between an estimator and what uses the estimates, such as a controller's gains. `evaluate()`
- * allows a set when the estimator is valid, its confidence is at least `min_confidence`, and no
- * parameter has moved by more than its `max_step` since the last set allowed. A set that is allowed
- * becomes the one the next is compared with. The first has nothing to be compared with, so only its
- * confidence is checked. A set with an entry that is not finite is never allowed, nor is any set when its
- * confidence or a threshold of the gate is not finite.
+ * `.max_step` and `.size` have one entry per parameter, a braced list or a ColVec, which gives the count and the scalar:
+ * `AdaptationGateSpec{.max_step = {8.0, 40.0}, .min_confidence = 0.4}`. With neither of them, name the count,
+ * `AdaptationGateSpec<2>{.min_confidence = 0.4}`. AdaptationGate says what each rule asks, and what a share is of.
+ *
+ * @tparam NP Number of parameters
+ * @tparam T  Scalar type
+ */
+template<size_t NP, typename T = double>
+struct AdaptationGateSpec {
+    ColVec<NP, T> max_step = ColVec<NP, T>::constant(damp::numeric_limits<T>::max()); ///< Largest change of each parameter from the set in force, in its units; left out, unbounded
+    ColVec<NP, T> size{};                                                             ///< Least size of each parameter that a share is of, in its units; left out, 0
+    T             min_confidence{T{0}};                                               ///< Least confidence that a set needs, on the estimator's scale; 0 asks for none
+    size_t        settled_count{0};                                                   ///< Evaluations in a row, this one included, that a set has stayed within `.settled_share` of itself; 0 asks for none
+    T             settled_share{static_cast<T>(0.05)};                                ///< Share of each parameter that it stays within, 5 % left out; read with a `.settled_count`
+    T             worthwhile_share{T{0}};                                             ///< Share that at least one parameter is off the set in force; 0 allows the same set again
+
+    /** @brief Returns the settings in another scalar: no bound on a step stays none. */
+    template<typename U>
+    [[nodiscard]] constexpr AdaptationGateSpec<NP, U> as() const {
+        static_assert(detail::member_count<AdaptationGateSpec> == 6, "AdaptationGateSpec: a member added here needs a line in as<U>()");
+        AdaptationGateSpec<NP, U> out{
+            .size = damp::as<U>(size),
+            .min_confidence = static_cast<U>(min_confidence),
+            .settled_count = settled_count,
+            .settled_share = static_cast<U>(settled_share),
+            .worthwhile_share = static_cast<U>(worthwhile_share),
+        };
+        for (size_t i = 0; i < NP; ++i) {
+            out.max_step[i] = detail::bound_as<U>(max_step[i]); // a plain cast of double's max() to float would overflow
+        }
+        return out;
+    }
+};
+
+// The count and the scalar from the first of the lists given, each braces or a ColVec. The settings after them convert.
+/** @brief AdaptationGateSpec{.max_step = {a, b}, …}, or `.size` in its place. */
+template<size_t NP, typename T, typename... Rest>
+AdaptationGateSpec(const T (&)[NP], Rest...) -> AdaptationGateSpec<NP, detail::literal_scalar_t<T>>;
+/** @brief AdaptationGateSpec{.max_step = {a, b}, .size = {c, d}, …}. */
+template<size_t NP, typename T, typename S, typename... Rest>
+AdaptationGateSpec(const T (&)[NP], const S (&)[NP], Rest...) -> AdaptationGateSpec<NP, detail::literal_scalar_t<T>>;
+/** @brief AdaptationGateSpec{.max_step = v, …}, or `.size` in its place, from a ColVec. */
+template<size_t NP, typename T, typename... Rest>
+AdaptationGateSpec(ColVec<NP, T>, Rest...) -> AdaptationGateSpec<NP, T>;
+/** @brief AdaptationGateSpec{.max_step = v, .size = {c, d}, …}. */
+template<size_t NP, typename T, typename S, typename... Rest>
+AdaptationGateSpec(ColVec<NP, T>, const S (&)[NP], Rest...) -> AdaptationGateSpec<NP, T>;
+
+/**
+ * @brief Decides whether a new set of parameter estimates goes to what uses it, from its confidence, its change, and whether it has settled.
+ *
+ * Put it between an estimator and what uses the estimates, such as a `design::adaptive` law's `set_plant`. Call
+ * `evaluate()` once a period, and apply the set where it allows it. The set allowed is then the one in force, which the
+ * next one is compared with. It allows a set when the estimator is valid and every rule given holds:
+ *
+ * | Rule | Setting | What it asks | Left out |
+ * | --- | --- | --- | --- |
+ * | confident | `.min_confidence` | the confidence is at least this, on the estimator's scale | 0, any |
+ * | possible | `.max_step` | no parameter is further than this from the set in force, in its units | no bound |
+ * | settled | `.settled_count` | every parameter has stayed within `.settled_share` of itself for so many evaluations in a row, this one included | 0, at once |
+ * | | `.settled_share` | the share that it stays within | 0.05 |
+ * | worthwhile | `.worthwhile_share` | at least one parameter is more than this share off the set in force | 0, the same set too |
+ * | | `.size` | the least size of each parameter that a share is of, in its units | 0 |
+ *
+ * A share is of the larger of the parameter's own magnitude and its `.size`. Give a `.size` to a parameter that may come
+ * near 0, such as a friction, as any noise is a large share of almost nothing. A `.size` larger than the parameter also
+ * says that it matters little: a friction of 5 N·s/m with a size of 40 N·s/m has settled once it stays within 2 N·s/m,
+ * and is worth a new design once it is 4 N·s/m off. A time is a count of periods: 0.2 s at 500 Hz is 100.
+ *
+ * Ask for a settled set where a parameter moves by a lot at once: on the way to its new value the confidence is often
+ * high already, and each value between is wrong. Ask for a worthwhile one where applying a set costs a design.
  *
  * @code
- * // AdaptationGate<2, float>: confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
- * AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}};
- * // when an estimate is to be used:
- * const auto d = gate.evaluate(estimator.valid(), estimator.confidence(), estimator.parameters());
- * if (d.allow_update) { } // apply gate.accepted_parameters()
+ * // The mass and the friction of a cart of 2 kg, at 500 Hz: settled for 0.2 s, and 10 % off the ones in force
+ * constexpr ColVec             kNominal{2.0, 5.0};
+ * constexpr AdaptationGateSpec kWhen{.max_step = {8.0, 40.0}, .size = {2.0, 40.0}, .min_confidence = 0.4, .settled_count = 100, .worthwhile_share = 0.1};
+ * static constinit AdaptationGate<2, float> gate{kWhen, kNominal}; // the law starts on the nominal set
+ * // each period:
+ * if (gate.evaluate(fit.valid(), fit.confidence(), fit.parameters()).allow_update) {
+ *     if (!law.set_plant(gate.accepted_parameters())) { } // refused: the last design runs on
+ * }
  * @endcode
  *
  * `evaluate()` returns a `Decision`: `.allow_update`, true to apply the set, and the `.confidence` it
  * was based on.
  *
- * It has no design. The number of parameters and the scalar come from `max_step`. One without arguments,
- * `AdaptationGate<2, float>{}`, allows every set of a valid estimator, which is continuous adaptation.
+ * Give the set that the law starts on as the second argument. Without it the first set has nothing to be compared with,
+ * so it needs no more than its confidence and to have settled. A set allowed counts as the one in force also where the
+ * law then refuses it, so that one near it is not tried again each period.
+ *
+ * A set with an entry that is not finite, one that the estimator does not vouch for, or one with a confidence that is
+ * not finite is not allowed, and the count starts again after it. One whose confidence is too low counts on. A setting
+ * that is not finite or is negative, or a set to start on that is not finite, allows no set.
+ *
+ * It has no design. One without settings, `AdaptationGate<2, float>{}`, allows every set of a valid estimator, which is
+ * continuous adaptation.
  *
  * @tparam NP Number of parameters
  * @tparam T  Scalar type (float for embedded deployment)
@@ -849,19 +927,22 @@ public:
         bool allow_update{}; ///< true: apply the proposed parameters
     };
 
-    /** @brief Constructs a gate with no confidence floor and no bound on the steps. */
+    /** @brief Constructs a gate with every rule off. */
     constexpr AdaptationGate() = default;
 
-    /**
-     * @brief Constructs a gate from the least confidence and the largest step of each parameter.
-     * @param min_confidence Least confidence a set needs, on the estimator's scale; 0 asks for none
-     * @param max_step       Largest change of each parameter from the last set allowed, in its units, finite; numeric_limits max for no bound
-     */
-    constexpr AdaptationGate(damp::type_identity_t<T> min_confidence, const ColVec<NP, T>& max_step)
-        : min_confidence_(min_confidence), max_step_(max_step) {}
+    /** @brief Constructs a gate from its settings, with no set in force: the first one is compared with none. */
+    constexpr explicit AdaptationGate(const AdaptationGateSpec<NP, T>& spec) : spec_(spec), usable_(settings_usable(spec)) {}
+
+    /** @brief Constructs a gate from its settings and the set in force at the start, such as the nominal one that the law is designed on. */
+    constexpr AdaptationGate(const AdaptationGateSpec<NP, T>& spec, const ColVec<NP, T>& in_force) : AdaptationGate(spec) { usable_ = reset(in_force) && usable_; }
+
+    /** @brief Constructs a gate from settings in another scalar, and the set in force at the start where there is one, converted with `.as<T>()`. */
+    template<typename U, typename... V>
+        requires(sizeof...(V) <= 1 && !(damp::is_same_v<U, T> && (damp::is_same_v<V, T> && ...)))
+    constexpr explicit AdaptationGate(const AdaptationGateSpec<NP, U>& spec, const ColVec<NP, V>&... in_force) : AdaptationGate(damp::as<T>(spec), damp::as<T>(in_force)...) {}
 
     /**
-     * @brief Decides on one set of parameters, and keeps it for the next comparison when it allows it.
+     * @brief Decides on one set of parameters, and keeps it as the one in force when it allows it. Call it once a period.
      * @param estimator_valid Whether the estimator vouches for the set, such as its valid()
      * @param confidence      The estimator's confidence in it
      * @param proposed        The set
@@ -869,46 +950,97 @@ public:
      */
     constexpr Decision evaluate(bool estimator_valid, T confidence, const ColVec<NP, T>& proposed) {
         Decision decision{confidence, false};
-        if (!estimator_valid || !damp::isfinite(confidence) || !damp::isfinite(min_confidence_) || confidence < min_confidence_) {
+        if (!estimator_valid || !damp::isfinite(confidence) || !detail::entries_finite(proposed)) {
+            count_ = 0;
             return decision;
         }
-        for (size_t i = 0; i < NP; ++i) {
-            const bool finite = damp::isfinite(proposed(i)) && damp::isfinite(max_step_(i));
-            if (!finite || (has_accepted_ && damp::abs(proposed(i) - accepted_(i)) > max_step_(i))) {
-                return decision;
-            }
+        if (count_ == 0 || off_by_share(proposed, settling_, spec_.settled_share)) {
+            settling_ = proposed;
+            count_ = 0;
         }
-        accepted_ = proposed;
-        has_accepted_ = true;
-        decision.allow_update = true;
+        if (count_ < damp::max(spec_.settled_count, size_t{1})) {
+            ++count_;
+        }
+
+        const bool settled = count_ >= spec_.settled_count;
+        const bool possible = !has_accepted_ || within_step(proposed);
+        const bool worthwhile = !has_accepted_ || !(spec_.worthwhile_share > T{0}) || off_by_share(proposed, accepted_, spec_.worthwhile_share);
+        if (usable_ && confidence >= spec_.min_confidence && settled && possible && worthwhile) {
+            accepted_ = proposed;
+            has_accepted_ = true;
+            decision.allow_update = true;
+        }
         return decision;
     }
 
-    /** @brief Returns the last set the gate allowed; zeros before the first. */
+    /** @brief Returns the set in force: the last one that the gate allowed, or the one it was given to start from; zeros without either. */
     [[nodiscard]] constexpr const ColVec<NP, T>& accepted_parameters() const { return accepted_; }
-    /** @brief Returns true once the gate has allowed a set. */
+    /** @brief Returns true when a set is in force: one was allowed, or given to start from. */
     [[nodiscard]] constexpr bool has_accepted() const { return has_accepted_; }
 
-    /** @brief Forgets the last set allowed: the next one is checked for its confidence alone. */
+    /** @brief Forgets the set in force, also one that the gate was given, and how long the estimate has settled. */
     constexpr void reset() {
         accepted_ = ColVec<NP, T>{};
         has_accepted_ = false;
+        settling_ = ColVec<NP, T>{};
+        count_ = 0;
+    }
+
+    /**
+     * @brief Restarts with a set in force, such as the one that the law was just designed on by other means.
+     * @return True when it restarted. False, with nothing changed, for an entry that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(const ColVec<NP, T>& in_force) {
+        if (!detail::entries_finite(in_force)) {
+            return false;
+        }
+        reset();
+        accepted_ = in_force;
+        has_accepted_ = true;
+        return true;
     }
 
 private:
-    static constexpr ColVec<NP, T> unbounded_steps() {
-        ColVec<NP, T> v{};
-        for (size_t i = 0; i < NP; ++i) {
-            v(i) = damp::numeric_limits<T>::max();
-        }
-        return v;
+    /** @brief Whether every setting is finite and none negative: on others the gate allows no set. */
+    static constexpr bool settings_usable(const AdaptationGateSpec<NP, T>& s) {
+        const auto usable = [](T x) { return damp::finite_non_negative(x); };
+        return usable(s.min_confidence) && usable(s.settled_share) && usable(s.worthwhile_share) && mat::all_of(s.max_step, usable) && mat::all_of(s.size, usable);
     }
 
-    T             min_confidence_{T{0}};         ///< The least confidence a set needs
-    ColVec<NP, T> max_step_ = unbounded_steps(); ///< The largest change of each parameter from the last set allowed
-    ColVec<NP, T> accepted_{};                   ///< The last set allowed, which the next is compared with
-    bool          has_accepted_{false};          ///< A set has been allowed since construction or reset
+    /** @brief Whether no parameter of @p p is further than its `.max_step` from the set in force. */
+    constexpr bool within_step(const ColVec<NP, T>& p) const {
+        for (size_t i = 0; i < NP; ++i) {
+            if (damp::abs(p[i] - accepted_[i]) > spec_.max_step[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @brief Whether a parameter of @p p is more than @p share of its size off @p from. */
+    constexpr bool off_by_share(const ColVec<NP, T>& p, const ColVec<NP, T>& from, T share) const {
+        for (size_t i = 0; i < NP; ++i) {
+            if (damp::abs(p[i] - from[i]) > share * damp::max(damp::abs(from[i]), spec_.size[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    AdaptationGateSpec<NP, T> spec_{};              ///< The settings
+    ColVec<NP, T>             accepted_{};          ///< The set in force, which the next is compared with
+    ColVec<NP, T>             settling_{};          ///< The set that the estimate has stayed near
+    size_t                    count_{0};            ///< for so many evaluations in a row, up to `.settled_count`
+    bool                      has_accepted_{false}; ///< A set is in force: allowed or given since construction or reset
+    bool                      usable_{true};        ///< The settings, and the set that it started on, are finite, and no setting is negative
 };
+
+/** @brief Deduce the gate from its settings: AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5F, 0.1F}}}. */
+template<size_t NP, typename U>
+AdaptationGate(const AdaptationGateSpec<NP, U>&) -> AdaptationGate<NP, U>;
+/** @brief Deduce the gate from its settings, beside the set in force at the start. */
+template<size_t NP, typename U, typename V>
+AdaptationGate(const AdaptationGateSpec<NP, U>&, const ColVec<NP, V>&) -> AdaptationGate<NP, U>;
 
 namespace detail {
 

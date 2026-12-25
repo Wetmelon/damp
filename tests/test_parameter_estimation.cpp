@@ -298,10 +298,8 @@ TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and
 }
 
 TEST_CASE("adaptation gate blocks invalid, unconfident, and wild updates") {
-    AdaptationGate gate{0.5, ColVec{0.5, 0.1}};
+    AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5, 0.1}, .min_confidence = 0.5}};
     static_assert(std::is_same_v<decltype(gate), AdaptationGate<2, double>>); // the count and the scalar from max_step
-    AdaptationGate narrow{0.5, ColVec{0.5f, 0.1f, 1.0f}};
-    static_assert(std::is_same_v<decltype(narrow), AdaptationGate<3, float>>); // the confidence converts to it
 
     const ColVec nominal{2.0, 0.5};
 
@@ -319,6 +317,111 @@ TEST_CASE("adaptation gate blocks invalid, unconfident, and wild updates") {
     const auto small_step = gate.evaluate(true, 0.9, ColVec{2.3, 0.45});
     CHECK(small_step.allow_update);
     CHECK(gate.accepted_parameters()(0) == doctest::Approx(2.3));
+}
+
+namespace {
+
+/** @brief @p gate on the set @p p, which its estimator vouches for with the confidence @p confidence. */
+template<size_t NP, typename T>
+constexpr bool allows(AdaptationGate<NP, T>& gate, const damp::type_identity_t<ColVec<NP, T>>& p, damp::type_identity_t<T> confidence = T{1}) {
+    return gate.evaluate(true, confidence, p).allow_update;
+}
+
+} // namespace
+
+TEST_CASE("an AdaptationGateSpec's count and scalar come from its lists, and its settings convert") {
+    constexpr AdaptationGateSpec kWhen{.max_step = {8.0, 40.0}, .size = {2.0, 40.0}, .min_confidence = 0.4, .settled_count = 100, .worthwhile_share = 0.1};
+    static_assert(std::is_same_v<decltype(kWhen), const AdaptationGateSpec<2, double>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.max_step = {0.5F, 0.1F, 1.0F}}), AdaptationGateSpec<3, float>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.max_step = {0.5F, 0.1F}, .size = {1.0F, 1.0F}, .worthwhile_share = 0.1}), AdaptationGateSpec<2, float>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.size = {1.0}, .settled_count = 10}), AdaptationGateSpec<1, double>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.size = {1.0F, 2.0F}, .min_confidence = 0.4}), AdaptationGateSpec<2, float>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.max_step = ColVec{0.5F, 0.1F}, .size = {1.0F, 2.0F}, .settled_count = 5}), AdaptationGateSpec<2, float>>);
+    static_assert(std::is_same_v<decltype(AdaptationGateSpec{.max_step = {8, 40}, .size = ColVec{2, 40}}), AdaptationGateSpec<2, double>>);
+    static_assert(kWhen.settled_share == 0.05 && kWhen.as<float>().max_step == ColVec{8.0F, 40.0F} && kWhen.as<float>().settled_count == 100);
+    static_assert(AdaptationGateSpec<2>{}.as<float>().max_step[1] == std::numeric_limits<float>::max()); // no bound in another scalar either
+
+    constexpr AdaptationGate<2, float> kGate{kWhen, ColVec{2.0, 5.0}};
+    static_assert(kGate.has_accepted() && kGate.accepted_parameters() == ColVec{2.0F, 5.0F});
+    static_assert(!AdaptationGate<2, float>{kWhen}.has_accepted());
+    static_assert(AdaptationGate<2, float>{kWhen.as<float>(), ColVec{2.0, 5.0}}.accepted_parameters() == ColVec{2.0F, 5.0F});
+}
+
+TEST_CASE_TEMPLATE("an adaptation gate waits for a set that has settled (#817)", T, float, double) {
+    AdaptationGate<2, T> gate{{.min_confidence = static_cast<T>(0.5), .settled_count = 5, .settled_share = static_cast<T>(0.05)}};
+    for (const double mass : {2.0, 3.0, 4.0, 5.0, 5.5, 5.8}) { // on its way: each is over 5 % off the one before
+        CHECK_FALSE(allows(gate, {static_cast<T>(mass), T{1}}));
+    }
+    for (const double mass : {5.9, 6.0, 6.05}) {
+        CHECK_FALSE(allows(gate, {static_cast<T>(mass), T{1}}));
+    }
+    CHECK(allows(gate, {T{6}, T{1}})); // the fifth in a row within 5 % of 5.8
+    CHECK(allows(gate, {T{6}, T{1}})); // and it stays settled
+
+    CHECK_FALSE(allows(gate, {T{6}, static_cast<T>(1.1)})); // one parameter that leaves starts the count again
+    CHECK_FALSE(allows(gate, {T{6}, static_cast<T>(1.1)}));
+    CHECK_FALSE(allows(gate, {T{6}, static_cast<T>(1.1)}, static_cast<T>(0.1))); // too little confidence to act on: it counts
+    CHECK_FALSE(allows(gate, {T{6}, static_cast<T>(1.1)}));
+    CHECK(allows(gate, {T{6}, static_cast<T>(1.1)}));
+
+    // A drift leaves the band of the set that the count started on, however small its steps are.
+    T   mass{6};
+    int allowed = 0;
+    gate.reset();
+    for (int k = 0; k < 100; ++k) {
+        mass *= static_cast<T>(1.02);
+        allowed += allows(gate, {mass, T{1}}) ? 1 : 0;
+    }
+    CHECK(allowed == 0);
+
+    // A set that is not finite, or that the estimator does not vouch for, is no part of a settled run.
+    const ColVec<2, T> good{T{6}, T{1}};
+    for (int broken = 0; broken < 3; ++broken) {
+        gate.reset();
+        for (int k = 0; k < 4; ++k) {
+            CHECK_FALSE(allows(gate, good));
+        }
+        const T bad = damp::test::runtime_nan<T>();
+        CHECK_FALSE(gate.evaluate(broken != 0, (broken == 1) ? bad : T{1}, (broken == 2) ? ColVec<2, T>{T{6}, bad} : good).allow_update);
+        for (int k = 0; k < 4; ++k) {
+            CHECK_FALSE(allows(gate, good));
+        }
+        CHECK(allows(gate, good));
+    }
+}
+
+TEST_CASE_TEMPLATE("an adaptation gate asks for a set that is worth it, a share of each parameter's size off the one in force (#817)", T, float, double) {
+    const AdaptationGateSpec<2, T> spec{.size = {T{2}, T{40}}, .worthwhile_share = static_cast<T>(0.1)};
+    const ColVec<2, T>             nominal{T{2}, T{5}};
+    AdaptationGate                 gate{spec, nominal};
+    CHECK_FALSE(allows(gate, nominal));                      // the set in force
+    CHECK_FALSE(allows(gate, {static_cast<T>(2.15), T{5}})); // 7.5 %
+    CHECK_FALSE(allows(gate, {T{2}, T{8}}));                 // 60 % of the friction, and 7.5 % of its size
+    CHECK(gate.accepted_parameters() == nominal);
+    CHECK(allows(gate, {T{6}, T{8}}));                      // one parameter is enough
+    CHECK_FALSE(allows(gate, {static_cast<T>(6.5), T{8}})); // of the 6 in force, not of the size
+    CHECK(allows(gate, {T{6}, static_cast<T>(12.5)}));
+    CHECK(gate.accepted_parameters() == ColVec<2, T>{T{6}, static_cast<T>(12.5)});
+
+    CHECK_FALSE(gate.reset(ColVec<2, T>{T{2}, damp::test::runtime_nan<T>()}));
+    CHECK(gate.accepted_parameters() == ColVec<2, T>{T{6}, static_cast<T>(12.5)});
+    CHECK(gate.reset(nominal)); // the law was designed on it again
+    CHECK(gate.accepted_parameters() == nominal);
+    CHECK_FALSE(allows(gate, nominal));
+    gate.reset(); // nothing in force: the first set is compared with none
+    CHECK_FALSE(gate.has_accepted());
+    CHECK(allows(gate, nominal));
+    CHECK_FALSE(allows(gate, nominal));
+
+    // Without a size a share is of the parameter alone, and of one at 0 it is nothing.
+    AdaptationGate bare{AdaptationGateSpec<1, T>{.worthwhile_share = static_cast<T>(0.1)}, ColVec<1, T>{T{0}}};
+    CHECK_FALSE(allows(bare, ColVec<1, T>{T{0}}));
+    CHECK(allows(bare, ColVec<1, T>{static_cast<T>(1e-6)}));
+
+    // A set in force at the start is one that the largest step is measured from.
+    AdaptationGate<2, T> stepped{{.max_step = {T{1}, T{1}}}, nominal};
+    CHECK_FALSE(allows(stepped, {T{4}, T{5}}));
+    CHECK(allows(stepped, {static_cast<T>(2.5), T{5}}));
 }
 
 TEST_CASE("grey-box estimation is constexpr") {
@@ -540,8 +643,9 @@ TEST_SUITE("FOPDT fit") {
             return quiet && monitor.drift_detected();
         }());
         static_assert([] {
-            AdaptationGate gate{0.5, ColVec{0.5, 0.1}};
-            return !gate.evaluate(true, 0.3, ColVec{2.0, 0.5}).allow_update && gate.evaluate(true, 0.9, ColVec{2.0, 0.5}).allow_update;
+            AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5, 0.1}, .min_confidence = 0.5, .settled_count = 2, .worthwhile_share = 0.1}, ColVec{1.8, 0.5}};
+            return !gate.evaluate(true, 0.3, ColVec{2.0, 0.5}).allow_update && gate.evaluate(true, 0.9, ColVec{2.0, 0.5}).allow_update
+                && !gate.evaluate(true, 0.9, ColVec{2.0, 0.5}).allow_update;
         }());
     }
 }
