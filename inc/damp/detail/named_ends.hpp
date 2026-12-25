@@ -38,8 +38,8 @@ struct NoSize {
  * its ABI changed in GCC 10.1 (-Wpsabi). In an array, so that g++'s -Wpedantic does not look for one of no entries in it.
  *
  * @tparam T The ends' scalar
- * @tparam N The entries of an end: with none, an empty class, so a box of no channels is one too and a law without that limit
- *           holds nothing for it
+ * @tparam N The entries of an end: with none, an empty class without T's alignment, which would pad a law that holds a box of
+ *           no channels
  */
 template<typename T, size_t N = 1>
 struct NamedEnds {
