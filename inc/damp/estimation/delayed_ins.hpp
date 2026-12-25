@@ -250,13 +250,13 @@ class DelayedInsNavigator {
 
     /** @brief A reading waiting for the navigator to reach its epoch. */
     struct Reading {
-        ColVec<4, T>      y{};                            ///< The reading
-        Covariance        cov{};                          ///< Its covariance
-        Vec3<T>           body{};                         ///< Its lever arm or its axis, in the body frame
-        InnovationGate<T> gate{numeric_limits<T>::max()}; ///< Its gate, past any NIS without one
-        T                 at{0};                          ///< Its epoch, from the start of its step [s]
-        size_t            step{0};                        ///< Its step, 0 the oldest held
-        Sensor            sensor{Sensor::position};       ///< What it is of
+        ColVec<4, T>              y{};                            ///< The reading
+        Covariance                cov{};                          ///< Its covariance
+        Vec3<T>                   body{};                         ///< Its lever arm or its axis, in the body frame
+        design::InnovationGate<T> gate{numeric_limits<T>::max()}; ///< Its gate, past any NIS without one
+        T                         at{0};                          ///< Its epoch, from the start of its step [s]
+        size_t                    step{0};                        ///< Its step, 0 the oldest held
+        Sensor                    sensor{Sensor::position};       ///< What it is of
     };
 
     // ---- members ------------------------------------------------------------------------
@@ -342,7 +342,7 @@ public:
      * @param gate       The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
      */
-    constexpr void update_position(const Vec3<T>& p_meas, T age, const InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
+    constexpr void update_position(const Vec3<T>& p_meas, T age, const design::InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
         hold({.y = entries(p_meas), .body = lever_body, .gate = gate, .sensor = Sensor::design_position}, age);
     }
 
@@ -367,7 +367,7 @@ public:
      * @param gate       The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
      */
-    constexpr void update_position(const Vec3<T>& p_meas, const Covariance& R_pos, T age, const InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
+    constexpr void update_position(const Vec3<T>& p_meas, const Covariance& R_pos, T age, const design::InnovationGate<T>& gate, const Vec3<T>& lever_body = Vec3<T>{}) {
         hold({.y = entries(p_meas), .cov = R_pos, .body = lever_body, .gate = gate, .sensor = Sensor::position}, age);
     }
 
@@ -390,7 +390,7 @@ public:
      * @param age    Time since the reading was taken, up to the last IMU sample [s].
      * @param gate   The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      */
-    constexpr void update_velocity(const Vec3<T>& v_meas, const Covariance& R_vel, T age, const InnovationGate<T>& gate) {
+    constexpr void update_velocity(const Vec3<T>& v_meas, const Covariance& R_vel, T age, const design::InnovationGate<T>& gate) {
         hold({.y = entries(v_meas), .cov = R_vel, .gate = gate, .sensor = Sensor::velocity}, age);
     }
 
@@ -415,7 +415,7 @@ public:
      * @param gate      The largest NIS taken, a χ² quantile for 1 degree of freedom.
      * @param body_axis Axis the heading is of, in the body frame (default: +x, forward).
      */
-    constexpr void update_heading(T psi_meas, const Matrix<1, 1, T>& R_psi, T age, const InnovationGate<T>& gate, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {
+    constexpr void update_heading(T psi_meas, const Matrix<1, 1, T>& R_psi, T age, const design::InnovationGate<T>& gate, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {
         hold({.y = {psi_meas, T{0}, T{0}, T{0}}, .cov = variance(R_psi), .body = body_axis, .gate = gate, .sensor = Sensor::heading}, age);
     }
 
@@ -436,7 +436,7 @@ public:
      * @param age    Time since the reading was taken, up to the last IMU sample [s].
      * @param gate   The largest NIS taken, a χ² quantile for 3 degrees of freedom.
      */
-    constexpr void update_orientation(const Quaternion<T>& q_meas, const Covariance& R_att, T age, const InnovationGate<T>& gate) {
+    constexpr void update_orientation(const Quaternion<T>& q_meas, const Covariance& R_att, T age, const design::InnovationGate<T>& gate) {
         if (!damp::finite_positive(q_meas.norm_squared())) {
             status_ = UpdateStatus::refused;
             return;

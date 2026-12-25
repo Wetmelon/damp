@@ -52,29 +52,31 @@ enum class KalmanSlot : uint8_t {
     kalman_box,           ///< KalmanFilter's box on d̂ (no disturbance model, or a `constexpr` design that bounds none)
     filter_start,         ///< ObserverResult::x0 (a design without an InitialEstimate)
     filter_start_cov,     ///< ObserverResult::P0 (a design without an InitialCovariance, or a gain placed or given)
+    filter_gate,          ///< ObserverResult's max_nis (a design without an InnovationGate)
 };
 
 /**
- * @brief What a filter design starts its runtime from beyond 0 and its steady-state P: the last
- *        parameter of design::ObserverResult, so that a runtime on members holds x̂₀ only where the
+ * @brief What a filter design gives its runtime beyond its model, its gain, and its steady-state P: the last
+ *        parameter of design::ObserverResult, so that a runtime on members holds x̂₀ or a gate only where the
  *        design gave one
  */
-enum class FilterStart : uint8_t {
+enum class FilterParts : uint8_t {
     none = 0,             ///< 0 (or the point) and the steady-state P
     estimate = 1U << 0,   ///< An InitialEstimate gave x̂₀: the result holds it as x0
     covariance = 1U << 1, ///< An InitialCovariance gave P₀: the result holds it as P0 (a Kalman design's)
+    gate = 1U << 2,       ///< An InnovationGate puts every reading behind it: the result holds it as max_nis (a law's Kalman design)
 };
 
-/** @brief FilterStart is a set of parts (detail/parts.hpp). */
+/** @brief FilterParts is a set of parts (detail/parts.hpp). */
 template<>
-inline constexpr bool is_parts<FilterStart> = true;
+inline constexpr bool is_parts<FilterParts> = true;
 
 } // namespace detail
 
 namespace design {
 namespace detail {
 
-using ::damp::detail::FilterStart;
+using ::damp::detail::FilterParts;
 using ::damp::detail::KalmanSlot;
 
 } // namespace detail
@@ -613,12 +615,12 @@ using ::damp::detail::plant_noise;
  *
  * @tparam S    The filter's sizes, and the plant of the operating point it runs about (ObserverShape)
  * @tparam Spec The kind of the gain spec: `kind::KalmanNoise`, `kind::ObserverPoles`, or `kind::ObserverGain`
- * @tparam Init What the runtime starts from beyond 0 and P: an InitialEstimate's x̂₀, an InitialCovariance's P₀ (detail::FilterStart)
+ * @tparam Init What the runtime starts from beyond 0 and P: an InitialEstimate's x̂₀, an InitialCovariance's P₀ (detail::FilterParts)
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.3
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */
-template<ObserverShape S, typename T = double, typename Spec = kind::KalmanNoise, detail::FilterStart Init = detail::FilterStart::none>
+template<ObserverShape S, typename T = double, typename Spec = kind::KalmanNoise, detail::FilterParts Init = detail::FilterParts::none>
 struct [[nodiscard]] ObserverResult {
     static_assert(
         damp::is_same_v<Spec, kind::KalmanNoise> || damp::is_same_v<Spec, kind::ObserverPoles> || damp::is_same_v<Spec, kind::ObserverGain>,
@@ -636,7 +638,7 @@ struct [[nodiscard]] ObserverResult {
     // what the design has
     static constexpr ObserverShape       shape = S;                ///< The filter's sizes, and the plant of its point
     static constexpr bool                kPoint = S.about_point(); ///< The design runs about an operating point
-    static constexpr detail::FilterStart kStart = Init;            ///< What the runtime starts from beyond 0 and P
+    static constexpr detail::FilterParts kStart = Init;            ///< What the runtime starts from beyond 0 and P, and its gate
 
     /** @brief Says whether the gain is the steady-state Kalman gain: where it is, the noise and P are stored. */
     static constexpr bool kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;
@@ -658,10 +660,13 @@ struct [[nodiscard]] ObserverResult {
     using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::KalmanSlot::filter_point>;
 
     /** @brief x̂₀ less the point, or none. */
-    using Start = detail::maybe<has(Init, detail::FilterStart::estimate), ColVec<NX, T>, detail::KalmanSlot::filter_start>;
+    using Start = detail::maybe<has(Init, detail::FilterParts::estimate), ColVec<NX, T>, detail::KalmanSlot::filter_start>;
 
     /** @brief P₀, or none. */
-    using StartCovariance = detail::maybe<kKalman && has(Init, detail::FilterStart::covariance), Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>;
+    using StartCovariance = detail::maybe<kKalman && has(Init, detail::FilterParts::covariance), Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>;
+
+    /** @brief The gate's threshold, or none. */
+    using GateLevel = detail::maybe<kKalman && has(Init, detail::FilterParts::gate), T, detail::KalmanSlot::filter_gate>;
 
     /** @brief Names the design in another scalar: as<U>()'s type. */
     template<typename U>
@@ -702,6 +707,8 @@ struct [[nodiscard]] ObserverResult {
 
     [[no_unique_address]] StartCovariance P0{}; ///< The covariance the recursive KalmanFilter starts from and reset() returns to, an InitialCovariance's (empty without one: it starts from P)
 
+    [[no_unique_address]] GateLevel max_nis{}; ///< The largest NIS a law's filter takes, its design's InnovationGate (empty without one)
+
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
@@ -741,7 +748,7 @@ struct [[nodiscard]] ObserverResult {
  * @brief Names the steady-state Kalman filter's design: ObserverResult of the Kalman kind,
  *        design::kalman's result (and design::observer's with a KalmanNoise).
  */
-template<ObserverShape S, typename T = double, detail::FilterStart Init = detail::FilterStart::none>
+template<ObserverShape S, typename T = double, detail::FilterParts Init = detail::FilterParts::none>
 using KalmanResult = ObserverResult<S, T, kind::KalmanNoise, Init>;
 
 
@@ -859,7 +866,7 @@ struct HeldKalman {
 /** @brief The covariance a Kalman design's recursive filter starts from: its InitialCovariance's P₀, else its steady-state P. */
 template<typename R>
 [[nodiscard]] constexpr auto start_covariance_of(const R& result) {
-    if constexpr (has(R::kStart, FilterStart::covariance)) {
+    if constexpr (has(R::kStart, FilterParts::covariance)) {
         return result.P0;
     } else {
         return result.P;
@@ -869,7 +876,7 @@ template<typename R>
 /** @brief The estimate a filter design's runtime starts from, as it stores it: its InitialEstimate's x̂₀ less the point, else 0. */
 template<typename R>
 [[nodiscard]] constexpr auto start_estimate_of(const R& result) {
-    if constexpr (has(R::kStart, FilterStart::estimate)) {
+    if constexpr (has(R::kStart, FilterParts::estimate)) {
         return result.x0;
     } else {
         return ColVec<decltype(result.L)::rows(), damp::remove_cvref_t<decltype(result.sys.Ts)>>{};
@@ -1215,7 +1222,7 @@ public:
      *
      * @param result The design, from `design::kalman` or `design::observer` with a KalmanNoise.
      */
-    template<ObserverShape SR, typename U, detail::FilterStart Init>
+    template<ObserverShape SR, typename U, detail::FilterParts Init>
         requires(!Store::constant && SR.nx == NX && SR.nu == NU && SR.ny == NY && SR.nw == NW && SR.nv == NV && (ND == 0 || SR.nd == ND))
     constexpr KalmanFilter(const design::KalmanResult<SR, U, Init>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : sys_(model_of(result)),
@@ -1241,7 +1248,7 @@ public:
         }
         start_covariance(result.success ? detail::start_covariance_of(result) : Matrix<NX, NX, U>::identity());
         hold_start();
-        start_.absolute = has(Init, detail::FilterStart::estimate);
+        start_.absolute = has(Init, detail::FilterParts::estimate);
     }
 
     /**
@@ -1426,7 +1433,7 @@ public:
      * @param y    The reading.
      * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 9.21F}` rejects 1 % of good readings of 2 entries.
      */
-    constexpr void update(const ColVec<NY, T>& y, const InnovationGate<T>& gate) { correct_own(y, gate); }
+    constexpr void update(const ColVec<NY, T>& y, const design::InnovationGate<T>& gate) { correct_own(y, gate); }
 
     /**
      * @brief Corrects the estimate with a reading of any size, y = C·x + v, such as a second sensor's.
@@ -1478,7 +1485,7 @@ public:
      */
     template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>>
         requires detail::tick_matrix_of<CMatrix, NY2, NX, T>
-    constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R, const InnovationGate<T>& gate) {
+    constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R, const design::InnovationGate<T>& gate) {
         correct_reading<TickMatrix<CMatrix, NY2>>(y, C, R, gate);
     }
 
@@ -1490,7 +1497,7 @@ public:
         const CMatrix&                                    C,
         const DMatrix&                                    D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R,
-        const InnovationGate<T>&                          gate
+        const design::InnovationGate<T>&                  gate
     ) {
         correct_reading<TickMatrix<CMatrix, NY2>, TickMatrix<DMatrix, NY2, NU>>(y, C, D, R, gate);
     }
@@ -1524,7 +1531,7 @@ public:
      * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(y, gate)` takes it.
      * @return The estimate, as `state()` gives it.
      */
-    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const InnovationGate<T>& gate) {
+    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const design::InnovationGate<T>& gate) {
         predict(u);
         update(y, gate);
         return state();
@@ -2143,7 +2150,7 @@ private:
 };
 
 /** @brief Deduce the filter from its design, keeping the result's scalar and its operating point: KalmanFilter kf{res.as<float>()}. */
-template<ObserverShape S, typename T, detail::FilterStart Init>
+template<ObserverShape S, typename T, detail::FilterParts Init>
 KalmanFilter(const design::KalmanResult<S, T, Init>&) -> KalmanFilter<S, T, detail::HeldKalman>;
 
 /** @brief Deduce a copy as the filter it copies: the constructor from another scalar deduces the default one. */

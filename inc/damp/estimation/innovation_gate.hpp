@@ -11,8 +11,10 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 
 namespace damp {
+namespace design {
 
 /**
  * @brief Rejects a reading whose normalized innovation squared, νᵀ S⁻¹ ν with S = C P Cᵀ + R, passes a threshold.
@@ -28,10 +30,18 @@ namespace damp {
  * 3 entries, and 10.83, 13.82, and 16.27 reject 0.1 %. An update without a gate
  * costs nothing for it.
  *
+ * On a law it is an option of the design, `design::state_feedback(plant, kTs, cost, KalmanNoise{...}, InnovationGate{.max_nis = 6.63})`,
+ * and of `design::mpc`, with a `KalmanNoise`, whose noise gives the innovation's covariance. The law's filter then
+ * holds what the NIS takes, and every reading passes the gate, `step()`'s and `update(y)`'s. `update(y, {.max_nis = 9.0F})`
+ * on that law puts one reading behind another threshold. A rejected reading costs that reading alone, as one that is
+ * refused does: the law commands from the prediction, and its integrators hold for that tick.
+ *
  * @tparam T Scalar type
  */
 template<typename T>
 struct InnovationGate {
+    using option_kind = kind::InnovationGate; ///< Design option kind
+
     T max_nis{0}; ///< The largest NIS taken, a χ² quantile for the reading's size, finite and > 0 (a gate that is not is refused)
 };
 
@@ -39,4 +49,5 @@ struct InnovationGate {
 template<typename T>
 InnovationGate(T) -> InnovationGate<T>;
 
+} // namespace design
 } // namespace damp

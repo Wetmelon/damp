@@ -374,7 +374,7 @@ using steady_state_target_kinds = option_set<
     kind::HoldSteps,
     kind::DisturbancePreview,
     kind::OperatingPoint,
-    kind::InitialEstimate,
+    kind::InitialEstimate, kind::InnovationGate,
     kind::Require>;
 
 /**

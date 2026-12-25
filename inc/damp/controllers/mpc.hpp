@@ -422,6 +422,8 @@ namespace design {
  *   `u_op`, and the filter and the target carry the point, so the law works in absolute units.
  * - `InitialEstimate`: x̂₀ of the MPC's filter, which the law's `reset()` returns to, as
  *   `estimator.reset(x0)` takes it. Only an MPC with a filter spec takes it.
+ * - `InnovationGate`: the largest normalized innovation squared of a reading that the MPC's filter takes, with a
+ *   `KalmanNoise`. A reading past it is rejected: the law commands from the prediction, and `last_status()` says so.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. For a continuous plant, call
@@ -445,7 +447,7 @@ namespace design {
  *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
  *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point or an
- *   `InitialEstimate` with an entry that is not finite.
+ *   `InitialEstimate` with an entry that is not finite. An `InnovationGate::max_nis` that is not finite and positive.
  * - `singular`: the QP's Hessian is not positive definite, which `Rdu ≻ 0` or `Ru ≻ 0` rules out
  *   (`as<U>()` checks it again in the scalar `U`, and where it refuses the design, `Law<kRes, U>`
  *   does not compile). The target's steady state is not unique
@@ -1005,6 +1007,7 @@ struct ExplicitMPCResult;
  * | Member | What it is | Present |
  * | --- | --- | --- |
  * | `update(m)` | the measurement update: holds the state x, or corrects the estimate with the outputs y | Always |
+ * | `update(m, gate)` | the same with one reading behind an `InnovationGate` of its own, in place of the design's | An `InnovationGate` |
  * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | in the forms below |
  * | `control()`, `step(m)` | the regulator | no `y_ref` and no measured d |
  * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | no `y_ref` and no measured d |
@@ -1034,7 +1037,7 @@ struct ExplicitMPCResult;
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
  * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP, and with an `IntegerInputs` |
  * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
- * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
+ * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, `refused` where it was not finite, or `rejected` by an `InnovationGate` | an estimator |
  * | `last_iterations()` | the iterations of the last solve: with an `IntegerInputs`, the relaxations of its search | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
@@ -1129,6 +1132,13 @@ public:
 
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
+
+    /** @brief Takes the reading @p m behind the gate @p gate, in place of the design's `InnovationGate`, on a design that took one. */
+    constexpr void update(const ColVec<NYM, T>& m, const design::InnovationGate<T>& gate)
+        requires(Core::kGated)
+    {
+        Core::update(m, gate);
+    }
 
     using Forms::control;
     using Forms::step;

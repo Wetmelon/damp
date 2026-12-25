@@ -160,6 +160,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `SetpointWeights` | ✓ |  |
 | `AntiWindup` | ✓ |  |
 | `InitialEstimate` | ✓ | ✓ |
+| `InnovationGate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 | `Require` | ✓ | ✓ |
 
@@ -168,6 +169,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - `DisturbanceLimits` needs a model of an unmeasured disturbance.
 - A model of an unmeasured disturbance, `OutputDelay`, and `InitialEstimate` each need `KalmanNoise`, a pole-placed filter's error poles, or `ObserverGain`.
 - `DisturbancePreview` needs `MeasuredDisturbance`.
+- `InnovationGate` needs `KalmanNoise`.
 <!-- /option-matrix -->
 
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.

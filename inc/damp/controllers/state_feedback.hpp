@@ -222,6 +222,8 @@ namespace design {
  *   and the result carries it (`StateFeedbackResult::operating_point`).
  * - `InitialEstimate`: x̂₀ of the law's filter, which the law's `reset()` returns to, as
  *   `estimator.reset(x0)` takes it. Only a law with a filter spec takes it.
+ * - `InnovationGate`: the largest normalized innovation squared of a reading that the law's filter takes, with a
+ *   `KalmanNoise`. A reading past it is rejected: the law commands from the prediction, its integrators hold for that tick, and `last_status()` says so.
  * - `Handover`: fades the difference between the input given to `track()` and the law's own
  *   command, after the integrators of an LQI or LQGI have taken what they can. An LQR, or an LQG
  *   without a disturbance model, has nothing to preload, and starts from the input applied this way
@@ -264,7 +266,7 @@ namespace design {
  *   objective `Separated`, which has no search to weight. A limit that is not a box. An
  *   `AntiWindup::tracking_time` that is negative or not finite. A `SetpointWeights` with a `.b` that is not
  *   finite or a `.c` other than 1. A `Handover::fade_time` that is not finite and positive. An operating point or an
- *   `InitialEstimate` with an entry that is not finite.
+ *   `InitialEstimate` with an entry that is not finite. An `InnovationGate::max_nis` that is not finite and positive.
  * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without
  *   `Ts`.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model

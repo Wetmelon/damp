@@ -270,7 +270,7 @@ public:
     }
 
     /** @brief The integrators' share of the command, w = ∂u/∂ξ·ξ, per input: what hold_share holds in its range. */
-    [[nodiscard]] constexpr ColVec<NU, T> share(const KStore& K) const { return command_move(K, xi); }
+    constexpr ColVec<NU, T> share(const KStore& K) const { return command_move(K, xi); }
 
     // ---- the design ---------------------------------------------------------------------
 

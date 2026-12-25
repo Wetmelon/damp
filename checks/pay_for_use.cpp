@@ -138,6 +138,7 @@ constexpr OperatingPoint kHeldAt{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}; // a 
 
 constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
+constexpr auto              kLqgGate = lqr_of(kNoise, InnovationGate{.max_nis = 6.63}); // every reading's NIS against the threshold
 constexpr auto              kLqgInput = lqr_of(kNoise, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // the filter's y − y_op and u − u_op
 constexpr auto              kLqgDelay = lqr_of(kNoise, InputDelay<1>{0.005});
@@ -500,6 +501,7 @@ PFU_TRACKING(lqi, integral, kLqiIntegral)
 PFU_TRACKING(lqi, point, kLqiPoint)
 
 PFU_FILTERED(lqg, bare, kLqgBare)
+PFU_FILTERED(lqg, gate, kLqgGate)
 PFU_FILTERED(lqg, input, kLqgInput)
 PFU_FILTERED(lqg, point, kLqgPoint)
 PFU_FILTERED(lqg, delay, kLqgDelay)

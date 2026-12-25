@@ -222,6 +222,7 @@ static_assert(takes_exactly<
               kind::Handover,
               kind::OperatingPoint,
               kind::InitialEstimate,
+              kind::InnovationGate,
               kind::Require>);
 // steady_state_target is the designs' detail, not a design: its list is named apart (no matrix in
 // docs/design_calls.md), and a law's pack fits it.
@@ -254,6 +255,7 @@ static_assert(takes_exactly<
               kind::DisturbancePreview,
               kind::OperatingPoint, // the point the model was linearized about: r in y's units
               kind::InitialEstimate,
+              kind::InnovationGate,
               kind::Require>);
 static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
@@ -288,6 +290,7 @@ static_assert(takes_exactly<
               kind::OutputDelay,
               kind::OperatingPoint,
               kind::InitialEstimate,
+              kind::InnovationGate,
               kind::Require>);
 
 // ---------------------------------------------------------------------------------------------
@@ -392,6 +395,7 @@ static_assert(needs_exactly<
               detail::needs<kind::Disturbance, detail::one_filter>,
               detail::needs<kind::OutputDelay, detail::one_filter>,
               detail::needs<kind::InitialEstimate, detail::one_filter>,
+              detail::needs<kind::InnovationGate, kind::KalmanNoise>,
               detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
               detail::needs<kind::IntegralLimits, kind::IntegralAction>,
               detail::needs<kind::AntiWindup, kind::IntegralAction>,
@@ -401,6 +405,7 @@ static_assert(needs_exactly<
               detail::needs<kind::Disturbance, detail::one_filter>,
               detail::needs<kind::OutputDelay, detail::one_filter>,
               detail::needs<kind::InitialEstimate, detail::one_filter>,
+              detail::needs<kind::InnovationGate, kind::KalmanNoise>,
               detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
               detail::needs<kind::DisturbancePreview, kind::MeasuredDisturbance>>);
 static_assert(needs_exactly<detail::observer_options, detail::needs<kind::DisturbanceLimits, kind::Disturbance>>); // a filter itself: its late reading and its start need nothing

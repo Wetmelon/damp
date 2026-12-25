@@ -291,7 +291,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         // a glitch: 20 σ off
         const auto x_before = gated.state();
         const auto S_before = gated.covariance_factor();
-        gated.update(ColVec<2, T>{T{20}, T{0}}, InnovationGate<T>{.max_nis = static_cast<T>(9.21)});
+        gated.update(ColVec<2, T>{T{20}, T{0}}, design::InnovationGate<T>{.max_nis = static_cast<T>(9.21)});
         CHECK(gated.last_status() == UpdateStatus::rejected);
         CHECK(same_bits(gated.state(), x_before));
         CHECK(same_bits(gated.covariance_factor(), S_before));
@@ -641,11 +641,11 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
     }
 
     TEST_CASE_TEMPLATE("EKF and UKF: step with a gate is predict(u) and update(h, y, R, gate), and a rejected reading leaves the prediction", T, float, double) {
-        const T                 Ts = static_cast<T>(0.01);
-        const Matrix<1, 1, T>   R{{static_cast<T>(1e-2)}};
-        const ColVec<1, T>      u{T{1}};
-        const InnovationGate<T> gate{.max_nis = static_cast<T>(6.63)};
-        const auto              check = [&](auto stepped, auto split) {
+        const T                         Ts = static_cast<T>(0.01);
+        const Matrix<1, 1, T>           R{{static_cast<T>(1e-2)}};
+        const ColVec<1, T>              u{T{1}};
+        const design::InnovationGate<T> gate{.max_nis = static_cast<T>(6.63)};
+        const auto                      check = [&](auto stepped, auto split) {
             CHECK(same_bits(stepped.step(Position<T>{}, ColVec<1, T>{static_cast<T>(0.1)}, R, u, gate), [&] { split.predict(u); split.update(Position<T>{}, ColVec<1, T>{static_cast<T>(0.1)}, R, gate); return split.state(); }()));
             CHECK(stepped.last_status() == UpdateStatus::ok);
             // a glitch: the prediction stands
@@ -706,8 +706,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         PatternMatrix<kTwoOfSix, T> Hp{};
         mat::at<0, 0>(Hp) = T{1};
         mat::at<1, 2>(Hp) = T{1};
-        const InnovationGate<T> gate{.max_nis = static_cast<T>(9.21)};
-        const auto              check = [&](const auto& H) {
+        const design::InnovationGate<T> gate{.max_nis = static_cast<T>(9.21)};
+        const auto                      check = [&](const auto& H) {
             ErrorStateKalmanFilter<6, T> gated{{.Q = Matrix<6, 6, T>::identity()}, design::InitialCovariance{.P0 = full_covariance<T>()}};
             ErrorStateKalmanFilter<6, T> plain = gated;
             const ColVec<2, T>           good{static_cast<T>(0.1), static_cast<T>(-0.2)};
@@ -770,15 +770,15 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
     }
 
     TEST_CASE_TEMPLATE("InsNavigator: a gate on every update rejects an outlier bit for bit, with innovation() and nis() the rejected reading's", T, float, double) {
-        const InsNavigator<T>   start = settled_navigator<T>();
-        const Matrix<3, 3, T>   R3 = Matrix<3, 3, T>::identity() * static_cast<T>(0.01);
-        const Matrix<1, 1, T>   R1{{static_cast<T>(1e-3)}};
-        const Vec3<T>           origin{};
-        const Vec3<T>           lever{T{1}, T{0}, T{0}};
-        const Vec3<T>           far{T{50}, T{0}, T{0}};
-        const Quaternion<T>     turned = Quaternion<T>::from_axis_angle(Vec3<T>{T{0}, T{0}, T{1}}, T{1}).value_or(Quaternion<T>::identity());
-        const InnovationGate<T> g3{.max_nis = static_cast<T>(11.34)};
-        const InnovationGate<T> g1{.max_nis = static_cast<T>(6.63)};
+        const InsNavigator<T>           start = settled_navigator<T>();
+        const Matrix<3, 3, T>           R3 = Matrix<3, 3, T>::identity() * static_cast<T>(0.01);
+        const Matrix<1, 1, T>           R1{{static_cast<T>(1e-3)}};
+        const Vec3<T>                   origin{};
+        const Vec3<T>                   lever{T{1}, T{0}, T{0}};
+        const Vec3<T>                   far{T{50}, T{0}, T{0}};
+        const Quaternion<T>             turned = Quaternion<T>::from_axis_angle(Vec3<T>{T{0}, T{0}, T{1}}, T{1}).value_or(Quaternion<T>::identity());
+        const design::InnovationGate<T> g3{.max_nis = static_cast<T>(11.34)};
+        const design::InnovationGate<T> g1{.max_nis = static_cast<T>(6.63)};
 
         const auto rejects = [&](T nu0, size_t entry, const auto& update) {
             InsNavigator<T> nav = start;
@@ -908,16 +908,16 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
     }
 
     TEST_CASE_TEMPLATE("ESKFOrientationFilter: the innovation gate beside the accelerometer gate", T, float, double) {
-        constexpr auto          kMarg = design::eskf_marg({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = 1.0});
-        constexpr auto          kImu = design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3});
-        const Vec3<T>           gravity = gravity_nav(NavFrame::NED, kStandardGravity<T>);
-        const Vec3<T>           field{T{20}, T{0}, T{45}};
-        const Vec3<T>           level{T{0}, T{0}, -kStandardGravity<T>};
-        const Vec3<T>           sideways{kStandardGravity<T>, T{0}, T{0}}; // g in the wrong direction
-        const Vec3<T>           still{};
-        const Vec3<T>           iron{T{-60}, T{30}, T{45}};
-        const T                 dt = static_cast<T>(0.01);
-        const InnovationGate<T> gate{.max_nis = static_cast<T>(11.34)};
+        constexpr auto                  kMarg = design::eskf_marg({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = 1.0});
+        constexpr auto                  kImu = design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3});
+        const Vec3<T>                   gravity = gravity_nav(NavFrame::NED, kStandardGravity<T>);
+        const Vec3<T>                   field{T{20}, T{0}, T{45}};
+        const Vec3<T>                   level{T{0}, T{0}, -kStandardGravity<T>};
+        const Vec3<T>                   sideways{kStandardGravity<T>, T{0}, T{0}}; // g in the wrong direction
+        const Vec3<T>                   still{};
+        const Vec3<T>                   iron{T{-60}, T{30}, T{45}};
+        const T                         dt = static_cast<T>(0.01);
+        const design::InnovationGate<T> gate{.max_nis = static_cast<T>(11.34)};
 
         // no magnetometer: the accelerometer gate passes a reading of 1 g, and the innovation gate rejects its direction
         ESKFOrientationFilter<T, 3> imu{kImu};

@@ -730,7 +730,7 @@ template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay>
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
  *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint, a
- *        DisturbanceLimits, an InitialEstimate, and an InitialCovariance (with a KalmanNoise: with_start
+ *        DisturbanceLimits, an InitialEstimate, and an InitialCovariance (with a KalmanNoise: with_filter_options
  *        refuses it on a gain placed or given). A gain spec among them is refused with check_filter_options' own message.
  */
 using observer_options = option_set<
@@ -754,21 +754,22 @@ constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T
 
 /**
  * @brief A filter design @p result that starts where the InitialEstimate and the InitialCovariance among
- *        @p opts say: the result holds x̂₀ less its operating point's x (x0) and P₀ (P0), its type naming
- *        which it holds (detail::FilterStart, an enum); @p result itself with neither.
+ *        @p opts say, behind their InnovationGate: the result holds x̂₀ less its operating point's x (x0), P₀ (P0),
+ *        and the gate, its type naming which it holds (detail::FilterParts, an enum); @p result itself with none.
  *
  * The InitialEstimate has one entry per state of the model before d, as `reset(x0)` takes them, or one
  * per state, d̂₀ last; any other count does not compile. Its offset from the point is formed here, once,
  * at design time. The InitialCovariance is NX × NX, and only a Kalman design takes it. Refused with
  * invalid_parameter for an x̂₀ entry that is not finite, or a P₀ that is not positive semidefinite and
- * finite (the refusal of KalmanFilter::reset(x0, P0)).
+ * finite (the refusal of KalmanFilter::reset(x0, P0)), or a gate whose threshold is not finite and positive.
  */
 template<typename... Opts, ObserverShape S, typename T, typename Spec>
-[[nodiscard]] constexpr auto with_start(const ObserverResult<S, T, Spec>& result, const Opts&... opts) {
+[[nodiscard]] constexpr auto with_filter_options(const ObserverResult<S, T, Spec>& result, const Opts&... opts) {
     using Estimate = option_t<kind::InitialEstimate, Unset, Opts...>;
     using Covariance = option_t<kind::InitialCovariance, Unset, Opts...>;
     constexpr bool   kEstimate = !is_unset<Estimate>;
     constexpr bool   kCovariance = !is_unset<Covariance>;
+    constexpr bool   kGate = !is_unset<option_t<kind::InnovationGate, Unset, Opts...>> && damp::is_same_v<Spec, kind::KalmanNoise>;
     constexpr size_t NX = S.nx;
     constexpr size_t NXE = S.nxe();
     constexpr bool   kCount = [] {
@@ -801,8 +802,8 @@ template<typename... Opts, ObserverShape S, typename T, typename Spec>
         "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, an OutputDelay's late readings, "
         "then the disturbance states."
     );
-    using Out = ObserverResult<S, T, Spec, part_if(kEstimate, FilterStart::estimate) | part_if(kCovariance && kKalmanStart, FilterStart::covariance)>;
-    if constexpr (!kEstimate && !kCovariance) {
+    using Out = ObserverResult<S, T, Spec, part_if(kEstimate, FilterParts::estimate) | part_if(kCovariance && kKalmanStart, FilterParts::covariance) | part_if(kGate, FilterParts::gate)>;
+    if constexpr (!kEstimate && !kCovariance && !kGate) {
         return result;
     } else if constexpr (!kCount || !kKalmanStart || !kSized) {
         (static_cast<void>(opts), ...);
@@ -827,6 +828,10 @@ template<typename... Opts, ObserverShape S, typename T, typename Spec>
             out.P0 = damp::as<T>(option<kind::InitialCovariance>(Unset{}, opts...).P0);
             fine = fine && factorable_covariance(out.P0);
         }
+        if constexpr (kGate) {
+            out.max_nis = static_cast<T>(option<kind::InnovationGate>(Unset{}, opts...).max_nis);
+            fine = fine && damp::finite_positive(out.max_nis);
+        }
         return (result.success && !fine) ? refused<Out>(DesignStatus::invalid_parameter) : out;
     }
 }
@@ -842,7 +847,7 @@ template<typename... Opts, PlantModel P, typename R>
 [[nodiscard]] constexpr auto filter_about(const P& plant, const R& res, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
-    const auto out = with_start(
+    const auto out = with_filter_options(
         with_disturbance_limits(
             [&] {
         if constexpr (has_point<decltype(point)>) {

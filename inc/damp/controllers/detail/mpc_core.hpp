@@ -61,7 +61,7 @@ template<typename Design, ObserverShape F, typename T, Holds Parts>
 inline constexpr bool is_filter_design = false;
 
 /** @brief A design::observer result of those sizes, any kind, about a point where the filter runs about one. */
-template<ObserverShape S, typename T, typename Spec, FilterStart Init, ObserverShape F, Holds Parts>
+template<ObserverShape S, typename T, typename Spec, FilterParts Init, ObserverShape F, Holds Parts>
 inline constexpr bool is_filter_design<design::ObserverResult<S, T, Spec, Init>, F, T, Parts> = S.nx == F.nx && S.nu == F.nu && S.ny == F.ny && S.nd == F.nd
                                                                                              && (S.about_point() == has(Parts, Holds::point));
 
@@ -537,6 +537,9 @@ public:
     static constexpr bool   kSomeHeld = NZ > 0 && NZ < NY;       ///< The target holds some outputs, not all: y_r gives the QP's reference on every one
     static constexpr bool   kHeldMeasured = estimated && NM > 0; ///< The filter's next predict holds the measured disturbance the last control took
 
+    /** @brief The design took an InnovationGate: its filter holds what the NIS takes, and every reading passes the gate. */
+    static constexpr bool kGated = estimated && requires(Estimator& filter, const ColVec<NYM, T>& y, const design::InnovationGate<T>& gate) { filter.update(y, gate); };
+
     /** @brief d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits. */
     static constexpr bool kDisturbanceLimit = (ND > 0) && Traits::disturbance_limited;
     static_assert(NZ <= NY, "The target holds at most every output: NZ ≤ NY.");
@@ -773,9 +776,7 @@ public:
     constexpr void update(const ColVec<NYM, T>& y) {
         if constexpr (estimated) {
             estimator.update(y);
-            if constexpr (kDisturbanceLimit) {
-                detail::Access::limit_disturbance(estimator, disturbance_lim_);
-            }
+            limit_estimate();
         } else if constexpr (NID == 0) {
             x_ = y;
         } else {
@@ -783,6 +784,17 @@ public:
                 x_(i) = y(i); // the plant's state; the delay states are the law's own
             }
         }
+    }
+
+    /**
+     * @brief update(@p y) behind the gate @p gate in place of the design's InnovationGate: a reading past it is
+     *        rejected, and the law plans from the filter's prediction, as after one it refuses
+     */
+    constexpr void update(const ColVec<NYM, T>& y, const design::InnovationGate<T>& gate)
+        requires(kGated)
+    {
+        estimator.update(y, gate);
+        limit_estimate();
     }
 
     /**
@@ -1219,7 +1231,7 @@ public:
     constexpr QPStatus last_qp_status() const { return last_qp_status_; }
 
     /**
-     * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
+     * @brief What the filter did with the last reading: ok, refused where it was not finite, or rejected by an InnovationGate. The law
      *        then plans from the filter's prediction
      */
     constexpr UpdateStatus last_status() const
@@ -1720,6 +1732,15 @@ private:
             measured_ = d;
         } else {
             static_cast<void>(d);
+        }
+    }
+
+    /** @brief The filter's d̂ in the law's limits, where it has them. */
+    constexpr void limit_estimate()
+        requires estimated
+    {
+        if constexpr (kDisturbanceLimit) {
+            detail::Access::limit_disturbance(estimator, disturbance_lim_);
         }
     }
 

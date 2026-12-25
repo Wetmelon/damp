@@ -298,7 +298,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Classical SISO", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
         ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations", "SwitchHysteresis"]),
-        ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
+        ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationGate", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Identification and adaptation", ["LimitCycle", "Timeout"]),

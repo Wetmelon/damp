@@ -630,7 +630,9 @@ public:
         }
         const Command u = inner_step(InnerArguments{}, a...);
         u_ = u;
-        follow(detail::nth_argument<kMeasurement>(a...));
+        if (!detail::reading_rejected(inner())) { // the outputs of the last reading its filter took, as after one that is not finite
+            follow(detail::nth_argument<kMeasurement>(a...));
+        }
         const bool on = on_limit(inner(), u_, from_) || detail::reference_cut(inner());
         if constexpr (kMoves<Inner>) {
             from_ = u_;

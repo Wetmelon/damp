@@ -363,7 +363,7 @@ public:
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const InnovationGate<T>& gate) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const design::InnovationGate<T>& gate) {
         correct(h, y, R, gate);
     }
 
@@ -403,7 +403,7 @@ public:
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr const ColVec<NX, T>& step(
-        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, const InnovationGate<T>& gate
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, const design::InnovationGate<T>& gate
     ) {
         predict(u);
         update(h, y, R, gate);
@@ -423,7 +423,7 @@ public:
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr const ColVec<NX, T>& step(
-        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt, const InnovationGate<T>& gate
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt, const design::InnovationGate<T>& gate
     ) {
         predict(u, dt);
         update(h, y, R, gate);

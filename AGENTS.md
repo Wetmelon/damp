@@ -167,7 +167,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights`: a PID's `.b` and `.c`, and on an LQ law with integrators `.b`, the share of y_ref's feedforward | `IntegralAction::reference_weight` |
 | The iterations a tick may take | `QPIterations{.max_iterations}`, the result's `max_iterations`, and `last_iterations()` for the last tick's | `.budget`, `max_qp_iterations` |
-| An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
+| An outlier gate | `InnovationGate`, the update's argument after the reading and its R; on a law an option of its design, which every reading passes, with `update(m, gate)` for one reading (#590) | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |

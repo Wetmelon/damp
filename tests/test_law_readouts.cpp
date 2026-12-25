@@ -11,6 +11,7 @@
 
 #include "damp/control.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
@@ -281,5 +282,135 @@ TEST_SUITE("Law readouts") {
             static_cast<void>(tick(law, static_cast<T>(0.01)));
             return law.i_term() > T{0};
         }());
+    }
+}
+
+// ---- a law's gate -----------------------------------------------------------------------
+
+namespace {
+
+constexpr InnovationGate kGate{.max_nis = 6.63};
+
+constexpr auto kLqgGated = state_feedback(kPlant, kTs, kCost, kNoise, TrackedOutputs{}, kBox, kGate);
+constexpr auto kLqgDistGated = state_feedback(kPlant, kTs, kCost, kNoise, InputDisturbance{.walk = 1.0}, kBox, kGate);
+constexpr auto kLqgiGated = state_feedback(kPlant, kTs, kCost, kNoise, IntegralAction{.Q = 80.0}, kBox, kGate);
+constexpr auto kMpcGated = mpc<10, 3>(kPlant, kTs, MPCCost{.Qy = 100.0, .Rdu = 0.01}, kNoise, InputDisturbance{.walk = 1.0}, kBox, kRate, kGate);
+constexpr auto kFilter = kalman(kPlant, kTs, kNoise);
+
+template<typename L, typename T>
+concept TakesGate = requires(L& law, const ColVec<1, T>& y) { law.update(y, {.max_nis = T{9}}); };
+
+static_assert(TakesGate<Law<kLqgGated, float>, float> && TakesGate<Law<kLqgGated, float>::Tunable, float> && TakesGate<Law<kLqgGated, float>::Dense, float>);
+static_assert(TakesGate<Law<kMpcGated, float>, float> && TakesGate<Law<kMpcGated, float>::Dense, float>);
+static_assert(!TakesGate<Law<kLqg, float>, float> && !TakesGate<Law<kLqg, float>::Dense, float> && !TakesGate<Law<kMpcFilter, float>, float>);
+
+// The gate reads a covariance that only a noise gives.
+static_assert(!design::detail::state_feedback_options::met<InnovationGate<double>> && !design::detail::state_feedback_options::met<InnovationGate<double>, ObserverGain<2, 1>>);
+static_assert(design::detail::state_feedback_options::met<InnovationGate<double>, KalmanNoise<2, 1>> && design::detail::mpc_options::met<InnovationGate<double>, KalmanNoise<2, 1>>);
+
+static_assert(state_feedback(kPlant, kTs, kCost, kNoise, InnovationGate{.max_nis = 0.0}).status == DesignStatus::invalid_parameter);
+
+} // namespace
+
+TEST_SUITE("Law readouts") {
+    TEST_CASE_TEMPLATE("A law's InnovationGate rejects what the filter's own gate does: the same estimate", T, float, double) {
+        const auto check = [](auto law) {
+            FixedGainObserver       own{kFilter.as<T>()};
+            const InnovationGate<T> gate{.max_nis = static_cast<T>(6.63)};
+            size_t                  rejected = 0;
+            for (int k = 0; k < 40; ++k) {
+                const T y = (k % 10 == 7) ? T{2} : static_cast<T>(0.01) * static_cast<T>(k % 3); // every tenth reading a glitch
+                own.predict(ColVec<1, T>{law.last_command()});
+                own.update(ColVec<1, T>{y}, gate);
+                static_cast<void>(law.step(static_cast<T>(0.05), y));
+                CHECK(law.last_status() == own.last_status());
+                rejected += (law.last_status() == UpdateStatus::rejected) ? 1U : 0U;
+                CHECK(within_ulps(law.state_estimate(), own.state(), T{256}, static_cast<T>(0.01)));
+                CHECK(within_ulps(law.estimator.nis(), own.nis(), T{4096}, T{1}));
+            }
+            CHECK(rejected == 4);
+        };
+        on_stores<kLqgGated, T>(check);
+        on_stores<kLqgiGated, T>(check);
+    }
+
+    TEST_CASE_TEMPLATE("A reading a law's gate rejects costs that reading alone, on every store", T, float, double) {
+        const auto check = [](auto law) {
+            static_cast<void>(law.step(static_cast<T>(0.05), T{0}));
+            CHECK(law.last_status() == UpdateStatus::ok);
+
+            // The same tick as one with a reading the filter refuses: the prediction, and the integrators held.
+            auto refused = law;
+            for (int k = 0; k < 3; ++k) {
+                CHECK(within_ulps(law.step(static_cast<T>(0.05), T{2}), refused.step(static_cast<T>(0.05), damp::test::runtime_nan<T>()), T{64}, T{1}));
+                CHECK(law.last_status() == UpdateStatus::rejected);
+                CHECK(refused.last_status() == UpdateStatus::refused);
+            }
+            if constexpr (ReadsIntegral<decltype(law)>) {
+                CHECK(law.i_term() == refused.i_term());
+            }
+
+            // One reading behind another threshold, in place of the design's.
+            auto wide = law;
+            law.predict();
+            law.update(ColVec{T{2}});
+            CHECK(law.last_status() == UpdateStatus::rejected);
+            wide.predict();
+            wide.update(ColVec{T{2}}, {.max_nis = static_cast<T>(1e6)});
+            CHECK(wide.last_status() == UpdateStatus::ok);
+        };
+        on_stores<kLqgGated, T>(check);
+        on_stores<kLqgDistGated, T>(check);
+        on_stores<kLqgiGated, T>(check);
+        on_stores<kMpcGated, T>(check);
+    }
+
+    TEST_CASE_TEMPLATE("A cascade does not read what its inner law's gate rejected", T, float, double) {
+        // Out of reach, so the outer law is told where the inner loop is: at the last reading taken, not at the glitch.
+        static constexpr auto kGatedLoops = cascade(pid(Parallel{.Kp = 1.0, .Ki = 5.0}, kTs, AntiWindup{.tracking_time = 0.05}), kLqgGated);
+        Law<kGatedLoops, T>   glitch{};
+        static_cast<void>(glitch.step(T{0}, T{0}, T{0}));
+        auto refused = glitch;
+        for (int k = 0; k < 3; ++k) {
+            const T u = glitch.step(T{1000}, T{0}, T{5});
+            CHECK(within_ulps(u, refused.step(T{1000}, T{0}, damp::test::runtime_nan<T>()), T{64}, T{1}));
+            CHECK(glitch.inner().last_status() == UpdateStatus::rejected);
+            CHECK(within_ulps(glitch.outer().i_term(), refused.outer().i_term(), T{64}, T{1}));
+        }
+    }
+
+    TEST_CASE("A law's gate at compile time, in a redesign, and what it costs a law without one: nothing") {
+        static_assert([] {
+            Law<kLqgGated, float> law{};
+            static_cast<void>(law.step(0.05F, 0.0F));
+            const bool taken = law.last_status() == UpdateStatus::ok;
+            static_cast<void>(law.step(0.05F, 2.0F));
+            return taken && law.last_status() == UpdateStatus::rejected;
+        }());
+
+        Law<kLqgGated, float>::Tunable law{};
+        constexpr auto                 kWide = state_feedback(kPlant, kTs, kCost, kNoise, TrackedOutputs{}, kBox, InnovationGate{.max_nis = 1e6});
+        REQUIRE(law.set_gains(kWide));
+        static_cast<void>(law.step(0.05F, 2.0F));
+        CHECK(law.last_status() == UpdateStatus::ok);
+
+        static_assert(sizeof(Law<kLqg, float>::Tunable) < sizeof(Law<kLqgGated, float>::Tunable)); // the whitener and the threshold, where they are members
+        static_assert(sizeof(Law<kLqg, float>::Dense) < sizeof(Law<kLqgGated, float>::Dense));
+    }
+
+    TEST_CASE("A table of gated laws blends the whitener, and refuses points of two thresholds") {
+        constexpr auto kGates = schedule({0.0, 1.0}, [](double p) {
+            return state_feedback(kPlant, kTs, kCost, KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = 1e-3 * (1.0 + p)}, TrackedOutputs{}, InnovationGate{.max_nis = 6.63});
+        });
+        static_assert(kGates.success);
+        Scheduled law{kGates.as<float>()};
+        CHECK(law.set_schedule(0.5F));
+        static_cast<void>(law.step(0.05F, 0.0F));
+        CHECK(law.last_status() == UpdateStatus::ok);
+        static_cast<void>(law.step(0.05F, 2.0F));
+        CHECK(law.last_status() == UpdateStatus::rejected);
+
+        constexpr auto two = schedule({0.0, 1.0}, [](double p) { return state_feedback(kPlant, kTs, kCost, kNoise, TrackedOutputs{}, InnovationGate{.max_nis = 6.63 + p}); });
+        static_assert(!two.success);
     }
 }

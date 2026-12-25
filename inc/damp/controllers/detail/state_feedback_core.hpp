@@ -381,12 +381,13 @@ struct StateFeedbackCore {
 
     // the sizes
     using Traits = detail::estimator_traits<Est>;
-    static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = S.nxl();                        ///< The law's model: the plant, then its input delay states
-    static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
-    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings (the law's without a filter)
-    static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
-    static constexpr size_t NR = S.nr();                          ///< The reference y_ref: the tracked outputs (0: none)
+    static constexpr bool   kEstimated = Traits::present;                                                                                                  ///< A filter estimates the state
+    static constexpr bool   kGated = kEstimated && requires(Est& e, const ColVec<NY, T>& y, const design::InnovationGate<T>& gate) { e.update(y, gate); }; ///< The design took an InnovationGate
+    static constexpr size_t NXL = S.nxl();                                                                                                                 ///< The law's model: the plant, then its input delay states
+    static constexpr size_t ND = Traits::ND;                                                                                                               ///< Disturbance states of the estimator
+    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL;                                                                                          ///< The filter's model before d: the law's, then the delay states of late readings (the law's without a filter)
+    static constexpr size_t NIn = kEstimated ? NY : NX;                                                                                                    ///< What update takes: y, or the plant state
+    static constexpr size_t NR = S.nr();                                                                                                                   ///< The reference y_ref: the tracked outputs (0: none)
 
     /** @brief What the ticks take: the forms of detail::TickForms. */
     using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NIn, part_if(NR > 0, TickParts::reference), ColVec<NR, T>>;
@@ -659,14 +660,7 @@ public:
     constexpr void update(const ColVec<NIn, T>& m) {
         if constexpr (kEstimated) {
             estimator.update(m);
-            if constexpr (NI > 0) {
-                if (estimator.last_status() == UpdateStatus::ok) {
-                    integral.y = m;
-                }
-            }
-            if constexpr (ND > 0 && Store::disturbance_limited) {
-                detail::Access::limit_disturbance(estimator, held_disturbance());
-            }
+            read(m);
         } else if constexpr (NID == 0) {
             x_ = m;
         } else {
@@ -674,6 +668,17 @@ public:
                 x_(i) = m(i);
             }
         }
+    }
+
+    /**
+     * @brief update(@p m) behind the gate @p gate in place of the design's InnovationGate: a reading past it is
+     *        rejected, and reaches neither the filter nor the integrators, as one it refuses
+     */
+    constexpr void update(const ColVec<NIn, T>& m, const design::InnovationGate<T>& gate)
+        requires(kGated)
+    {
+        estimator.update(m, gate);
+        read(m);
     }
 
     /**
@@ -927,7 +932,7 @@ public:
     }
 
     /**
-     * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
+     * @brief What the filter did with the last reading: ok, refused where it was not finite, or rejected by an InnovationGate. The law
      *        then commands from the filter's prediction, and its integrators hold for that tick
      */
     constexpr UpdateStatus last_status() const
@@ -1243,6 +1248,22 @@ private:
     }
 
     // ---- the tick: the law --------------------------------------------------------------
+
+    /** @brief What the law keeps of the reading @p m after its filter's update: the integrators' y where the filter took it, and d̂ in its limits. */
+    constexpr void read(const ColVec<NIn, T>& m)
+        requires kEstimated
+    {
+        if constexpr (NI > 0) {
+            if (estimator.last_status() == UpdateStatus::ok) {
+                integral.y = m;
+            }
+        } else {
+            static_cast<void>(m);
+        }
+        if constexpr (ND > 0 && Store::disturbance_limited) {
+            detail::Access::limit_disturbance(estimator, held_disturbance());
+        }
+    }
 
     /**
      * @brief predict() but the command asked's move: the integrators (LqIntegrators::integrate),

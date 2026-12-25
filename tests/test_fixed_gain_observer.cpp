@@ -526,7 +526,7 @@ constexpr auto                kPlacedUnboxed = design::observer(kCart, design::O
 template<typename O>
 constexpr bool reports_nis = requires(const O& o) { o.nis(); };
 template<typename O, typename T>
-constexpr bool takes_gate = requires(O& o, const ColVec<1, T>& y) { o.update(y, InnovationGate<T>{}); };
+constexpr bool takes_gate = requires(O& o, const ColVec<1, T>& y) { o.update(y, design::InnovationGate<T>{}); };
 
 // νᵀ (C P Cᵀ + H R Hᵀ)⁻¹ ν of a Kalman design, by a solve: the NIS the observer's whitener must give.
 template<typename R>

@@ -1924,7 +1924,7 @@ using mpc_options = option_set<
     kind::ActuatorLimits, kind::ActuatorRateLimits, one_filter, kind::TrackedOutputs, needs<kind::Disturbance, one_filter>, kind::MeasuredDisturbance, kind::OutputLimits,
     kind::StateLimits, kind::CoupledLimits, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::Terminal, kind::SlackWeight, kind::QPIterations, kind::IntegerInputs,
     kind::HoldSteps, needs<kind::DisturbancePreview, kind::MeasuredDisturbance>, kind::InputDelay, needs<kind::OutputDelay, one_filter>, kind::OperatingPoint,
-    needs<kind::InitialEstimate, one_filter>, kind::Require>;
+    needs<kind::InitialEstimate, one_filter>, needs<kind::InnovationGate, kind::KalmanNoise>, kind::Require>;
 
 /** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
 template<typename... Opts>
@@ -2265,7 +2265,7 @@ template<
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, StateSpaceModel Sys, typename Filter, typename Spec,
     typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
-    typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Absent, typename Start = Absent>
+    typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Absent, typename Start = Absent, typename Gate = Absent>
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const Sys&                                                                     sys,
     typename Sys::scalar                                                           Ts,
@@ -2283,7 +2283,8 @@ template<
     const Point&                                                                   point = Point{},
     const Delay&                                                                   delay = Delay{},
     const DisturbanceBox&                                                          disturbance_limits = DisturbanceBox{},
-    const Start&                                                                   start = Start{}
+    const Start&                                                                   start = Start{},
+    const Gate&                                                                    gate = Gate{}
 ) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
@@ -2299,7 +2300,7 @@ template<
     const auto       on_filter = model_channels<D>(spec, sys, mf, Ts, delay);             // the disturbance model's channels on it, worked out once for both
     const auto       Bm = measured_channel<D>(sys, Ts, measured, delay);                  // on the filter's model
     const auto       kf =                                                                 // its readings and inputs absolute about a point
-        with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &on_filter), Bm), point), start);
+        with_filter_options(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &on_filter), Bm), point), start, gate);
     const auto aim = target_spec_of(spec, held);
     const auto share = offset_free_share<NY, T>(aim, Absent{}, spec); // the tracked outputs d̂ corrects
     const auto map = held_map_of<NY, T>(aim);
@@ -2409,7 +2410,8 @@ template<Domain D, size_t NP, size_t NC, StateSpaceModel Sys, typename Point, ty
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max, NMP>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<Sys>(opts...),
-            option<kind::Disturbance>(Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Absent{}, opts...)
+            option<kind::Disturbance>(Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Absent{}, opts...),
+            option<kind::InnovationGate>(Absent{}, opts...)
         );
     } else {
         static_cast<void>(disturbance_limits); // none: they need a disturbance model, and that a filter
