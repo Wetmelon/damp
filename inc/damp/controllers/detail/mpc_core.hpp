@@ -1994,7 +1994,7 @@ private:
     }
 
     /** @brief How near an end of a limit the input or the move @p u of a plan is on it: 4·√ε of it and of the input's scale, as an ADMM and an interior-point solver stop about √ε short of a limit, where the active set is on it. */
-    [[nodiscard]] constexpr ColVec<NU, T> end_room(const ColVec<NU, T>& u) const {
+    constexpr ColVec<NU, T> end_room(const ColVec<NU, T>& u) const {
         constexpr T   kNear = T{4} * damp::sqrt(eps<T>());
         ColVec<NU, T> room{};
         for (size_t j = 0; j < NU; ++j) {
