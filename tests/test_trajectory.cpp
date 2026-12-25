@@ -31,6 +31,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 using damp::test::check_state_to_state;
 using damp::test::fewest_steps;
 using damp::test::JerkLattice;
@@ -152,7 +153,7 @@ struct SpeedRamp {
 
 /// One that passes through a stop is integrated over the speed: dt = dv/a and dx = v dt, with a the greatest acceleration
 /// that the limits on each side of the stop and the jerk allow at that speed.
-SpeedRamp fastest_ramp(double v0, double v1, const TrajectoryLimits<double>& lim) {
+SpeedRamp fastest_ramp(double v0, double v1, const AxisLimits<double>& lim) {
     if (v0 * v1 >= 0.0) {
         const double t = speed_change_time(v1 - v0, (std::abs(v1) > std::abs(v0)) ? lim.max_acceleration : lim.max_deceleration, lim.max_jerk);
         return {.time = t, .distance = 0.5 * (v0 + v1) * t};
@@ -181,7 +182,7 @@ SpeedRamp fastest_ramp(double v0, double v1, const TrajectoryLimits<double>& lim
 
 /// The limits, the landing, and the joins of a planned move, on a fine sampling and on both sides of each phase's start.
 template<typename T>
-void check_least_time_profile(const auto& p, const TrajectoryLimits<T>& limits) {
+void check_least_time_profile(const auto& p, const AxisLimits<T>& limits) {
     constexpr bool kJerkLimited = damp::is_same_v<damp::remove_cvref_t<decltype(p)>, design::ScurveResult<T>>;
     const auto     lim = limits.template as<double>();
     const double   tol = damp::is_same_v<T, float> ? 1e-3 : 1e-8;
@@ -227,7 +228,7 @@ struct ScannedMove {
     bool   forward{false};
 };
 
-ScannedMove scan_double_s(double h, double v0, double v1, const TrajectoryLimits<double>& lim) {
+ScannedMove scan_double_s(double h, double v0, double v1, const AxisLimits<double>& lim) {
     const auto          ramps = [&](double peak) { return fastest_ramp(v0, peak, lim).time + fastest_ramp(peak, v1, lim).time; };
     const auto          left = [&](double peak) { return h - fastest_ramp(v0, peak, lim).distance - fastest_ramp(peak, v1, lim).distance; }; // the distance the two ramps leave
     const double        vmax = lim.max_velocity;
@@ -273,7 +274,7 @@ ScannedMove scan_double_s(double h, double v0, double v1, const TrajectoryLimits
 } // namespace
 
 TEST_SUITE("trajectory") {
-    using Limits = TrajectoryLimits<double>;
+    using Limits = AxisLimits<double>;
 
     TEST_CASE("rest-to-rest symmetric long move: trapezoid reaches cruise") {
         const Limits lim{2.0, 5.0, 5.0};
@@ -413,15 +414,15 @@ TEST_SUITE("trajectory") {
             return static_cast<T>(rng >> 8) / static_cast<T>(1u << 24);
         };
         for (int trial = 0; trial < 4000; ++trial) {
-            const T                   unit = damp::pow(T{10}, (T{12} * uniform()) - T{8}); // 1e-8 … 1e4
-            const TrajectoryLimits<T> lim{unit * (T{0.5} + uniform()), unit * (T{1} + (T{5} * uniform())), unit * (T{1} + (T{5} * uniform())), unit * (T{10} + (T{50} * uniform()))};
-            const bool                at_rest = (trial % 3) == 0;
-            const bool                at_vmax = (trial % 7) == 0;
-            const T                   x0 = unit * (uniform() - T{0.5});
-            const T                   v0 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (unit * ((T{4} * uniform()) - T{2})));
-            const T                   v1 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (lim.max_velocity * ((T{2} * uniform()) - T{1})));
-            const T                   braking = ((v1 * v1) - (v0 * v0)) / (T{-2} * lim.max_deceleration); // one ramp alone covers it
-            const T                   x1 = x0 + (((trial % 5) == 0) ? braking : (unit * T{3} * (uniform() - T{0.5}) * damp::pow(T{10}, T{-3} * uniform())));
+            const T             unit = damp::pow(T{10}, (T{12} * uniform()) - T{8}); // 1e-8 … 1e4
+            const AxisLimits<T> lim{unit * (T{0.5} + uniform()), unit * (T{1} + (T{5} * uniform())), unit * (T{1} + (T{5} * uniform())), unit * (T{10} + (T{50} * uniform()))};
+            const bool          at_rest = (trial % 3) == 0;
+            const bool          at_vmax = (trial % 7) == 0;
+            const T             x0 = unit * (uniform() - T{0.5});
+            const T             v0 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (unit * ((T{4} * uniform()) - T{2})));
+            const T             v1 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (lim.max_velocity * ((T{2} * uniform()) - T{1})));
+            const T             braking = ((v1 * v1) - (v0 * v0)) / (T{-2} * lim.max_deceleration); // one ramp alone covers it
+            const T             x1 = x0 + (((trial % 5) == 0) ? braking : (unit * T{3} * (uniform() - T{0.5}) * damp::pow(T{10}, T{-3} * uniform())));
             CAPTURE(trial);
             CAPTURE(unit);
             const auto p = plan(design::detail::MoveEnd<T>{x0, v0}, design::detail::MoveEnd<T>{x1, v1}, lim);
@@ -457,7 +458,7 @@ TEST_SUITE("trajectory") {
             return v;
         };
         const T    v = volatile_of(0x1.b71c78p+8);
-        const auto lim = TrajectoryLimits<T>{volatile_of(0x1.b71c78p+8), volatile_of(0x1.77d4dp+10), volatile_of(0x1.725ffep+8), volatile_of(0x1.c8c6a6p+12)};
+        const auto lim = AxisLimits<T>{volatile_of(0x1.b71c78p+8), volatile_of(0x1.77d4dp+10), volatile_of(0x1.725ffep+8), volatile_of(0x1.c8c6a6p+12)};
         const T    from = volatile_of(-0x1.236418p+6);
         const T    to = volatile_of(-0x1.23332ep+6);
         for (const T past : {T(0), T(1), T(2), T(8), T(-1), T(-2)}) {
@@ -483,12 +484,12 @@ TEST_SUITE("trajectory") {
         };
         for (int i = 0; i < 20000; ++i) {
             CAPTURE(i);
-            const double              v = std::pow(10.0, rnd(-2.0, 3.0));
-            const double              a = v * std::pow(10.0, rnd(-1.0, 2.0));
-            const double              d = a * rnd(0.5, 1.5);
-            const double              j = a * std::pow(10.0, rnd(0.0, 2.0));
-            const TrajectoryLimits<T> lim{T(v), T(a), T(d), T(j)};
-            const auto                p = test::scurve(T(0), T(v * ((v / a) + (v / d) + (2.0 * a / j)) * rnd(1.0, 3.0)), lim);
+            const double        v = std::pow(10.0, rnd(-2.0, 3.0));
+            const double        a = v * std::pow(10.0, rnd(-1.0, 2.0));
+            const double        d = a * rnd(0.5, 1.5);
+            const double        j = a * std::pow(10.0, rnd(0.0, 2.0));
+            const AxisLimits<T> lim{T(v), T(a), T(d), T(j)};
+            const auto          p = test::scurve(T(0), T(v * ((v / a) + (v / d) + (2.0 * a / j)) * rnd(1.0, 3.0)), lim);
             REQUIRE(p.success);
             const auto                       s = p.eval(p.duration * T(rnd(0.05, 0.9)));
             const design::detail::MoveEnd<T> now{s.position, s.velocity, s.acceleration};
@@ -499,7 +500,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a move too short to take any time ends at its target") {
-        const TrajectoryLimits<float> lim{1.0f, 5.0f, 4.0f, 60.0f};
+        const AxisLimits<float> lim{1.0f, 5.0f, 4.0f, 60.0f};
         for (const float v : {0.0f, 0.5f, 1.0f}) {
             CAPTURE(v);
             const float to = std::nextafter(1000.0f, 2000.0f);
@@ -514,9 +515,9 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a float move far below 1 length unit is planned, not stepped") {
-        const TrajectoryLimits<float> lim{1e-6f, 1e-5f, 1e-5f, 1e-4f};
-        const auto                    trap = test::trapezoidal(0.0f, 1e-6f, lim);
-        const auto                    curve = test::scurve(0.0f, 1e-6f, lim);
+        const AxisLimits<float> lim{1e-6f, 1e-5f, 1e-5f, 1e-4f};
+        const auto              trap = test::trapezoidal(0.0f, 1e-6f, lim);
+        const auto              curve = test::scurve(0.0f, 1e-6f, lim);
         REQUIRE(trap.success);
         REQUIRE(curve.success);
         CHECK(trap.duration == doctest::Approx(1.1f));
@@ -553,8 +554,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("an S-curve in units where the squared acceleration overflows float keeps its limits") {
-        const TrajectoryLimits<float> lim{.max_velocity = 1e16f, .max_acceleration = 1e20f, .max_deceleration = 1e20f, .max_jerk = 1e25f};
-        const auto                    p = test::scurve(0.0f, 1e13f, lim);
+        const AxisLimits<float> lim{.max_velocity = 1e16f, .max_acceleration = 1e20f, .max_deceleration = 1e20f, .max_jerk = 1e25f};
+        const auto              p = test::scurve(0.0f, 1e13f, lim);
         REQUIRE(p.success);
         float worst = 0.0f;
         for (int i = 0; i <= 200; ++i) {
@@ -564,7 +565,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("an end with a derivative the profile has no condition for is refused, not dropped") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const AxisLimits<double> lim{2.0, 5.0, 5.0, 30.0};
         using enum design::DesignStatus;
         CHECK(test::trapezoidal({.position = 0.0, .velocity = 1.0}, {.position = 1.0}, lim).status == ok);
         CHECK(test::trapezoidal({.position = 0.0, .acceleration = 1.0}, {.position = 1.0}, lim).status == invalid_parameter);
@@ -890,8 +891,8 @@ TEST_SUITE("trajectory") {
     };
 
     TEST_CASE("S-curve long move: reaches Vmax and Amax, C²") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
-        const auto                     p = test::scurve(0.0, 10.0, lim);
+        const AxisLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto               p = test::scurve(0.0, 10.0, lim);
         REQUIRE(p.success);
         const auto r = verify_scurve(p);
         CHECK(r.pos_err_end < 1e-5);
@@ -905,18 +906,18 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("S-curve converges to the trapezoidal as Jmax grows") {
-        const TrajectoryLimits<double> lim_s{2.0, 5.0, 5.0, 5.0e5};
-        const TrajectoryLimits<double> lim_t{2.0, 5.0, 5.0};
-        const auto                     ps = test::scurve(0.0, 10.0, lim_s);
-        const auto                     pt = test::trapezoidal(0.0, 10.0, lim_t);
+        const AxisLimits<double> lim_s{2.0, 5.0, 5.0, 5.0e5};
+        const AxisLimits<double> lim_t{2.0, 5.0, 5.0};
+        const auto               ps = test::scurve(0.0, 10.0, lim_s);
+        const auto               pt = test::trapezoidal(0.0, 10.0, lim_t);
         REQUIRE(ps.success);
         REQUIRE(pt.success);
         CHECK(ps.duration == doctest::Approx(pt.duration).epsilon(0.005));
     }
 
     TEST_CASE("S-curve respects asymmetric accel vs decel limits") {
-        const TrajectoryLimits<double> lim{3.0, 2.0, 8.0, 40.0}; // Amax=2, Dmax=8
-        const auto                     p = test::scurve(0.0, 20.0, lim);
+        const AxisLimits<double> lim{3.0, 2.0, 8.0, 40.0}; // Amax=2, Dmax=8
+        const auto               p = test::scurve(0.0, 20.0, lim);
         REQUIRE(p.success);
         double max_a_accel = 0.0, max_a_decel = 0.0;
         bool   peaked = false;
@@ -940,8 +941,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("S-curve very short move never reaches Amax (triangular accel)") {
-        const TrajectoryLimits<double> lim{10.0, 5.0, 5.0, 20.0};
-        const auto                     p = test::scurve(0.0, 0.05, lim);
+        const AxisLimits<double> lim{10.0, 5.0, 5.0, 20.0};
+        const auto               p = test::scurve(0.0, 0.05, lim);
         REQUIRE(p.success);
         const auto r = verify_scurve(p);
         CHECK(r.pos_err_end < 1e-5);
@@ -951,9 +952,9 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("S-curve runtime walks the profile") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
-        const auto                     p = test::scurve(0.0, 10.0, lim).as<float>();
-        Trajectory                     traj(p);
+        const AxisLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto               p = test::scurve(0.0, 10.0, lim).as<float>();
+        Trajectory               traj(p);
         REQUIRE(traj.valid());
         CHECK_FALSE(traj.done());
         for (int k = 0; k < 20000 && !traj.done(); ++k) {
@@ -964,15 +965,15 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("S-curve invalid limits report failure") {
-        CHECK_FALSE(test::scurve(0.0, 10.0, TrajectoryLimits<double>{2.0, 5.0, 5.0, 0.0}).success);
+        CHECK_FALSE(test::scurve(0.0, 10.0, AxisLimits<double>{2.0, 5.0, 5.0, 0.0}).success);
         CHECK_FALSE(
-            test::scurve({0.0, 0.0}, {1.0, 99.0}, TrajectoryLimits<double>{2.0, 5.0, 5.0, 30.0}).success
+            test::scurve({0.0, 0.0}, {1.0, 99.0}, AxisLimits<double>{2.0, 5.0, 5.0, 30.0}).success
         );
     }
 
     TEST_CASE("S-curve handbrake: |Vi| > Vmax still reaches endpoint") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
-        const auto                     p = test::scurve({0.0, 4.0}, {10.0, 0.0}, lim); // Vi=4 > Vmax=2
+        const AxisLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto               p = test::scurve({0.0, 4.0}, {10.0, 0.0}, lim); // Vi=4 > Vmax=2
         REQUIRE(p.success);
         const auto r = verify_scurve(p);
         CHECK(r.pos_err_end < 1e-4);
@@ -984,7 +985,7 @@ TEST_SUITE("trajectory") {
 
     TEST_CASE("S-curve eval's binary-search segment lookup reproduces the linear scan") {
         // Seven phases (cruise reached), five (no acceleration plateau), a handbrake, float, and eleven (both ramps through a stop).
-        const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
+        const AxisLimits<double> lim{2.0, 5.0, 4.0, 30.0};
         check_scurve_matches_linear_scan(test::scurve(0.0, 10.0, lim));
         check_scurve_matches_linear_scan(test::scurve(0.0, 0.3, lim));
         check_scurve_matches_linear_scan(test::scurve({0.0, 4.0}, {10.0, -1.0}, lim));
@@ -1054,8 +1055,8 @@ TEST_SUITE("trajectory") {
         traj.step(1.0e-3); // 1 ms sample period
         CHECK(traj.time() == doctest::Approx(1.0e-3));
 
-        const TrajectoryLimits<double> slim{2.0, 5.0, 5.0, 30.0};
-        Trajectory                     straj(test::scurve(0.0, 5.0, slim));
+        const AxisLimits<double> slim{2.0, 5.0, 5.0, 30.0};
+        Trajectory               straj(test::scurve(0.0, 5.0, slim));
         straj.step(0.0);
         CHECK(straj.time() == doctest::Approx(0.0));
         straj.step(2.0e-3);
@@ -1063,8 +1064,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE_TEMPLATE("runtime clock stops at the profile's duration", T, float, double) {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
-        Trajectory                     traj(test::scurve(0.0, 10.0, lim).as<T>());
+        const AxisLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        Trajectory               traj(test::scurve(0.0, 10.0, lim).as<T>());
         REQUIRE(traj.valid());
         const T dt = static_cast<T>(1.0e-3);
         for (int k = 0; k < 20000; ++k) { // ~3.5x the duration
@@ -1106,16 +1107,16 @@ TEST_SUITE("trajectory") {
             return lo + ((hi - lo) * u);
         };
         for (int i = 0; i < 400; ++i) {
-            const double                   Vmax = rnd(0.5, 10.0);
-            const double                   Amax = rnd(0.5, 10.0);
-            const double                   Dmax = rnd(0.5, 10.0);
-            const double                   Jmax = rnd(1.0, 50.0);
-            const TrajectoryLimits<double> lim{Vmax, Amax, Dmax, Jmax};
-            const double                   Xi = rnd(-20.0, 20.0);
-            const double                   Xf = rnd(-20.0, 20.0);
-            const double                   Vi = rnd(-Vmax, Vmax);
-            const double                   Vf = rnd(-Vmax, Vmax);
-            const auto                     p = test::scurve({Xi, Vi}, {Xf, Vf}, lim);
+            const double             Vmax = rnd(0.5, 10.0);
+            const double             Amax = rnd(0.5, 10.0);
+            const double             Dmax = rnd(0.5, 10.0);
+            const double             Jmax = rnd(1.0, 50.0);
+            const AxisLimits<double> lim{Vmax, Amax, Dmax, Jmax};
+            const double             Xi = rnd(-20.0, 20.0);
+            const double             Xf = rnd(-20.0, 20.0);
+            const double             Vi = rnd(-Vmax, Vmax);
+            const double             Vf = rnd(-Vmax, Vmax);
+            const auto               p = test::scurve({Xi, Vi}, {Xf, Vf}, lim);
             REQUIRE_MESSAGE(p.success, "i=" << i);
             const auto   r = verify_scurve(p);
             const double pos_tol = 1e-3 * (1.0 + std::abs(Xf - Xi));
@@ -1131,7 +1132,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE_TEMPLATE("S-curve between equal forward speeds goes forward, at the trapezoid's time plus its jerk phases at most", T, float, double) {
-        const TrajectoryLimits<T> lim{T(2), T(2), T(2), T(10)};
+        const AxisLimits<T> lim{T(2), T(2), T(2), T(10)};
         for (const double h : {1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.1, 0.5, 2.0, 20.0}) {
             for (const double v : {0.0, 0.1, 1.0, 2.0}) {
                 CAPTURE(h);
@@ -1158,13 +1159,13 @@ TEST_SUITE("trajectory") {
         };
         int forward = 0;
         for (int i = 0; i < 1000; ++i) {
-            const double                   vmax = std::pow(10.0, rnd(-1.0, 1.0));
-            const double                   amax = std::pow(10.0, rnd(-1.0, 1.5));
-            const TrajectoryLimits<double> lim{vmax, amax, amax * std::pow(10.0, rnd(-1.0, 1.0)), std::pow(10.0, rnd(-1.0, 3.0))};
-            const double                   v0 = (i % 10 == 0) ? 0.0 : (vmax * rnd(-1.0, 1.0) * ((i % 4 == 1) ? 3.0 : 1.0)); // some start past Vmax
-            const double                   v1 = (i % 10 == 5) ? 0.0 : (vmax * rnd(-1.0, 1.0));
-            const double                   direct = fastest_ramp(v0, v1, lim).distance;
-            const double                   h = (i % 3 == 0) ? (rnd(-3.0, 3.0) * vmax * vmax / amax) : (direct * rnd(0.5, 1.6)); // half of them about the shortest direct ramp
+            const double             vmax = std::pow(10.0, rnd(-1.0, 1.0));
+            const double             amax = std::pow(10.0, rnd(-1.0, 1.5));
+            const AxisLimits<double> lim{vmax, amax, amax * std::pow(10.0, rnd(-1.0, 1.0)), std::pow(10.0, rnd(-1.0, 3.0))};
+            const double             v0 = (i % 10 == 0) ? 0.0 : (vmax * rnd(-1.0, 1.0) * ((i % 4 == 1) ? 3.0 : 1.0)); // some start past Vmax
+            const double             v1 = (i % 10 == 5) ? 0.0 : (vmax * rnd(-1.0, 1.0));
+            const double             direct = fastest_ramp(v0, v1, lim).distance;
+            const double             h = (i % 3 == 0) ? (rnd(-3.0, 3.0) * vmax * vmax / amax) : (direct * rnd(0.5, 1.6)); // half of them about the shortest direct ramp
             CAPTURE(i);
             const auto p = test::scurve({T(0), T(v0)}, {T(h), T(v1)}, lim.as<T>());
             REQUIRE(p.success);
@@ -1230,7 +1231,7 @@ TEST_SUITE("trajectory") {
 
             const double                     dt = std::pow(10.0, (i % 7) - 5.0); // to real units
             const double                     dv = std::pow(10.0, (i % 5) - 2.0);
-            const TrajectoryLimits<double>   lim{vmax * dv, up * dv / dt, down * dv / dt, dv / (dt * dt)};
+            const AxisLimits<double>         lim{vmax * dv, up * dv / dt, down * dv / dt, dv / (dt * dt)};
             const auto                       limits = lim.as<T>();
             const design::detail::MoveEnd<T> start{T(0.0), T(v0 * dv)};
             const design::detail::MoveEnd<T> end{T(h * dv * dt), T(v1 * dv)};
@@ -1303,7 +1304,7 @@ TEST_SUITE("trajectory") {
 
             const double                     dt = std::pow(10.0, (i % 7) - 5.0); // to real units
             const double                     dv = std::pow(10.0, (i % 5) - 2.0);
-            const TrajectoryLimits<double>   lim{axis.vmax * dv, axis.up * dv / dt, axis.down * dv / dt, dv / (dt * dt)};
+            const AxisLimits<double>         lim{axis.vmax * dv, axis.up * dv / dt, axis.down * dv / dt, dv / (dt * dt)};
             const auto                       limits = lim.as<T>();
             const design::detail::MoveEnd<T> from{.velocity = T(0.5 * start.m * dv), .acceleration = T(start.n * dv / dt)};
             const design::detail::MoveEnd<T> to{.position = T(h * dv * dt), .velocity = T(0.5 * end.m * dv), .acceleration = T(end.n * dv / dt)};
@@ -1338,7 +1339,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("ends at acceleration 0 give the double-S move") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
+        const AxisLimits<double> lim{2.0, 5.0, 4.0, 30.0};
         // its durations before the ends took an acceleration
         CHECK(test::scurve(0.0, 10.0, lim).duration == doctest::Approx(5.6).epsilon(1e-13));
         CHECK(test::scurve(0.0, 0.3, lim).duration == doctest::Approx(0.690832691319598).epsilon(1e-13));
@@ -1348,8 +1349,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a start past max_velocity eases its braking where the target is too near for a cruise") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
-        const auto                     p = test::scurve({0.0, 4.0}, {2.35, 0.0}, lim);
+        const AxisLimits<double> lim{2.0, 5.0, 4.0, 30.0};
+        const auto               p = test::scurve({0.0, 4.0}, {2.35, 0.0}, lim);
         REQUIRE(p.success);
         CHECK(p.duration < 0.93 * 1.266667); // the time of the move that comes to acceleration 0 between
         for (int k = 1; k < 100; ++k) {
@@ -1361,7 +1362,7 @@ TEST_SUITE("trajectory") {
     TEST_CASE_TEMPLATE("between an acceleration at both ends, a distance just past the direct moves' takes a move that turns back", T, float, double) {
         // From 1 to 1.2 at an acceleration of 2 at both ends. With the acceleration above 0 throughout, the move takes
         // 0.09 to 0.12 s, and one that brings it to 0 takes 0.68 s at least and covers 0.75, so between the two it backs up.
-        const TrajectoryLimits<T>        lim{T(4), T(4), T(4), T(10)};
+        const AxisLimits<T>              lim{T(4), T(4), T(4), T(10)};
         const design::detail::MoveEnd<T> start{.velocity = T(1), .acceleration = T(2)};
         const auto                       time = [&](double h) {
             const design::detail::MoveEnd<T> end{.position = T(h), .velocity = T(1.2), .acceleration = T(2)};
@@ -1379,8 +1380,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a target acceleration the axis cannot reach or leave inside its limits is refused") {
-        const TrajectoryLimits<double> lim{2.0, 5.0, 3.0, 30.0};
-        const auto                     status = [&](double v, double a) { return test::scurve({}, {1.0, v, a}, lim).status; };
+        const AxisLimits<double> lim{2.0, 5.0, 3.0, 30.0};
+        const auto               status = [&](double v, double a) { return test::scurve({}, {1.0, v, a}, lim).status; };
         using enum design::DesignStatus;
         CHECK(status(1.0, 5.0) == ok);
         CHECK(status(1.0, 5.1) == invalid_parameter); // past max_acceleration
@@ -1399,7 +1400,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE_TEMPLATE("a start with its acceleration past the limit brings it back at the jerk limit", T, float, double) {
-        const TrajectoryLimits<T>        lim{T(2), T(5), T(3), T(30)};
+        const AxisLimits<T>              lim{T(2), T(5), T(3), T(30)};
         const design::detail::MoveEnd<T> start{.velocity = T(0.5), .acceleration = T(8)};
         const design::detail::MoveEnd<T> end{.position = T(3)};
         const auto                       p = test::scurve(start, end, lim);
@@ -1426,7 +1427,7 @@ TEST_SUITE("trajectory") {
         };
         const T                          dt = T(1e-3);
         const T                          slack = T(1) + (damp::is_same_v<T, float> ? T(1e-4) : T(1e-9));
-        const TrajectoryLimits<T>        lim{T(1), T(6), T(4), T(80)};
+        const AxisLimits<T>              lim{T(1), T(6), T(4), T(80)};
         const design::detail::MoveEnd<T> past{.velocity = T(1.5)};
         const design::detail::MoveEnd<T> not_finite{.position = damp::test::runtime_nan<T>()};
 
@@ -1459,7 +1460,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE_TEMPLATE("a move planned again on its way to a stop is the rest of the same move", T, float, double) {
-        const TrajectoryLimits<T>        lim{T(1), T(6), T(4), T(80)};
+        const AxisLimits<T>              lim{T(1), T(6), T(4), T(80)};
         const design::detail::MoveEnd<T> end{.position = T(0.4)};
         const auto                       p = test::scurve<T>({.velocity = T(-0.3), .acceleration = T(2)}, end, lim);
         REQUIRE(p.success);
@@ -1473,7 +1474,7 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE_TEMPLATE("moves chained through states that accelerate join without a step", T, float, double) {
-        const TrajectoryLimits<T>           lim{T(1), T(6), T(4), T(80)};
+        const AxisLimits<T>                 lim{T(1), T(6), T(4), T(80)};
         const design::detail::MoveEnd<T>    ends[] = {{T(0.1), T(0.5), T(2)}, {T(0.3), T(0.6), T(-1.5)}, {T(0.35), T(-0.2), T(-2)}, {T(0)}};
         Trajectory<design::ScurveResult<T>> move{};
         TrajectoryState<T>                  ref{};
@@ -1491,8 +1492,8 @@ TEST_SUITE("trajectory") {
 
     TEST_CASE_TEMPLATE("S-curve takes the time that Ruckig's least-time move takes", T, float, double) {
         for (const MoveOracleCase& c : kMoveOracleCases) {
-            const TrajectoryLimits<double> lim{c.v_max, c.a_max, c.a_max, c.j_max};
-            const auto                     p = test::scurve<T>({T(0), T(c.v0), T(c.a0)}, {T(c.h), T(c.v1), T(c.a1)}, lim.as<T>());
+            const AxisLimits<double> lim{c.v_max, c.a_max, c.a_max, c.j_max};
+            const auto               p = test::scurve<T>({T(0), T(c.v0), T(c.a0)}, {T(c.h), T(c.v1), T(c.a1)}, lim.as<T>());
             CAPTURE(c.h);
             CAPTURE(c.v0);
             CAPTURE(c.duration);
@@ -1510,10 +1511,10 @@ TEST_SUITE("trajectory") {
         const auto decades = [&](double lo, double hi) { return std::pow(10.0, rnd(lo, hi)); };
         for (int i = 0; i < 4000; ++i) {
             CAPTURE(i);
-            const double                   a_max = decades(-1.0, 1.5);
-            const TrajectoryLimits<double> lim{decades(-1.0, 1.0), a_max, a_max * ((i % 4 == 0) ? 1.0 : decades(-1.0, 1.0)), decades(-1.0, 3.0)};
-            const double                   least = std::min(lim.max_acceleration, lim.max_deceleration);
-            const auto                     state = [&](double position, bool moves, double past) {
+            const double             a_max = decades(-1.0, 1.5);
+            const AxisLimits<double> lim{decades(-1.0, 1.0), a_max, a_max * ((i % 4 == 0) ? 1.0 : decades(-1.0, 1.0)), decades(-1.0, 3.0)};
+            const double             least = std::min(lim.max_acceleration, lim.max_deceleration);
+            const auto               state = [&](double position, bool moves, double past) {
                 const double v = moves ? (past * lim.max_velocity * rnd(-1.0, 1.0)) : 0.0;
                 const double most = 0.99 * std::min(least, std::sqrt(2.0 * lim.max_jerk * std::max(0.0, lim.max_velocity - std::abs(v))));
                 return design::detail::MoveEnd<T>{.position = T(position), .velocity = T(v), .acceleration = T(moves ? rnd(-most, most) : 0.0)};
@@ -1531,11 +1532,11 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a move planned some ticks ahead takes over on its tick without a step") {
-        const TrajectoryLimits<float> lim{1.0f, 6.0f, 4.0f, 80.0f};
-        constexpr float               dt = 1e-3f;
-        constexpr int                 kAhead = 5;
-        Trajectory                    move{test::scurve<float>({}, {.position = 0.5f}, lim)};
-        TrajectoryState<float>        ref{};
+        const AxisLimits<float> lim{1.0f, 6.0f, 4.0f, 80.0f};
+        constexpr float         dt = 1e-3f;
+        constexpr int           kAhead = 5;
+        Trajectory              move{test::scurve<float>({}, {.position = 0.5f}, lim)};
+        TrajectoryState<float>  ref{};
         for (int k = 0; k < 200; ++k) {
             ref = move.step(dt);
         }
@@ -1551,8 +1552,8 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("a move that starts away from its target brakes at max_deceleration to the stop") {
-        const TrajectoryLimits<double> lim{1.0, 4.0, 1.0, 20.0}; // it slowed at 4
-        const auto                     trap = test::trapezoidal({0.0, -1.0}, {2.0, 0.0}, lim);
+        const AxisLimits<double> lim{1.0, 4.0, 1.0, 20.0}; // it slowed at 4
+        const auto               trap = test::trapezoidal({0.0, -1.0}, {2.0, 0.0}, lim);
         REQUIRE(trap.success);
         CHECK(trap.segments[0].acceleration == 1.0);
         CHECK(trap.segments[0].duration == doctest::Approx(1.0));
@@ -1580,8 +1581,8 @@ TEST_SUITE("trajectory") {
         const double tol = damp::is_same_v<T, float> ? 0.03 : 1e-4;
         for (int i = 0; i < 500; ++i) {
             CAPTURE(i);
-            const TrajectoryLimits<double> lim{rnd(0.5, 5.0), rnd(0.5, 10.0), rnd(0.5, 10.0), rnd(2.0, 200.0)};
-            const auto                     state = [&](double position) { // one the axis can both reach and leave
+            const AxisLimits<double> lim{rnd(0.5, 5.0), rnd(0.5, 10.0), rnd(0.5, 10.0), rnd(2.0, 200.0)};
+            const auto               state = [&](double position) { // one the axis can both reach and leave
                 const double v = rnd(-lim.max_velocity, lim.max_velocity);
                 const double most = 0.98 * std::min({lim.max_acceleration, lim.max_deceleration, std::sqrt(2.0 * lim.max_jerk * (lim.max_velocity - std::abs(v)))});
                 return design::detail::MoveEnd<T>{.position = T(position), .velocity = T(v), .acceleration = T(rnd(-most, most))};

@@ -18,6 +18,7 @@
 #include "damp/detail/segment.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
+#include "damp/trajectory/detail/axis_limits.hpp"
 #include "damp/trajectory/detail/profile_rules.hpp"
 #include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
 #include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
@@ -243,7 +244,7 @@ private:
 /** @brief The move between two states, or why there is none to plan. */
 template<typename T>
 [[nodiscard]] constexpr TrapezoidalProblem<T>
-trapezoidal_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
+trapezoidal_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const AxisLimits<T>& limits) {
     TrapezoidalProblem<T> problem{};
     const T               h = end.position - start.position;
     const T               Vi = start.velocity;
@@ -344,9 +345,9 @@ constexpr void plan_phases(TrapezoidalResult<T>& p, const TrapezoidalAxis<T>& ax
  */
 template<typename T = double>
 constexpr TrapezoidalResult<T> trapezoidal(
-    const MoveEnd<T>&                      start,
-    const MoveEnd<T>&                      end,
-    const trajectory::TrajectoryLimits<T>& limits
+    const MoveEnd<T>&    start,
+    const MoveEnd<T>&    end,
+    const AxisLimits<T>& limits
 ) {
     TrapezoidalResult<T> p = detail::unplanned_trapezoid(start, end);
     const auto           problem = detail::trapezoidal_problem(start, end, limits);
@@ -376,9 +377,9 @@ constexpr TrapezoidalResult<T> trapezoidal(
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
 constexpr MoveGroupResult<NAxes, TrapezoidalResult<T>> trapezoidal(
-    const damp::array<MoveEnd<T>, NAxes>&                      starts,
-    const damp::array<MoveEnd<T>, NAxes>&                      targets,
-    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>& limits
+    const damp::array<MoveEnd<T>, NAxes>&    starts,
+    const damp::array<MoveEnd<T>, NAxes>&    targets,
+    const damp::array<AxisLimits<T>, NAxes>& limits
 ) {
     damp::array<TrapezoidalResult<T>, NAxes>          axes{};
     damp::array<detail::TrapezoidalProblem<T>, NAxes> problems{};

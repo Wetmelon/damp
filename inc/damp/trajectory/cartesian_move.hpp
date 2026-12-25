@@ -14,10 +14,13 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
-#include "damp/trajectory/joint_path.hpp" // IWYU pragma: export
+#include "damp/trajectory/detail/axis_limits.hpp"
+#include "damp/trajectory/joint_path.hpp"  // IWYU pragma: export
+#include "damp/trajectory/move_limits.hpp" // IWYU pragma: export
 #include "damp/trajectory/scurve.hpp"
 #include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
@@ -85,8 +88,7 @@ struct LimitUse {
  */
 template<size_t NJoints, size_t NGrid, typename T>
 constexpr void add_limit_use(
-    LimitUse<T>& use, const JointPath<NJoints, NGrid, T>& joints, const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& limits, const TrajectoryState<T>& from,
-    const TrajectoryState<T>& to
+    LimitUse<T>& use, const JointPath<NJoints, NGrid, T>& joints, const JointLimits<NJoints, T>& limits, const TrajectoryState<T>& from, const TrajectoryState<T>& to
 ) {
     const T v0 = damp::max(damp::min(from.velocity, to.velocity), T{0});
     const T v1 = damp::max(damp::max(from.velocity, to.velocity), T{0});
@@ -101,74 +103,16 @@ constexpr void add_limit_use(
             const T            d1 = slope.greatest();
             const T            least = damp::min(c0 * v0 * v0, c0 * v1 * v1) + damp::min(damp::min(d0 * a0, d0 * a1), damp::min(d1 * a0, d1 * a1));
             const T            greatest = damp::max(c1 * v0 * v0, c1 * v1 * v1) + damp::max(damp::max(d0 * a0, d0 * a1), damp::max(d1 * a0, d1 * a1));
-            use.velocity = damp::max(use.velocity, slope.magnitude() * v1 / limits[j].max_velocity);
-            use.acceleration = damp::max(use.acceleration, damp::max(-least, greatest) / either_way(limits[j]));
+            use.velocity = damp::max(use.velocity, slope.magnitude() * v1 / limits.velocity[j]);
+            use.acceleration = damp::max(use.acceleration, damp::max(-least, greatest) / limits.acceleration[j]);
         }
     }
 }
 
-} // namespace detail
-
-/**
- * @ingroup trajectory
- * @brief Designs the move, with an S-curve along the path that is slowed as a whole.
- *
- * Plans a tool's move along a path through your inverse kinematics, slowed until every joint is within its limits.
- *
- * The tool's speed along the path is an S-curve under @p path_limits, at rest at both ends. The
- * inverse kinematics is solved here, at NGrid points of the path, and the joints are stored there:
- * the move that Trajectory plays calls none, and its tick costs the same at every point. Where a
- * joint would exceed a limit the whole timeline is slowed by one factor K, so the slowest point
- * sets the pace: a line close to a singularity crawls all the way, which design::topp does not.
- *
- * @code
- * const auto ik = [&](const Vec3<double>& p) {
- *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
- * };
- * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
- *
- * trajectory::Trajectory move{design::cartesian_move<64>(path, ik, path.length(), feed, joint_limits)};
- * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
- * @endcode
- *
- * @par Algorithm
- * Slowing time by K divides the joints' velocities by K and their accelerations by K², so
- * @f$ K = \max(1, \max_i |\dot q_i|/v_i, \sqrt{\max_i |\ddot q_i|/a_i}) @f$. Both maxima are bounds over
- * every stretch between samples (detail::add_limit_use), so the joints stay within their limits
- * at every time and not only at the grid points, to the rounding of T. The bounds are above the
- * maxima by a share that falls as 1/NGrid: about 1 % at 128 points on a path with one gentle curve.
- *
- * @par Choosing NGrid
- * Between the grid points the joints are interpolated, so the tool leaves the path by a little:
- * `joints.position_error` is how much, in each joint's unit, and it falls as 1/NGrid⁴. 64 points do
- * for a path the joints turn over gently, and a path near a singularity needs more. A design in
- * float is better at 64 points than at 256: the rounding of the positions is in the curvature, as
- * @f$ 12\,\varepsilon |q| (N_{grid}/L)^2 @f$, and slows the move. Design in double and convert with `.as<float>()`.
- *
- * @par At compile time
- * As for design::topp: a `constexpr` move with an inverse kinematics in closed form is within the compilers' default
- * limits, and one on `SerialArm::inverse`, which iterates, is not at a useful NGrid.
- *
- * @par Errors
- * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, or a
- *   point of the path the inverse kinematics does not reach (`joints.reachable` is false). The
- *   move holds the path's start.
- *
- * @tparam NGrid   Points on the path the joints are stored at (≥ 2)
- * @tparam NJoints Number of joints (deduced from @p joint_limits)
- * @param path         Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a LinearPath or your own
- * @param ik           Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
- * @param length       Path length [LU]
- * @param path_limits  The tool's speed, acceleration, and jerk along the path, before it is slowed
- * @param joint_limits Each joint's limits: max_velocity, and the lower of max_acceleration and max_deceleration both ways. max_jerk is not used
- * @return The move (CartesianMoveResult), with `success` and `status`
- *
- * @see "Introduction to Robotics" (Craig, 2005), §7.4–7.5, Cartesian-space paths and their joint rates
- */
+/** @brief The S-curve of @p length under @p path_limits, and how much slower the joints make it: design::cartesian_move on its options' values. */
 template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename T>
-constexpr CartesianMoveResult<NJoints, NGrid, T> cartesian_move(
-    const PathFn& path, const IkFn& ik, T length, const trajectory::TrajectoryLimits<T>& path_limits,
-    const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& joint_limits
+constexpr CartesianMoveResult<NJoints, NGrid, T> slowed_move(
+    const PathFn& path, const IkFn& ik, T length, const AxisLimits<T>& path_limits, const JointLimits<NJoints, T>& joint_limits
 ) {
     CartesianMoveResult<NJoints, NGrid, T> move{};
     move.joints = detail::joint_path<NJoints, NGrid>(path, ik, length);
@@ -177,7 +121,7 @@ constexpr CartesianMoveResult<NJoints, NGrid, T> cartesian_move(
         detail::set_status(move, move.nominal.status);
         return move;
     }
-    if (!move.joints.reachable || !detail::valid_limits(joint_limits)) {
+    if (!move.joints.reachable || !joint_limits.valid()) {
         detail::set_status(move, DesignStatus::invalid_parameter);
         return move;
     }
@@ -205,6 +149,98 @@ constexpr CartesianMoveResult<NJoints, NGrid, T> cartesian_move(
     move.duration = K * move.nominal.duration;
     detail::set_status(move, DesignStatus::ok);
     return move;
+}
+
+/** @brief The options design::cartesian_move takes: the tool's limits along its path, and the joints'. */
+using cartesian_move_options = option_set<kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::JointLimits>;
+
+} // namespace detail
+
+/**
+ * @ingroup trajectory
+ * @brief Designs the move, with an S-curve along the path that is slowed as a whole.
+ *
+ * Plans a tool's move along a path through your inverse kinematics, slowed until every joint is within its limits.
+ *
+ * The tool's speed along the path is an S-curve under the VelocityLimit, the AccelerationLimit, and the JerkLimit, at rest at
+ * both ends, and each joint keeps its JointLimits. The
+ * inverse kinematics is solved here, at NGrid points of the path, and the joints are stored there:
+ * the move that Trajectory plays calls none, and its tick costs the same at every point. Where a
+ * joint would exceed a limit the whole timeline is slowed by one factor K, so the slowest point
+ * sets the pace: a line close to a singularity crawls all the way, which design::topp does not.
+ *
+ * @code
+ * const auto ik = [&](const Vec3<double>& p) {
+ *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
+ * };
+ * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ *
+ * constexpr design::JointLimits kJoints{.velocity = {2.0, 2.0, 2.5, 3.0}, .acceleration = {10.0, 10.0, 15.0, 20.0}};
+ *
+ * trajectory::Trajectory move{design::cartesian_move<64>(
+ *     path, ik, path.length(), design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::JerkLimit{40.0}, kJoints
+ * )};
+ * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
+ * @endcode
+ *
+ * @par Algorithm
+ * Slowing time by K divides the joints' velocities by K and their accelerations by K², so
+ * @f$ K = \max(1, \max_i |\dot q_i|/v_i, \sqrt{\max_i |\ddot q_i|/a_i}) @f$. Both maxima are bounds over
+ * every stretch between samples (detail::add_limit_use), so the joints stay within their limits
+ * at every time and not only at the grid points, to the rounding of T. The bounds are above the
+ * maxima by a share that falls as 1/NGrid: about 1 % at 128 points on a path with one gentle curve.
+ *
+ * @par Choosing NGrid
+ * Between the grid points the joints are interpolated, so the tool leaves the path by a little:
+ * `joints.position_error` is how much, in each joint's unit, and it falls as 1/NGrid⁴. 64 points do
+ * for a path the joints turn over gently, and a path near a singularity needs more. A design in
+ * float is better at 64 points than at 256: the rounding of the positions is in the curvature, as
+ * @f$ 12\,\varepsilon |q| (N_{grid}/L)^2 @f$, and slows the move. Design in double and convert with `.as<float>()`.
+ *
+ * @par At compile time
+ * As for design::topp: a `constexpr` move with an inverse kinematics in closed form is within the compilers' default
+ * limits, and one on `SerialArm::inverse`, which iterates, is not at a useful NGrid.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, or a
+ *   point of the path the inverse kinematics does not reach (`joints.reachable` is false). The
+ *   move holds the path's start.
+ *
+ * @par Options
+ * - `VelocityLimit`: the tool's speed along the path, a number, before the joints slow it. The call needs one.
+ * - `AccelerationLimit`: the tool's along the path, a number. The call needs one.
+ * - `DecelerationLimit`: the AccelerationLimit's where left out.
+ * - `JerkLimit`: the tool's along the path, a number, which makes the S-curve. The call needs one.
+ * - `JointLimits`: one entry per joint of the inverse kinematics. The call needs one.
+ *
+ * @tparam NGrid Points on the path the joints are stored at (≥ 2)
+ * @param path   Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a LinearPath or your own
+ * @param ik     Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
+ * @param length Path length [LU], whose scalar the move is planned in
+ * @param opts   The tool's limits along the path, and the JointLimits, in any order, at most one of each kind
+ * @return The move (CartesianMoveResult), with `success` and `status`
+ *
+ * @see "Introduction to Robotics" (Craig, 2005), §7.4–7.5, Cartesian-space paths and their joint rates
+ */
+template<size_t NGrid, typename PathFn, typename IkFn, damp::floating_point T, typename... Opts>
+constexpr auto cartesian_move(const PathFn& path, const IkFn& ik, T length, const Opts&... opts) {
+    using Known = detail::cartesian_move_options;
+    Known::check<Opts...>();
+    if constexpr (Known::numberless<Opts...> && Known::known<Opts...> && Known::unique<Opts...>) { // one error per misuse
+        constexpr bool kTool = detail::jerk_limited<Opts...>;
+        constexpr bool kNumbers = detail::number_limits<Opts...>;
+        constexpr bool kJoints = detail::joints_limited<Opts...>;
+        static_assert(
+            kTool,
+            "design::cartesian_move limits the tool along its path: give a VelocityLimit, an AccelerationLimit, and a JerkLimit, each a number. "
+            "design::topp takes the JointLimits alone, for the least time."
+        );
+        static_assert(kNumbers, "design::cartesian_move: the tool's limits are along its path, so each is a number. The joints' go in JointLimits, an entry per joint.");
+        detail::refuse_unlimited_joints<Opts...>();
+        if constexpr (kTool && kNumbers && kJoints) {
+            return detail::slowed_move<NGrid>(path, ik, length, detail::limits_with(detail::AxisLimits<T>{}, opts...), detail::joint_limits<T>(opts...));
+        }
+    }
 }
 
 } // namespace damp::design

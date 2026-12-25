@@ -25,8 +25,8 @@
 
 namespace damp::test {
 
+using damp::detail::AxisLimits;
 using design::detail::MoveEnd;
-using trajectory::TrajectoryLimits;
 
 /// The least time, in steps, of a search over every move on a lattice: the speed is in steps of m, and the acceleration of
 /// n, and `moves(m, n, visit)` gives each state that one step may go to, with the distance it covers. Every path is a move
@@ -133,7 +133,7 @@ struct JerkLattice {
 /// The ends, the joins, and the limits of a move between accelerating ends. A start outside a limit has until it is first
 /// inside to come under it, at the jerk limit.
 template<typename T>
-void check_state_to_state(const design::ScurveResult<T>& p, const MoveEnd<T>& start, const MoveEnd<T>& end, const TrajectoryLimits<T>& limits) {
+void check_state_to_state(const design::ScurveResult<T>& p, const MoveEnd<T>& start, const MoveEnd<T>& end, const AxisLimits<T>& limits) {
     const auto   lim = limits.template as<double>();
     const double tol = damp::is_same_v<T, float> ? 2e-3 : 1e-7;
     const double J = lim.max_jerk;

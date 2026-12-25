@@ -7,7 +7,7 @@
 
 /**
  * @file trajectory_types.hpp
- * @brief Defines the types the trajectory headers share: an axis's limits, a commanded state, and a position with its derivatives.
+ * @brief Defines the types the trajectory headers share: a commanded state, and a position with its derivatives.
  *
  * Every header of the pack includes it. Positions are in your own length unit LU (m, mm, rad, or counts),
  * the same one throughout, and times are in seconds: a velocity is in LU/s and a jerk in LU/s³.
@@ -26,45 +26,6 @@ using ::damp::detail::convert;     ///< The core's as<U>() conversion, named onc
 using ::damp::detail::design_runs; ///< The core's check of a design a runtime is built from, named once in the trajectory pack
 } // namespace detail
 
-/**
- * @brief Sets the velocity, acceleration, deceleration, and jerk limits of one axis or joint, or of a tool along its path.
- *
- * max_acceleration holds where the axis speeds up and max_deceleration where it slows down,
- * whichever way it moves. A limit that a generator uses has no default: one left out is 0 and refused.
- * design::trajectory takes its limits as options instead, a VelocityLimit, an AccelerationLimit, and on.
- *
- * design::cartesian_move and design::topp hold a joint to the lower of the two both ways, as it may
- * speed up or slow down anywhere on the path.
- *
- * Units are consistent with the caller's length unit LU: velocity LU/s,
- * acceleration LU/s², jerk LU/s³. Profile times (`Ta`, `duration`, and
- * runtime `step(dt)`) are in seconds. Use the same LU for position endpoints.
- *
- * @tparam T Scalar type
- */
-template<typename T = double>
-struct TrajectoryLimits {
-
-    T max_velocity{T{0}};     ///< |v| ≤ max_velocity [LU/s], > 0
-    T max_acceleration{T{0}}; ///< |a| where the speed grows [LU/s²], > 0
-    T max_deceleration{T{0}}; ///< |a| where the speed falls [LU/s²], > 0
-    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³], > 0; not used by the path planners for a joint
-
-    /** @brief Returns true when the velocity, acceleration, and deceleration limits are positive and finite (the jerk is not read). */
-    [[nodiscard]] constexpr bool valid() const {
-        return damp::finite_positive(max_velocity) && damp::finite_positive(max_acceleration) && damp::finite_positive(max_deceleration);
-    }
-
-    /** @brief Returns true when all four limits are positive and finite. */
-    [[nodiscard]] constexpr bool valid_jerk_limited() const { return valid() && damp::finite_positive(max_jerk); }
-
-    /** @brief Converts the limits to another scalar type. */
-    template<typename U>
-    [[nodiscard]] constexpr TrajectoryLimits<damp::remove_const_t<U>> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
 } // namespace damp::trajectory
 
 namespace damp {
@@ -76,7 +37,7 @@ namespace damp {
  * trapezoid / S-curve / cascade FF. Higher-order polys (nonic, …) use trajectory::Jet
  * so the type does not grow a snap/crackle field list.
  *
- * Units match trajectory::TrajectoryLimits: position [LU], velocity [LU/s], acceleration
+ * Units match the limits of move_limits.hpp: position [LU], velocity [LU/s], acceleration
  * [LU/s²], jerk [LU/s³]. Time arguments that produce a TrajectoryState are
  * in seconds.
  *

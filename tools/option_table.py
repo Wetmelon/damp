@@ -67,12 +67,13 @@ NAMED_GROUP = re.compile(r"^using (\w+) = (one_of<[^;]*>);", re.M)
 NEED = re.compile(r"needs<\s*kind::(\w+)\s*,((?:[^<>]|<[^<>]*>)*)>")
 MATRIX = re.compile(r"(<!-- option-matrix: ([\w ]+) -->\n)(.*?)(<!-- /option-matrix -->)", re.S)
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
-RUNTIMES = {  # the runtimes whose constructor takes options, a filter built from its model: each one's list, `<name>_options`, and its type
+RUNTIMES = {  # the runtimes whose constructor takes options, a filter built from its model or an axis with no design: each one's list, `<name>_options`, and its type
     "kalman_filter": "KalmanFilter",
     "extended_kalman_filter": "ExtendedKalmanFilter",
     "unscented_kalman_filter": "UnscentedKalmanFilter",
     "error_state_kalman_filter": "ErrorStateKalmanFilter",
     "fixed_gain_observer": "FixedGainObserver",
+    "jerk_limited_axis": "JerkLimitedAxis",
 }
 
 
@@ -165,15 +166,12 @@ def outside_design() -> list[str]:
 
 
 LIMITS_STRUCT = re.compile(r"^\s*struct\s+(?:\[\[nodiscard\]\]\s+)?(\w+Limits)\b(?!.*;)")
-LIMITS_WAITING = {  # each a limits struct that is no option yet: what retires it (#701)
-    "TrajectoryLimits": "part 4 of #701, the motion pack",
-}
 
 
 def limits_no_option() -> list[str]:
     """Every public struct …Limits that is no design option, as header:line: a law's limits are read and set as the options
-    its design takes, and the struct that stores them is in a detail namespace (#701). LIMITS_WAITING names the ones left."""
-    found, seen = [], set()
+    its design takes, and the struct that stores them is in a detail namespace (#701)."""
+    found = []
     for header in sorted(HEADERS.rglob("*.hpp")):
         lines = header.read_text(encoding="utf-8").splitlines()
         stack: list[str] = []
@@ -196,11 +194,9 @@ def limits_no_option() -> list[str]:
                 if text.startswith("};"):
                     break
                 body.append(text)
-            if named.group(1) in LIMITS_WAITING:
-                seen.add(named.group(1))
-            elif not any(OPTION_KIND.match(text) for text in body):
+            if not any(OPTION_KIND.match(text) for text in body):
                 found.append(f"{header.relative_to(ROOT).as_posix()}:{number}: {named.group(1)}")
-    return found + [f"LIMITS_WAITING names {name}, which no header declares: take it off the list" for name in sorted(set(LIMITS_WAITING) - seen)]
+    return found
 
 
 REFUSAL = re.compile(r"if constexpr \(\s*((?:damp::is_same_v<K, kind::\w+>[\s|]*)+)\) \{\s*static_assert\((.*?)\n        \);", re.S)

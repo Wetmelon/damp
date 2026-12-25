@@ -287,22 +287,24 @@ A filter built from its model takes options too, in its constructor, after the m
 
 ### Trajectories
 
-<!-- option-matrix: trajectory -->
-| Option | `trajectory` |
-| --- | --- |
-| `Waypoints` | ✓ |
-| `VelocityLimit` ¹ | ✓ |
-| `AccelerationLimit` | ✓ |
-| `DecelerationLimit` | ✓ |
-| `JerkLimit` | ✓ |
-| `SnapLimit` | ✓ |
-| `Times` ¹ | ✓ |
+<!-- option-matrix: trajectory cartesian_move topp jerk_limited_axis -->
+| Option | `trajectory` | `cartesian_move` | `topp` | `JerkLimitedAxis` |
+| --- | --- | --- | --- | --- |
+| `Waypoints` | ✓ |  |  |  |
+| `VelocityLimit` ¹ | ✓ | ✓ |  | ✓ |
+| `AccelerationLimit` | ✓ | ✓ |  | ✓ |
+| `DecelerationLimit` | ✓ | ✓ |  | ✓ |
+| `JerkLimit` | ✓ | ✓ |  | ✓ |
+| `SnapLimit` | ✓ |  |  |  |
+| `Times` ¹ | ✓ |  |  |  |
+| `JointLimits` |  | ✓ | ✓ |  |
+| `PathSpeeds` |  |  | ✓ |  |
 
 - ¹ At most one of `VelocityLimit` and `Times` per call.
 - `Waypoints` needs `Times`.
-- `VelocityLimit` needs `AccelerationLimit`.
-- `AccelerationLimit` needs `VelocityLimit`.
-- `DecelerationLimit` and `JerkLimit` each need `VelocityLimit` and `AccelerationLimit`.
+- On `trajectory`, `VelocityLimit` needs `AccelerationLimit`.
+- On `trajectory`, `AccelerationLimit` needs `VelocityLimit`.
+- On `trajectory`, `DecelerationLimit` and `JerkLimit` each need `VelocityLimit` and `AccelerationLimit`.
 - `SnapLimit` needs `JerkLimit`.
 <!-- /option-matrix -->
 
@@ -317,6 +319,8 @@ A filter built from its model takes options too, in its constructor, after the m
 | `Waypoints`, and `Times` for each and the end | a velocity, or an acceleration too, the same at both ends | cubic or quintic spline |
 
 - A limit left out would be no limit at all, so the ones above it need it.
+- `design::cartesian_move` needs the tool's `VelocityLimit`, `AccelerationLimit`, and `JerkLimit`, each a number along the path, and the `JointLimits`. `design::topp` needs the `JointLimits`.
+- `JerkLimitedAxis{kTs, gains, opts...}` has no design call. It needs a `VelocityLimit`, an `AccelerationLimit`, and a `JerkLimit`, each a number, and `set_limits(opts...)` takes any of its limits.
 - An entry is a number for one axis, or a `ColVec` for several. A limit that is a number is then along the line, and one that is a `ColVec` holds each axis.
 - Under limits, a derivative left out at an end is 0. A `StartBoundary{ref}` of the state commanded last gives as many as the move holds.
 
@@ -405,7 +409,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | `design::serial_arm`, `arm_spherical_wrist`, `scara_arm` | `serial_arm(chain)`, `arm_spherical_wrist(links)`, `scara_arm(links)` | `kinematics::SerialArm` | [kinematics/serial_arm.hpp](../inc/damp/kinematics/serial_arm.hpp), [kinematics/scara.hpp](../inc/damp/kinematics/scara.hpp) |
 | `design::five_bar`, `rotary_delta`, `linear_delta`, `stewart`, `stewart_symmetric` | `fn(geometry)` | `kinematics::FiveBar`, `RotaryDelta`, `LinearDelta`, `StewartPlatform` | [kinematics/five_bar.hpp](../inc/damp/kinematics/five_bar.hpp), [kinematics/delta.hpp](../inc/damp/kinematics/delta.hpp), [kinematics/stewart.hpp](../inc/damp/kinematics/stewart.hpp) |
 | `design::trajectory` | `trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` | `trajectory::Trajectory` | [trajectory/trajectory_design.hpp](../inc/damp/trajectory/trajectory_design.hpp) |
-| `design::cartesian_move`, `topp` | `cartesian_move<NGrid>(path, ik, length, path_limits, joint_limits)`, `topp<NGrid>(path, ik, length, joint_limits)` | `trajectory::Trajectory` | [trajectory/cartesian_move.hpp](../inc/damp/trajectory/cartesian_move.hpp), [trajectory/topp.hpp](../inc/damp/trajectory/topp.hpp) |
+| `design::cartesian_move`, `topp` | `cartesian_move<NGrid>(path, ik, length, opts...)`, `topp<NGrid>(path, ik, length, opts...)` | `trajectory::Trajectory` | [trajectory/cartesian_move.hpp](../inc/damp/trajectory/cartesian_move.hpp), [trajectory/topp.hpp](../inc/damp/trajectory/topp.hpp) |
 | `design::input_shaper` | `input_shaper(mode, Ts, shaper)` | `trajectory::InputShaper`, its `Law` | [trajectory/input_shaper.hpp](../inc/damp/trajectory/input_shaper.hpp) |
 
 - The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter{model, kTs, {.Q = Qc}, opts...}` and `UnscentedKalmanFilter{model, kTs, {.Q = Qc}, opts...}`, with [their options](#estimators) ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).

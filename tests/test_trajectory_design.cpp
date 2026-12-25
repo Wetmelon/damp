@@ -61,10 +61,10 @@ constexpr JerkLimit         kJerk{40.0};
 
 TEST_SUITE("Trajectory design") {
     TEST_CASE_TEMPLATE("the limits given pick the profile, and the options may come in any order", T, float, double) {
-        const damp::trajectory::TrajectoryLimits<T> lim{T(0.5), T(2), T(1), T(40)};
-        const auto                                  trapezoid = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake);
-        const auto                                  curve = design::trajectory(StartBoundary{T(0.1), T(0.2), T(0.5)}, EndBoundary{T(0.6)}, kJerk, kBrake, kAccel, kSpeed);
-        const auto                                  smooth = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake, kJerk, SnapLimit{5000.0});
+        const damp::detail::AxisLimits<T> lim{T(0.5), T(2), T(1), T(40)};
+        const auto                        trapezoid = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake);
+        const auto                        curve = design::trajectory(StartBoundary{T(0.1), T(0.2), T(0.5)}, EndBoundary{T(0.6)}, kJerk, kBrake, kAccel, kSpeed);
+        const auto                        smooth = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake, kJerk, SnapLimit{5000.0});
         static_assert(std::is_same_v<decltype(trapezoid), const TrapezoidalResult<T>>);
         static_assert(std::is_same_v<decltype(curve), const ScurveResult<T>>);
         static_assert(std::is_same_v<decltype(smooth), const SnapLimitedResult<T>>);
@@ -297,7 +297,7 @@ TEST_SUITE("Trajectory design") {
         REQUIRE(next.success);
         const damp::array<MoveEnd<T>, 2> starts{MoveEnd<T>{ref[0].position, ref[0].velocity, ref[0].acceleration}, MoveEnd<T>{ref[1].position, ref[1].velocity, ref[1].acceleration}};
         const damp::array<MoveEnd<T>, 2> ends{MoveEnd<T>{T(0.1)}, MoveEnd<T>{T(0.9), T(0.3)}};
-        const damp::array                limits{damp::trajectory::TrajectoryLimits<T>{T(0.5), T(2), T(2), T(40)}, damp::trajectory::TrajectoryLimits<T>{T(1), T(4), T(4), T(80)}};
+        const damp::array                limits{damp::detail::AxisLimits<T>{T(0.5), T(2), T(2), T(40)}, damp::detail::AxisLimits<T>{T(1), T(4), T(4), T(80)}};
         CHECK(next.duration == test::scurve(starts, ends, limits).duration);
         REQUIRE(move.set_profile(next));
         const auto after = move.step(T(1e-3));

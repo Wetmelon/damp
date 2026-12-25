@@ -25,6 +25,7 @@
 
 using namespace damp;
 using namespace damp::trajectory;
+using damp::detail::AxisLimits;
 
 namespace {
 
@@ -46,7 +47,7 @@ template<size_t N, typename T>
 struct Axes {
     damp::array<design::detail::MoveEnd<T>, N> start{};
     damp::array<design::detail::MoveEnd<T>, N> end{};
-    damp::array<TrajectoryLimits<T>, N>        limits{};
+    damp::array<AxisLimits<T>, N>              limits{};
 
     auto plan() const { return test::trapezoidal(start, end, limits); }
 
@@ -105,14 +106,14 @@ Axes<N, T> any_axes(Random& rnd, bool to_rest) {
     Axes<N, T>   axes{};
     const double pace = rnd.decades(-2.0, 1.0);
     for (size_t i = 0; i < N; ++i) {
-        const double                   v = rnd.decades(-2.0, 2.0);
-        const double                   a = v / pace * rnd.decades(-0.5, 1.0);
-        const TrajectoryLimits<double> lim{v, a, a * rnd(0.4, 1.6)};
-        const double                   v0 = (rnd(0.0, 1.0) < 0.2) ? 0.0 : (v * rnd(-1.0, 1.0) * ((rnd(0.0, 1.0) < 0.2) ? 1.8 : 1.0));
-        const double                   v1 = (to_rest || rnd(0.0, 1.0) < 0.3) ? 0.0 : (v * rnd(-1.0, 1.0));
-        const double                   x = rnd(-1.0, 1.0) * v * pace;
-        const double                   ramp = 0.5 * (v0 + v1) * std::abs(v1 - v0) / std::min(a, lim.max_deceleration);
-        const double                   h = (rnd(0.0, 1.0) < 0.5) ? (ramp * rnd(0.6, 1.4)) : (rnd(-1.0, 1.0) * v * pace * rnd.decades(-3.0, 0.7)); // half of them about a direct ramp's
+        const double             v = rnd.decades(-2.0, 2.0);
+        const double             a = v / pace * rnd.decades(-0.5, 1.0);
+        const AxisLimits<double> lim{v, a, a * rnd(0.4, 1.6)};
+        const double             v0 = (rnd(0.0, 1.0) < 0.2) ? 0.0 : (v * rnd(-1.0, 1.0) * ((rnd(0.0, 1.0) < 0.2) ? 1.8 : 1.0));
+        const double             v1 = (to_rest || rnd(0.0, 1.0) < 0.3) ? 0.0 : (v * rnd(-1.0, 1.0));
+        const double             x = rnd(-1.0, 1.0) * v * pace;
+        const double             ramp = 0.5 * (v0 + v1) * std::abs(v1 - v0) / std::min(a, lim.max_deceleration);
+        const double             h = (rnd(0.0, 1.0) < 0.5) ? (ramp * rnd(0.6, 1.4)) : (rnd(-1.0, 1.0) * v * pace * rnd.decades(-3.0, 0.7)); // half of them about a direct ramp's
         axes.start[i] = {T(x), T(v0)};
         axes.end[i] = {T(x + h), T(v1)};
         axes.limits[i] = lim.as<T>();
@@ -121,7 +122,7 @@ Axes<N, T> any_axes(Random& rnd, bool to_rest) {
 }
 
 /// The greatest distance along `dir` that an axis covers in a time, by summing the greatest speed it can have at each instant.
-double farthest(double v0, double v1, const TrajectoryLimits<double>& lim, double time, double dir) {
+double farthest(double v0, double v1, const AxisLimits<double>& lim, double time, double dir) {
     constexpr int kSteps = 3000;
     const auto    ramp = [&](double v, double brake, double grow, double t) { // from v towards +max_velocity
         if (v > lim.max_velocity) {
@@ -197,11 +198,11 @@ TEST_SUITE("trapezoid group") {
     TEST_CASE_TEMPLATE("an axis that is to pass its target at a speed blocks the times that it cannot take", T, float, double) {
         // From a speed of 1 to a speed of 1 over 0.2: in a time T an axis that brakes and speeds up again at 4 covers T − T²
         // at least, which is past 0.2 between the roots of T² − T + 0.2. Later, it stops, goes back, and comes again.
-        const TrajectoryLimits<T> lim{T(2), T(4), T(4)};
-        const TrajectoryLimits<T> quick{T(1), T(1e3), T(1e3)};
-        const T                   last = T(0.5) - damp::sqrt(T(0.05)); // 0.276 s
-        const T                   next = T(0.5) + damp::sqrt(T(0.05)); // 0.724 s
-        for (int k = 21; k < 120; ++k) {                               // the other axis takes any time from its least on
+        const AxisLimits<T> lim{T(2), T(4), T(4)};
+        const AxisLimits<T> quick{T(1), T(1e3), T(1e3)};
+        const T             last = T(0.5) - damp::sqrt(T(0.05)); // 0.276 s
+        const T             next = T(0.5) + damp::sqrt(T(0.05)); // 0.724 s
+        for (int k = 21; k < 120; ++k) {                         // the other axis takes any time from its least on
             CAPTURE(k);
             const T          time = T(k) * T(0.01);
             const Axes<2, T> axes{{{{T(0), T(1)}, {}}}, {{{T(0.2), T(1)}, {.position = time - T(1e-3)}}}, {{lim, quick}}};
@@ -215,7 +216,7 @@ TEST_SUITE("trapezoid group") {
         Random                                     rnd{};
         const T                                    dt = T(1e-3);
         const T                                    slack = T(1) + (damp::is_same_v<T, float> ? T(1e-3) : T(1e-9));
-        const damp::array<TrajectoryLimits<T>, 3>  limits{{{T(1), T(6), T(4)}, {T(0.5), T(2), T(2)}, {T(2), T(9), T(12)}}};
+        const damp::array<AxisLimits<T>, 3>        limits{{{T(1), T(6), T(4)}, {T(0.5), T(2), T(2)}, {T(2), T(9), T(12)}}};
         damp::array<design::detail::MoveEnd<T>, 3> now{};
         Trajectory                                 move{test::trapezoidal(now, damp::array<design::detail::MoveEnd<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
         auto                                       ref = move.eval(T(0));
@@ -232,7 +233,7 @@ TEST_SUITE("trapezoid group") {
             const auto next = move.step(dt);
             for (size_t i = 0; i < 3; ++i) {
                 CAPTURE(i);
-                const TrajectoryLimits<T>& lim = limits[i];
+                const AxisLimits<T>& lim = limits[i];
                 CHECK(damp::abs(next[i].velocity - ref[i].velocity) <= (damp::max(lim.max_acceleration, lim.max_deceleration) * dt * slack) + (T(4) * damp::numeric_limits<T>::epsilon()));
                 CHECK(damp::abs(next[i].position - ref[i].position) <= (lim.max_velocity * dt * slack) + (T(4) * damp::numeric_limits<T>::epsilon()));
             }
@@ -242,8 +243,8 @@ TEST_SUITE("trapezoid group") {
 
     TEST_CASE_TEMPLATE("a group with an axis that cannot be planned is refused, and holds its start", T, float, double) {
         using enum design::DesignStatus;
-        const TrajectoryLimits<T> lim{T(1), T(5), T(4)};
-        const Axes<2, T>          good{{{{T(1), T(0.3)}, {T(2)}}}, {{{T(3)}, {T(4)}}}, {{lim, lim}}};
+        const AxisLimits<T> lim{T(1), T(5), T(4)};
+        const Axes<2, T>    good{{{{T(1), T(0.3)}, {T(2)}}}, {{{T(3)}, {T(4)}}}, {{lim, lim}}};
         REQUIRE(good.plan().success);
         const auto refused = [&](auto&& change) {
             Axes<2, T> axes = good;
@@ -270,8 +271,8 @@ TEST_SUITE("trapezoid group") {
     }
 
     TEST_CASE("a constexpr group deploys as its Law, its plan in flash") {
-        static constexpr TrajectoryLimits<double> kLimits{0.5, 2.0, 2.0};
-        static constexpr auto                     kMoves = test::trapezoidal(
+        static constexpr AxisLimits<double> kLimits{0.5, 2.0, 2.0};
+        static constexpr auto               kMoves = test::trapezoidal(
             damp::array<design::detail::MoveEnd<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<design::detail::MoveEnd<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
         );
         static_assert(kMoves.success);

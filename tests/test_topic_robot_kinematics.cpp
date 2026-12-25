@@ -32,11 +32,11 @@ auto joints_at(const Vec3<float>& p) {
 }
 
 // A straight line of the tool in the least time the joints allow: the inverse runs here, and never on the tick
-constexpr TrajectoryLimits<float> kJoint{.max_velocity = 2.0f, .max_acceleration = 10.0f, .max_deceleration = 10.0f};
+constexpr design::JointLimits kJoints{.velocity = {2.0f, 2.0f, 0.3f, 4.0f}, .acceleration = {10.0f, 10.0f, 2.0f, 20.0f}};
 
 auto plan_line(const Vec3<float>& from, const Vec3<float>& to) {
     const LinearPath<float> path{from, to};
-    return Trajectory{design::topp<64>(path, joints_at, path.length(), damp::array<TrajectoryLimits<float>, 4>{kJoint, kJoint, kJoint, kJoint})};
+    return Trajectory{design::topp<64>(path, joints_at, path.length(), kJoints)};
 }
 
 // The same arm without encoders: its joints from an IMU on each link, corrected by a length sensor and a marker
@@ -65,13 +65,14 @@ TEST_CASE("Topic example: robot kinematics") {
     const Vec3<float> to{0.3f, 0.35f, 0.3f};
     const auto        move = plan_line(p, to);
     REQUIRE(move.valid());
-    float fastest = 0.0f;
+    float used = 0.0f; // of a joint's own velocity limit
     for (int k = 0; k <= 200; ++k) {
-        for (const auto& joint : move.eval(move.duration() * static_cast<float>(k) / 200.0f)) {
-            fastest = damp::max(fastest, damp::abs(joint.velocity));
+        const auto joints = move.eval(move.duration() * static_cast<float>(k) / 200.0f);
+        for (size_t j = 0; j < 4; ++j) {
+            used = damp::max(used, damp::abs(joints[j].velocity) / kJoints.velocity[j]);
         }
     }
-    CHECK(fastest <= 2.0f * 1.001f);
+    CHECK(used <= 1.001f);
     damp::array<float, 4> end{};
     const auto            last = move.eval(move.duration());
     for (size_t j = 0; j < 4; ++j) {

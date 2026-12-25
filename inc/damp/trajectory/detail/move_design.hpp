@@ -18,6 +18,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
+#include "damp/trajectory/detail/axis_limits.hpp"
 #include "damp/trajectory/detail/profile_rules.hpp"
 #include "damp/trajectory/move_group.hpp"
 #include "damp/trajectory/polynomial.hpp"
@@ -334,7 +335,7 @@ template<typename T, size_t K>
 
 /** @brief The least-time move of one axis, of the profile @p kProfile. */
 template<MoveProfile kProfile, typename T>
-[[nodiscard]] constexpr auto least_time(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+[[nodiscard]] constexpr auto least_time(const MoveEnd<T>& start, const MoveEnd<T>& end, const AxisLimits<T>& limits, T max_snap) {
     if constexpr (kProfile == MoveProfile::trapezoidal) {
         return detail::trapezoidal(start, end, limits);
     } else if constexpr (kProfile == MoveProfile::scurve) {
@@ -346,15 +347,14 @@ template<MoveProfile kProfile, typename T>
 
 /** @brief The limits given, on the axis @p i. */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr trajectory::TrajectoryLimits<T> limits_on(size_t i, const Opts&... opts) {
-    const T                         accel = detail::entry_on<T>(the<kind::AccelerationLimit>(opts...).max, i);
-    trajectory::TrajectoryLimits<T> limits{.max_velocity = detail::entry_on<T>(the<kind::VelocityLimit>(opts...).max, i), .max_acceleration = accel, .max_deceleration = accel};
-    if constexpr (option_count<kind::DecelerationLimit, Opts...> > 0) {
-        limits.max_deceleration = detail::entry_on<T>(the<kind::DecelerationLimit>(opts...).max, i);
-    }
-    if constexpr (option_count<kind::JerkLimit, Opts...> > 0) {
-        limits.max_jerk = detail::entry_on<T>(the<kind::JerkLimit>(opts...).max, i);
-    }
+[[nodiscard]] constexpr AxisLimits<T> limits_on(size_t i, const Opts&... opts) {
+    AxisLimits<T> limits{};
+    const auto    lay = [&limits, i](const auto& opt) {
+        if constexpr (AxisLimit<decltype(opt)>) {
+            lay_limit<typename damp::remove_cvref_t<decltype(opt)>::option_kind>(limits, detail::entry_on<T>(opt.max, i));
+        }
+    };
+    (lay(opts), ...);
     return limits;
 }
 
@@ -502,11 +502,11 @@ template<size_t N, typename T>
  */
 template<MoveProfile kProfile, EntryKind kLimits, size_t N, typename T>
 [[nodiscard]] constexpr auto least_time_axes(
-    const damp::array<MoveEnd<T>, N>& starts, const damp::array<MoveEnd<T>, N>& ends, const damp::array<trajectory::TrajectoryLimits<T>, N>& limits,
+    const damp::array<MoveEnd<T>, N>& starts, const damp::array<MoveEnd<T>, N>& ends, const damp::array<AxisLimits<T>, N>& limits,
     const damp::array<T, N>& snaps
 ) {
     using Profile = decltype(detail::least_time<kProfile>(starts[0], ends[0], limits[0], snaps[0]));
-    using Limits = trajectory::TrajectoryLimits<T>;
+    using Limits = AxisLimits<T>;
 
     const auto line = MoveLine<N, T>::between(starts, ends);
 
@@ -588,10 +588,10 @@ template<typename Call, typename Start, typename End, typename... Opts>
     constexpr size_t N = Call::N;
     constexpr size_t kRead = (Call::kProfile == MoveProfile::trapezoidal) ? 2 : 3; // a snap-limited move refuses an acceleration that a state has
 
-    damp::array<MoveEnd<T>, N>                      starts{};
-    damp::array<MoveEnd<T>, N>                      ends{};
-    damp::array<trajectory::TrajectoryLimits<T>, N> limits{};
-    damp::array<T, N>                               snaps{};
+    damp::array<MoveEnd<T>, N>    starts{};
+    damp::array<MoveEnd<T>, N>    ends{};
+    damp::array<AxisLimits<T>, N> limits{};
+    damp::array<T, N>             snaps{};
     for (size_t i = 0; i < N; ++i) {
         starts[i] = detail::move_end(detail::end_on<T, kRead>(start, i));
         ends[i] = detail::move_end(detail::end_on<T, kRead>(end, i));

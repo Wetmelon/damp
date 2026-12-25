@@ -149,7 +149,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A parameter estimate's range | `ParameterLimits` | `RLSLimits` (#701) |
 | A tracked frequency's band | `FrequencyLimits`: already the design option and `set_limits`' argument, the model for the rows above | |
 | An ESC's optimum | `OptimumLimits` (#663) | `OperatingPointLimits` |
-| A planned move's limits | `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, and `SnapLimit`, each a magnitude, `.max` (#699) | `TrajectoryLimits` |
+| A move's limits | `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, and `SnapLimit`, each a magnitude, `.max` (#699), on a planned move, a tool along its path, and a `JerkLimitedAxis`, with a getter per kind, `velocity_limit()` (#701) | `TrajectoryLimits` |
+| The limits of the joints that move a tool | `JointLimits{.velocity, .acceleration}`, a magnitude for each joint (#701) | an array of `TrajectoryLimits` |
 | **Models and settings** | | |
 | A delay of the plant | `InputDelay<N>{θ}`, `OutputDelay<M>{θ}`, options of the sampled design | a delay argument on a tick |
 | A reading whose latency varies | Its age in seconds, `update(…, R, age, gate)`, and `reach()`, the oldest one taken (#703) | a count of predicts, an `update_late` |

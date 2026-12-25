@@ -29,7 +29,7 @@ template<typename T>
     return v;
 }
 
-constexpr TrajectoryLimits kAxis{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 3.0, .max_jerk = 40.0};
+constexpr damp::detail::AxisLimits kAxis{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 3.0, .max_jerk = 40.0};
 
 // One plan of every planner
 constexpr auto kTrapezoid = test::trapezoidal(0.1, 0.4, kAxis);
@@ -45,12 +45,14 @@ constexpr auto        kQuintic = test::quintic_spline(kTimes, kPoints);
 constexpr kinematics::FiveBar kBar{design::five_bar(kinematics::FiveBarGeometry{.base_separation = 0.1, .proximal = 0.2, .distal = 0.3})};
 constexpr LinearPath          kLine{Vec2<double>{-0.1, 0.30}, Vec2<double>{0.1, 0.35}};
 
-constexpr TrajectoryLimits kMotor{.max_velocity = 4.0, .max_acceleration = 40.0, .max_deceleration = 40.0};
+constexpr design::JointLimits kMotors{.velocity = {4.0, 4.0}, .acceleration = {40.0, 40.0}};
 
 [[nodiscard]] constexpr auto motors_at(const Vec2<double>& p) { return kBar.inverse(p); }
 
-constexpr auto kFastest = design::topp<16>(kLine, motors_at, kLine.length(), damp::array{kMotor, kMotor});
-constexpr auto kSmooth = design::cartesian_move<16>(kLine, motors_at, kLine.length(), kAxis, damp::array{kMotor, kMotor});
+constexpr auto kFastest = design::topp<16>(kLine, motors_at, kLine.length(), kMotors);
+constexpr auto kSmooth = design::cartesian_move<16>(
+    kLine, motors_at, kLine.length(), design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::DecelerationLimit{3.0}, design::JerkLimit{40.0}, kMotors
+);
 
 constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(damp::array{0.0, 0.25, 0.5, 0.75, 1.0}, damp::array{0.0, 0.5, 1.0, 0.5, 0.0}));
 

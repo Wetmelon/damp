@@ -123,7 +123,7 @@ using IkArc = Ik2;
 
 // The joints' use of their limits at 601 times over the move: 1, to rounding, between the grid points too.
 template<typename Move, size_t NJoints>
-void check_within_limits(const Move& m, const damp::array<TrajectoryLimits<double>, NJoints>& lim) {
+void check_within_limits(const Move& m, const design::JointLimits<NJoints>& lim) {
     const auto use = damp::test::limit_use(m, lim, 600);
     CHECK(use.velocity <= 1.0 + 1e-9);
     CHECK(use.acceleration <= 1.0 + 1e-9);
@@ -186,14 +186,9 @@ TEST_SUITE("topp") {
         const auto   lim = joint_limits<double>({1.0, 1.0}, {2.0, 2.0});
         const double L = 1.5;
 
-        TrajectoryLimits<double> path_limits{};
-        path_limits.max_velocity = 1.0;
-        path_limits.max_acceleration = 2.0;
-        path_limits.max_deceleration = 2.0;
-        path_limits.max_jerk = 20.0;
 
         const auto topp = Trajectory{design::topp<256>(Path2{}, Ik2{}, L, lim)};
-        const auto cart = Trajectory{design::cartesian_move<128>(Path2{}, Ik2{}, L, path_limits, lim)};
+        const auto cart = Trajectory{design::cartesian_move<128>(Path2{}, Ik2{}, L, design::VelocityLimit{1.0}, design::AccelerationLimit{2.0}, design::JerkLimit{20.0}, lim)};
         REQUIRE(topp.valid());
         REQUIRE(cart.valid());
 
@@ -208,7 +203,7 @@ TEST_SUITE("topp") {
 
         // Start already moving; end at rest. The start speed shortens the move
         // versus rest-to-rest.
-        const auto moving = Trajectory{design::topp<256>(Path1{}, Ik1{}, 2.0, lim, {.start = 1.0})};
+        const auto moving = Trajectory{design::topp<256>(Path1{}, Ik1{}, 2.0, lim, design::PathSpeeds{.start = 1.0})};
         const auto rest = Trajectory{design::topp<256>(Path1{}, Ik1{}, 2.0, lim)};
         REQUIRE(moving.valid());
         REQUIRE(rest.valid());
@@ -235,10 +230,10 @@ TEST_SUITE("topp") {
         const auto    lim = joint_limits<double>({1.0, 1.5}, {2.0, 3.0});
         const ArcPath arc{0.6};
 
-        const auto two = Trajectory{design::topp<2>(Path2{}, Ik2{}, 1.0, lim, {.start = 0.5, .end = 0.2})};
+        const auto two = Trajectory{design::topp<2>(Path2{}, Ik2{}, 1.0, lim, design::PathSpeeds{.start = 0.5, .end = 0.2})};
         const auto three = Trajectory{design::topp<3>(Path2{}, Ik2{}, 1.0, lim)};
         const auto sixty_four = Trajectory{design::topp<64>(arc, IkArc{}, 1.5, lim)};
-        const auto hundred_one = Trajectory{design::topp<101>(arc, IkArc{}, 1.5, lim, {.start = 0.3})};
+        const auto hundred_one = Trajectory{design::topp<101>(arc, IkArc{}, 1.5, lim, design::PathSpeeds{.start = 0.3})};
         check_at_matches_linear_scan(two.profile());
         check_at_matches_linear_scan(three.profile());
         check_at_matches_linear_scan(sixty_four.profile());
@@ -258,12 +253,12 @@ TEST_SUITE("topp") {
 
     TEST_CASE("an unreachable boundary speed is refused, not lowered") {
         const auto lim = joint_limits<double>({2.0}, {1.0});
-        const auto too_short = Trajectory{design::topp<128>(Path1{}, Ik1{}, 0.5, lim, {.start = 1.8})}; // 1.62 needed to stop
+        const auto too_short = Trajectory{design::topp<128>(Path1{}, Ik1{}, 0.5, lim, design::PathSpeeds{.start = 1.8})}; // 1.62 needed to stop
         CHECK_FALSE(too_short.valid());
         CHECK(too_short.profile().status == design::DesignStatus::invalid_parameter);
-        const auto too_fast = Trajectory{design::topp<128>(Path1{}, Ik1{}, 5.0, lim, {.start = 3.0})}; // above vmax
+        const auto too_fast = Trajectory{design::topp<128>(Path1{}, Ik1{}, 5.0, lim, design::PathSpeeds{.start = 3.0})}; // above vmax
         CHECK_FALSE(too_fast.valid());
-        const auto end_fast = Trajectory{design::topp<128>(Path1{}, Ik1{}, 0.5, lim, {.end = 1.8})};
+        const auto end_fast = Trajectory{design::topp<128>(Path1{}, Ik1{}, 0.5, lim, design::PathSpeeds{.end = 1.8})};
         CHECK_FALSE(end_fast.valid());
         // A failed move holds the path start.
         CHECK(too_short.eval(0.3)[0].position == doctest::Approx(0.0));
@@ -298,8 +293,8 @@ TEST_SUITE("topp") {
         const auto   lim = joint_limits<double>({1.0}, {2.0});
         for (const double bad : {nan, inf, -inf}) {
             CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, bad, lim)}.valid());
-            CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, 1.0, lim, {.start = bad})}.valid());
-            CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, 1.0, lim, {.end = bad})}.valid());
+            CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, 1.0, lim, design::PathSpeeds{.start = bad})}.valid());
+            CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, 1.0, lim, design::PathSpeeds{.end = bad})}.valid());
             CHECK_FALSE(Trajectory{design::topp<32>(Path1{}, Ik1{}, 1.0, joint_limits<double>({1.0}, {bad}))}.valid());
         }
         const auto reach = [](const Vec3<double>& p) { return kinematics::JointSolution<1, double>{damp::array<double, 1>{p[0]}, (p[0] < 0.7) ? kReached : kinematics::SolutionStatus::out_of_reach}; };
@@ -338,13 +333,12 @@ TEST_SUITE("topp") {
         CHECK(use.acceleration > 0.99);
     }
 
-    TEST_CASE("a joint's lower acceleration limit holds both ways") {
-        damp::array<TrajectoryLimits<double>, 1> lim{{{.max_velocity = 1.0, .max_acceleration = 2.0, .max_deceleration = 4.0}}};
-        const double                             slow = design::topp<64>(Path1{}, Ik1{}, 2.0, lim).duration;
-        lim[0] = {.max_velocity = 1.0, .max_acceleration = 4.0, .max_deceleration = 2.0};
-        CHECK(design::topp<64>(Path1{}, Ik1{}, 2.0, lim).duration == slow);
-        lim[0].max_deceleration = 0.0; // left out
-        CHECK(design::topp<64>(Path1{}, Ik1{}, 2.0, lim).status == design::DesignStatus::invalid_parameter);
+    TEST_CASE("a limit left out is refused, and limits of another number type give the same move") {
+        const auto ok = design::topp<64>(Path1{}, Ik1{}, 2.0, design::JointLimits{.velocity = 1.0, .acceleration = 2.0});
+        REQUIRE(ok.success);
+        CHECK(design::topp<64>(Path1{}, Ik1{}, 2.0, design::JointLimits{.velocity = 1, .acceleration = 2.0f}).duration == ok.duration);
+        CHECK(design::topp<64>(Path1{}, Ik1{}, 2.0, design::JointLimits{.velocity = 1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::topp<64>(Path1{}, Ik1{}, 2.0, design::JointLimits<1>{.acceleration = 2.0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the same move in any length unit takes the same time, in float") {
@@ -386,19 +380,18 @@ TEST_SUITE("topp") {
         double used = 0.0;
         int    stopped = 0;
         for (int trial = 0; trial < 300; ++trial) {
-            damp::array<T, 3>                   amp{};
-            damp::array<T, 3>                   freq{};
-            damp::array<T, 3>                   phase{};
-            damp::array<T, 3>                   slope{};
-            damp::array<TrajectoryLimits<T>, 3> lim{};
+            damp::array<T, 3>         amp{};
+            damp::array<T, 3>         freq{};
+            damp::array<T, 3>         phase{};
+            damp::array<T, 3>         slope{};
+            design::JointLimits<3, T> lim{};
             for (size_t j = 0; j < 3; ++j) {
                 amp[j] = static_cast<T>(uniform(0.1, 1.0));
                 freq[j] = static_cast<T>(uniform(0.5, 8.0));
                 phase[j] = static_cast<T>(uniform(0.0, 6.28));
                 slope[j] = static_cast<T>(uniform(-1.0, 1.0));
-                lim[j].max_velocity = static_cast<T>(uniform(0.5, 5.0));
-                lim[j].max_acceleration = static_cast<T>(uniform(0.5, 10.0));
-                lim[j].max_deceleration = lim[j].max_acceleration;
+                lim.velocity[j] = static_cast<T>(uniform(0.5, 5.0));
+                lim.acceleration[j] = static_cast<T>(uniform(0.5, 10.0));
             }
             const auto path = [&](T s) {
                 Vec3<T> q{};

@@ -140,12 +140,14 @@ struct ImuMounts {};             ///< ImuMounts: each IMU's orientation on its l
 struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
 struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
 struct Waypoints {};             ///< Waypoints: the points it passes between
-struct VelocityLimit {};         ///< VelocityLimit: the velocity limit of a planned move
+struct VelocityLimit {};         ///< VelocityLimit: the velocity limit of a move
 struct AccelerationLimit {};     ///< AccelerationLimit: its acceleration limit
 struct DecelerationLimit {};     ///< DecelerationLimit: its acceleration limit where it slows down
 struct JerkLimit {};             ///< JerkLimit: its jerk limit, which makes it an S-curve
 struct SnapLimit {};             ///< SnapLimit: its snap limit, which smooths the S-curve further
 struct Times {};                 ///< Times: when a planned move passes each of its points after the start
+struct JointLimits {};           ///< JointLimits: the velocity and acceleration limits of each joint that moves a tool along a path
+struct PathSpeeds {};            ///< PathSpeeds: the tool's speed at each end of its path
 
 } // namespace kind
 
@@ -1097,14 +1099,30 @@ consteval bool refuse_known_option() {
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (
-        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::VelocityLimit>
-        || damp::is_same_v<K, kind::AccelerationLimit> || damp::is_same_v<K, kind::DecelerationLimit> || damp::is_same_v<K, kind::JerkLimit>
-        || damp::is_same_v<K, kind::SnapLimit> || damp::is_same_v<K, kind::Times>
+        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::SnapLimit>
+        || damp::is_same_v<K, kind::Times>
     ) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "The motion limits, Waypoints, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
+            "Waypoints, SnapLimit, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
             "first two arguments: design::trajectory(StartBoundary{...}, EndBoundary{...}, opts...) "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (
+        damp::is_same_v<K, kind::VelocityLimit> || damp::is_same_v<K, kind::AccelerationLimit> || damp::is_same_v<K, kind::DecelerationLimit>
+        || damp::is_same_v<K, kind::JerkLimit>
+    ) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "VelocityLimit, AccelerationLimit, DecelerationLimit, and JerkLimit are options of design::trajectory, of design::cartesian_move, whose tool they limit, and of "
+            "a JerkLimitedAxis, not of this design. The joints of a path take JointLimits{.velocity = {...}, .acceleration = {...}} "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::JointLimits> || damp::is_same_v<K, kind::PathSpeeds>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "JointLimits is an option of design::cartesian_move and design::topp, and PathSpeeds of design::topp, not of this design: they are for a tool's path through "
+            "your inverse kinematics. design::trajectory limits an axis with VelocityLimit and AccelerationLimit "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ArmPoseNoise>) {

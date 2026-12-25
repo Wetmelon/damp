@@ -74,6 +74,9 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/trajectory/cartesian_move.hpp"
+#include "damp/trajectory/jerk_limited_axis.hpp"
+#include "damp/trajectory/topp.hpp"
 #include "damp/trajectory/trajectory_design.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
@@ -367,6 +370,9 @@ static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude,
 static_assert(takes_exactly<
               detail::trajectory_options, kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
               kind::JerkLimit, kind::SnapLimit>);
+static_assert(takes_exactly<detail::cartesian_move_options, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::JointLimits>);
+static_assert(takes_exactly<detail::topp_options, kind::JointLimits, kind::PathSpeeds>);
+static_assert(takes_exactly<damp::detail::jerk_limited_axis_options, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit>);
 
 // ---------------------------------------------------------------------------------------------
 // Nonlinear models

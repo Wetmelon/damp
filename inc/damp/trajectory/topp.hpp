@@ -14,12 +14,14 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/segment.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp"         // eps
 #include "damp/trajectory/joint_path.hpp"        // IWYU pragma: export
+#include "damp/trajectory/move_limits.hpp"       // IWYU pragma: export
 #include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
@@ -88,6 +90,8 @@ struct [[nodiscard]] ToppResult {
  */
 template<typename T = double>
 struct PathSpeeds {
+    using option_kind = kind::PathSpeeds; ///< Design option kind
+
     T start{T{0}}; ///< Speed at the path's start [LU/s], ≥ 0
     T end{T{0}};   ///< Speed at the path's end [LU/s], ≥ 0
 
@@ -132,14 +136,14 @@ struct ToppCells {
      * xᵢ₊₁, the curvature is not a small difference of two slopes.
      */
     template<size_t NGrid>
-    static constexpr Bands cell_bands(const JointPath<NJoints, NGrid, T>& joints, size_t k, const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& limits) {
+    static constexpr Bands cell_bands(const JointPath<NJoints, NGrid, T>& joints, size_t k, const JointLimits<NJoints, T>& limits) {
         const T ds = joints.cell;
         Bands   bands{};
         for (size_t j = 0; j < NJoints; ++j) {
             const CellSlope<T> slope = cell_slope(joints, k, j);
             const T            m0 = joints.curvature[k][j];
             const T            m1 = joints.curvature[k + 1][j];
-            const T            a = T{2} * ds * either_way(limits[j]);
+            const T            a = T{2} * ds * limits.acceleration[j];
             bands[3 * j] = {.speed = T{2} * ds * m0, .gain = slope.start, .lo = -a, .hi = a};
             bands[(3 * j) + 1] = {.speed = ds * (m0 + m1), .gain = slope.middle + (ds * m0), .lo = -a, .hi = a};
             bands[(3 * j) + 2] = {.speed = T{2} * ds * m1, .gain = slope.end + (T{2} * ds * m1), .lo = -a, .hi = a};
@@ -223,83 +227,17 @@ struct ToppCells {
     }
 };
 
-} // namespace detail
-
-/**
- * @ingroup trajectory
- * @brief Designs the move, with every point of it at some joint's velocity or acceleration limit.
- *
- * Plans the least-time move of a tool along a path through your inverse kinematics, under each joint's
- * velocity and acceleration limits (TOPP).
- *
- * The inverse kinematics is solved here, at NGrid points of the path, and the joints are stored
- * there: the move that Trajectory plays calls none, and its tick costs the same at every point.
- * Nothing limits the jerk: the acceleration steps at the grid points. Where that excites the
- * machine, design::cartesian_move has a jerk limit along the path.
- *
- * @code
- * const auto ik = [&](const Vec3<double>& p) {
- *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
- * };
- * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
- *
- * trajectory::Trajectory move{design::topp<64>(path, ik, path.length(), joint_limits)};
- * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
- * @endcode
- *
- * @par Algorithm
- * Reachability on the path grid, after TOPP-RA. With @f$ x = \dot s^2 @f$ and @f$ \ddot s @f$ constant on each cell,
- * @f$ \ddot s = (x_{i+1} - x_i)/(2h) @f$ and each joint's limits are linear in x at both ends of the cell. A backward pass
- * finds at each point the interval of x from which the end can be reached within every limit, by
- * exact projection of the cell's bands; a forward pass then takes the greatest @f$ x_{i+1} @f$ inside the
- * next one. A cell takes @f$ 2h/(\dot s_i + \dot s_{i+1}) @f$.
- *
- * Each acceleration is a parabola across a cell, limited through its three Bernstein coefficients,
- * and each velocity through the greatest slope on the cells beside the point. So the joints stay
- * within their limits at every time and not only at the grid points, to the rounding of T, and a
- * check of every cell comes before `ok`. What that costs over the true least time falls as 1/NGrid.
- *
- * @par Choosing NGrid
- * As for design::cartesian_move: `joints.position_error` is how far each joint is off the inverse
- * kinematics between the grid points, 64 points do for a gentle path, and a design in float is
- * better at 64 points than at 256.
- *
- * @par At compile time
- * The inverse kinematics is most of the work: it is solved 2·NGrid − 1 times. With one in closed form, as
- * `FiveBar::inverse` is, a `constexpr` move of two joints is within g++'s and clang's default limits at 256 points.
- * `SerialArm::inverse` iterates: a four-joint arm is past g++'s limit at 32 points, and past clang's at 4. Plan that move
- * at start-up, or raise the limit with `-fconstexpr-ops-limit=` on g++ or `-fconstexpr-steps=` on clang.
- *
- * @par Errors
- * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, a
- *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), or an
- *   end speed that is negative, above what the limits allow there, or out of reach of the other end.
- *   The move holds the path's start.
- * - `not_converged`: the schedule does not keep the limits to the rounding of T.
- *
- * @tparam NGrid   Points on the path the move is timed at (≥ 2)
- * @tparam NJoints Number of joints (deduced from @p joint_limits)
- * @param path         Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a trajectory::LinearPath or your own
- * @param ik           Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
- * @param length       Path length [LU]
- * @param joint_limits Each joint's limits: max_velocity, and the lower of max_acceleration and max_deceleration both ways. max_jerk is not used
- * @param speeds       The tool's speed at each end, at rest where left out
- * @return The move (ToppResult), with `success` and `status`
- *
- * @see "A New Approach to Time-Optimal Path Parameterization Based on Reachability Analysis" (Pham & Pham, 2018), §III
- * @see "Time-Optimal Control of Robotic Manipulators Along Specified Paths" (Bobrow, Dubowsky & Gibson, 1985)
- */
+/** @brief The least-time move from @p speeds.start to @p speeds.end: design::topp on its options' values. */
 template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename T>
-constexpr ToppResult<NJoints, NGrid, T> topp(
-    const PathFn& path, const IkFn& ik, T length, const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& joint_limits,
-    const PathSpeeds<damp::type_identity_t<T>>& speeds = {}
+constexpr ToppResult<NJoints, NGrid, T> least_time_on_path(
+    const PathFn& path, const IkFn& ik, T length, const JointLimits<NJoints, T>& joint_limits, const PathSpeeds<T>& speeds
 ) {
     using Cells = detail::ToppCells<NJoints, T>;
     using Interval = typename Cells::Interval;
 
     ToppResult<NJoints, NGrid, T> move{};
     move.joints = detail::joint_path<NJoints, NGrid>(path, ik, length);
-    if (!move.joints.reachable || !detail::valid_limits(joint_limits) || !damp::finite_non_negative(speeds.start) || !damp::finite_non_negative(speeds.end)) {
+    if (!move.joints.reachable || !joint_limits.valid() || !damp::finite_non_negative(speeds.start) || !damp::finite_non_negative(speeds.end)) {
         detail::set_status(move, DesignStatus::invalid_parameter);
         return move;
     }
@@ -312,8 +250,8 @@ constexpr ToppResult<NJoints, NGrid, T> topp(
     for (size_t i = 0; i + 1 < NGrid; ++i) {
         for (size_t j = 0; j < NJoints; ++j) {
             const T slope = detail::cell_slope(move.joints, i, j).magnitude();
-            if (slope * Cells::kBigSpeed > joint_limits[j].max_velocity) {
-                const T v = joint_limits[j].max_velocity / slope;
+            if (slope * Cells::kBigSpeed > joint_limits.velocity[j]) {
+                const T v = joint_limits.velocity[j] / slope;
                 ceiling[i] = damp::min(ceiling[i], v * v);
                 ceiling[i + 1] = damp::min(ceiling[i + 1], v * v);
             }
@@ -358,6 +296,91 @@ constexpr ToppResult<NJoints, NGrid, T> topp(
     certified = certified && move.duration < Cells::kBig && move.duration > T{0};
     detail::set_status(move, certified ? DesignStatus::ok : DesignStatus::not_converged);
     return move;
+}
+
+/** @brief The options design::topp takes: the joints' limits, and the tool's speed at each end. */
+using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
+
+} // namespace detail
+
+/**
+ * @ingroup trajectory
+ * @brief Designs the move, with every point of it at some joint's velocity or acceleration limit.
+ *
+ * Plans the least-time move of a tool along a path through your inverse kinematics, under each joint's
+ * velocity and acceleration limits (TOPP).
+ *
+ * The inverse kinematics is solved here, at NGrid points of the path, and the joints are stored
+ * there: the move that Trajectory plays calls none, and its tick costs the same at every point.
+ * Nothing limits the jerk: the acceleration steps at the grid points. Where that excites the
+ * machine, design::cartesian_move has a jerk limit along the path.
+ *
+ * @code
+ * const auto ik = [&](const Vec3<double>& p) {
+ *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
+ * };
+ * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ *
+ * constexpr design::JointLimits kJoints{.velocity = {2.0, 2.0, 2.5, 3.0}, .acceleration = {10.0, 10.0, 15.0, 20.0}};
+ *
+ * trajectory::Trajectory move{design::topp<64>(path, ik, path.length(), kJoints)};
+ * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
+ * @endcode
+ *
+ * @par Algorithm
+ * Reachability on the path grid, after TOPP-RA. With @f$ x = \dot s^2 @f$ and @f$ \ddot s @f$ constant on each cell,
+ * @f$ \ddot s = (x_{i+1} - x_i)/(2h) @f$ and each joint's limits are linear in x at both ends of the cell. A backward pass
+ * finds at each point the interval of x from which the end can be reached within every limit, by
+ * exact projection of the cell's bands; a forward pass then takes the greatest @f$ x_{i+1} @f$ inside the
+ * next one. A cell takes @f$ 2h/(\dot s_i + \dot s_{i+1}) @f$.
+ *
+ * Each acceleration is a parabola across a cell, limited through its three Bernstein coefficients,
+ * and each velocity through the greatest slope on the cells beside the point. So the joints stay
+ * within their limits at every time and not only at the grid points, to the rounding of T, and a
+ * check of every cell comes before `ok`. What that costs over the true least time falls as 1/NGrid.
+ *
+ * @par Choosing NGrid
+ * As for design::cartesian_move: `joints.position_error` is how far each joint is off the inverse
+ * kinematics between the grid points, 64 points do for a gentle path, and a design in float is
+ * better at 64 points than at 256.
+ *
+ * @par At compile time
+ * The inverse kinematics is most of the work: it is solved 2·NGrid − 1 times. With one in closed form, as
+ * `FiveBar::inverse` is, a `constexpr` move of two joints is within g++'s and clang's default limits at 256 points.
+ * `SerialArm::inverse` iterates: a four-joint arm is past g++'s limit at 32 points, and past clang's at 4. Plan that move
+ * at start-up, or raise the limit with `-fconstexpr-ops-limit=` on g++ or `-fconstexpr-steps=` on clang.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, a
+ *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), or an
+ *   end speed that is negative, above what the limits allow there, or out of reach of the other end.
+ *   The move holds the path's start.
+ * - `not_converged`: the schedule does not keep the limits to the rounding of T.
+ *
+ * @par Options
+ * - `JointLimits`: one entry per joint of the inverse kinematics. The call needs one.
+ *
+ * @tparam NGrid Points on the path the move is timed at (≥ 2)
+ * @param path   Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a trajectory::LinearPath or your own
+ * @param ik     Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
+ * @param length Path length [LU], whose scalar the move is planned in
+ * @param opts   The JointLimits, and PathSpeeds where an end is not at rest, in any order, at most one of each kind
+ * @return The move (ToppResult), with `success` and `status`
+ *
+ * @see "A New Approach to Time-Optimal Path Parameterization Based on Reachability Analysis" (Pham & Pham, 2018), §III
+ * @see "Time-Optimal Control of Robotic Manipulators Along Specified Paths" (Bobrow, Dubowsky & Gibson, 1985)
+ */
+template<size_t NGrid, typename PathFn, typename IkFn, damp::floating_point T, typename... Opts>
+constexpr auto topp(const PathFn& path, const IkFn& ik, T length, const Opts&... opts) {
+    using Known = detail::topp_options;
+    Known::check<Opts...>();
+    if constexpr (Known::numberless<Opts...> && Known::known<Opts...> && Known::unique<Opts...>) { // one error per misuse
+        constexpr bool kJoints = detail::joints_limited<Opts...>;
+        detail::refuse_unlimited_joints<Opts...>();
+        if constexpr (kJoints) {
+            return detail::least_time_on_path<NGrid>(path, ik, length, detail::joint_limits<T>(opts...), damp::as<T>(detail::option<kind::PathSpeeds>(PathSpeeds<T>{}, opts...)));
+        }
+    }
 }
 
 } // namespace damp::design

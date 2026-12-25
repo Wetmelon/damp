@@ -57,15 +57,14 @@ static constinit Law<kLqr, float>          lqr_on_constants; // the same law, it
 static constinit Law<kLqg, float>::Tunable lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
 
 // A planned profile of each family and its clock.
-constexpr TrajectoryLimits<double> kLimits{.max_velocity = 1.0, .max_acceleration = 4.0, .max_deceleration = 4.0, .max_jerk = 40.0};
-
 constexpr design::StartBoundary     kFrom{0.0};
 constexpr design::EndBoundary       kTo{1.0};
 constexpr design::VelocityLimit     kSpeed{1.0};
 constexpr design::AccelerationLimit kAccel{4.0};
+constexpr design::JerkLimit         kJerk{40.0};
 
 static constinit Trajectory trapezoid{design::trajectory(kFrom, kTo, kSpeed, kAccel).as<float>()};
-static constinit Trajectory scurve{design::trajectory(kFrom, kTo, kSpeed, kAccel, design::JerkLimit{40.0}).as<float>()};
+static constinit Trajectory scurve{design::trajectory(kFrom, kTo, kSpeed, kAccel, kJerk).as<float>()};
 static constinit Trajectory quintic{design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, design::Times{1.0}).as<float>()};
 static constinit Trajectory spline{
     design::trajectory(design::StartBoundary{0.0, 0.0}, design::EndBoundary{1.0, 0.0}, design::Waypoints{0.3}, design::Times{0.5, 1.0}).as<float>()
@@ -77,13 +76,13 @@ constexpr auto kShaper = design::input_shaper({.omega_n = 30.0, .damping_ratio =
 
 static constinit CamFollower         follower{kCam.as<float>()};
 static constinit Law<kShaper, float> shaper;
-static constinit JerkLimitedAxis     axis{kLimits.as<float>(), 0.01F, {.bandwidth = 5.0F}};
+static constinit JerkLimitedAxis     axis{0.01F, {.bandwidth = 5.0F}, kSpeed, kAccel, kJerk};
 
 constexpr auto path = LinearPath<float>{{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}};
 constexpr auto ik = [](const Vec3<float>& p) { return JointSolution<1, float>{.values = {p[0]}, .status = SolutionStatus::ok}; };
-constexpr auto kJoints = damp::array<TrajectoryLimits<float>, 1>{kLimits.as<float>()};
+constexpr auto kJoints = design::JointLimits{.velocity = 1.0F, .acceleration = 4.0F};
 
-static constinit Trajectory cartesian{design::cartesian_move<32>(path, ik, path.length(), kLimits.as<float>(), kJoints)};
+static constinit Trajectory cartesian{design::cartesian_move<32>(path, ik, path.length(), kSpeed, kAccel, kJerk, kJoints)};
 static constinit Trajectory topp{design::topp<32>(path, ik, path.length(), kJoints)};
 
 /** Whether a path planner's one joint stops on the path's end, 1. */
