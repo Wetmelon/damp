@@ -995,6 +995,20 @@ public:
         Access::take_prepared(solver, other.solver);
     }
 
+    /** @brief prepare() for another @p H and @p rows of this size, on a solver that has run: the warm-started active set keeps the last solve's set, a hint, and another solver starts over. */
+    constexpr void renew(const Matrix<NV, NV, T>& H, const Rows& rows) {
+        if constexpr (requires { take(*this); }) {
+            TickSolver next{};
+            next.prepare(H, rows);
+            take(next);
+        } else {
+            if constexpr (requires { solver.reset(); }) {
+                solver.reset(); // what it kept of the last H
+            }
+            prepare(H, rows);
+        }
+    }
+
     /** @brief The tick's solve, inside @p b: on @p H and @p rows as prepare() took them. */
     [[nodiscard]] constexpr auto solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Rows& rows, const Bounds<NI, T>& b, size_t max_iterations) {
         if constexpr (kTwoSided) {

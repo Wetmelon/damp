@@ -700,7 +700,7 @@ TEST_CASE("an LQR in float costs what the design in double does on random plants
         if (!inverse) {
             continue;
         }
-        StateSpace<N, 1, 1, float>   plant{.A = damp::as<float>(Matrix<N, N>(modes * move * *inverse)), .Ts = 1.0F};
+        StateSpace<N, 1, 1, float>   plant{.A = damp::as<float>(modes * move * *inverse), .Ts = 1.0F};
         design::LQRCost<N, 1, float> cost{.Q = Matrix<N, N, float>{}, .R = static_cast<float>(std::pow(10.0, (6.0 * draw()) - 4.0))};
         plant.C(0, 0) = 1.0F;
         for (size_t i = 0; i < N; ++i) {

@@ -42,8 +42,8 @@
  * gains are the table's), and its Law's live filter is on members, so its point moves.
  *
  * Where a family has no such function, its case asserts that (Redesigns, MovesPoint, CopiesOnto),
- * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter, the
- * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
+ * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter and the
+ * MHE take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
  * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
  *
  * The KalmanFilter runs once more as a time-varying filter, each predict given the period's own Φ on
@@ -531,7 +531,7 @@ struct Loop {
         static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
         static auto             make(double s) { return law_design<A, L>(s); }
         using Redesign = decltype(make(0.0));
-        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> == (L != LawKind::mpc) && Redesigns<typename Deployed<float>::Dense, Redesign> == (L != LawKind::mpc)); // an MPC retunes its filter alone, estimator.set_gains(M)
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
         template<typename T>
         static constexpr void with_stores(auto&& run) {

@@ -73,16 +73,6 @@ concept selected_design = requires { requires schedule_family<Design>::selects; 
 template<typename Design>
 concept schedulable_design = selected_design<Design> || requires { typename schedule_family<Design>::template gains_t<double>; };
 
-/** @brief Whether two lists of indices are the same, in the same order. */
-template<size_t N>
-[[nodiscard]] constexpr bool same_list(const damp::array<size_t, N>& a, const damp::array<size_t, N>& b) {
-    bool same = true;
-    for (size_t i = 0; i < N; ++i) {
-        same = same && a[i] == b[i];
-    }
-    return same;
-}
-
 /** @brief Whether two boxes are the same, end by end. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool same_box(const Bounds<N, T>& a, const Bounds<N, T>& b) {
