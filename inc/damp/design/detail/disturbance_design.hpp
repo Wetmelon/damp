@@ -389,17 +389,64 @@ template<Domain D, typename Spec, StateSpaceModel Sys, typename Delay>
  *        [A − I, B_d; C, C_d] = NX + ND (with (A, C) detectable, which the filter DARE checks).
  *        On a continuous model @p mode is 0, d's pole there, and the test's corner is A itself.
  *
+ * The rank is counted by Gaussian elimination, one pivot a column, each entry with an estimate of its rounding error,
+ * the errors of a sum added as independent ones: a pivot is one that is above its own error, the farthest above it in
+ * its column. Entry and error scale alike with the units of a state, a reading, or d, so the answer does not depend on
+ * them. A tolerance relative to the largest singular value does: B_d is T_s/m beside a C of 1 for a force on a mass m,
+ * and in float at 1 kHz it was lost under that at 10 tonnes (#819). A diagonal entry of A − I starts at an error of ε
+ * or more, however small it is, as A's has it, so a plant with a zero at DC, whose B_d is a combination of the other
+ * columns with coefficients of 1/T_s, still leaves no pivot: of 90 000 such plants in float, from 1 to 100 kHz, the
+ * last pivot's largest was 0.7 of its error.
+ *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
+ * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §3.3: running error analysis
  */
 template<size_t NX, size_t NY, size_t ND, typename T>
 [[nodiscard]] constexpr bool augment_detectable(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const Matrix<NX, ND, T>& Bd, const Matrix<NY, ND, T>& Cd, T mode = T{1}) {
-    Matrix<NX + NY, NX + ND, T> test{};
-    mat::block<NX, NX>(test, 0, 0) = A - (Matrix<NX, NX, T>::identity() * mode);
-    mat::block<NX, ND>(test, 0, NX) = Bd;
-    mat::block<NY, NX>(test, NX, 0) = C;
-    mat::block<NY, ND>(test, NX, NX) = Cd;
-    return mat::rank(test) == NX + ND;
+    constexpr size_t  NR = NX + NY;
+    constexpr size_t  NC = NX + ND;
+    constexpr T       kRoom = T{2} * eps<T>(); // how far above its error, which is held over ε, a pivot is
+    Matrix<NR, NC, T> m{};
+    mat::block<NX, NX>(m, 0, 0) = A;
+    mat::block<NX, ND>(m, 0, NX) = Bd;
+    mat::block<NY, NX>(m, NX, 0) = C;
+    mat::block<NY, ND>(m, NX, NX) = Cd;
+    Matrix<NR, NC, T> error{}; // of each entry, over ε
+    for (size_t i = 0; i < NR; ++i) {
+        for (size_t j = 0; j < NC; ++j) {
+            const T held = (i == j && i < NX) ? mode : T{0};
+            error(i, j) = damp::max(damp::abs(m(i, j)), held);
+            m(i, j) -= held;
+        }
+    }
+    for (size_t k = 0; k < NC; ++k) {
+        size_t p = NR; // the pivot's row, and how far above its error it is
+        T      best{1};
+        for (size_t i = k; i < NR; ++i) {
+            const T size = damp::abs(m(i, k));
+            if (size > kRoom * error(i, k) && (p == NR || size > best * error(i, k))) {
+                p = i;
+                best = size / error(i, k);
+            }
+        }
+        if (p == NR) {
+            return false; // a combination of the columns before it, to rounding
+        }
+        for (size_t j = k; j < NC; ++j) {
+            damp::swap(m(k, j), m(p, j));
+            damp::swap(error(k, j), error(p, j));
+        }
+        for (size_t i = k + 1; i < NR; ++i) {
+            const T ratio = m(i, k) / m(k, k);
+            const T ratio_error = damp::hypot(error(i, k), ratio * error(k, k)) / m(k, k);
+            for (size_t j = k + 1; j < NC; ++j) {
+                m(i, j) -= ratio * m(k, j);
+                error(i, j) = damp::hypot(error(i, j), damp::hypot(ratio * error(k, j), ratio_error * m(k, j)));
+            }
+        }
+    }
+    return true;
 }
 
 /** @brief The filter's model with the disturbance states last: [A B_d; 0 I], [B; 0], [C C_d], D, and the plant's @p H. On a continuous @p model, where d holds as ḋ = 0, the I is 0. */

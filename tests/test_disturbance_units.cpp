@@ -6,7 +6,8 @@
 /**
  * @file test_disturbance_units.cpp
  * @brief Every disturbance_estimate() on one plant under one load: what adds to u, in u's units, a number
- *        for one disturbance, so that u − d̂ cancels it (#587)
+ *        for one disturbance, so that u − d̂ cancels it (#587). And whether a load can be estimated at all,
+ *        whatever the units it comes in (#819)
  */
 
 #include <type_traits>
@@ -46,6 +47,32 @@ double settle(Tick tick) {
         y = (kStep.A(0, 0) * y) + (kStep.B(0, 0) * (u + kLoad));
     }
     return y;
+}
+
+/** @brief A cart of @p m kg pushed by a force in N, its position read. */
+template<typename T>
+constexpr StateSpace<2, 1, 1, T> cart(double m) {
+    return damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0 / m}}, .C = Matrix{{1.0, 0.0}}});
+}
+
+/** @brief A mass on a spring and a damper, its velocity read: a constant force leaves no trace in it (a zero at DC). */
+template<typename T>
+constexpr StateSpace<2, 1, 1, T> sprung(double m) {
+    return damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {-400.0, -8.0}}, .B = Matrix{{0.0}, {1.0 / m}}, .C = Matrix{{0.0, 1.0}}});
+}
+
+/** @brief @p x² in T, as a 1×1 weight. */
+template<typename T>
+constexpr Matrix<1, 1, T> squared(double x) {
+    return damp::as<T>(Matrix{{x * x}});
+}
+
+template<typename T>
+constexpr auto kReadings = design::KalmanNoise{.Q = damp::as<T>(diag(0.0, 1e-2)), .R = squared<T>(1e-3)};
+
+template<typename T>
+constexpr auto load_filter(const StateSpace<2, 1, 1, T>& plant, double m, double Ts) {
+    return design::kalman(plant, static_cast<T>(Ts), kReadings<T>, design::InputDisturbance{.walk = squared<T>(0.1 * m)});
 }
 
 } // namespace
@@ -147,6 +174,42 @@ TEST_SUITE("Disturbance units") {
         const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
         CHECK(cancelled(dense) == doctest::Approx(1.0).epsilon(tol));
         CHECK(cancelled(constant) == doctest::Approx(1.0).epsilon(tol));
+    }
+
+    TEST_CASE_TEMPLATE("a load on a cart is estimated whatever the cart weighs, by every design (#819)", T, float, double) {
+        constexpr double kEach = std::is_same_v<T, float> ? 2e-2 : 1e-6;
+        for (const double Ts : {1e-2, 1e-3}) {
+            const auto one = load_filter(cart<T>(1.0), 1.0, Ts);
+            REQUIRE(one.success);
+            for (const double m : {1e-4, 1e2, 1e4, 1e6, 1e8}) { // under float's tolerance from 1e4 kg on
+                CAPTURE(m);
+                CAPTURE(Ts);
+                const auto res = load_filter(cart<T>(m), m, Ts);
+                REQUIRE(res.status == design::DesignStatus::ok);
+                CHECK(static_cast<double>(res.L(2, 0)) / m == doctest::Approx(static_cast<double>(one.L(2, 0))).epsilon(kEach)); // the same filter, d in N
+
+                const design::InputDisturbance load{.walk = squared<T>(0.1 * m)};
+                const design::LQRCost          lqr{.Q = Matrix<2, 2, T>::identity(), .R = squared<T>(1.0 / m)};
+                const design::MPCCost          mpc{.Qy = squared<T>(1.0), .Rdu = squared<T>(1.0 / m)};
+                CHECK(design::state_feedback(cart<T>(m), static_cast<T>(Ts), lqr, kReadings<T>, load).status == design::DesignStatus::ok);
+                CHECK(design::mpc<10, 3>(cart<T>(m), static_cast<T>(Ts), mpc, kReadings<T>, load).status == design::DesignStatus::ok);
+            }
+        }
+        static_assert(load_filter(cart<T>(1e6), 1e6, 1e-3).success);
+    }
+
+    TEST_CASE_TEMPLATE("a load that a reading holds nothing of at rest is refused in any units, at 10 kHz too (#819)", T, float, double) {
+        for (const double Ts : {1e-2, 1e-3, 1e-4}) {
+            for (const double m : {1e-6, 1.0, 1e6}) {
+                CAPTURE(m);
+                CAPTURE(Ts);
+                CHECK(load_filter(sprung<T>(m), m, Ts).status == design::DesignStatus::not_detectable);
+                auto position = sprung<T>(m); // which the force does move at rest
+                position.C = cart<T>(m).C;
+                CHECK(load_filter(position, m, Ts).status == design::DesignStatus::ok);
+            }
+        }
+        static_assert(load_filter(sprung<T>(1.0), 1.0, 1e-4).status == design::DesignStatus::not_detectable);
     }
 
     TEST_CASE("one disturbance is a number, several a ColVec, and ColVec{d̂} is the vector of either") {
