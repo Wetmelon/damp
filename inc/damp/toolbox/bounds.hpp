@@ -13,7 +13,7 @@
  * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A set of state limits is a
  * `Bounds<Nx>` and a set of output or actuator limits is a `Bounds<Nu>`: the same type
  * on a different vector. The ends are column vectors, so they enter matrix expressions
- * directly. A scalar saturation pair is a `Bounds<1>`, written `{lo, hi}`: the PID
+ * directly. A scalar saturation pair is a `Bounds<1>`, `{.lower = lo, .upper = hi}`: the PID
  * output and integrator limits, the ESC and relay-autotune clamps and the SOGI-FLL
  * frequency range. The vector form carries the MPC input, move, and output limits and
  * the MHE state limits. Bounds::symmetric builds the symmetric box
@@ -42,6 +42,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp" // clamp, numeric_limits
 #include "damp/detail/convert.hpp"
+#include "damp/detail/named_ends.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -87,7 +88,8 @@ template<typename U, typename T>
  * @brief Limits each channel of a vector to a closed interval.
  *
  * An aggregate: `{.lower = -12.0, .upper = 12.0}` for one channel (a one-element ColVec takes its
- * scalar), `{.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}` for two. An end left out stays
+ * scalar), `{.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}` for two. Name each end: `Bounds<1>{12.0}`
+ * does not compile, and Bounds::symmetric gives ±12. An end left out stays
  * unbounded. The default is unbounded: every end at the widest finite value, ∓max().
  * The ends are never ±Inf, because the library builds under -ffinite-math-only,
  * where producing ±Inf is undefined. A zero-initialised box would clamp every channel to 0.
@@ -97,6 +99,8 @@ template<typename U, typename T>
  */
 template<size_t N, typename T = double>
 struct Bounds {
+    [[no_unique_address]] detail::NamedEnds named{}; ///< Refuses an end without its name; nothing to set
+
     ColVec<N, T> lower = Matrix<N, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower end of each channel's interval, lower(i) ≤ x(i).
     ColVec<N, T> upper = Matrix<N, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper end of each channel's interval, x(i) ≤ upper(i).
 
@@ -165,7 +169,7 @@ struct Bounds {
      */
     template<typename U>
     [[nodiscard]] constexpr Bounds<N, U> as() const {
-        static_assert(detail::member_count<Bounds> == 2, "Bounds: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<Bounds> == 3, "Bounds: a member added here needs a line in as<U>()");
         Bounds<N, U> out{};
         for (size_t i = 0; i < N; ++i) {
             out.lower(i) = detail::bound_as<U>(lower(i));

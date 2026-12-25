@@ -8,7 +8,7 @@
 
 /**
  * @file named_ends.hpp
- * @brief The member that makes a limit option and a softness take their ends by name alone (NamedEnds)
+ * @brief The member that makes a limit option, a softness, and a Bounds take their ends by name alone (NamedEnds)
  */
 
 #include "damp/backend.hpp"
