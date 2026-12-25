@@ -83,6 +83,7 @@ FAMILIES = {
     "lag": "lead_lag",
     "esc_mppt": "esc",
 }
+LISTS_PARTS = {"per_channel"}  # design functions whose pack is what they list, not options: shown as an argument
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
@@ -237,7 +238,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("LTI models", ["pade_delay_1st", "pade_delay_2nd"]),
         ("Nonlinear models", ["trim", "linearize"]),
         ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
-        ("Laws and limits", ["cascade", "loop_margins", "schedule", "adaptive", "prefilter", "series", "augment", "feedforward", "actuator_map"]),
+        ("Laws and limits", ["cascade", "loop_margins", "schedule", "adaptive", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
         ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop"]),
         ("MPC", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
@@ -259,7 +260,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
         ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Nonlinear models", ["LuGre"]),
-        ("Laws and limits", ["Law", "Cascade", "Scheduled", "Adaptive", "Prefilter", "Series", "Sum", "ActuatorMap"]),
+        ("Laws and limits", ["Law", "Cascade", "Scheduled", "Adaptive", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
@@ -310,6 +311,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Classical SISO", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
         ("State feedback (MIMO)", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
         ("MPC", ["MPCCost", "ExplicitRange", "AdmmSpec"]),
+        ("Laws and limits", ["Through"]),
         ("Nonlinear", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOSpec", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
@@ -347,7 +349,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "cascade", "Cascade", "schedule", "Scheduled", "adaptive", "Adaptive", "prefilter", "Prefilter", "series", "Series", "augment", "feedforward", "Sum", "actuator_map", "ActuatorMap", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "cascade", "Cascade", "schedule", "Scheduled", "adaptive", "Adaptive", "prefilter", "Prefilter", "series", "Series", "augment", "feedforward", "Sum", "Feedforward", "actuator_map", "ActuatorMap", "per_channel", "PerChannel", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
@@ -366,6 +368,7 @@ SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
     ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
+    ("per_channel", "parts"): ["Through"],
 }
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
@@ -496,6 +499,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Classical SISO": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback (MIMO)": "The spec of an LQ law: a cost, Bryson's tolerances, closed-loop poles, or a gain you give.",
         "MPC": "An MPC's cost, the range an explicit MPC covers, and the penalty, tolerances, and iteration cap of the ADMM solver.",
+        "Laws and limits": "What design::per_channel lists for a channel of a law that takes no filter, curve, or dead zone.",
         "Nonlinear": "Gains and tuning specs of sliding-mode and extremum-seeking controllers.",
         "Kalman filters and observers": "Tuning specs for extended-state and disturbance observers, encoder tracking, and the exact differentiator. A Kalman filter's or an observer's spec, a KalmanNoise, ObserverPoles, or an ObserverGain, is an option too.",
     },
@@ -564,7 +568,7 @@ def check_design_calls(c: Corpus) -> None:
     """Exits naming a design call whose options the page would not list: a public design:: function with a trailing
     option pack, neither in option_table's lists nor in FAMILIES, or a FAMILIES entry that names none."""
     calls = {n for n in c.design_calls if any(is_pack(p) for f in c.functions(n) for p in f.findall("params/param"))}
-    problems = [f"design::{n} takes options but lists none: add its <design>_options list, or its family to FAMILIES" for n in sorted(calls - set(DESIGNS) - set(FAMILIES))]
+    problems = [f"design::{n} takes options but lists none: add its <design>_options list, or its family to FAMILIES" for n in sorted(calls - set(DESIGNS) - set(FAMILIES) - LISTS_PARTS)]
     problems += [f"FAMILIES names design::{m}, which is no design call MrDocs sees" for m in FAMILIES if m not in calls]
     problems += [f"FAMILIES gives design::{m} the list of {d}, which is no design of option_table" for m, d in FAMILIES.items() if d not in DESIGNS]
     if problems:
@@ -1907,7 +1911,7 @@ class Design:
                 for n in names:
                     note_forms.setdefault(n, []).append((i, capitalized(html_)))
         self.said_of: dict[str, list[str]] = {}  # an option's note as shown -> every option the header says it of
-        self.no_options = name in c.lists and not c.lists[name].kinds  # its pack takes nothing yet (eso): the calls and Input arguments leave it out
+        self.no_options = name in c.lists and not c.lists[name].kinds and name not in LISTS_PARTS  # its pack takes nothing yet (eso): the calls and Input arguments leave it out
         self.targs = [spelled_tparams(f) for f in self.fs]
         self.args = [self.arg_names(f) for f in self.fs]
         # A form with Ts is the twin of the form without it whose other arguments it repeats (its first may be named
@@ -3455,7 +3459,8 @@ def spec_types(c: Corpus, options: set[str], option_kinds: set[str], labels: dic
     for k in c.options:
         if k not in option_kinds:
             for r in kind_types(k, c, labels):
-                out.setdefault(r.findtext("name") or "", (k, r))
+                if not (r.findtext("name") or "").endswith("Result"):  # a per_channel's, of its parts' kind: its design's page shows it
+                    out.setdefault(r.findtext("name") or "", (k, r))
     for d in c.design_calls:
         for f in c.functions(d):
             for p in f.findall("params/param"):
