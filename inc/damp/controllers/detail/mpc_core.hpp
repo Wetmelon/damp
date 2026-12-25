@@ -1395,8 +1395,8 @@ public:
      * @brief Put the design @p result in force on a law that runs, its memory and its limits kept
      *        (MPC::set_gains): false, nothing changed, for one it does not take
      *
-     * The estimate of a filter with a disturbance model moves onto the next model first, as on a table's
-     * switch (refit_filter), and the solver keeps its last active set.
+     * The filter takes its design as its own set_gains(res) does, its estimate kept: a table's switch moves it
+     * (refit_filter), as there the model jumps and the plant does not. The solver keeps its last active set.
      */
     template<typename Observer>
         requires(!Slots::constant && !kExplicit)
@@ -1422,21 +1422,9 @@ public:
             return false;
         }
         if constexpr (estimated) {
-            Estimator filter = estimator;
-            if constexpr (ND > 0) {
-                const auto&                                                sys = result.estimator.sys;
-                const StateSpace<Traits::states, Traits::inputs, NYM, T>   model{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
-                const Matrix<Traits::states, Traits::states - ND + NYM, T> inverse = motion_inverse<ND>(model);
-                if constexpr (kPoint) {
-                    detail::Access::refit(filter, model, filter_input(), inverse, result.operating_point);
-                } else {
-                    detail::Access::refit(filter, model, filter_input(), inverse);
-                }
-            }
-            if (!filter.set_gains(result.estimator)) {
+            if (!estimator.set_gains(result.estimator)) { // all or none, and nothing of the law's is in force yet
                 return false;
             }
-            estimator = filter;
         }
         point_ = at;
         art_ = qp;

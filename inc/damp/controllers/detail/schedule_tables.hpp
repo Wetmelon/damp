@@ -676,6 +676,31 @@ struct MpcRegime {
 };
 
 /**
+ * @brief The [x̂; d̂] per unit of motion and reading, [x̂⁺ − x̂; ŷ], on a filter's model @p m whose last
+ *        @p ND states are the disturbances: the pseudoinverse of [A − I, B_d; C, C_d], which
+ *        FixedGainObserver::refit multiplies on a switch
+ *
+ * The matrix has full column rank where the design succeeded, so its QR gives it. 0, which leaves the
+ * estimate where it is, where the scalar T loses that rank.
+ */
+template<size_t ND, StateSpaceModel Sys>
+constexpr Matrix<Sys::states, Sys::states - ND + Sys::outputs, typename Sys::scalar> motion_inverse(const Sys& m) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t        NXE = NX - ND;
+    Matrix<NXE + NY, NX, T> motion{};
+    mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
+    for (size_t i = 0; i < NXE; ++i) {
+        motion(i, i) -= T{1};
+    }
+    mat::block<NY, NX>(motion, NXE, 0) = m.C;
+    const auto qr = mat::qr_decompose(motion);
+    const auto inverse = mat::solve(qr.R.upper_triangle(), Matrix<NX, NXE + NY, T>(qr.Q.transpose()));
+    return inverse ? *inverse : Matrix<NX, NXE + NY, T>{};
+}
+
+/**
  * @brief An MPC's table: one design's QP at a time is in force, since a blend of two QPs is no
  *        design's. A switch replaces the QP, the target's maps, the point, and the filter's model
  *        and gain, each formed with the table; the input applied and the limits in force are

@@ -5,8 +5,8 @@
 
 /**
  * @file test_mpc_redesign.cpp
- * @brief Adaptive MPC (#458): MPC::set_gains(res) against a table's switch to the same design (design::schedule),
- *        what it keeps, what it refuses, and a loop on a plant linearized again at each tick
+ * @brief Adaptive MPC (#458): MPC::set_gains(res) against a law built from the same design, what it keeps, what it
+ *        refuses, and a loop on a plant linearized again at each tick
  */
 
 #include <cmath>
@@ -77,21 +77,27 @@ constexpr T tick(Law& law, T r, const ColVec<2, T>& x) {
 }
 
 /**
- * @brief The largest difference between the commands of a law redesigned with set_gains and of a table's law
- *        switched to the same designs, over a move with a load, and whether every redesign was taken
+ * @brief The largest difference between the commands of @p law, redesigned with set_gains, and of laws built from each
+ *        design that take over the last command and the filter, over a move with a load; every redesign is taken
  */
 template<typename T, typename Law, typename Design>
-double apart_from_table(Law law, const Design& design_at) {
-    const auto   table = design::schedule({1.0, 2.0, 4.0}, design_at);
-    Scheduled    switched{damp::as<T>(table)};
+double apart_from_built(Law law, const Design& design_at) {
+    MPC          built{damp::as<T>(design_at(1.0))};
     ColVec<2, T> x{};
     double       worst = 0.0;
     for (int k = 0; k < 60; ++k) {
-        const T p = static_cast<T>(1 << ((k / 7) % 3));
-        CHECK(switched.set_schedule(p));
-        CHECK(law.set_gains(damp::as<T>(design_at(static_cast<double>(p)))));
+        const T    p = static_cast<T>(1 << ((k / 7) % 3));
+        const auto next = damp::as<T>(design_at(static_cast<double>(p)));
+        CHECK(law.set_gains(next));
+        MPC taken{next};
+        taken.back_calculate(built.last_command());
+        if constexpr (requires { taken.estimator.set_gains(next.estimator); }) {
+            taken.estimator = built.estimator;
+            CHECK(taken.estimator.set_gains(next.estimator));
+        }
+        built = taken;
         const T r = (k < 30) ? T{1} : T{0};
-        const T a = tick<T>(switched, r, x);
+        const T a = tick<T>(built, r, x);
         const T b = tick<T>(law, r, x);
         worst = std::max(worst, std::abs(static_cast<double>(a - b)));
         move(x, p, a);
@@ -105,11 +111,11 @@ constexpr double kTol = std::is_same_v<T, float> ? 2e-5 : 1e-12;
 } // namespace
 
 TEST_SUITE("MPC redesign") {
-    TEST_CASE_TEMPLATE("set_gains(res) is a table's switch to the same design, for every kind of MPC", T, double, float) {
+    TEST_CASE_TEMPLATE("after set_gains(res) the law is the one built from the design, for every kind of MPC", T, double, float) {
         const auto check = [](const auto& design_at) {
             const auto start = damp::as<T>(design_at(1.0));
             REQUIRE(start.success);
-            CHECK(apart_from_table<T>(MPC{start}, design_at) <= kTol<T>);
+            CHECK(apart_from_built<T>(MPC{start}, design_at) <= kTol<T>);
         };
         check(on_state);
         check(free_at);
@@ -142,10 +148,10 @@ TEST_SUITE("MPC redesign") {
         static constexpr auto kState = on_state(1.0);
         static constexpr auto kFilter = offset_free(1.0);
         static constexpr auto kFree = free_at(1.0); // without u rows on its ::Tunable
-        CHECK(apart_from_table<T>(typename Law<kState, T>::Tunable{}, on_state) <= kTol<T>);
-        CHECK(apart_from_table<T>(typename Law<kFilter, T>::Tunable{}, offset_free) <= kTol<T>);
-        CHECK(apart_from_table<T>(typename Law<kFree, T>::Tunable{}, free_at) <= kTol<T>);
-        CHECK(apart_from_table<T>(typename Law<kFilter, T>::Dense{damp::as<T>(kFilter)}, offset_free) <= kTol<T>);
+        CHECK(apart_from_built<T>(typename Law<kState, T>::Tunable{}, on_state) <= kTol<T>);
+        CHECK(apart_from_built<T>(typename Law<kFilter, T>::Tunable{}, offset_free) <= kTol<T>);
+        CHECK(apart_from_built<T>(typename Law<kFree, T>::Tunable{}, free_at) <= kTol<T>);
+        CHECK(apart_from_built<T>(typename Law<kFilter, T>::Dense{damp::as<T>(kFilter)}, offset_free) <= kTol<T>);
 
         typename Law<kFilter, float>::Tunable law;
         CHECK(law.set_gains(offset_free(2.0))); // in double
@@ -167,6 +173,7 @@ TEST_SUITE("MPC redesign") {
         CHECK(law.actuator_limits().upper[0] == T{0.25});
         REQUIRE(law.set_gains(damp::as<T>(offset_free(4.0))));
         CHECK(law.last_command() == held);
+        CHECK(law.state_estimate() == before); // another one, too
         CHECK(law.actuator_limits().upper[0] == T{0.25});
         for (int k = 0; k < 20; ++k) {
             const T u = law.step(T{5}, x(0));

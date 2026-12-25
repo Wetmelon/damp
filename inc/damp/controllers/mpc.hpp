@@ -1163,9 +1163,10 @@ public:
      * The design is the next model's, `law.set_gains(design_at(model))`, with `design_at` the function that
      * designs the law in the first place. It brings the QP, the weights and the softness in it, the filter's
      * model and gain, and the operating point. The limits in force (`set_limits`), the last command, which the
-     * next move starts from, and the estimate stay. With a disturbance model the estimate moves so that the
-     * next model predicts the motion the last one did, as on a table's switch (`design::schedule`), so a loop at
-     * rest stays there. A law that is not `valid()` starts on the design, its limits included.
+     * next move starts from, and the estimate stay, as on every law's `set_gains(res)`. With a disturbance model
+     * that is right where the plant changed with the model. Where the last model was wrong, d̂ holds what it left
+     * out, and the filter takes that back over its own settling time. A law that is not `valid()` starts on the
+     * design, its limits included.
      *
      * `Law<kRes, T>`, whose QP is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
      * An explicit MPC has none, as its regions were solved for one model.
@@ -1188,8 +1189,8 @@ public:
      * | --- | --- | --- | --- | --- |
      * | on the measured state | 2 states, 10 steps, 3 moves | 0.10 million instructions | 49 kB | 4.6 kB |
      * | on the measured state | 4 states, 20 steps, 4 moves | 0.42 million | 44 kB | 9.3 kB |
-     * | a Kalman filter and a disturbance model | 2 states, 10 steps, 3 moves | 0.20 million | 111 kB | 6.2 kB |
-     * | a Kalman filter and a disturbance model | 4 states, 20 steps, 4 moves | 0.83 million | 112 kB | 13 kB |
+     * | a Kalman filter and a disturbance model | 2 states, 10 steps, 3 moves | 0.20 million | 109 kB | 6.2 kB |
+     * | a Kalman filter and a disturbance model | 4 states, 20 steps, 4 moves | 0.82 million | 110 kB | 13 kB |
      *
      * That is 1 to 9 ms at 168 MHz, where a tick of these laws takes about 0.1 ms or less. Where it does not fit in a period,
      * design in a background task, and hand the result to the tick.
@@ -1204,6 +1205,9 @@ public:
     template<typename QP, typename Observer, typename Target>
         requires(Core::template takes_redesign<QP>)
     [[nodiscard]] constexpr bool set_gains(const design::MPCResult<QP, Observer, Target>& result) {
+        if (!result.success) {
+            return false; // before the conversion, which goes by the status
+        }
         const auto& next = detail::design_for<MPC, T>(result);
         const auto  redesign = detail::redesign_on(*this, next);
         return (redesign == detail::Redesign::retunes) ? Core::take_redesign(next) : redesign == detail::Redesign::started;
