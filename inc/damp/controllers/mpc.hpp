@@ -1020,7 +1020,7 @@ struct ExplicitMPCResult;
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from; after a `back_calculate`, the input it reported, which the next `predict()` uses | Always |
- * | `saturated()` | whether the last command is at an end of its `ActuatorLimits`, or its move at an end of its `ActuatorRateLimits` in the last plan | Always; with an `ActuatorRateLimits`, on a solver that keeps its active set (the default) |
+ * | `saturated()` | whether the last command is at an end of its `ActuatorLimits`, or its move at an end of its `ActuatorRateLimits` | Always |
  * | `actuator_limits()` | the limits on `u` in force, as the design's option. On an input of an `IntegerInputs`, they are the integers inside those given | Always |
  * | `actuator_rate_limits()`, `output_limits()`, `state_limits()`, `coupled_limits()` | the limits of each other kind in force, as the design's option with its list, its rows, and its softness | the option among the design's |
  * | `disturbance_limits()` | the limits on d̂ in force | a disturbance model |

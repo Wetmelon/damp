@@ -274,7 +274,7 @@ constexpr auto smc(const SMCGains<T>& gains, const Opts&... opts) {
  * | actuator_limits(), actuator_rate_limits() | the limits on the command and on its rate, as the design's options |
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command(), sample_time() | the last command; the sample period |
- * | saturated() | whether the last command is at a limit, on a law without an `ActuatorRateLimits` |
+ * | saturated() | whether the last command is at a limit, on u or on its rate |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *
@@ -465,16 +465,8 @@ public:
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /**
-     * @brief Returns whether the last command is at an end of `actuator_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked.
-     *
-     * Absent on a law that holds an `ActuatorRateLimits`, as every `::Dense` one does: it does not keep where its last move started.
-     */
-    [[nodiscard]] constexpr bool saturated() const
-        requires(!Command::holds_actuator_rate)
-    {
-        return cmd_.saturated();
-    }
+    /** @brief Returns whether the last command is at an end of `actuator_limits()`, or was cut by `actuator_rate_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked. */
+    [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
 
     /**
      * @brief Returns whether the law has a design it runs.

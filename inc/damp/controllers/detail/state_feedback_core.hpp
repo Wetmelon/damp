@@ -485,6 +485,7 @@ struct StateFeedbackCore {
 
     /** @brief The base of a move limit where no record keeps the input applied. */
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;
+    using MoveCut = detail::maybe<(NDU > 0), bool, detail::LqSlot::move_cut>;
 
     /** @brief The limit on a state's reference (lq_demand.hpp): as the store holds it, a member or constants of the type, and the clamp the command makes per input. */
     using Demand = detail::LqDemand<S, T, typename Store::template Demand<NX + NI, T>>;
@@ -546,6 +547,7 @@ private:
     [[no_unique_address]] Period         period_{};          ///< [s] The design's Ts, where no part holds it (0 on a law built from a gain alone)
     [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and on its move at the period (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
+    [[no_unique_address]] MoveCut        move_cut_{};        ///< The move limit cut the last command, on an input: saturated(), as the base is overwritten with it (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators' share of the command, ∂u/∂ξ·ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
     [[no_unique_address]] Demand         demand_{};          ///< The limit on a state's reference, what it takes of K, and its box about the point (default off)
@@ -763,6 +765,12 @@ public:
      * returned, clamped into its limits.
      */
     constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
+        if constexpr (NDU > 0 && !kKeepsCommand) { // last_command() reads the report from here: another input is no command that the move limit cut
+            for (size_t j = 0; j < NU; ++j) {
+                const T tol = T{4} * eps<T>() * (damp::abs(u_sat(j)) + damp::abs(u_ff(j)));
+                move_cut_ = move_cut_ && damp::abs((u_sat(j) - u_ff(j)) - move_base(j)) <= tol;
+            }
+        }
         if constexpr (kRecord) {
             if constexpr (NI > 0) {
                 for (size_t j = 0; j < NU; ++j) {
@@ -895,23 +903,18 @@ public:
     }
 
     /**
-     * @brief Whether the last command is at a limit of the law's: at an end of its ActuatorLimits, on one of its
-     *        inputs, or cut by its ActuatorRateLimits
+     * @brief Whether the last command is at a limit of the law's, on one of its inputs: at an end of its
+     *        ActuatorLimits, or cut by its ActuatorRateLimits
      *
-     * It is read off last_command(), so after a back_calculate it is about the input reported, and after a track about
-     * the input tracked. A move limit's base is overwritten with the command, so that cut is read off the command
-     * asked, which the integrators keep to compare with the input applied: a law with a move limit and no integrators
-     * keeps none, and has no saturated(). Nor has an LQR that keeps no command. There, and only there:
-     * - read it after control() or step(), before the next predict(), which moves the command asked with ξ;
-     * - what a back_calculate reports cut, and what a StateLimits took of the command, count too: the law keeps
-     *   one record of what it asked for.
+     * It is about what last_command() reads: after a back_calculate the input reported, and after a track the one
+     * tracked. An LQR that keeps no command has none.
      */
     [[nodiscard]] constexpr bool saturated() const
-        requires((kRecord && NDU == 0) || (NI > 0 && NDU > 0))
+        requires(kRecord || NDU > 0)
     {
         bool at = Store::actuator_limited && at_an_end(held_actuator(), ColVec<NU, T>(last_command()));
         if constexpr (NDU > 0) {
-            at = at || command_cut();
+            at = at || move_cut_;
         }
         return at;
     }
@@ -979,6 +982,9 @@ public:
         }
         if constexpr (NDU > 0 && !kRecord) {
             last_ = point_input(); // the next move from 0, as an MPC's (the point's u about one)
+        }
+        if constexpr (NDU > 0) {
+            move_cut_ = false;
         }
         if constexpr (kHandover) {
             handover_.clear(); // the factor is the design's
@@ -1680,7 +1686,11 @@ private:
      *        before any clamp) for the integrators.
      */
     constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
-        const ColVec<NU, T> out = clamp_input(moved(u));
+        const auto&         limited = moved(u);
+        const ColVec<NU, T> out = clamp_input(limited);
+        if constexpr (NDU > 0) {
+            move_cut_ = !(limited == u);
+        }
         if constexpr (NI > 0) {
             integral.asked = asked;
         } else {
@@ -1707,12 +1717,7 @@ private:
             ColVec<NU, T>       out = u;
             const Bounds<NU, T> box = actuator_move(); // the rate times T_s, formed when the limit or the period was set
             for (size_t j = 0; j < NU; ++j) {
-                T base{};
-                if constexpr (kRecord) {
-                    base = applied_.applied(j) - applied_.feedforward(j);
-                } else {
-                    base = last_(j);
-                }
+                const T base = move_base(j);
                 const T move = u(j) - base; // an unbounded end is never passed, so no sum with ±max() is formed
                 const T up = box.upper(j);
                 const T down = box.lower(j);
@@ -1723,6 +1728,17 @@ private:
                 }
             }
             return out;
+        }
+    }
+
+    /** @brief u_prev of the input @p j, the base of its next move (moved). */
+    [[nodiscard]] constexpr T move_base(size_t j) const
+        requires(NDU > 0)
+    {
+        if constexpr (kRecord) {
+            return applied_.applied(j) - applied_.feedforward(j);
+        } else {
+            return last_(j);
         }
     }
 
@@ -1759,6 +1775,9 @@ private:
         }
         if constexpr (kHandover) {
             handover_.hand_over(from);
+        }
+        if constexpr (NDU > 0) {
+            move_cut_ = false; // u is another source's
         }
     }
 

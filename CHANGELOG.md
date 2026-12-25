@@ -27,7 +27,7 @@ and [known limitations](docs/known_limitations.md)).
 - `examples/motion/vehicle_teleop/` drives a tracked rover and a mecanum base from their sticks through `JerkLimitedAxis` (#463).
 - `examples/motion/input_shaper/` stops a crane's load from swinging over a range of cable lengths, `examples/motion/coordinated_joints/` brings two motors to a line together and draws it in the least time, and `examples/motion/profile_gallery/` plots the profiles and the cams (#481).
 - `examples/motion/gantry_crane/` moves a crane's swinging load while it hoists, in still air and in a gust: an LQR on a planned swing-free path, and an MPC that takes only the target and stops at the end of the track.
-- `saturated()` on a law says whether its last command is at one of its limits; a law with an `ActuatorRateLimits` has it where it is an MPC or an LQ law with integrators, and no law holds more RAM for it (#590).
+- `saturated()` on every law that keeps its last command says whether that command is at one of its limits, on u or on its rate. A law with an `ActuatorRateLimits` holds one more word for it (#590).
 - `InnovationGate{.max_nis = 6.63}` among the options of `design::state_feedback` and `design::mpc`, with a `KalmanNoise`, puts every reading of the law's filter behind the gate: a glitch costs that reading alone, and the integrators hold for that tick (#590).
 - `i_term()` on an LQ law with integral action reads the integrators' share of the command, as a PID's does (#590).
 - `design::loop_margins(plant, res)` measures any linear law's loop on its plant, broken at each plant input: the gain, phase, and delay margins, the peak sensitivity Ms, the balanced disk margin, and the bandwidth, on a fixed grid that runs on the device as well as at compile time (#89).

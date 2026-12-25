@@ -678,6 +678,7 @@ private:
     using Search = detail::maybe<kInteger, detail::IntegerSearch<NZ1, NI1, NC * NUI, T>, detail::LqSlot::mpc_search>; ///< The branch and bound's room (none without integer inputs)
     using HeldMeasured = detail::maybe<kHeldMeasured, ColVec<NM, T>, detail::LqSlot::held_measured>;
     using ActuatorMove = detail::maybe<(NDU > 0), typename Slots::template Move<Bounds<NDU, T>, kLimits>, detail::LqSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
+    using MoveCut = detail::maybe<(NDU > 0), bool, detail::LqSlot::move_cut>;                                                             ///< Whether the last move was at an end of the move limit (none without an ActuatorRateLimits)
     using InvScaleU = Slots::template InvScaleU<ColVec<NU, T>>;                                                                           ///< 1/s_u
     using InvScaleY = detail::maybe<(NZ > 0), typename Slots::template InvScaleY<ColVec<NY, T>>, detail::LqSlot::mpc_output_scales>;      ///< 1/s_y, where a reference is scaled (NZ > 0)
 
@@ -699,6 +700,7 @@ private:
     [[no_unique_address]] HeldMap        y_r_{};                             ///< The target's outputs per unit reference (0 < NZ < NY)
     [[no_unique_address]] InvScaleU      inv_scale_u_{};                     ///< 1/s_u: the inputs into the QP's scaled units, formed where the law is built
     [[no_unique_address]] InvScaleY      inv_scale_y_{};                     ///< 1/s_y: the references into the QP's scaled units (NZ > 0)
+    [[no_unique_address]] MoveCut        move_cut_{};                        ///< The last command's move was at an end of the limit on Δu, on an input: saturated() (NDU > 0)
     [[no_unique_address]] HeldMeasured   measured_{};                        ///< The measured disturbance the last control took, for the filter's next predict (with a filter and NM > 0)
     detail::AppliedRecord<NU, T>         applied_{};                         ///< The held input (the base of Δu)
     InputPreview                         u_target_{};                        ///< The input target of each move: the target's input the last control used, or the one set
@@ -910,7 +912,15 @@ public:
      * the u box. Also seeds the held input for a bumpless transfer from another controller:
      * record the input that controller applied, and the next step moves from it.
      */
-    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) { applied_.record(u_sat, u_ff); }
+    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
+        if constexpr (NDU > 0) { // last_command() reads the report from here: another input's move is not the plan's
+            for (size_t j = 0; j < NU; ++j) {
+                const T tol = T{4} * eps<T>() * (damp::abs(u_sat(j)) + damp::abs(u_ff(j)));
+                move_cut_ = move_cut_ && damp::abs((u_sat(j) - u_ff(j)) - (applied_.applied(j) - applied_.feedforward(j))) <= tol;
+            }
+        }
+        applied_.record(u_sat, u_ff);
+    }
 
     /**
      * @brief One tick: predict(), update(y), then the move.
@@ -970,6 +980,9 @@ public:
             static_cast<void>(u_ref);
         }
         applied_.record(u, ColVec<NU, T>{});
+        if constexpr (NDU > 0) {
+            move_cut_ = false; // u is another source's
+        }
     }
 
     // ---- references and input target ----------------------------------------------------
@@ -1172,6 +1185,9 @@ public:
     /** @brief Reset the controller memory (the held input returns to zero, to u_op about an operating point), and return a state estimate to its start. */
     constexpr void reset() {
         applied_ = detail::AppliedRecord<NU, T>{};
+        if constexpr (NDU > 0) {
+            move_cut_ = false;
+        }
         if constexpr (kHeldMeasured) {
             measured_ = ColVec<NM, T>{};
         }
@@ -1194,31 +1210,19 @@ public:
     [[nodiscard]] constexpr decltype(auto) last_command() const { return detail::held_command(applied_.applied); }
 
     /**
-     * @brief Whether the last command is at a limit of the law's: at an end of its ActuatorLimits, on one of its
-     *        inputs, or its move from the input before it at an end of its ActuatorRateLimits
+     * @brief Whether the last command is at a limit of the law's, on one of its inputs: at an end of its
+     *        ActuatorLimits, or its move from the input before it at an end of its ActuatorRateLimits
      *
-     * The ends on u are compared with last_command(), so after a back_calculate it is about the input reported, and
-     * after a track about the input tracked. The plan's command is on an end to the solver's rounding, here a few ulps
-     * of the end and of the input's scale. The move's base is overwritten with the command, so that limit is read off
-     * the active set the solver keeps to start the next solve from: the rows of the plan's first move. It is the last
-     * plan's, as last_qp_status() is: a track solves none, and on a tick without a plan only the ends on u count. An explicit MPC, integer inputs,
-     * and a solver that keeps no active set have no saturated() with an ActuatorRateLimits.
+     * It is about what last_command() reads: after a back_calculate the input reported, and after a track the one
+     * tracked. A plan is on an end to its solver's tolerance (end_room).
      */
-    [[nodiscard]] constexpr bool saturated() const
-        requires(NDU == 0 || requires { requires detail::Access::has_active_rows<decltype(qp_.solver)>; })
-    {
+    [[nodiscard]] constexpr bool saturated() const {
         bool at = false;
         if constexpr (NUC > 0) {
-            const Bounds<NU, T> box = actuator_box(art_.limits());
-            ColVec<NU, T>       tol{};
-            for (size_t j = 0; j < NU; ++j) {
-                tol(j) = T{16} * eps<T>() * (damp::abs(applied_.applied(j)) + damp::abs(art().scale_u(j)));
-            }
-            at = detail::at_an_end(box, applied_.applied, tol);
+            at = detail::at_an_end(actuator_box(art_.limits()), applied_.applied, end_room(applied_.applied));
         }
         if constexpr (NDU > 0) {
-            // reset() leaves the solver's hint and clears the iterations: with none, no row was active
-            at = at || (last_qp_status_ == QPStatus::Success && last_iterations_ > 0 && detail::Access::active_row(qp_.solver, MpcRows<S>::du, MpcRows<S>::du + NU));
+            at = at || move_cut_;
         }
         return at;
     }
@@ -1989,13 +1993,24 @@ private:
         return v;
     }
 
+    /** @brief How near an end of a limit the input or the move @p u of a plan is on it: 4·√ε of it and of the input's scale, as an ADMM and an interior-point solver stop about √ε short of a limit, where the active set is on it. */
+    [[nodiscard]] constexpr ColVec<NU, T> end_room(const ColVec<NU, T>& u) const {
+        constexpr T   kNear = T{4} * damp::sqrt(eps<T>());
+        ColVec<NU, T> room{};
+        for (size_t j = 0; j < NU; ++j) {
+            room(j) = kNear * (damp::abs(u(j)) + damp::abs(art().scale_u(j)));
+        }
+        return room;
+    }
+
     /**
      * @brief The command of the move @p du, inside the boxes: the safety clamp guarantees box
      *        feasibility of the applied command. The plan is the total input; a feedforward recorded
      *        with it is added outside the law, so the command is the law's share.
      */
-    constexpr ColVec<NU, T> clamped(ColVec<NU, T> du) const {
+    constexpr ColVec<NU, T> clamped(ColVec<NU, T> du) {
         if constexpr (NDU > 0) {
+            move_cut_ = detail::at_an_end(move_.value(), du, end_room(du));
             du = move_.value().saturate(du); // the rate over the design's Ts, formed with the limits
         }
         if constexpr (NUC > 0) {

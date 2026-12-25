@@ -5,8 +5,7 @@
 
 // What a law reads out beside its command (#590), on every family and on every store of a design:
 // - saturated(): whether the last command is at a limit of the law's, its ActuatorLimits or its ActuatorRateLimits.
-//   A law with a move limit has it only where it keeps the command it asked for (an LQ law's integrators) or the active
-//   set of its last plan (an MPC): none pays a member for it.
+//   A law with a move limit keeps one bool for it, as its last move's base is overwritten with the command.
 // - i_term(): the integrators' share of an LQ law's command, a PID's i_term().
 
 #include "damp/control.hpp"
@@ -33,6 +32,8 @@ constexpr KalmanNoise kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = 1e-3};
 
 constexpr auto kPid = pid(Parallel{.Kp = 2.0, .Ki = 4.0}, kTs, kBox);
 constexpr auto kPidRate = pid(Parallel{.Kp = 2.0, .Ki = 4.0}, kTs, kBox, kRate);
+constexpr auto kPrRate = pr({.Kp = 2.0, .Ki = 5.0, .frequency = 1.0, .bandwidth = 0.1}, kTs, kBox, kRate);
+constexpr auto kLeadLagRate = lead_lag({.K = 2.0, .z = 5.0, .p = 20.0}, kTs, kBox, kRate);
 constexpr auto kPidFree = pid(Parallel{.Kp = 2.0, .Ki = 4.0}, kTs);
 constexpr auto kPr = pr({.Kp = 2.0, .Ki = 5.0, .frequency = 1.0, .bandwidth = 0.1}, kTs, kBox);
 constexpr auto kLeadLag = lead_lag({.K = 2.0, .z = 5.0, .p = 20.0}, kTs, kBox);
@@ -41,9 +42,11 @@ constexpr auto kStsmc = stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.
 constexpr auto kAdrc = adrc<2>({.bandwidth = 5.0, .observer_bandwidth = 20.0, .b0 = 1.0}, kTs, kBox);
 constexpr auto kAdrcRate = adrc<2>({.bandwidth = 5.0, .observer_bandwidth = 20.0, .b0 = 1.0}, kTs, kBox, kRate);
 constexpr auto kSmith = smith_predictor(FOPDT{.K = 1.0, .tau = 1.0}, kTs, InputDelay<4>{0.02}, SIMC{.tau_c = 0.1}, kBox);
+constexpr auto kSmithRate = smith_predictor(FOPDT{.K = 1.0, .tau = 1.0}, kTs, InputDelay<4>{0.02}, SIMC{.tau_c = 0.1}, kBox, kRate);
 constexpr auto kPrefilter = prefilter(kPid, lowpass_1st({.cutoff = 2.0}, kTs));
 constexpr auto kSeries = series(kPidFree, lowpass_1st({.cutoff = 20.0}, kTs), kBox);
 
+constexpr auto kSeriesRate = series(kPidFree, lowpass_1st({.cutoff = 20.0}, kTs), kBox, kRate);
 constexpr auto kLqr = state_feedback(kPlant, kTs, kCost, kBox);
 constexpr auto kLqrRate = state_feedback(kPlant, kTs, kCost, kBox, kRate);
 constexpr auto kLqi = state_feedback(kPlant, kTs, kCost, IntegralAction{.Q = 80.0}, kBox);
@@ -62,14 +65,23 @@ template<typename L>
 concept ReadsSaturation = requires(const L& law) { { law.saturated() } -> damp::same_as<bool>; };
 
 template<typename L>
+concept KeepsCommand = requires(const L& law) { law.last_command(); };
+
+template<typename L>
 concept ReadsIntegral = requires(const L& law) { law.i_term(); };
 
-// A law with a move limit that keeps no record of the command it asked for has none, and neither has an LQR that keeps no command.
-static_assert(ReadsSaturation<Law<kPid, float>> && ReadsSaturation<Law<kPid, float>::Tunable> && ReadsSaturation<Law<kPidFree, float>>);
-static_assert(!ReadsSaturation<Law<kPid, float>::Dense> && !ReadsSaturation<Law<kPidRate, float>> && !ReadsSaturation<Law<kPidRate, float>::Tunable>);
-static_assert(!ReadsSaturation<Law<kLqr, float>> && !ReadsSaturation<Law<kLqrRate, float>> && !ReadsSaturation<Law<kLqgRate, float>>);
-static_assert(ReadsSaturation<Law<kAdrc, float>::Dense> && !ReadsSaturation<Law<kAdrcRate, float>>);
-static_assert(ReadsSaturation<Law<kLqiRate, float>> && ReadsSaturation<Law<kLqiRate, float>::Tunable> && ReadsSaturation<Law<kLqiRate, float>::Dense>);
+/** @brief Every spelling of the design reads it. */
+template<const auto& Res>
+inline constexpr bool reads_saturation = ReadsSaturation<Law<Res, float>> && ReadsSaturation<typename Law<Res, float>::Tunable> && ReadsSaturation<typename Law<Res, float>::Dense>;
+
+// Every law that keeps its last command has it: all but an LQR without a move limit, which keeps none.
+static_assert(reads_saturation<kPid> && reads_saturation<kPidRate> && reads_saturation<kPidFree> && reads_saturation<kPr> && reads_saturation<kLeadLag> && reads_saturation<kSmc>);
+static_assert(reads_saturation<kStsmc> && reads_saturation<kAdrc> && reads_saturation<kAdrcRate> && reads_saturation<kSmith> && reads_saturation<kPrefilter> && reads_saturation<kSeries>);
+static_assert(reads_saturation<kLqrRate> && reads_saturation<kLqi> && reads_saturation<kLqiRate> && reads_saturation<kLqg> && reads_saturation<kLqgRate> && reads_saturation<kLqgiRate>);
+static_assert(reads_saturation<kMpc> && reads_saturation<kMpcRate> && reads_saturation<kMpcFilter>);
+static_assert(!ReadsSaturation<Law<kLqr, float>> && !KeepsCommand<Law<kLqr, float>> && KeepsCommand<Law<kLqrRate, float>>);
+// A law without a move limit holds nothing for it.
+static_assert(sizeof(Law<kPid, float>) + (2 * sizeof(float)) == sizeof(Law<kPidRate, float>)); // the base of the move, and the bool
 static_assert(ReadsIntegral<Law<kLqi, float>> && ReadsIntegral<Law<kLqgi, float>::Dense> && !ReadsIntegral<Law<kLqr, float>> && !ReadsIntegral<Law<kLqg, float>>);
 
 /** @brief @p check on each store of the design: Law, ::Tunable, and ::Dense. */
@@ -173,14 +185,14 @@ TEST_SUITE("Law readouts") {
         CHECK(box_law_holds<kLqgi>());
     }
 
-    TEST_CASE_TEMPLATE("saturated(): a move limit's cut, on an LQ law with integrators and on an MPC", T, float, double) {
+    TEST_CASE_TEMPLATE("saturated(): a move limit's cut, on every family with one", T, float, double) {
         const auto check = [](auto law) {
             // From rest, 0.1 a tick up to the box: cut by the move limit alone on the first 9 ticks, then by the box.
             const T up = static_cast<T>(0.1);
             T       last{0};
             for (int k = 1; k <= 12; ++k) {
                 const T u = tick(law, T{1000});
-                CHECK(within_ulps(u, damp::min(last + up, T{1}), T{64}, T{1}));
+                CHECK(damp::abs(u - damp::min(last + up, T{1})) <= T{4} * damp::sqrt(eps<T>())); // an ADMM's comes that near
                 CHECK(law.saturated());
                 last = u;
             }
@@ -193,11 +205,32 @@ TEST_SUITE("Law readouts") {
             law.track(static_cast<T>(0.3), T{0}, state_or_reading<decltype(law), T>());
             CHECK_FALSE(law.saturated());
         };
+        on_stores<kPidRate, T>(check);
+        on_stores<kPrRate, T>(check);
+        on_stores<kLeadLagRate, T>(check);
+        on_stores<kSmithRate, T>(check);
+        on_stores<kSeriesRate, T>(check);
+        on_stores<kAdrcRate, T>(check);
         on_stores<kLqiRate, T>(check);
+        on_stores<kLqgRate, T>(check);
         on_stores<kLqgiRate, T>(check);
         on_stores<kMpcRate, T>(check);
         on_stores<kMpcFilter, T>(check);
-        static_assert(ReadsSaturation<Law<kMpcRate, T>>);
+        check(MPC{damp::as<T>(kMpcRate), AdmmSolver{}}); // a solver that keeps no active set
+
+        // An LQR's command is on its state alone: from u = 0 to −K·x, 0.1 a tick.
+        const auto regulator = [](auto law) {
+            const ColVec<2, T> far{T{-10}, T{0}};
+            for (int k = 1; k <= 12; ++k) {
+                static_cast<void>(law.step(far));
+                CHECK(law.saturated());
+            }
+            law.track(T{0}, ColVec<2, T>{});
+            CHECK_FALSE(law.saturated());
+            static_cast<void>(law.step(ColVec<2, T>{static_cast<T>(-1e-3), T{0}}));
+            CHECK_FALSE(law.saturated());
+        };
+        on_stores<kLqrRate, T>(regulator);
     }
 
     TEST_CASE_TEMPLATE("saturated(): an MPC's box, a switch, an extremum seeker, a cascade, and a table", T, float, double) {
@@ -205,8 +238,13 @@ TEST_SUITE("Law readouts") {
         CHECK(box_law_holds<kPrefilter>());
 
         SwitchedController<Law<kPid, T>, Law<kPid, T>, Law<kPid, T>, T> sw{{}, {}, {}};
-        static_assert(!ReadsSaturation<SwitchedController<Law<kPid, T>, Law<kPidRate, T>, Law<kPid, T>, T>>);
         CHECK(BoxLaw{}(sw));
+        SwitchedController<Law<kPidRate, T>, Law<kPid, T>, Law<kPid, T>, T> slewed{{}, {}, {}};
+        CHECK(slewed.step(T{1000}, T{0}) < T{0.5}); // cut by the active law's move limit alone
+        CHECK(slewed.saturated());
+        slewed.set_mode(SwitchMode::Experiment);
+        slewed.inject(static_cast<T>(0.3));
+        CHECK_FALSE(slewed.saturated());
 
         // The dither alone, ±0.05, is cut at the upper end, 0.04.
         Law<kEsc, T> seeker{};
@@ -245,12 +283,21 @@ TEST_SUITE("Law readouts") {
         check(Law<kLqg, T>{}, false);
         check(Law<kMpc, T>{}, false);
 
-        Law<kLqiRate, T> rated{}; // it keeps the command it asked for: a report that cut it counts, and one that is the command does not
-        const T          u = tick(rated, static_cast<T>(1e-4));
-        rated.back_calculate(u);
-        CHECK_FALSE(rated.saturated());
-        rated.back_calculate(u / T{2});
-        CHECK(rated.saturated());
+        // A move limit's cut is the command's: it stays through a report of that command, and goes with one of another input,
+        // which last_command() then reads on an LQ law and an MPC.
+        const auto moved = [&](auto law, bool kept) {
+            const T u = tick(law, T{1000});
+            CHECK(u < T{1});
+            law.back_calculate(u);
+            CHECK(law.saturated());
+            law.back_calculate(u / T{2});
+            CHECK(law.saturated() == kept);
+        };
+        moved(Law<kPidRate, T>{}, true);
+        moved(Law<kAdrcRate, T>{}, true);
+        moved(Law<kLqiRate, T>{}, false);
+        moved(Law<kLqgRate, T>{}, false);
+        moved(Law<kMpcRate, T>{}, false);
     }
 
     TEST_CASE_TEMPLATE("i_term() on an LQ law with integral action is −K_ξ·ξ, what its IntegralLimits bound", T, float, double) {

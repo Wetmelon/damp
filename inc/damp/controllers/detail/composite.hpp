@@ -549,12 +549,8 @@ public:
     /** @brief The input of the last step, or the one the last track recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Whether that input is at an end of actuator_limits(). Absent where an ActuatorRateLimits is held, as on a SISO law. The law's own limits are law().saturated()'s. */
-    [[nodiscard]] constexpr bool saturated() const
-        requires(!Command::holds_actuator_rate)
-    {
-        return cmd_.saturated();
-    }
+    /** @brief Whether that input is at an end of actuator_limits(), or was cut by actuator_rate_limits(). The law's own limits are law().saturated()'s. */
+    [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
 
     /** @brief What the law's filter did with the last reading, on a law that runs on one. */
     constexpr UpdateStatus last_status() const
