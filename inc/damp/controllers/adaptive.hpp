@@ -81,7 +81,7 @@ concept redesigned_law = requires(typename law_dense<design_type<Design>, double
  * fails changes nothing, and the law runs on.
  *
  * It takes any design whose law has `set_gains(res)`: `design::mpc` (adaptive MPC), `design::state_feedback`,
- * `design::pid`, `design::adrc`, a filter's (`design::kalman`, `design::observer`), or a composite of them. A
+ * `design::pid`, `design::adrc`, an estimator's (`design::kalman`, `design::observer`, `design::mhe`), or a composite of them. A
  * `Require` in your function holds on each plant: a design that misses it is refused.
  *
  * @code
@@ -129,7 +129,7 @@ template<typename Plant, typename F>
     static_assert(
         kRedesigned,
         "design::adaptive(plant, design_at) takes a function that returns a design whose law takes another one while it runs, with set_gains(res): design::mpc, "
-        "state_feedback, pid, adrc, kalman, observer, or another with a set_gains. An explicit MPC, a Smith predictor, and an MHE have none."
+        "state_feedback, pid, adrc, kalman, observer, mhe, or another with a set_gains. An explicit MPC and a Smith predictor have none."
     );
     AdaptiveResult<detail::design_scalar_t<Design>, Design, F> out{};
     if constexpr (kEmpty && kRedesigned) {

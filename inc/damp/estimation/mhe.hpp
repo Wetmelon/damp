@@ -499,6 +499,10 @@ struct MheMembers {
  *
  * The window holds deviations from the point, so it keeps its precision in float far from zero.
  *
+ * @par A plant that changes
+ * `set_gains(res)` installs a design on the plant's new model, linearized or identified again at run time. The
+ * readings and the inputs in the window stay, and the next `update` fits them on the new model.
+ *
  * @tparam Shape  The design's sizes and parts (MheShape), which `MHE estimator{res}` deduces: step() and
  *                predict() take [u; d], `Shape.nut()` entries, and state() gives `Shape.nxk()`
  * @tparam T      Scalar type (default: float)
@@ -1021,37 +1025,48 @@ public:
         if (!detail::point_finite(p)) {
             return false;
         }
-        const HeldPoint      next = model_point(p);
-        const ColVec<NXK, T> dx = detail::formed(ColVec<NXK, T>(point_.x - next.x)); // each move formed first: fast-math would add the points to the window and take them back
-        const ColVec<NUT, T> du = detail::formed(ColVec<NUT, T>(point_.u - next.u));
-        const ColVec<NY, T>  dy = detail::formed(ColVec<NY, T>(point_.y - next.y));
-        const ColVec<NXW, T> dc = window_part(dx);
-        for (size_t k = 0; k <= NH; ++k) {
-            ys_[k] += dy;
-            for (size_t i = 0; i < NXW; ++i) {
-                z_((k * NXW) + i) += dc(i);
-            }
-        }
-        for (size_t k = 0; k < NH; ++k) {
-            for (size_t i = 0; i < NUT; ++i) {
-                us_[k](i) += du(i);
-            }
-            for (size_t i = 0; i < NXD; ++i) {
-                us_[k](NUT + i) += dx(NX + i);
-            }
-        }
-        x_bar_ += dc;
-        c_last_ += dc;
-        for (size_t i = 0; i < NXD; ++i) {
-            v_(i) += dx(NX + i);
-        }
-        for (size_t i = 0; i < NXR; ++i) {
-            late_(i) += dx(NXL + i);
-        }
-        u_held_ += du;
-        point_ = next;
-        hold_limits();
+        move_to(model_point(p));
         return true;
+    }
+
+    // ---- a redesign ---------------------------------------------------------------------
+
+    /**
+     * @brief Installs another design of `design::mhe` with the same options, in any scalar, for a plant linearized or
+     *        identified again at run time, or a noise tuned again.
+     *
+     * The design brings its model, its noise, the softness of its limits, its operating point, and the start that `reset()`
+     * returns to. The estimate, the readings and the inputs in the window, the last input, and the limits in force
+     * (`set_limits`) stay, and the next `update` fits the whole window on the new model: also the samples taken before the
+     * plant changed, for up to `NH` periods. The arrival's mean stays too, and with a RecursiveArrival its covariance, which
+     * goes on propagating on the new model; without one the design brings its steady-state covariance. An estimator that is
+     * not valid() starts on the design, its limits included.
+     *
+     * The estimator is made anew beside the one that runs, so for the call the stack holds one more, `sizeof` this type.
+     * `Law<kRes, T>`, whose design is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
+     *
+     * @code
+     * const auto design_at = [](const auto& plant) { return design::mhe<8>(plant, kTs, kNoise, kLimits); };
+     * MHE estimator{design_at(plant_now())};
+     * // when the plant has changed, and between ticks
+     * if (!estimator.set_gains(design_at(plant_now()))) { … } // the last design still runs
+     * @endcode
+     *
+     * @param result The design, from `design::mhe`.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one with an entry that is not
+     *         finite, one for another `sample_time()` than a running estimator's, one that limits other states, and one on
+     *         whose model the covariance of a RecursiveArrival weighs nothing in this scalar.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<MheShape Given, typename U>
+        requires(!Slots::constant && Given.ndc == Given.nd && detail::with_disturbance_rows(Given, NDC) == Shape)
+    [[nodiscard]] constexpr bool set_gains(const design::MHEResult<Given, U>& result) {
+        if (!result.success) {
+            return false; // before the conversion, which goes by the status
+        }
+        const auto& next = detail::design_for<MHE, T>(result);
+        const auto  redesign = detail::redesign_on(*this, next);
+        return (redesign == detail::Redesign::retunes) ? take_redesign(next) : redesign == detail::Redesign::started;
     }
 
     // ---- status and the solver ----------------------------------------------------------
@@ -1722,7 +1737,123 @@ private:
         }
     }
 
+    // ---- a redesign ---------------------------------------------------------------------
+
+    /**
+     * @brief Put the design @p result in force on an estimator that runs (set_gains): false, nothing changed, for one it
+     *        does not take
+     *
+     * The window's states and the arrival are held in the units of the design in force, powers of two, so they go into
+     * the new one's exactly.
+     */
+    [[nodiscard]] constexpr bool take_redesign(const Result& result) {
+        const auto finite = [](const auto&... maps) { return (mat::all_of(maps, [](T v) { return damp::isfinite(v); }) && ...); };
+        if (!finite(result.A, result.C, result.Ap_x, result.Ap_y, result.Ap_u, result.M_cy, result.initial_estimate) || !detail::same_list(result.states, art().states)) {
+            return false;
+        }
+        MHE next = *this;
+        next.art_ = QpData{result};
+        static_cast<void>(next.take_limits(limits())); // boxes this one runs in
+        next.rescale(art().scale_state);
+        if constexpr (kPoint) {
+            if (!detail::point_finite(result.operating_point)) {
+                return false;
+            }
+            next.move_to(model_point(result.operating_point));
+        }
+        if constexpr (kRecursive) {
+            const HeldArrival start = arrival_of(result);
+            next.arrival_.scale = start.scale;
+            if (empty_ > NH && !arrival_.given) {
+                next.arrival_ = start; // no sample, and no covariance of its own: the design's
+            }
+        }
+        if (!next.renew_solver()) {
+            return false;
+        }
+        *this = next;
+        return true;
+    }
+
+    /** @brief The window's states and the arrival, held in the units @p from, into the design's. */
+    constexpr void rescale(const ColVec<NXW, T>& from) {
+        for (size_t i = 0; i < NXW; ++i) {
+            const T ratio = from(i) / art().scale_state(i);
+            for (size_t k = 0; k <= NH; ++k) {
+                z_((k * NXW) + i) *= ratio;
+            }
+            x_bar_(i) *= ratio;
+            c_last_(i) *= ratio;
+            if constexpr (kRecursive) {
+                for (size_t j = 0; j < NXW; ++j) {
+                    arrival_.S(i, j) *= ratio;      // P = S Sᵀ
+                    arrival_.weight(i, j) /= ratio; // 2P⁻¹
+                }
+            }
+        }
+    }
+
+    /** @brief What the solver reads of a design just installed, its last active set kept where it holds one: false where the Hessian of the samples in the window does not factor. */
+    [[nodiscard]] constexpr bool renew_solver() {
+        const bool samples = empty_ <= NH;
+        if constexpr (kHoldsFactor) {
+            QP rows{};
+            rows.prepare(detail::two_sided(art().A_con, art_.bounds()));
+            qp_.take_rows(rows);
+            if (samples) {
+                refactor_window();
+            }
+        } else {
+            if (samples) {
+                refactor_window();
+            } else {
+                H_ = art().hessian();
+            }
+            qp_.renew(H_, art().A_con);
+        }
+        if constexpr (kFactorsStart) {
+            return !samples || start_.factors;
+        } else {
+            return true;
+        }
+    }
+
     // ---- the operating point ------------------------------------------------------------
+
+    /** @brief Move the point to @p next, the estimate, the window, and the limits kept where they are, absolute. */
+    constexpr void move_to(const HeldPoint& next)
+        requires kPoint
+    {
+        const ColVec<NXK, T> dx = detail::formed(ColVec<NXK, T>(point_.x - next.x)); // each move formed first: fast-math would add the points to the window and take them back
+        const ColVec<NUT, T> du = detail::formed(ColVec<NUT, T>(point_.u - next.u));
+        const ColVec<NY, T>  dy = detail::formed(ColVec<NY, T>(point_.y - next.y));
+        const ColVec<NXW, T> dc = window_part(dx);
+        for (size_t k = 0; k <= NH; ++k) {
+            ys_[k] += dy;
+            for (size_t i = 0; i < NXW; ++i) {
+                z_((k * NXW) + i) += dc(i);
+            }
+        }
+        for (size_t k = 0; k < NH; ++k) {
+            for (size_t i = 0; i < NUT; ++i) {
+                us_[k](i) += du(i);
+            }
+            for (size_t i = 0; i < NXD; ++i) {
+                us_[k](NUT + i) += dx(NX + i);
+            }
+        }
+        x_bar_ += dc;
+        c_last_ += dc;
+        for (size_t i = 0; i < NXD; ++i) {
+            v_(i) += dx(NX + i);
+        }
+        for (size_t i = 0; i < NXR; ++i) {
+            late_(i) += dx(NXL + i);
+        }
+        u_held_ += du;
+        point_ = next;
+        hold_limits();
+    }
 
     /** @brief The plant's point @p op on the design's model (filter_point, then 0 on d). */
     [[nodiscard]] static constexpr HeldPoint model_point(const design::OperatingPoint<NX, NU, NY, T>& op) {
