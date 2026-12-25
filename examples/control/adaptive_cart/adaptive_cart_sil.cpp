@@ -91,7 +91,7 @@ struct Run {
     out.overshoot = past(kLastMove);
     out.overshoot_empty = past(0.0);
     out.overshoot_again = past(kAgain);
-    out.designed_on = static_cast<double>(cart_law.in_force);
+    out.designed_on = static_cast<double>(cart_law.gate.accepted_parameters()[0]);
     out.success = sim.success;
     return out;
 }
@@ -144,7 +144,7 @@ int main() {
     check(left.overshoot > 1.8 * adapted.overshoot && !left.loaded.recovered && adapted.loaded.recovered, "left on the empty cart's design it overshoots more than 1.8 times as far, and does not settle before the next move");
     // At rest the force is only the reading's noise fed back. The estimate drifts on it, down to its lower limit.
     check(adapted.mass_least < 0.5 * full[0], "at rest the estimate drifts to less than half of the mass");
-    check(adapted.rest_confidence < kConfidence && adapted.designs_resting == 0, "its confidence falls under the gate's, so the law does not follow it");
+    check(adapted.rest_confidence < kWhen.min_confidence && adapted.designs_resting == 0, "its confidence falls under the gate's, so the law does not follow it");
     check(adapted.overshoot_again < 1.25 * adapted.overshoot_empty, "and the first move after the rest is as good as the one before it");
     return ok ? 0 : 1;
 }

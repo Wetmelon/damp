@@ -616,7 +616,7 @@ template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay>
     constexpr size_t NW = Sys::process_noises;
     using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    static_cast<void>(check_disturbance_count<ND, NY>());
     const Matrix<ND, ND, T>& walk = spec.walk; // check_disturbance: ND x ND in T
     constexpr size_t         NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t         NXK = NXE + ND;

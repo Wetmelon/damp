@@ -250,10 +250,10 @@ IntegralLimits(L, U = {}) -> IntegralLimits<1, detail::end_scalar_t<detail::fiel
  * dense runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()`
  * can change. On a filter (`design::kalman`, `design::observer`) both its runtimes clamp:
  * `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp leaves as it is.
- * `set_limits()` of a law, a filter, an MHE, a DOB, and an InnovationDOB takes this option, and
+ * `set_limits()` of a law, a filter, an MHE, a PlantParameterEstimator, a DOB, and an InnovationDOB takes this option, and
  * `disturbance_limits()` returns it.
  *
- * An LQ, MPC, MHE, or filter design without a disturbance model does not compile with this option, and
+ * An LQ, MPC, MHE, filter, or `design::parameter_estimator` design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
  * refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`.

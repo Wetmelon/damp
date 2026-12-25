@@ -18,4 +18,8 @@ A `StateVariableFilter` ([`design::state_variable_filter`](design.state_variable
 
 Every method needs the plant excited: a constant command at steady state carries no information. The signals of the next topic, [Test signals](topic.test-signals.html), go on top of the operating command. Online, check `valid()`, which says the estimate is physically plausible, and the confidence (`confidence()`, or the trace of `state().covariance` on an `RLS`) before you act on an estimate. Without excitation an estimate can also drift: at rest a loop's command carries little but the reading's noise. A `design::adaptive` law that followed it would be designed for a plant that is not there. `examples/control/adaptive_cart/` shows it on a mass, and the gate that keeps it out of the law.
 
+A load that the model leaves out reads as a parameter, and no less confidently than the right one: a slope or a dry friction reads as mass. Give `design::parameter_estimator` an [`InputDisturbance`](option.InputDisturbance.html) beside its `ParameterWalk`, and it estimates the load too. The law keeps the plain model, as its integrator takes the load up.
+
+An `AdaptationGate` stands between an estimate and the law. Call it once a period. It allows a set of parameters that is confident, within the largest step you expect, settled, and worth a new design. The settled rule matters after a step of a parameter, such as a payload: on the way to the new value the confidence is high already, and each value between is wrong.
+
 The fits take fixed-size arrays, so they run on a log on the host, in a `constexpr` design on recorded data, or on the target after a test, in float, as this page's example does: a step test on a heater, its fit, and the PI tuned on it.

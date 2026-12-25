@@ -234,8 +234,8 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_estimator` | `parameter_drift_monitor` | `dob` | `innovation_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` | ✓ | ✓ | ✓ |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `DisturbanceLimits` | ✓ | ✓ | ✓ |  |  |  | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -256,12 +256,12 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 
-- On `observer`, `kalman`, and `mhe`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
+- On `observer`, `kalman`, `mhe`, and `parameter_estimator`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
 - On `mhe`, `InitialCovariance` needs `RecursiveArrival`.
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
-- `parameter_estimator` takes the function from the parameters to the plant in the plant's place, then the nominal parameters, `Ts`, and the noise. Its `InitialEstimate` is the plant's state alone, and its `InitialCovariance` is on the state and then the parameters.
+- `parameter_estimator` takes the function from the parameters to the plant in the plant's place, then the nominal parameters, `Ts`, and the noise. Its `InitialEstimate` is the plant's state alone or with d̂₀, and its `InitialCovariance` is on the state, the disturbances, and then the parameters. It reads where a disturbance enters from that function, so it takes every disturbance model but a `CustomDisturbance`: a `PlantDisturbance` on the G and H of the function's model is that.
 
 A filter built from its model takes options too, in its constructor, after the model and its noise (a `FixedGainObserver`'s gain, and an `ErrorStateKalmanFilter`'s noise alone). A start left out is 0 and the identity:
 

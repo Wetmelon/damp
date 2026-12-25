@@ -247,6 +247,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 | `FixedGainObserver`, `KalmanFilter` with a disturbance model | `DisturbanceLimits` | `d̂`, clamped after each update |
 | `DOB`, `InnovationDOB` | `DisturbanceLimits` | `d̂` alone: the command a `DOB` returns is not clamped, and its estimate takes the input reported |
 | `RLS`, `FirstOrderPlantEstimator`, `PlantParameterEstimator` | `ParameterLimits` | The parameters |
+| `PlantParameterEstimator` with a disturbance model | `DisturbanceLimits` too | `d̂`, clamped with the parameters after each reading taken |
 
 ## Limits and anti-windup
 

@@ -267,6 +267,13 @@ consteval bool check_disturbance() {
     }
 }
 
+/** @brief The compile-time check that a filter's @p NY readings can tell its @p ND disturbances apart. @return They can */
+template<size_t ND, size_t NY>
+consteval bool check_disturbance_count() {
+    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    return ND <= NY;
+}
+
 /**
  * @brief The listed measured outputs, checked (in range, each once), or every output when none
  *        is listed.
@@ -380,21 +387,22 @@ template<Domain D, typename Spec, StateSpaceModel Sys, typename Delay>
 /**
  * @brief Whether the disturbance augment is detectable from the readings: rank
  *        [A − I, B_d; C, C_d] = NX + ND (with (A, C) detectable, which the filter DARE checks).
+ *        On a continuous model @p mode is 0, d's pole there, and the test's corner is A itself.
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
  */
 template<size_t NX, size_t NY, size_t ND, typename T>
-[[nodiscard]] constexpr bool augment_detectable(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const Matrix<NX, ND, T>& Bd, const Matrix<NY, ND, T>& Cd) {
+[[nodiscard]] constexpr bool augment_detectable(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const Matrix<NX, ND, T>& Bd, const Matrix<NY, ND, T>& Cd, T mode = T{1}) {
     Matrix<NX + NY, NX + ND, T> test{};
-    mat::block<NX, NX>(test, 0, 0) = A - Matrix<NX, NX, T>::identity();
+    mat::block<NX, NX>(test, 0, 0) = A - (Matrix<NX, NX, T>::identity() * mode);
     mat::block<NX, ND>(test, 0, NX) = Bd;
     mat::block<NY, NX>(test, NX, 0) = C;
     mat::block<NY, ND>(test, NX, NX) = Cd;
     return mat::rank(test) == NX + ND;
 }
 
-/** @brief The filter's model with the disturbance states last: [A B_d; 0 I], [B; 0], [C C_d], D, and the plant's @p H. */
+/** @brief The filter's model with the disturbance states last: [A B_d; 0 I], [B; 0], [C C_d], D, and the plant's @p H. On a continuous @p model, where d holds as ḋ = 0, the I is 0. */
 template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, size_t NV>
 [[nodiscard]] constexpr StateSpace<NXE + ND, NU, NY, T, NWK, NV> disturbance_augment(
     const StateSpace<NXE, NU, NY, T>& model,
@@ -405,7 +413,9 @@ template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, si
     StateSpace<NXE + ND, NU, NY, T, NWK, NV> aug{.D = model.D, .H = H, .Ts = model.Ts};
     mat::block<NXE, NXE>(aug.A, 0, 0) = model.A;
     mat::block<NXE, ND>(aug.A, 0, NXE) = Bd;
-    mat::block<ND, ND>(aug.A, NXE, NXE) = Matrix<ND, ND, T>::identity();
+    if (!model.is_continuous()) {
+        mat::block<ND, ND>(aug.A, NXE, NXE) = Matrix<ND, ND, T>::identity();
+    }
     mat::block<NXE, NU>(aug.B, 0, 0) = model.B;
     mat::block<NY, NXE>(aug.C, 0, 0) = model.C;
     mat::block<NY, ND>(aug.C, 0, NXE) = Cd;

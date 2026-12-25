@@ -44,24 +44,33 @@ The design for the empty cart does not lose the loaded one. It rings.
 ## The estimator
 
 ```cpp
-design::parameter_estimator(loaded_cart, kEmpty, kTs,
-                            design::KalmanNoise{.Q = diag(0.0, 1e-3, 5.0), .R = kEncoderStd * kEncoderStd},
+design::parameter_estimator(cart, kEmpty, kTs,
+                            design::KalmanNoise{.Q = diag(0.0, 1e-3), .R = kEncoderStd * kEncoderStd},
+                            design::InputDisturbance{.walk = 5.0},
                             design::ParameterWalk{.walk = {0.02, 0.05}},
                             design::ParameterLimits{.lower = {1.0, 0.0}, .upper = {12.0, 50.0}})
 ```
 
-- **Load.** `loaded_cart(p)` is `cart(p)` with a third state, a force $`d`$ that adds to $`u`$ and has no dynamics of its own. The SIL's cart is on a slope that pushes with 3 N, and has 0.5 N of dry friction. Without $`d`$ the estimator explains the force that holds the cart on the slope with the mass. On the 6 kg cart it then reads about 6.3 kg while the cart moves, at a higher confidence than the right estimate has (0.47 against 0.41), and climbs to its upper limit of 12 kg at rest. The law has no such state, as its integrator takes the load up.
-- **Noise.** `.Q` is a density on the speed and on the load's drift. The load may move by about 2 N in 1 s.
+- **Model.** It is the law's own `cart`, so the two cannot disagree about what a parameter means.
+- **Load.** `InputDisturbance` adds a force $`d`$ to $`u`$, which the estimator finds beside the parameters. Its walk lets $`d`$ move by $`\sqrt{5 \cdot 1} = 2.2`$ N in 1 s. The SIL's cart is on a slope that pushes with 3 N, and has 0.5 N of dry friction. Without $`d`$ the estimator explains the force that holds the cart on the slope with the mass. The empty cart of 2 kg then reads 3.8 kg, at a higher confidence than the right estimate has (0.61 against 0.54). The 6 kg cart reads 6.3 kg while it moves, and climbs to the upper limit of 12 kg at rest. The law has no such state, as its integrator takes the load up.
+- **Noise.** `.Q` is a density on the speed: the force that the model misses from one reading to the next.
 - **Walk.** $`\sqrt{0.02 \cdot 1} = 0.14`$ kg in 1 s for the mass, and $`\sqrt{0.05 \cdot 1} = 0.22`$ N·s/m for the friction. The payload is a far larger step. The cart accelerates often enough for the readings to carry it.
 - **Limits.** The mass stays above 1 kg, so the model never divides by 0.
 
 ## When to design again
 
-`AdaptiveCart::adapt()` asks for three things:
+The `AdaptationGate` starts on the empty cart's parameters, which the law is designed on, and `AdaptiveCart::adapt()` calls it once a period:
 
-1. **The motion supports the estimate.** `confidence()` is at least 0.4 on the gate, which is a combined 1σ of about 12 % of the empty cart's parameters.
-2. **It has settled.** The mass has stayed within 5 % for 0.2 s. On the way from 2 kg to 6 kg the confidence is high already, and each value between is wrong.
-3. **It is worth it.** The mass is 10 % off the one that the law is designed on.
+```cpp
+AdaptationGateSpec kWhen{.max_step = {8.0, 40.0}, .size = {2.0, 40.0}, .min_confidence = 0.4, .settled_count = 100, .worthwhile_share = 0.1};
+```
+
+1. **The motion supports the estimate.** `confidence()` is at least 0.4, which is a combined 1σ of about 12 % of the empty cart's parameters.
+2. **It is possible.** A step of more than 8 kg is no payload.
+3. **It has settled.** Both parameters have stayed within 5 % of themselves for 100 periods, 0.2 s. On the way from 2 kg to 6 kg the confidence is high already, and each value between is wrong.
+4. **It is worth it.** The mass or the friction is 10 % off the one that the law is designed on.
+
+`.size` says what the 5 % and the 10 % are of. The mass is 2 kg or more, so for it they are of its own value. The friction counts as 40 N·s/m, so it is worth a design once it is 4 N·s/m off. That is little beside the 114 N·s/m that the law itself puts on the speed. With a `.size` of 5 N·s/m, its nominal value, the law would also be designed again at 0.33 s, on a friction of 5.9 N·s/m, which changes no number below.
 
 The SIL's cart rests from 12 s to 24 s, which shows why the first is there. At rest the force is only the encoder's noise, fed back through the law. The estimate drifts on it from 6 kg down to its lower limit, 1 kg. Its confidence has fallen to 0.33 after the first second, and the law stays as it was. A law designed for 1 kg would be worse on this cart than the one it started with.
 
@@ -83,7 +92,7 @@ The estimate is 5.76 kg one second after the pickup. `adapt()` designs the law o
 
 ## What it costs
 
-On a PC, in `float`, the law's tick takes about 18 ns, the estimator's 0.8 µs, and a `set_plant` 7 µs. So the estimator is some 45 of the law's ticks, and a design some 400. The ratios are what carries over to a microcontroller, roughly: measure yours. Where a design does not fit in what a period leaves, make it in a background task and install it between ticks:
+On a PC, in `float`, the law's tick takes about 20 ns, the estimator's 0.3 µs, and a `set_plant` 3.7 µs. So the estimator is some 15 of the law's ticks, and a design some 180. The ratios are what carries over to a microcontroller, roughly: measure yours. Where a design does not fit in what a period leaves, make it in a background task and install it between ticks:
 
 ```cpp
 const auto next = kLoop.design_at(p); // in the background
