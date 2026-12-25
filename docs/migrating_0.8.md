@@ -133,6 +133,15 @@ These names changed and nothing else did: the units and the values are the same,
 | `design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}` | `design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0}` |
 | `IntegralAction<double, double, 1>`, `IntegralAction<design::Unset, double, 0, double>` | `IntegralAction<double, 1>`, `IntegralAction<design::Unset, 0, double>`: the scalar of the limits is gone |
 
+## A softness names its ends
+
+The `.softness` of an `OutputLimits`, a `StateLimits`, or a `CoupledLimits` does not compile without the names of its ends. A value alone set the lower end and left the upper one at its default ([#823](https://github.com/Wetmelon/damp/issues/823)).
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `.softness = 0.0`, `.softness = {0.0}`, which made the lower end hard | `.softness = {.lower = {0.0}, .upper = {0.0}}` for two hard ends, `{.lower = {0.0}}` for the law you had |
+| `.softness = {{a}, {b}}` | `.softness = {.lower = {a}, .upper = {b}}` |
+
 ## A limit on a state is `StateLimits` on every design
 
 `design::DemandLimit` is `design::StateLimits`, the option that `design::mpc` and `design::mhe` take. On `design::state_feedback` it needs `.outer`, as before.

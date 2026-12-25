@@ -168,7 +168,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Weights on the setpoint | `SetpointWeights`: a PID's `.b` and `.c`, and on an LQ law with integrators `.b`, the share of y_ref's feedforward | `IntegralAction::reference_weight` |
 | The iterations a tick may take | `QPIterations{.max_iterations}`, the result's `max_iterations`, and `last_iterations()` for the last tick's | `.budget`, `max_qp_iterations` |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R; on a law an option of its design, which every reading passes, with `update(m, gate)` for one reading (#590) | |
-| How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
+| How readily a limit gives | `softness`, each end by its name (`{.lower = {0.0}, .upper = {0.0}}`, #823), on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
 | A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
