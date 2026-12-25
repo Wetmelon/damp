@@ -281,6 +281,19 @@ constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
 
 } // namespace design
 
+/**
+ * @brief Holds a signal's band-passed copy and the same signal 90° behind, as `SOGI` and `MSTOGI` return them.
+ *
+ * `const auto [v, qv] = sogi.step(in, {.frequency = f}, Ts);` reads both.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = float>
+struct [[nodiscard]] QuadraturePair {
+    T in_phase{};   ///< v′, the signal band-passed about the center frequency
+    T quadrature{}; ///< qv′, the same 90° behind
+};
+
 namespace detail {
 
 /** @brief One tick's turn of a resonator: the angle it moves by, with its sine and cosine. */
@@ -322,15 +335,15 @@ struct QuadratureGenerator {
      * @param turn      This tick's turn
      * @param reject_dc Whether the quadrature is returned less its DC offset, where the washout is held
      */
-    [[nodiscard]] constexpr damp::pair<T, T> step(T in, T gain, const ResonatorTurn<T>& turn, [[maybe_unused]] bool reject_dc = true) {
+    constexpr QuadraturePair<T> step(T in, T gain, const ResonatorTurn<T>& turn, [[maybe_unused]] bool reject_dc = true) {
         // The error and the step read one stored x (detail::correct_estimate).
         return correct_estimate(x_, [this, in, gain, turn, reject_dc](ColVec<2, T>& x) {
-            const T                u = (in - x(1)) * gain;
-            const damp::pair<T, T> y{x(1), x(0)};
+            const T                 u = (in - x(1)) * gain;
+            const QuadraturePair<T> y{.in_phase = x(1), .quadrature = x(0)};
             turn.advance(x, u);
             if constexpr (W == Washout::held) {
                 offset_ += (u - offset_) * turn.angle;
-                return reject_dc ? damp::pair<T, T>{y.first, y.second - offset_} : y;
+                return reject_dc ? QuadraturePair<T>{.in_phase = y.in_phase, .quadrature = y.quadrature - offset_} : y;
             } else {
                 static_cast<void>(this);
                 static_cast<void>(reject_dc);
@@ -340,11 +353,11 @@ struct QuadratureGenerator {
     }
 
     /** @brief The pair at the state held: what a refused sample returns. */
-    [[nodiscard]] constexpr damp::pair<T, T> held() const {
+    constexpr QuadraturePair<T> held() const {
         if constexpr (W == Washout::held) {
-            return {x_(1), x_(0) - offset_};
+            return {.in_phase = x_(1), .quadrature = x_(0) - offset_};
         } else {
-            return {x_(1), x_(0)};
+            return {.in_phase = x_(1), .quadrature = x_(0)};
         }
     }
 
@@ -369,7 +382,7 @@ public:
      * @param at Center frequency f₀ [Hz] and damping gain α of this tick: `{.frequency = f, .gain = a}`, α √2 when left out.
      * @param Ts Time since the last sample [s].
      */
-    [[nodiscard]] constexpr damp::pair<T, T> step(T in, const design::SOGISpec<T>& at, T Ts) {
+    constexpr QuadraturePair<T> step(T in, const design::SOGISpec<T>& at, T Ts) {
         const bool taken = damp::isfinite(in) && damp::isfinite(at.frequency) && damp::isfinite(at.gain) && period_usable(Ts);
         last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
         return taken ? generator_.step(in, at.gain, ResonatorTurn<T>::of(at.frequency, Ts)) : generator_.held();
@@ -396,7 +409,7 @@ private:
  *
  * It is a second-order generalized integrator (SOGI): it band-passes its input about the center
  * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per
- * sample. It returns the pair `{v′, qv′}`.
+ * sample. It returns the two as a `QuadraturePair`, `.in_phase` (v′) and `.quadrature` (qv′).
  *
  * Nothing designs it: the frequency, the damping gain, and the period are arguments of its tick, because
  * the PLL or FLL around it moves them. `design::sogi` is its model, for simulation and analysis, not a
@@ -437,7 +450,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, detail::Washout::none> {}
  *
  * It is a `SOGI` with a tracker that takes a DC offset of the input out of the quadrature, a mixed
  * second- and third-order generalized integrator (MSTOGI). Its tick is the same:
- * `step(in, {.frequency, .gain}, Ts)` returns the pair `{v′, qv′}`. Nothing designs it either:
+ * `step(in, {.frequency, .gain}, Ts)` returns a `QuadraturePair`. Nothing designs it either:
  * `design::mstogi` is its model, for simulation and analysis.
  *
  * @code

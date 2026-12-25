@@ -252,6 +252,16 @@ Its settings have names, and two new ones: `.settled_count`, with `.settled_shar
 | --- | --- |
 | `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}};` | `AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5f, 0.1f}, .min_confidence = 0.8f}};` |
 
+## Two values have names
+
+Three functions passed a `std::pair`, whose `.first` said little, and for which g++ for Arm prints a note at each call ([#832](https://github.com/Wetmelon/damp/issues/832)). They pass a struct now. `const auto [v, qv] = sogi.step(…)` and a point in braces, `{32650.0f, 273.15f}`, are written as before.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `.first` and `.second` of `SOGI::step` and `MSTOGI::step` | `.in_phase` and `.quadrature`, of a `QuadraturePair` |
+| `.first` and `.second` of `Quaternion::to_axis_angle()` | `.axis` and `.angle`, of an `AxisAngle` |
+| A `std::pair` as a point of `design::steinhart_hart` | `design::ThermistorPoint{.resistance = 32650.0f, .temperature = 273.15f}`, or its two values in braces |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

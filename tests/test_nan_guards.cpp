@@ -1244,15 +1244,15 @@ TEST_SUITE("NaN guards") {
                 CHECK(f.last_status() == UpdateStatus::ok);
                 const auto held = f.step(T{1}, {.frequency = T{50}}, bad);
                 CHECK(f.last_status() == UpdateStatus::refused);
-                CHECK(bits_of(held.first) == bits_of(before.first));
-                CHECK(static_cast<double>(held.second) == doctest::Approx(static_cast<double>(before.second)));
+                CHECK(bits_of(held.in_phase) == bits_of(before.in_phase));
+                CHECK(static_cast<double>(held.quadrature) == doctest::Approx(static_cast<double>(before.quadrature)));
                 if (!damp::isfinite(bad)) {
                     static_cast<void>(f.step(bad, {.frequency = T{50}}, Ts));
                     CHECK(f.last_status() == UpdateStatus::refused);
                     static_cast<void>(f.step(T{1}, {.frequency = bad}, Ts));
                     CHECK(f.last_status() == UpdateStatus::refused);
                 }
-                CHECK(damp::isfinite(f.step(T{1}, {.frequency = T{50}}, Ts).first));
+                CHECK(damp::isfinite(f.step(T{1}, {.frequency = T{50}}, Ts).in_phase));
             };
             holds(sogi);
             holds(mstogi);

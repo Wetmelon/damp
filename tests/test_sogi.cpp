@@ -437,9 +437,9 @@ TEST_CASE("SOGI and MSTOGI tick in a constant expression") {
     static constexpr auto track = [](auto generator) {
         double worst = 0.0;
         for (int k = 0; k < 500; ++k) {
-            const double x = damp::cos(2.0 * std::numbers::pi * k / 100.0); // 50 Hz at 5 kHz
-            const auto   pair = generator.step(x, {.frequency = 50.0, .gain = 1.414}, 2e-4);
-            worst = (k >= 400) ? damp::max(worst, damp::abs(pair.first - x)) : 0.0;
+            const auto wave = damp::sincos(2.0 * std::numbers::pi * k / 100.0); // 50 Hz at 5 kHz
+            const auto pair = generator.step(wave.cos, {.frequency = 50.0, .gain = 1.414}, 2e-4);
+            worst = (k >= 400) ? damp::max(worst, damp::max(damp::abs(pair.in_phase - wave.cos), damp::abs(pair.quadrature - wave.sin))) : 0.0;
         }
         return worst < 0.1; // settled on the tone
     };
