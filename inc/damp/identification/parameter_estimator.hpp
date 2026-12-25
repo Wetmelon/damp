@@ -648,7 +648,7 @@ public:
     }
 
     /** @brief Corrects the estimate with a reading unless its NIS passes the gate's threshold: `last_status()` is then `rejected`, and nothing changes. */
-    constexpr void update(const ColVec<NY, T>& y, const InnovationGate<T>& gate) {
+    constexpr void update(const ColVec<NY, T>& y, const design::InnovationGate<T>& gate) {
         ekf_.update(reading(), y, R_, gate);
         hold_limits();
     }
@@ -664,7 +664,7 @@ public:
     }
 
     /** @brief Runs one tick with the reading behind a gate: `predict(u)`, then `update(y, gate)`. */
-    constexpr ColVec<NP, T> step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const InnovationGate<T>& gate) {
+    constexpr ColVec<NP, T> step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const design::InnovationGate<T>& gate) {
         predict(u);
         update(y, gate);
         return parameters();
