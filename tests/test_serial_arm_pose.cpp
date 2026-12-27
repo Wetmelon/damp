@@ -3,8 +3,14 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <cmath>
+#include <cstddef>
+#include <random>
+#include <type_traits>
+
 #include "damp/backend.hpp"
 #include "damp/estimation/eskf.hpp"
+#include "damp/estimation/innovation_gate.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
 #include "damp/kinematics/pose.hpp"
@@ -17,13 +23,13 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using namespace damp::kinematics;
 using design::ArmPoseNoise;
 using design::ImuMounts;
 using design::LinkAttitude;
-#include "ulps.hpp"
 
 namespace {
 
@@ -54,6 +60,22 @@ constexpr design::AttitudeNoise<double> kImu{.gyro_density = 0.003, .gyro_bias_w
     const auto a = arm.forward(q_est).translation;
     const auto b = arm.forward(q_true).translation;
     return (static_cast<const Vec3<double>&>(a) - static_cast<const Vec3<double>&>(b)).norm();
+}
+
+/// Whether two filters hold the same joints and covariance, bit for bit.
+template<typename Filter>
+[[nodiscard]] bool same_joints(const Filter& a, const Filter& b) {
+    return a.state() == b.state() && a.covariance() == b.covariance();
+}
+
+/// Three strokes, along the world's z, −y, and x: the tool's position is linear in the joints.
+[[nodiscard]] constexpr DhChain<3, double> gantry_chain() {
+    const double       h = damp::numbers::pi_v<double> / 2.0;
+    DhChain<3, double> chain{};
+    chain.joints[0] = DhJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    chain.joints[1] = DhJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .theta_offset = h, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    chain.joints[2] = DhJoint<double>{.a = 0.0, .alpha = 0.0, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    return chain;
 }
 
 } // namespace
@@ -865,5 +887,172 @@ TEST_SUITE("SerialArmPoseFilter") {
         CHECK(free_gap < tol);
         CHECK(aided_gap < tol);
         CHECK(err_f < tol); // and so from the true joints, on readings without noise
+    }
+
+    TEST_CASE_TEMPLATE("a joint's reading: its NIS and log-likelihood by hand, and a gate that rejects an outlier", T, float, double) {
+        constexpr double    kStart = 0.1;
+        constexpr double    kReading = 0.02;
+        const auto          res = design::serial_arm_pose(digger_chain(), ArmPoseNoise{.initial_angle_std = kStart, .angle_std = kReading});
+        SerialArmPoseFilter filt(damp::as<T>(res), {T(0.1), T(0.5), T(-1.0), T(-0.5)});
+        CHECK(filt.nis() == T{0});
+        CHECK(filt.log_likelihood() == T{0});
+
+        // 0.05 rad off, with S = P + R = 0.01 + 0.0004
+        const double S = (kStart * kStart) + (kReading * kReading);
+        const auto   fits = [&](const auto& f, double nu, double s) {
+            const double nis = nu * nu / s;
+            const double fit = -0.5 * (nis + std::log(s) + std::log(2.0 * damp::numbers::pi_v<double>));
+            return std::abs(static_cast<double>(f.nis()) - nis) < 1e-4 * nis && std::abs(static_cast<double>(f.log_likelihood()) - fit) < 1e-4;
+        };
+        auto plain = filt;
+        auto gated = filt;
+        plain.update_joint(1, T(0.55));
+        CHECK(fits(plain, 0.05, S));
+        gated.update_joint(1, T(0.55), {.max_nis = T(6.63)});
+        CHECK(gated.last_status() == UpdateStatus::ok);
+        CHECK(same_joints(gated, plain));
+        CHECK(gated.nis() == plain.nis());
+
+        // 0.4 rad off is 3.9 sigma: rejected, with the NIS that failed
+        auto outlier = filt;
+        outlier.update_joint(1, T(0.9), {.max_nis = T(6.63)});
+        CHECK(outlier.last_status() == UpdateStatus::rejected);
+        CHECK(same_joints(outlier, filt));
+        CHECK(fits(outlier, 0.4, S));
+        CHECK(outlier.valid());
+
+        // With a variance of its own the same reading fits: S = 0.01 + 0.04
+        outlier.update_joint(1, T(0.9), T(0.04), {.max_nis = T(6.63)});
+        CHECK(outlier.last_status() == UpdateStatus::ok);
+        CHECK(fits(outlier, 0.4, 0.05));
+
+        // A gate that is none refuses the reading, and the last NIS stays
+        const auto before = outlier;
+        for (const T bad : {T{0}, T{-1}, test::runtime_nan<T>(), test::runtime_inf<T>()}) {
+            outlier.update_joint(1, T(0.5), {.max_nis = bad});
+            CHECK(outlier.last_status() == UpdateStatus::refused);
+            outlier.update_height(4, T(1), T(0.01), {.max_nis = bad});
+            CHECK(outlier.last_status() == UpdateStatus::refused);
+            CHECK(same_joints(outlier, before));
+            CHECK(outlier.nis() == before.nis());
+        }
+
+        // A copy in another scalar keeps the fit, and a reset forgets it
+        CHECK(static_cast<double>(outlier.template as<double>().nis()) == static_cast<double>(outlier.nis()));
+        outlier.reset();
+        CHECK(outlier.nis() == T{0});
+        CHECK(outlier.log_likelihood() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("a position is taken or rejected whole, on the NIS of all its components", T, float, double) {
+        const auto                   chain = digger_chain();
+        const SerialArm<4, double>   arm(design::serial_arm(chain));
+        const damp::array<double, 4> q0{0.1, 0.5, -1.0, -0.5};
+        const auto                   p = arm.forward(q0).translation;
+        const auto                   res = design::serial_arm_pose(chain, ArmPoseNoise{.initial_angle_std = 0.02, .position_std = 0.03});
+        const SerialArmPoseFilter    filt(damp::as<T>(res), {T(0.1), T(0.5), T(-1.0), T(-0.5)});
+        const design::InnovationGate gate{.max_nis = T(11.34)};
+
+        // A good reading: the gate changes nothing of what the update does
+        const Vec3<T> good{static_cast<T>(p[0] + 0.03), static_cast<T>(p[1] - 0.02), static_cast<T>(p[2] + 0.04)};
+        auto          plain = filt;
+        auto          gated = filt;
+        plain.update_position(4, good);
+        gated.update_position(4, good, gate);
+        CHECK(gated.last_status() == UpdateStatus::ok);
+        CHECK(same_joints(gated, plain));
+        CHECK_FALSE(same_joints(gated, filt));
+        CHECK(gated.nis() == plain.nis());
+        CHECK(gated.nis() > T{0});
+
+        // One component 2 m off, whichever it is, takes the other two with it
+        for (size_t i = 0; i < 3; ++i) {
+            CAPTURE(i);
+            Vec3<T> bad = good;
+            bad[i] += T{2};
+            auto held = filt;
+            held.update_position(4, bad, gate);
+            CHECK(held.last_status() == UpdateStatus::rejected);
+            CHECK(same_joints(held, filt));
+            CHECK(held.nis() > gate.max_nis);
+        }
+
+        // A component left out is not read, and a height is one component
+        auto height = filt;
+        height.update_position(4, {test::runtime_nan<T>(), T{0}, good[2]}, PositionAxes::z_only(), {.max_nis = T(6.63)});
+        CHECK(height.last_status() == UpdateStatus::ok);
+        auto same = filt;
+        same.update_height(4, good[2], {.max_nis = T(6.63)});
+        CHECK(same_joints(height, same));
+        CHECK(height.nis() == same.nis());
+        same.update_height(4, good[2] + T{2}, {.max_nis = T(6.63)});
+        CHECK(same.last_status() == UpdateStatus::rejected);
+        CHECK(same_joints(height, same));
+        same.update_position(4, {good[0], good[1] + T{2}, good[2] + T{2}}, PositionAxes::all(), T{4}, gate); // 2 m is one sigma of that reading
+        CHECK(same.last_status() == UpdateStatus::ok);
+    }
+
+    TEST_CASE_TEMPLATE("a position's NIS on a linear arm is that of S = H P Hᵀ + R whole", T, float, double) {
+        // P = 0.04·I and R = 0.01·I, and H has orthogonal unit rows: S = 0.05·I
+        const auto          res = design::serial_arm_pose(gantry_chain(), ArmPoseNoise{.length_walk = 0.1, .initial_length_std = 0.2, .position_std = 0.1});
+        SerialArmPoseFilter filt(damp::as<T>(res));
+        REQUIRE(filt.valid());
+        filt.update_position(3, Vec3<T>{T(0.1), T(-0.2), T(0.3)});
+        REQUIRE(filt.last_status() == UpdateStatus::ok);
+        const double nis = (0.01 + 0.04 + 0.09) / 0.05;
+        CHECK(static_cast<double>(filt.nis()) == doctest::Approx(nis).epsilon(1e-5));
+        CHECK(static_cast<double>(filt.log_likelihood()) == doctest::Approx(-0.5 * (nis + (3.0 * std::log(2.0 * damp::numbers::pi_v<double> * 0.05)))).epsilon(1e-5));
+
+        // Correlated joints, and a reading of x (the third stroke) and z (the first): by hand from its 2 × 2 S
+        const Matrix<3, 3, T> P0{{T(0.04), T(0.01), T(0.02)}, {T(0.01), T(0.05), T(-0.01)}, {T(0.02), T(-0.01), T(0.06)}};
+        REQUIRE(filt.reset({T{0}, T{0}, T{0}}, P0));
+        filt.update_position(3, Vec3<T>{T(0.3), T{9}, T(-0.2)}, PositionAxes{.x = true, .y = false, .z = true});
+        REQUIRE(filt.last_status() == UpdateStatus::ok);
+        const double sx = 0.06 + 0.01;
+        const double sz = 0.04 + 0.01;
+        const double cross = 0.02;
+        const double det = (sx * sz) - (cross * cross);
+        const double pair = ((0.09 * sz) + (0.04 * sx) - (2.0 * cross * 0.3 * -0.2)) / det;
+        CHECK(static_cast<double>(filt.nis()) == doctest::Approx(pair).epsilon(1e-5));
+        CHECK(static_cast<double>(filt.log_likelihood()) == doctest::Approx(-0.5 * (pair + std::log(det) + (2.0 * std::log(2.0 * damp::numbers::pi_v<double>)))).epsilon(1e-5));
+    }
+
+    TEST_CASE("the NIS of simulated readings is χ² with the reading's size, and a gate at 1 % rejects about that many") {
+        const auto                       chain = digger_chain();
+        const SerialArm<4, double>       arm(design::serial_arm(chain));
+        const auto                       res = design::serial_arm_pose(chain, ArmPoseNoise{.initial_angle_std = 0.01, .position_std = 0.03});
+        const damp::array<double, 4>     mean{0.1, 0.5, -1.0, -0.5};
+        std::mt19937                     engine{649};
+        std::normal_distribution<double> normal{0.0, 1.0};
+        constexpr int                    kRuns = 20000;
+        double                           sum = 0.0;
+        int                              rejected = 0;
+        for (int k = 0; k < kRuns; ++k) {
+            damp::array<double, 4> q = mean;
+            for (double& angle : q) {
+                angle += 0.01 * normal(engine);
+            }
+            Vec3<double> y = arm.forward(q).translation;
+            for (size_t i = 0; i < 3; ++i) {
+                y[i] += 0.03 * normal(engine);
+            }
+            SerialArmPoseFilter filt(res, mean);
+            filt.update_position(4, y, {.max_nis = 11.34});
+            sum += filt.nis();
+            rejected += filt.last_status() == UpdateStatus::rejected ? 1 : 0;
+        }
+        CHECK(sum / kRuns == doctest::Approx(3.0).epsilon(0.03)); // its own deviation is √(6/20000) = 0.017
+        CHECK(static_cast<double>(rejected) / kRuns > 0.005);
+        CHECK(static_cast<double>(rejected) / kRuns < 0.015);
+    }
+
+    TEST_CASE("a gated update constant-evaluates") {
+        static_assert([] {
+            SerialArmPoseFilter filt(design::serial_arm_pose(digger_chain(), ArmPoseNoise{.initial_angle_std = 0.1, .angle_std = 0.02, .position_std = 0.03}));
+            filt.update_joint(1, 0.5, {.max_nis = 6.63});
+            const bool joint = filt.last_status() == UpdateStatus::rejected && filt.state()[1] == 0.0;
+            filt.update_position(4, {0.0, 0.0, 99.0}, {.max_nis = 11.34});
+            return joint && filt.last_status() == UpdateStatus::rejected && filt.nis() > 11.34;
+        }());
     }
 }

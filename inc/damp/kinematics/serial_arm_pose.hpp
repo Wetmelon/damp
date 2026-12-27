@@ -31,6 +31,7 @@
 #include "damp/estimation/detail/joseph.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"              // IWYU pragma: export
+#include "damp/estimation/innovation_gate.hpp"   // IWYU pragma: export
 #include "damp/estimation/ins_mechanization.hpp" // IWYU pragma: export
 #include "damp/estimation/sensor_fusion.hpp"     // IWYU pragma: export
 #include "damp/estimation/update_status.hpp"     // IWYU pragma: export
@@ -379,8 +380,10 @@ using ::damp::detail::ArmPoseSlot;
 using ::damp::detail::correct_estimate;
 using ::damp::detail::factorable_covariance;
 using ::damp::detail::has;
+using ::damp::detail::InnovationFit;
 using ::damp::detail::joseph_update;
 using ::damp::detail::maybe;
+using ::damp::detail::NoGate;
 using ::damp::detail::period_usable;
 using ::damp::detail::runnable_covariance;
 using ::damp::detail::unfilled;
@@ -443,13 +446,20 @@ template<size_t N, typename T>
  * Joseph-form Kalman update. The attitude's uncertainty is not in P: a position reading corrects
  * the joints and takes the attitude as known.
  *
+ * nis() reads the normalized innovation squared of the last reading, and log_likelihood() its Gaussian
+ * log-likelihood. An update given an InnovationGate last, `filt.update_joint(0, y, {.max_nis = 6.63F})`,
+ * rejects a reading whose NIS passes the threshold: the joints and P stay, and last_status() is
+ * rejected. A position is taken or rejected whole, on the NIS of all its components. An attitude that
+ * is off by more than the position's noise shows in that NIS, since P does not hold it.
+ *
  * Its surface is the other estimators': valid() is false for a failed design (which does not
  * compile where the filter is constant-evaluated), a default-constructed filter, or one built with
  * joints that are not finite, and an invalid filter changes nothing. set_state(q), reset(q0), and
  * reset(q0, P0) return false, with nothing changed, for joints that are not finite or a covariance
  * that is not one (the attitude filter's too). last_status() is what the last predict or update did:
  * refused, with the joints, P, and the attitude as they were, for a gyro, a dt, or a reading that is
- * not finite, or a reading whose noise neither the design nor the call gives. An accelerometer that
+ * not finite, a reading whose noise neither the design nor the call gives, or a gate whose threshold
+ * is not finite and positive. An accelerometer that
  * is not finite is refused alone: the gyros still carry the tick.
  *
  * @code
@@ -538,6 +548,7 @@ public:
           axis_y_(detail::member_as<U, T>(other.axis_y_)),
           axis_z_(detail::member_as<U, T>(other.axis_z_)),
           mounts_(detail::member_as<U, T>(other.mounts_)),
+          fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           last_status_(other.last_status_),
           design_valid_(other.design_valid_),
           start_valid_(other.start_valid_) {
@@ -562,8 +573,17 @@ public:
             return design_valid_ && start_valid_;
         }
     }
-    /** @brief Returns what the last predict or update did: taken, or refused (a reading that is not finite or has no noise, or a filter that is not valid()). */
+    /** @brief Returns what the last predict or update did: taken, refused (a reading that is not finite or has no noise, or a filter that is not valid()), or rejected by its gate. */
     constexpr UpdateStatus last_status() const { return last_status_; }
+    /**
+     * @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last joint or position reading taken or rejected: 0 before any.
+     *
+     * A position's is the sum over its components, each against the estimate the one before left, which
+     * is the whole reading's νᵀ·S⁻¹·ν where the arm is linear over the correction.
+     */
+    [[nodiscard]] constexpr T nis() const { return fit_.nis; }
+    /** @brief Returns the Gaussian log-likelihood of the last joint or position reading taken or rejected, −½(NIS + log det S + n·log 2π) for its n components: 0 before any. */
+    [[nodiscard]] constexpr T log_likelihood() const { return fit_.log_likelihood(); }
 
     /** @brief Returns the arm. */
     [[nodiscard]] constexpr const SerialArm<N, T>& arm() const { return arm_; }
@@ -764,21 +784,28 @@ public:
      * @param R_var Its variance (the default: the design's angle_std² or length_std²; refused without either)
      */
     constexpr void update_joint(size_t j, T y, const damp::optional<T>& R_var = damp::nullopt) {
-        if (!valid() || j >= N || !damp::isfinite(y)) {
-            record(false);
-            return;
-        }
-        const T R = R_var.value_or(R_joint_[j]);
-        if (!damp::finite_positive(R)) {
-            record(false);
-            return;
-        }
-        record(detail::correct_estimate(q_, [this, j, y, R](Joints& q) {
-            const T         diff = y - q[j];
-            Matrix<1, N, T> H{};
-            H(0, j) = T{1};
-            return fuse(q, H, arm_.chain().joints[j].continuous() ? damp::wrap_pi(diff) : diff, R);
-        }));
+        correct_joint(j, y, R_var, detail::NoGate{});
+    }
+
+    /**
+     * @brief Corrects with a joint's own reading unless its NIS passes the gate's threshold, with the design's variance.
+     * @param j    Joint index, below N
+     * @param y    The reading, in the joint's coordinate
+     * @param gate The largest NIS taken, a χ² quantile for 1 degree of freedom: `{.max_nis = 6.63F}` rejects 1 % of good readings.
+     */
+    constexpr void update_joint(size_t j, T y, const design::InnovationGate<T>& gate) {
+        correct_joint(j, y, damp::nullopt, gate);
+    }
+
+    /**
+     * @brief Corrects with a joint's own reading that has a variance of its own, unless its NIS passes the gate's threshold.
+     * @param j     Joint index, below N
+     * @param y     The reading, in the joint's coordinate
+     * @param R_var Its variance (`nullopt`: the design's)
+     * @param gate  The largest NIS taken, a χ² quantile for 1 degree of freedom
+     */
+    constexpr void update_joint(size_t j, T y, const damp::optional<T>& R_var, const design::InnovationGate<T>& gate) {
+        correct_joint(j, y, R_var, gate);
     }
 
     /**
@@ -807,27 +834,58 @@ public:
         PositionAxes             axes = PositionAxes::all(),
         const damp::optional<T>& R_var = damp::nullopt
     ) {
-        const damp::array<bool, 3> read{axes.x, axes.y, axes.z};
-        const T                    R = R_var.value_or(R_position_);
-        bool                       usable = valid() && frame <= N && (axes.x || axes.y || axes.z) && damp::finite_positive(R);
-        for (size_t i = 0; i < 3; ++i) {
-            usable = usable && (!read[i] || damp::isfinite(p[i]));
-        }
-        for (size_t i = 0; i < 3; ++i) {
-            if (read[i] && usable) {
-                const T y = p[i];
-                usable = detail::correct_estimate(q_, [this, frame, i, y, R](Joints& q) {
-                    const Frames fw = frames_world(q);
-                    return fuse(q, position_row(fw, frame, i), y - fw[frame].translation[i], R);
-                });
-            }
-        }
-        record(usable);
+        correct_position(frame, p, axes, R_var, detail::NoGate{});
+    }
+
+    /**
+     * @brief Corrects with the world position of a DH frame's origin unless its NIS passes the gate's threshold, with the design's variance.
+     * @param frame DH frame, 0 to N (N: the tool)
+     * @param p     Its measured world position
+     * @param gate  The largest NIS taken, a χ² quantile for 3 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings.
+     */
+    constexpr void update_position(size_t frame, const Vec3<T>& p, const design::InnovationGate<T>& gate) {
+        correct_position(frame, p, PositionAxes::all(), damp::nullopt, gate);
+    }
+
+    /**
+     * @brief Corrects with some components of a DH frame's position unless their NIS passes the gate's threshold.
+     *
+     * The reading is taken or rejected whole: a component that is off takes the others with it.
+     *
+     * @param frame DH frame, 0 to N (N: the tool)
+     * @param p     Its measured world position; a component @p axes leaves out is not read
+     * @param axes  Which components the reading gives
+     * @param gate  The largest NIS taken, a χ² quantile for as many degrees of freedom as @p axes gives components: 6.63, 9.21, and 11.34 reject 1 % of good readings of 1, 2, and 3.
+     */
+    constexpr void update_position(size_t frame, const Vec3<T>& p, PositionAxes axes, const design::InnovationGate<T>& gate) {
+        correct_position(frame, p, axes, damp::nullopt, gate);
+    }
+
+    /**
+     * @brief Corrects with some components of a DH frame's position, with a variance of their own, unless their NIS passes the gate's threshold.
+     * @param frame DH frame, 0 to N (N: the tool)
+     * @param p     Its measured world position; a component @p axes leaves out is not read
+     * @param axes  Which components the reading gives
+     * @param R_var Variance per component (`nullopt`: the design's)
+     * @param gate  The largest NIS taken, a χ² quantile for as many degrees of freedom as @p axes gives components
+     */
+    constexpr void update_position(size_t frame, const Vec3<T>& p, PositionAxes axes, const damp::optional<T>& R_var, const design::InnovationGate<T>& gate) {
+        correct_position(frame, p, axes, R_var, gate);
     }
 
     /** @brief Corrects with the world height of a DH frame's origin: update_position with PositionAxes::z_only(). */
     constexpr void update_height(size_t frame, T z, const damp::optional<T>& R_var = damp::nullopt) {
         update_position(frame, Vec3<T>{T{0}, T{0}, z}, PositionAxes::z_only(), R_var);
+    }
+
+    /** @brief Corrects with the world height of a DH frame's origin unless its NIS passes the gate's threshold, a χ² quantile for 1 degree of freedom. */
+    constexpr void update_height(size_t frame, T z, const design::InnovationGate<T>& gate) {
+        update_position(frame, Vec3<T>{T{0}, T{0}, z}, PositionAxes::z_only(), gate);
+    }
+
+    /** @brief Corrects with the world height of a DH frame's origin, with a variance of its own, unless its NIS passes the gate's threshold. */
+    constexpr void update_height(size_t frame, T z, const damp::optional<T>& R_var, const design::InnovationGate<T>& gate) {
+        update_position(frame, Vec3<T>{T{0}, T{0}, z}, PositionAxes::z_only(), R_var, gate);
     }
 
 private:
@@ -856,6 +914,7 @@ private:
         q_ = q0;
         qdot_ = {};
         P_ = P0;
+        fit_ = {};
         last_status_ = UpdateStatus::ok;
         hold_limits(q_);
     }
@@ -869,17 +928,101 @@ private:
         return f;
     }
 
-    /** @brief Scalar Kalman update of @p q by an innovation through the row @p H: false with nothing changed where S is not positive. */
-    [[nodiscard]] constexpr bool fuse(Joints& q, const Matrix<1, N, T>& H, T innovation, T R) {
-        Matrix<N, 1, T> K{detail::unfilled};
-        if (!detail::joseph_update(P_, H, Matrix<1, 1, T>{{R}}, K)) {
-            return false;
+    /** @brief update_joint() behind @p gate, an InnovationGate or NoGate. */
+    template<typename Gate>
+    constexpr void correct_joint(size_t j, T y, const damp::optional<T>& R_var, const Gate& gate) {
+        if (!valid() || j >= N || !damp::isfinite(y)) {
+            record(false);
+            return;
+        }
+        const T R = R_var.value_or(R_joint_[j]);
+        if (!damp::finite_positive(R)) {
+            record(false);
+            return;
+        }
+        last_status_ = detail::correct_estimate(q_, [this, j, y, R, &gate](Joints& q) {
+            const T         diff = y - q[j];
+            Matrix<1, N, T> H{};
+            H(0, j) = T{1};
+            return fuse(q, P_, H, arm_.chain().joints[j].continuous() ? damp::wrap_pi(diff) : diff, R, fit_, gate);
+        });
+    }
+
+    /**
+     * @brief update_position() behind @p gate, an InnovationGate or NoGate
+     *
+     * The components are fused one after the other, so the whole reading's NIS is known once the last is in.
+     * A gated reading is therefore fused on a copy of the joints and P, which replaces them when the NIS
+     * passes; without a gate there is no copy.
+     */
+    template<typename Gate>
+    constexpr void correct_position(size_t frame, const Vec3<T>& p, PositionAxes axes, const damp::optional<T>& R_var, const Gate& gate) {
+        const T R = R_var.value_or(R_position_);
+        bool    usable = valid() && frame <= N && (axes.x || axes.y || axes.z) && damp::finite_positive(R);
+        usable = usable && (!axes.x || damp::isfinite(p[0])) && (!axes.y || damp::isfinite(p[1])) && (!axes.z || damp::isfinite(p[2]));
+        if constexpr (damp::is_same_v<Gate, detail::NoGate>) {
+            record(usable && fuse_position(q_, P_, frame, p, axes, R, fit_));
+        } else {
+            if (!usable || !damp::finite_positive(gate.max_nis)) {
+                record(false);
+                return;
+            }
+            Joints                   q = q_;
+            Covariance               P = P_;
+            detail::InnovationFit<T> fit{};
+            if (!fuse_position(q, P, frame, p, axes, R, fit)) {
+                record(false);
+                return;
+            }
+            fit_ = fit;
+            if (!damp::isfinite(fit.nis) || fit.nis > gate.max_nis) { // a NIS past the scalar's range is past any gate
+                last_status_ = UpdateStatus::rejected;
+                return;
+            }
+            q_ = q;
+            P_ = P;
+            record(true);
+        }
+    }
+
+    /** @brief The components of a position that @p axes gives, fused into @p q and @p P one after the other, and the whole reading's @p fit: false where a component's S is not positive. */
+    [[nodiscard]] constexpr bool fuse_position(Joints& q, Covariance& P, size_t frame, const Vec3<T>& p, PositionAxes axes, T R, detail::InnovationFit<T>& fit) const {
+        const damp::array<bool, 3> read{axes.x, axes.y, axes.z};
+        detail::InnovationFit<T>   whole{};
+        for (size_t i = 0; i < 3; ++i) {
+            if (!read[i]) {
+                continue;
+            }
+            const T                  y = p[i];
+            detail::InnovationFit<T> part{};
+            const UpdateStatus       taken = detail::correct_estimate(q, [this, &P, &part, frame, i, y, R](Joints& qhat) {
+                const Frames fw = frames_world(qhat);
+                return fuse(qhat, P, position_row(fw, frame, i), y - fw[frame].translation[i], R, part, detail::NoGate{});
+            });
+            if (taken != UpdateStatus::ok) {
+                return false;
+            }
+            whole.nis += part.nis;
+            whole.inv_spread *= part.inv_spread;
+            whole.entries += part.entries;
+        }
+        fit = whole;
+        return true;
+    }
+
+    /** @brief Scalar Kalman update of @p q and @p P by an innovation through the row @p H, behind @p gate: nothing changed where S is not positive (refused) or the gate rejects it. */
+    template<typename Gate>
+    constexpr UpdateStatus fuse(Joints& q, Covariance& P, const Matrix<1, N, T>& H, T innovation, T R, detail::InnovationFit<T>& fit, const Gate& gate) const {
+        Matrix<N, 1, T>    K{detail::unfilled};
+        const UpdateStatus taken = detail::joseph_update(P, H, Matrix<1, 1, T>{{R}}, ColVec<1, T>{innovation}, K, fit, gate);
+        if (taken != UpdateStatus::ok) {
+            return taken;
         }
         for (size_t i = 0; i < N; ++i) {
             q[i] += K(i, 0) * innovation;
         }
         hold_limits(q);
-        return true;
+        return UpdateStatus::ok;
     }
 
     /** @brief Component @p axis of ∂p_f/∂q (update_position), from the world frames @p fw. */
@@ -932,9 +1075,10 @@ private:
     [[no_unique_address]] HeldMounts   mounts_{};
     [[no_unique_address]] HeldAttitude attitude_{};
 
-    UpdateStatus last_status_{UpdateStatus::ok};
-    bool         design_valid_{false}; ///< The design, the mounts, and Q_c run
-    bool         start_valid_{false};  ///< q₀ is finite and P₀ a covariance
+    detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
+    UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last predict or update did
+    bool                     design_valid_{false};           ///< The design, the mounts, and Q_c run
+    bool                     start_valid_{false};            ///< q₀ is finite and P₀ a covariance
 };
 
 /** @brief Deduce the filter from its design, keeping the result's scalar. */
