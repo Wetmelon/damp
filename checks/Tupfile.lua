@@ -144,6 +144,16 @@ tup.rule(
     { 'build/pay_for_use.ok', '^build/pay_for_use-sizes\\..*' }
 )
 
+-- The firmware's checksum is the reviewed report's (#565): the target's compiler makes the cart-pole's
+-- design with the law_crc its committed report prints. Skipped (and passing) without
+-- arm-none-eabi-g++ on PATH, as the asm dumps are.
+tup.rule(
+    { 'target_crc/cart_pole.cpp', '../examples/control/cart_pole/cart_pole_report.txt', '../tools/target_crc_check.sh' },
+    'sh ../tools/target_crc_check.sh target_crc/cart_pole.cpp ../examples/control/cart_pole/cart_pole_report.txt %o '
+        .. asm_cxxflags .. ' ' .. WARNINGS .. ' ' .. asm_includes,
+    { 'build/target_crc.ok' }
+)
+
 -- The estimate fence in each runtime's generated code (#174, #333), which tools/fence_check.py reads
 -- for make: g++'s last RTL dump (an empty asm leaves no trace in its assembly) and clang's assembly
 -- with line numbers. For x86-64-v3, where g++ once carried an estimate twice, on an x86-64 host, and

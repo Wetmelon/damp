@@ -73,7 +73,7 @@ inc/damp/
   motion_pack.hpp       # opt-in: trajectory/ and kinematics/
   motor/  trajectory/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double
-checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget, refusals
+checks/        # contract checks built by make: pay-for-use, nostd, two-file law, target checksum, codegen budget, refusals
 examples/      # design-is-deploy demos: deploy header, sketch, host SIL, derivation
 tools/         # gen_site (the docs), option_table, gen_reference, detail_namespace_check, …
 docs/site/     # the user docs' template; make site writes docs/site/build/
