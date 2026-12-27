@@ -4,8 +4,8 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
-0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
-and [known limitations](docs/known_limitations.md)).
+0.x releases may break API without a deprecation cycle.
+[API stability](docs/stability.md) says what changes in which release from 1.0 on.
 
 ## [Unreleased]
 
@@ -91,6 +91,7 @@ and [known limitations](docs/known_limitations.md)).
 - `DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
 - `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
 - `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
+- [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on: what is covered, how a name is deprecated, and what a minor release may still change.
 
 ### Changed
 

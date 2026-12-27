@@ -3046,6 +3046,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
     ("Migrating to 0.4", "docs/migrating_0.4.md", "migrating-0.4.html"),
+    ("API stability", "docs/stability.md", "stability.html"),
     ("Known limitations", "docs/known_limitations.md", "known-limitations.html"),
     ("Known issues", "docs/known_issues.md", "known-issues.html"),
 ]

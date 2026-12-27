@@ -36,7 +36,7 @@ in this tree. The layout: [docs/architecture.md](docs/architecture.md#core-and-d
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/getting_started.md (a first law, then build setup), docs/configuration.md (the profile and the math backends), docs/find_a_tool.md (tasks, and the names users know), docs/guide.md (limits, delays, ownership, handover, the tick), examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/getting_started.md (a first law, then build setup), docs/configuration.md (the profile and the math backends), docs/find_a_tool.md (tasks, and the names users know), docs/guide.md (limits, delays, ownership, handover, the tick), examples/README.md, the migration notes, CHANGELOG.md, docs/stability.md (what a version promises from 1.0 on), known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
 | Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
@@ -306,7 +306,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   headers. New names go in both branches of `backend.hpp`. No structured bindings
   on `damp::tuple`; use `damp::get`.
 - No virtuals, heap, exceptions, or global mutable state in core.
-- No backwards-compat burden: clarity over API stability.
+- Before 1.0, no backwards-compat burden: clarity over API stability. From 1.0, [docs/stability.md](docs/stability.md) says what may change in which release.
 - **`detail` namespaces:** an internal lives in the `detail` of the namespace whose code calls it: `damp::detail` for the runtimes and systems, `design::detail` for the designs, `mat::detail`, `sim::detail` and so on. No one-off `foo_detail` namespaces.
   - A helper both sides call stays in `damp::detail`, and the other side's `detail` names it with one using-declaration in the header that defines it, as `status.hpp` does `refused`. So does a helper of `systems/`, `math/`, or `toolbox/` that only designs call.
   - A check a runtime's `set_gains` or `set_limits` shares with its design is one both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`).

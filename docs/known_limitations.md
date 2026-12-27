@@ -1,10 +1,10 @@
 # Known limitations
 
-During 0.x, a release may rename or change the API with no deprecation cycle (see [AGENTS.md](../AGENTS.md)). Compiler bugs that change results are in [known_issues.md](known_issues.md).
+During 0.x, a release may rename or change the API with no deprecation cycle. [API stability](stability.md) says what 1.0 will promise. Compiler bugs that change results are in [known_issues.md](known_issues.md).
 
 | Topic | Status |
 | ----- | ------ |
-| API stability | 0.x: breaking renames allowed |
+| API stability | 0.x: breaking renames allowed. From 1.0: [the policy](stability.md) |
 | Example coverage | The demos teach the main paths. There is not one example per `REFERENCE.md` entry |
 | H∞ synthesis / `mixsyn`, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins are included |
 | Motor and power packs | Not in this public tree, except the opt-in FOC slice (`foc.hpp`, `modulation.hpp`, `spm.hpp`) |
