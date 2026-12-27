@@ -1404,7 +1404,7 @@ void ticks_arm(E& e, int n = 30) {
     }
 }
 
-/** @brief Whether @p a and @p b hold the same estimate to @p ulps, 0 for bit for bit: the joints, their rates, P, and the attitude filter's state. */
+/** @brief Whether @p a and @p b hold the same estimate to @p ulps, 0 for bit for bit (its orientation to 4): the joints, their rates, P, and the attitude filter's state. */
 template<typename C, typename E, typename T = damp::remove_cvref_t<decltype(damp::declval<const E&>().state()[0])>>
 bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
     bool same = a.valid() == b.valid() && within_ulps(a.covariance(), b.covariance(), ulps, T{1});
@@ -1414,7 +1414,8 @@ bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
     if constexpr (C::axes.attitude) {
         same = same && within_ulps(a.attitude().covariance(), b.attitude().covariance(), ulps, T{1}) && within_ulps(a.attitude().gyro_bias(), b.attitude().gyro_bias(), ulps, T{1});
         for (size_t i = 0; i < 4; ++i) {
-            same = same && within_ulps(a.attitude().orientation()(i, 0), b.attitude().orientation()(i, 0), ulps, T{1});
+            // a reset normalizes the quaternion a filter is built with, on a CPU's own estimate of 1/√ under fast-math
+            same = same && within_ulps(a.attitude().orientation()(i, 0), b.attitude().orientation()(i, 0), damp::max(ulps, T{4}), T{1});
         }
     }
     return same;

@@ -23,6 +23,7 @@ using namespace damp::kinematics;
 using design::ArmPoseNoise;
 using design::ImuMounts;
 using design::LinkAttitude;
+#include "ulps.hpp"
 
 namespace {
 
@@ -776,7 +777,7 @@ TEST_SUITE("SerialArmPoseFilter") {
         for (size_t i = 0; i < 4; ++i) {
             CHECK(filt.covariance()(i, i) == fresh.covariance()(i, i));
         }
-        CHECK(filt.attitude().orientation().w() == T(1));
+        CHECK(test::within_ulps(filt.attitude().orientation().w(), T(1), T{4})); // reset normalizes, on a CPU's own estimate of 1/√ under fast-math
         CHECK(filt.attitude().covariance()(5, 5) == fresh.attitude().covariance()(5, 5));
 
         // Without a LinkAttitude a reset takes none.
