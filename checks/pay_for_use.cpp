@@ -205,6 +205,7 @@ constexpr auto kMheRecursive = mhe_of(RecursiveArrival{}); // the arrival's cova
 
 constexpr auto kMheFree = mhe<3>(kCart, 0.01, kNoise); // without the disturbance model of kMheBare
 constexpr auto kMheFreeRecursive = mhe<3>(kCart, 0.01, kNoise, RecursiveArrival{});
+constexpr auto kMheFreeGated = mhe<3>(kCart, 0.01, kNoise, RecursiveArrival{}, InnovationGate{.max_nis = 9.0}); // its covariance, and the window without a reading
 
 // The filters alone: a Kalman design on its fixed gain and on the recursive filter, and an observer of
 // placed poles, on the fixed gain. With a disturbance model, which a DisturbanceLimits needs, a family of its own.
@@ -561,6 +562,9 @@ PFU_PREDICT(mhe_predict, point, kMhePoint)
 PFU_ESTIMATOR(mhe_free, bare, kMheFree)
 PFU_ESTIMATOR(mhe_free, load, kMheBare)
 PFU_ESTIMATOR(mhe_free, recursive, kMheFreeRecursive)
+
+PFU_ESTIMATOR(mhe_recursive, bare, kMheFreeRecursive)
+PFU_ESTIMATOR(mhe_recursive, gate, kMheFreeGated)
 
 PFU_ESTIMATOR(kalman, bare, kKalmanBare)
 PFU_ESTIMATOR(kalman, point, kKalmanPoint)

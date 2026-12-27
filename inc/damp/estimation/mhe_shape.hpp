@@ -64,7 +64,7 @@ struct MheShape {
     size_t           nxc{0};                        ///< States with limits, a StateLimits' (0: none, no rows)
     size_t           ndc{nd};                       ///< Disturbance states with rows on d̂: nd, or 0 on the Law of a `constexpr` design without a DisturbanceLimits
     InputDelayStates delay{InputDelayStates::held}; ///< Who holds the input delay states: the runtime, or the window where an InputDisturbance adds d to them
-    Holds            parts{Holds::none};            ///< What the estimator holds beyond its window: `Holds::point`, an operating point, `Holds::recursive_arrival`, a RecursiveArrival's covariance, and `Holds::start_covariance`, the P₀ it starts from
+    Holds            parts{Holds::none};            ///< What the estimator holds beyond its window: `Holds::point`, an operating point, `Holds::recursive_arrival`, a RecursiveArrival's covariance, `Holds::start_covariance`, the P₀ it starts from, and `Holds::innovation_gate`, an InnovationGate
 
     /** @brief Returns the plant's states and its input delay states: where the late readings' states start on the model. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
@@ -108,6 +108,12 @@ struct MheShape {
 
     /** @brief Whether the design gave the covariance the arrival starts from, an InitialCovariance's P₀ (false: P∞). */
     [[nodiscard]] constexpr bool start_covariance() const { return detail::has(parts, Holds::start_covariance); }
+
+    /** @brief Whether every reading passes a gate, the design's InnovationGate. */
+    [[nodiscard]] constexpr bool gated() const { return detail::has(parts, Holds::innovation_gate); }
+
+    /** @brief Returns the states of the filter whose covariance the gate weighs a reading with: the model's but the input delay states the runtime holds. */
+    [[nodiscard]] constexpr size_t nxg() const { return nxk() - nxd(); }
 
     /** @brief Whether two shapes are the same. */
     [[nodiscard]] constexpr bool operator==(const MheShape&) const = default;

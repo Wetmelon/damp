@@ -110,7 +110,7 @@ struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS or a pa
 struct ParameterWalk {};         ///< ParameterWalk: how fast a parameter estimator's parameters may drift
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter or an MHE's arrival starts from
-struct InnovationGate {};        ///< InnovationGate: the largest normalized innovation squared of a reading a law's filter takes
+struct InnovationGate {};        ///< InnovationGate: the largest normalized innovation squared of a reading that a law's filter or an MHE takes
 struct SigmaPoints {};           ///< SigmaPoints: where an unscented Kalman filter's sigma points lie, and their weights
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< OrientationEstimate or ScalarEstimate: what a complementary filter estimates
@@ -559,6 +559,12 @@ consteval void refuse_unmet() {
             kMet,
             "IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators, and an LQ law has none without an IntegralAction: "
             "give IntegralAction{.Q = ...} beside them. An ActuatorLimits bounds the whole command."
+        );
+    } else if constexpr (damp::is_same_v<Need, needs<kind::InnovationGate, kind::ArrivalCost>>) {
+        static_assert(
+            kMet,
+            "InnovationGate leaves a reading out of an MHE's window, and the covariance of the estimate then grows past the steady-state one: give the RecursiveArrival "
+            "that propagates it among the options."
         );
     } else if constexpr (damp::is_same_v<Need, needs<kind::InitialCovariance, kind::ArrivalCost>>) {
         static_assert(
@@ -1016,7 +1022,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InnovationGate>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "InnovationGate is an option of state_feedback and mpc with a KalmanNoise, not of this design; a filter alone takes it with the reading, update(y, gate) "
+            "InnovationGate is an option of state_feedback and mpc with a KalmanNoise, and of mhe with a RecursiveArrival, not of this design; a filter alone takes it with the reading, update(y, gate) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InitialCovariance>) {

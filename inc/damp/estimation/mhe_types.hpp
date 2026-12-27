@@ -22,8 +22,9 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
-#include "damp/estimation/mhe_shape.hpp" // IWYU pragma: export
-#include "damp/law.hpp"                  // IWYU pragma: export
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/mhe_shape.hpp"       // IWYU pragma: export
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -44,6 +45,8 @@ enum class MheSlot : uint8_t {
     mhe_reading,        ///< MHEResult::reading_factor (the same)
     mhe_arrival,        ///< MHE's arrival covariance (the same)
     mhe_start,          ///< MHE's factor of the first state's block (the same, whose factors are the design's)
+    mhe_gate,           ///< MHEResult::gate and MHE's (a design without an InnovationGate)
+    mhe_gate_model,     ///< MheGate::late (a design without late readings, whose gate runs on the window's model)
 };
 
 } // namespace detail
@@ -141,15 +144,28 @@ struct WindowFactor {
 };
 
 /**
+ * @brief The blocks of a WindowFactor past the first state's, wherever they are held: the design's, or those a
+ *        tick formed without the readings that its gate rejected (MHE::window_without_lost)
+ *
+ * An estimator with a gate solves on this one type, so that its solver is compiled once.
+ */
+template<size_t N, size_t NH, typename T>
+struct WindowBlocks {
+    const damp::array<HessianFactor<N, T>, NH>& later; ///< WindowFactor::later
+    const damp::array<Matrix<N, N, T>, NH>&     step;  ///< WindowFactor::step
+    T                                           slack; ///< WindowFactor::slack
+};
+
+/**
  * @brief The substitutions of a window solve, what gi_iterate() asks of a factor of H: on the
  *        WindowFactor and the block of the first window state with a sample. The states before it are
  *        in no reading and on no limit, and come out 0.
  */
-template<size_t N, size_t NH, size_t NZ1, typename T, ArrivalWeight Weight = ArrivalWeight::of_design>
+template<size_t N, size_t NH, size_t NZ1, typename T, ArrivalWeight Weight = ArrivalWeight::of_design, typename Window = WindowFactor<N, NH, T, Weight>>
 struct WindowSolve {
-    const WindowFactor<N, NH, T, Weight>& window; ///< The blocks no tick changes
-    const HessianFactor<N, T>&            start;  ///< The factor of Mₐ + Πₖ, the first state's block
-    size_t                                first;  ///< The first window state with a sample, ≤ NH
+    const Window&              window; ///< The blocks past the first state's: the design's, or WindowBlocks
+    const HessianFactor<N, T>& start;  ///< The factor of Mₐ + Πₖ, the first state's block
+    size_t                     first;  ///< The first window state with a sample, ≤ NH
 
     static constexpr size_t NV = N * (NH + 1);
     static_assert(NZ1 >= NV && NZ1 <= NV + 1, "The window states, then at most one slack.");
@@ -220,6 +236,51 @@ constexpr Matrix<Result::shape.ny, N, T> mhe_arrived_readings(const Result& art,
     return arrived;
 }
 
+/** @brief L⁻¹·@p B, by columns: @p L lower triangular. */
+template<size_t N, size_t M, typename T>
+constexpr Matrix<N, M, T> lower_solve(const Matrix<N, N, T>& L, const Matrix<N, M, T>& B) {
+    Matrix<N, M, T> out{};
+    for (size_t c = 0; c < M; ++c) {
+        ColVec<N, T> b{};
+        for (size_t r = 0; r < N; ++r) {
+            b(r) = B(r, c);
+        }
+        const ColVec<N, T> x = mat::forward_substitute(L, b);
+        for (size_t r = 0; r < N; ++r) {
+            out(r, c) = x(r);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief @p G, a factor of what the readings after window state k say of it, into the factor of Πₖ, with the
+ *        readings of state k itself: GGᵀ + 2CᵀR⁻¹C, @p C their rows and @p reading_factor the factor of R
+ */
+template<size_t N, size_t NY, typename T>
+constexpr void add_readings(Matrix<N, N, T>& G, const Matrix<NY, N, T>& C, const Matrix<NY, NY, T>& reading_factor) {
+    Matrix<N, NY, T> V = (damp::numbers::sqrt2_v<T> * lower_solve(reading_factor, C)).transpose();
+    triangularize<FactorShape::dense>(G, V);
+}
+
+/**
+ * @brief The factor K of what the readings from window state k on say of state k − 1, AᵀΠₖS⁻¹WA, from the
+ *        factor @p G of Πₖ and the factor @p LW of the process weight W
+ *
+ * With ΠS⁻¹W = Π(W + Π)⁻¹W = G(I + GᵀW⁻¹G)⁻¹Gᵀ it is
+ * @f[
+ *   T T^\top = I + (L_W^{-1} G)^\top L_W^{-1} G , \qquad K = A^\top G\, T^{-\top} ,
+ * @f]
+ * T from orthogonal reflections, so that nothing singular is factored.
+ */
+template<size_t N, typename T>
+constexpr Matrix<N, N, T> readings_before(const Matrix<N, N, T>& G, const Matrix<N, N, T>& LW, const Matrix<N, N, T>& A) {
+    Matrix<N, N, T> S = Matrix<N, N, T>::identity(); // T, its pivots ≥ 1
+    Matrix<N, N, T> X = lower_solve(LW, G).transpose();
+    triangularize<FactorShape::dense>(S, X);
+    return lower_solve(S, Matrix<N, N, T>(G.transpose() * A)).transpose();
+}
+
 /** @brief Vₖ = 2CᵀR⁻¹C on the readings of window state @p k that have arrived (mhe_arrived_readings). */
 template<typename Result, size_t N = Result::NXW, typename T = Result::scalar>
 constexpr Matrix<N, N, T> mhe_readings_weight(const Result& art, size_t k) {
@@ -233,14 +294,16 @@ constexpr Matrix<N, N, T> mhe_readings_weight(const Result& art, size_t k) {
  *
  * The states before @p first couple to nothing and have no gradient, unknowns of their own that come
  * out 0. What a solver that factors H itself reads; WarmStartActiveSetSolver runs on the WindowFactor.
+ *
+ * @param readings readings(k): the rows of C on the readings that the window has of state k
  */
-template<typename Result, size_t N, typename T>
-constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, const Matrix<N, N, T>& Ma, size_t first) {
+template<typename Result, size_t N, typename T, typename Readings>
+constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, const Matrix<N, N, T>& Ma, size_t first, const Readings& readings) {
     const Matrix<N, N, T>               WA = art.M_q * art.A;
     const Matrix<N, N, T>               AtWA = art.A.transpose() * WA;
     Matrix<Result::NZ1, Result::NZ1, T> H{};
     for (size_t k = 0; k <= Result::shape.nh; ++k) {
-        Matrix<N, N, T> D = ((k == first) ? Ma : art.M_q) + mhe_readings_weight(art, k);
+        Matrix<N, N, T> D = ((k == first) ? Ma : art.M_q) + (art.M_cy * readings(k));
         if (k >= first && k < Result::shape.nh) {
             D += AtWA;
             mat::block<N, N>(H, k * N, (k + 1) * N) = -WA.transpose();
@@ -252,6 +315,12 @@ constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, con
         H(Result::NV, Result::NV) = T{1} / (art.window.slack * art.window.slack);
     }
     return H;
+}
+
+/** @brief The Hessian with every reading that has arrived (mhe_arrived_readings). */
+template<typename Result, size_t N, typename T>
+constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, const Matrix<N, N, T>& Ma, size_t first) {
+    return mhe_hessian(art, Ma, first, [&art](size_t k) { return mhe_arrived_readings(art, k); });
 }
 
 /** @brief The block of the first state of a full window, Mₐ + Π₀, of the design @p art: from the parts a RecursiveArrival's tick adds, or from its factor. */
@@ -338,6 +407,89 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief A window state's index on the model [x; v; late readings; d] of a design of the shape @p S:
+ *        past the input delay states the runtime holds, and d past the late readings' states the window
+ *        does not estimate.
+ */
+template<MheShape S>
+[[nodiscard]] constexpr size_t mhe_model_index(size_t c) {
+    constexpr size_t NXD = S.nxd();
+    constexpr size_t unread = S.nxk() - NXD - S.nxw(); // the late readings' states past the first of each output: earlier window states' readings
+    if (c < S.nx) {
+        return c;
+    }
+    return (c < S.nxw() - S.nd) ? (c + NXD) : (c + NXD + unread);
+}
+
+/**
+ * @brief The lower-triangular factor of the covariance @p P0, one row per state of the model of a design of the
+ *        shape @p S, on the states of its gate's late-reading model (MheLateModel): the input delay states'
+ *        rows, which the runtime knows, left out
+ * @return None for a P₀ that is not a covariance (factor_covariance)
+ */
+template<MheShape S, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<S.nxg(), S.nxg(), T>> mhe_gate_start(const Matrix<S.nxk(), S.nxk(), T>& P0) {
+    constexpr size_t N = S.nxg();
+    const auto       at = [](size_t c) { return (c < S.nx) ? c : (c + S.nxd()); };
+    Matrix<N, N, T>  P{};
+    for (size_t r = 0; r < N; ++r) {
+        for (size_t c = 0; c < N; ++c) {
+            P(r, c) = P0(at(r), at(c));
+        }
+    }
+    Matrix<N, N, T> factor{};
+    if (!factor_covariance(P, factor)) {
+        return damp::nullopt;
+    }
+    return factor;
+}
+
+/**
+ * @brief The model of a gate's covariance on a design with late readings, in the plant's units: [x; late
+ *        readings; d], every delay state of a late reading among them
+ *
+ * The window holds none of those past the first of an output: it reads each late reading at the state it was
+ * taken at. The covariance of a reading about to arrive is that of a state some samples back, given all that has
+ * arrived since, which this model carries in its delay states as a KalmanFilter's does.
+ */
+template<size_t NXG, size_t NY, typename T>
+struct MheLateModel {
+    Matrix<NXG, NXG, T> A{};              ///< State update
+    Matrix<NY, NXG, T>  C{};              ///< Reading, of the last delay state of each output
+    Matrix<NXG, NXG, T> process_factor{}; ///< Lower-triangular factor of the process covariance (singular: a shift has no noise)
+    Matrix<NXG, NXG, T> start_factor{};   ///< Lower-triangular factor of the covariance it starts from: P∞, or an InitialCovariance's P₀
+
+    /** @brief The model in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MheLateModel<NXG, NY, U> as() const {
+        return convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief What an InnovationGate adds to an MHE's design: its threshold, the weight's factor that a tick forms
+ *        the window's blocks from when a reading is missing, and with late readings the model of its covariance
+ *
+ * @tparam NXW The window's states
+ * @tparam NXL The states of the model with late readings (MheShape::nxg()), or 0 on a design without: the
+ *             covariance is then on the window's own model
+ */
+template<size_t NXW, size_t NXL, size_t NY, typename T>
+struct MheGate {
+    using Late = maybe<(NXL > 0), MheLateModel<NXL, NY, T>, MheSlot::mhe_gate_model>; ///< The late readings' model, where the design has some
+
+    T                          max_nis{0};       ///< The largest NIS of a reading taken
+    Matrix<NXW, NXW, T>        process_weight{}; ///< Lower-triangular factor of the process weight, M_q
+    [[no_unique_address]] Late late{};           ///< With an OutputDelay
+
+    /** @brief The gate in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MheGate<NXW, NXL, NY, U> as() const {
+        return convert<T, U>(*this);
+    }
+};
+
+/**
  * @brief Whether the covariance the design @p art starts from, of factor `arrival_factor`, weighs the first
  *        sample of a window: the test of MHE::reset(x0, P0), in the scalar of @p art
  */
@@ -390,13 +542,18 @@ template<typename Deployed>
 /** @brief The window's factor and its Hessian, under the designs' own detail: design::mhe forms them and its result holds them. */
 namespace design::detail {
 
+using ::damp::detail::add_readings;
 using ::damp::detail::ArrivalWeight;
+using ::damp::detail::lower_solve;
 using ::damp::detail::mhe_arrived_readings;
 using ::damp::detail::mhe_factor_holds;
+using ::damp::detail::mhe_gate_start;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
 using ::damp::detail::mhe_start_holds;
+using ::damp::detail::MheGate;
 using ::damp::detail::MHELimits;
+using ::damp::detail::readings_before;
 using ::damp::detail::WindowFactor;
 
 } // namespace design::detail
@@ -543,6 +700,9 @@ struct [[nodiscard]] MHEResult {
     template<size_t N, detail::MheSlot Slot>
     using ArrivalNoise = detail::maybe<S.recursive_arrival(), Matrix<N, N, T>, Slot>;
 
+    /** @brief What the gate reads, where the design took an InnovationGate. */
+    using Gate = detail::maybe<S.gated(), detail::MheGate<NXW, (S.nod > 0) ? S.nxg() : 0, S.ny, T>, detail::MheSlot::mhe_gate>;
+
     // the QP's rows
     TwoSidedRows<NZ1, NI, T> A_con{};   ///< Constraint rows: the listed states, with −V·scale_slack/scale_state on the scaled ε for each end, then d̂ (hard), then −ε ≤ 0
     Bounds<NI, T>            b_bound{}; ///< The rows' scaled bounds: the listed states', d̂'s, then 0 for the slack (an unbounded end is a sentinel)
@@ -565,6 +725,8 @@ struct [[nodiscard]] MHEResult {
 
     [[no_unique_address]] ArrivalNoise<NXW, detail::MheSlot::mhe_process>  process_factor{}; ///< Lower-triangular Cholesky factor of the window's process covariance Q (with a RecursiveArrival)
     [[no_unique_address]] ArrivalNoise<S.ny, detail::MheSlot::mhe_reading> reading_factor{}; ///< Lower-triangular Cholesky factor of the measurement covariance R (with a RecursiveArrival)
+
+    [[no_unique_address]] Gate gate{}; ///< The gate every reading passes, and what it takes (Holds::innovation_gate)
 
     // the limits
     HeldLimits                 limits{};       ///< The limits in force: the design's, or the last set_limits
@@ -614,7 +776,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar; refused (singular) when its window factor, or the weight of an InitialCovariance's P₀, does not hold in that scalar (detail::mhe_factor_holds, detail::mhe_start_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MHEResult> == 29, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .A_con = damp::as<U>(A_con),
             .b_bound = damp::as<U>(b_bound),
@@ -649,6 +811,9 @@ struct [[nodiscard]] MHEResult {
             out.process_factor = damp::as<U>(process_factor);
             out.reading_factor = damp::as<U>(reading_factor);
         }
+        if constexpr (S.gated()) {
+            out.gate = damp::as<U>(gate);
+        }
         //! In the design's own scalar the factor is copied, and the design's certificate stands.
         if (out.success && !damp::is_same_v<U, T>) {
             bool holds = detail::mhe_factor_holds(out);
@@ -658,6 +823,12 @@ struct [[nodiscard]] MHEResult {
             if (!holds) {
                 out.success = false;
                 out.status = DesignStatus::singular;
+            }
+            if constexpr (S.gated()) {
+                if (holds && !damp::finite_positive(out.gate.max_nis)) {
+                    out.success = false;
+                    out.status = DesignStatus::invalid_parameter;
+                }
             }
         }
         return out;
@@ -681,7 +852,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 
     /** @brief The design @p res without its rows on d̂. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 28, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 29, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
         const bool bounded = bounds_anything(res.limits.disturbance);
         Result     out{
             .M_a = res.M_a,
@@ -696,6 +867,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
             .arrival_factor = res.arrival_factor,
             .process_factor = res.process_factor,
             .reading_factor = res.reading_factor,
+            .gate = res.gate,
             .limits = {.state = res.limits.state},
             .states = res.states,
             .softness = res.softness,
@@ -794,21 +966,6 @@ constexpr Matrix<N, N, T> with_variance_floor(Matrix<N, N, T> W, const ColVec<N,
         W(i, i) += damp::sqrt(eps<T>()) * v(i);
     }
     return W;
-}
-
-/**
- * @brief A window state's index on the model [x; v; late readings; d] of a design of the shape @p S:
- *        past the input delay states the runtime holds, and d past the late readings' states the window
- *        does not estimate.
- */
-template<MheShape S>
-[[nodiscard]] constexpr size_t mhe_model_index(size_t c) {
-    constexpr size_t NXD = S.nxd();
-    constexpr size_t unread = S.nxk() - NXD - S.nxw(); // the late readings' states past the first of each output: earlier window states' readings
-    if (c < S.nx) {
-        return c;
-    }
-    return (c < S.nxw() - S.nd) ? (c + NXD) : (c + NXD + unread);
 }
 
 /**

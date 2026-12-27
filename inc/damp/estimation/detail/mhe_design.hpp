@@ -45,10 +45,11 @@ using ::damp::detail::mhe_model_index;
 using ::damp::detail::mhe_start_factor;
 using ::damp::detail::with_variance_floor;
 
-/** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point, and a start: the estimate, and with the recursion its covariance. */
+/** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, with it a gate on the readings, an operating point, and a start: the estimate, and with the recursion its covariance. */
 using mhe_options = option_set<
     kind::StateLimits, needs<kind::DisturbanceLimits, kind::Disturbance>, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance,
-    kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate, needs<kind::InitialCovariance, kind::ArrivalCost>>;
+    kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint, kind::InitialEstimate, needs<kind::InitialCovariance, kind::ArrivalCost>,
+    needs<kind::InnovationGate, kind::ArrivalCost>>;
 
 /** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, SlackWeight's default. */
 template<typename T>
@@ -287,33 +288,12 @@ constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>&
     return m;
 }
 
-/** @brief L⁻¹·@p B, by columns: @p L lower triangular. */
-template<size_t N, size_t M, typename T>
-constexpr Matrix<N, M, T> lower_solve(const Matrix<N, N, T>& L, const Matrix<N, M, T>& B) {
-    Matrix<N, M, T> out{};
-    for (size_t c = 0; c < M; ++c) {
-        ColVec<N, T> b{};
-        for (size_t r = 0; r < N; ++r) {
-            b(r) = B(r, c);
-        }
-        const ColVec<N, T> x = mat::forward_substitute(L, b);
-        for (size_t r = 0; r < N; ++r) {
-            out(r, c) = x(r);
-        }
-    }
-    return out;
-}
-
 /**
  * @brief The factors of what the readings say of each window state as the first with a sample, Πₖ = GₖGₖᵀ
  *        (WindowFactor::first with a RecursiveArrival): one backward pass, on factors alone
  *
- * The recursion of Πₖ with ΠS⁻¹W = Π(W + Π)⁻¹W = G(I + GᵀW⁻¹G)⁻¹Gᵀ in it is
- * @f[
- *   T T^\top = I + (L_W^{-1} G_k)^\top L_W^{-1} G_k , \qquad
- *   G_{k-1} G_{k-1}^\top = K K^\top + V_{k-1} , \quad K = A^\top G_k T^{-\top} ,
- * @f]
- * W = L_W L_Wᵀ, each factor from orthogonal reflections (triangularize). Πₖ of a window with few samples is
+ * The recursion of Πₖ is @f$ G_{k-1} G_{k-1}^\top = K K^\top + V_{k-1} @f$, K what the readings after state
+ * k − 1 say of it (readings_before), each factor from orthogonal reflections (triangularize). Πₖ of a window with few samples is
  * singular, and it does not always factor once it is formed.
  *
  * @see "Factorization Methods for Discrete Sequential Estimation" (Bierman, 1977): the square-root information
@@ -324,24 +304,20 @@ template<typename Result>
 [[nodiscard]] constexpr bool form_reading_factors(Result& art) {
     using T = Result::scalar;
     constexpr size_t N = Result::NXW;
-    constexpr size_t NY = Result::shape.ny;
     const auto       LW = mat::cholesky(art.M_q);
     if (!LW) {
         return false;
     }
     Matrix<N, N, T> G{};
     for (size_t k = Result::shape.nh + 1; k-- > 0;) {
-        // G comes in as K, from the readings after state k, and V is Vₖ's factor
-        Matrix<N, NY, T> V = (damp::numbers::sqrt2_v<T> * lower_solve(art.reading_factor, mhe_arrived_readings(art, k))).transpose();
-        triangularize<FactorShape::dense>(G, V);
+        add_readings(G, mhe_arrived_readings(art, k), art.reading_factor); // G comes in as K, from the readings after state k
         art.window.first[k] = G;
-        if (k == 0) {
-            break;
+        if (k > 0) {
+            G = readings_before(G, *LW, art.A);
         }
-        Matrix<N, N, T> S = Matrix<N, N, T>::identity(); // T, its pivots ≥ 1
-        Matrix<N, N, T> X = lower_solve(*LW, G).transpose();
-        triangularize<FactorShape::dense>(S, X);
-        G = lower_solve(S, Matrix<N, N, T>(G.transpose() * art.A)).transpose();
+    }
+    if constexpr (Result::shape.gated()) {
+        art.gate.process_weight = *LW; // what a tick forms the blocks from when a reading is missing
     }
     return true;
 }
@@ -564,6 +540,47 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     return set_status(art, DesignStatus::ok);
 }
 
+/**
+ * @brief @p art with the model that its gate weighs a late reading on (MheLateModel): that of the design's filter,
+ *        @p model, less the input delay states the runtime holds, with P∞ of that filter as its start
+ *
+ * Its reading noise is the window's, so that the gate and the window weigh a reading alike.
+ */
+template<typename Result, size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr Result mhe_with_late_model(Result art, const StateSpace<NXK, NU, NY, T, NW, NV>& model, const KalmanNoise<NW, NV, T>& noise) {
+    constexpr MheShape S = Result::shape;
+    constexpr size_t   N = S.nxg();
+    constexpr size_t   NX = S.nx;
+    constexpr size_t   NXD = S.nxd();
+    const auto         at = [](size_t c) { return (c < NX) ? c : (c + NXD); };
+    if (!art.success) {
+        return art;
+    }
+    const Matrix<NXK, NXK, T>       Wq = model.G * noise.Q * model.G.t();
+    Matrix<N, N, T>                 process{};
+    StateSpace<N, NU, NY, T, N, NY> sys{.A = Matrix<N, N, T>{}, .B = Matrix<N, NU, T>{}, .C = Matrix<NY, N, T>{}, .Ts = model.Ts};
+    for (size_t c = 0; c < N; ++c) {
+        for (size_t r = 0; r < N; ++r) {
+            sys.A(r, c) = model.A(at(r), at(c));
+            process(r, c) = Wq(at(r), at(c));
+        }
+        for (size_t i = 0; i < NY; ++i) {
+            sys.C(i, c) = model.C(i, at(c));
+        }
+    }
+    const auto kf = kalman(sys, KalmanNoise{.Q = process, .R = Matrix<NY, NY, T>(art.reading_factor * art.reading_factor.transpose())});
+    if (!kf.success) {
+        return set_status(art, kf.status);
+    }
+    auto& late = art.gate.late;
+    late.A = sys.A;
+    late.C = sys.C;
+    if (!factor_covariance(process, late.process_factor) || !factor_covariance(kf.P, late.start_factor)) {
+        return set_status(art, DesignStatus::singular);
+    }
+    return art;
+}
+
 /** @brief The window spans a period: at least 1 step, 0 where the call left it out. */
 template<size_t NH>
 inline constexpr bool mhe_horizon = NH >= 1;
@@ -623,7 +640,12 @@ constexpr MHEResult<S, T> mhe_on_model(
     }
     const auto w = mhe_window_of<S>(model, noise, *Bm);
     if constexpr (S.nod > 0) {
-        return mhe_window(art, read_where_taken<S.nd>(w, out_delays));
+        const Result out = mhe_window(art, read_where_taken<S.nd>(w, out_delays));
+        if constexpr (S.gated()) {
+            return mhe_with_late_model(out, model, noise);
+        } else {
+            return out;
+        }
     } else {
         static_cast<void>(out_delays);
         return mhe_window(art, w);
@@ -653,7 +675,8 @@ inline constexpr MheShape mhe_shape_of = MheShape{
     .nod = output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>,
     .nxc = listed_by<kind::StateLimits, Opts...>,
     .delay = mhe_input_delay_states<Opts...>,
-    .parts = Parts | part_if(option_count<kind::ArrivalCost, Opts...> > 0, Holds::recursive_arrival) | part_if(option_count<kind::InitialCovariance, Opts...> > 0, Holds::start_covariance),
+    .parts = Parts | part_if(option_count<kind::ArrivalCost, Opts...> > 0, Holds::recursive_arrival) | part_if(option_count<kind::InitialCovariance, Opts...> > 0, Holds::start_covariance)
+           | part_if(option_count<kind::InnovationGate, Opts...> > 0, Holds::innovation_gate),
 };
 
 /** @brief An InitialCovariance of an MHE of the shape @p S has one row per state of its model, as MHE::reset(x0, P0) takes it. */
@@ -692,6 +715,27 @@ template<typename Result, typename... Opts>
             if (!mhe_start_holds(out)) {
                 return refused<Result>(DesignStatus::singular);
             }
+            if constexpr (S.gated() && S.nod > 0) {
+                const auto on_late = mhe_gate_start<S>(damp::as<T>(the<kind::InitialCovariance>(opts...).P0));
+                if (!on_late) {
+                    return refused<Result>(DesignStatus::invalid_parameter);
+                }
+                out.gate.late.start_factor = *on_late;
+            }
+        }
+    } else {
+        (static_cast<void>(opts), ...);
+    }
+    return out;
+}
+
+/** @brief @p out with the threshold of the InnovationGate among @p opts: refused (invalid_parameter) where it is not finite and positive in the design's scalar, and as it is without one. */
+template<typename Result, typename... Opts>
+[[nodiscard]] constexpr Result mhe_with_gate(Result out, const Opts&... opts) {
+    if constexpr (Result::shape.gated()) {
+        out.gate.max_nis = static_cast<typename Result::scalar>(the<kind::InnovationGate>(opts...).max_nis);
+        if (out.success && !damp::finite_positive(out.gate.max_nis)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
         }
     } else {
         (static_cast<void>(opts), ...);
@@ -732,7 +776,7 @@ template<typename Result, typename... Opts>
     } else {
         (static_cast<void>(opts), ...);
     }
-    return mhe_with_covariance(out, opts...);
+    return mhe_with_gate(mhe_with_covariance(out, opts...), opts...);
 }
 
 /**

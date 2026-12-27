@@ -50,6 +50,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 - The window of an `MHE` reads the input delay states as known inputs, and each late reading at the window state it was taken at. A design with an `OutputDelay` of any length therefore deploys in `float`.
 - Readings with correlated noise that are taken at different samples and arrive together are weighted as independent.
 - After a restart, the readings taken before the first sample are not used. The estimate then differs from that of a Kalman filter started at the same state, and the difference decays with the filter's poles.
+- An `InnovationGate` weighs a reading with the covariance of the estimate with no limit active. A limit that holds the estimate narrows it, so the gate is then wider than the true one.
 - With an `InputDisturbance`, the input delay states hold `u + d`, so the window must estimate them, which makes the QP larger. `CustomDisturbance{.Bd = B}`, a load on the plant itself, keeps the delay states out of the QP.
 
 **Runtime cost:**
@@ -175,7 +176,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - `KalmanFilter::step` returns the state. `last_status()` says whether its update was refused.
   - A filter that is not `valid()` (a failed design, a model with no sample time, or a noise or `P₀` that does not factor) returns the state unchanged.
   - A reading that is not finite is refused with the estimate and the covariance unchanged, as on the fixed-gain filters ([#187](https://github.com/Wetmelon/damp/issues/187)). A NaN in `C` or `R` is refused too.
-  - `KalmanFilter` and a `FixedGainObserver` keep the innovation of their last reading taken or rejected for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none.
+  - `KalmanFilter` and a `FixedGainObserver` keep the innovation of their last reading taken or rejected for `innovation()`, the fixed-gain one on every store of its `Law`. An MHE with an `InnovationGate` keeps it too. The EKF, the UKF, and an MHE without a gate have none.
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
 - **IIR sections far below the sample rate, in float:**

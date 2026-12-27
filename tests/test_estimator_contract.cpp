@@ -337,6 +337,17 @@ constexpr auto recursive_mhe_design(double s) {
 template<Axes A>
 inline constexpr auto kRecursiveMhe = recursive_mhe_design<A>(0.0);
 
+/** @brief The same estimator behind a gate that the case's readings pass. */
+template<Axes A>
+constexpr auto gated_mhe_design(double s) {
+    return with_axes<A, 1>(s, [](auto... os) {
+        const design::InitialCovariance start{.P0 = 0.25 * Matrix<kStates<A> + kLoads<A>, kStates<A> + kLoads<A>>::identity()};
+        return design::mhe<3>(kCart, kTs, kNoise, design::RecursiveArrival{}, design::InnovationGate{.max_nis = 1e9}, start, os...);
+    });
+}
+template<Axes A>
+inline constexpr auto kGatedMhe = gated_mhe_design<A>(0.0);
+
 enum class LawKind { lqg,
                      lqgi,
                      mpc };
@@ -523,6 +534,27 @@ struct RecursiveHorizon {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kRecursiveMhe<A>)};
+            run(law, tunable, dense);
+        }
+    };
+};
+
+/** @brief The MHE of design::mhe behind an InnovationGate: its Law, its ::Tunable, and ::Dense. */
+struct GatedHorizon {
+    template<Axes A>
+    struct Case : CaseBase<A, kLoads<A>> {
+        template<typename T>
+        using Deployed = Law<kGatedMhe<A>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return gated_mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
+        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        template<typename T>
+        static constexpr void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kGatedMhe<A>)};
             run(law, tunable, dense);
         }
     };
@@ -1551,6 +1583,7 @@ using KalmanTables = cases_of<Table<Spec::kalman>, kCovering>;
 using PlacedTables = cases_of<Table<Spec::poles>, kCovering>;
 using Horizons = cases_of<Horizon, kPairwise>;
 using RecursiveHorizons = cases_of<RecursiveHorizon, kCovering>;
+using GatedHorizons = cases_of<GatedHorizon, kCovering>;
 using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
 using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
 using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
@@ -1586,6 +1619,9 @@ TEST_CASE_TEMPLATE_APPLY(horizon, Horizons);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE from a covariance, with a RecursiveArrival", C, recursive_horizon) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(recursive_horizon, RecursiveHorizons);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE behind an InnovationGate", C, gated_horizon) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(gated_horizon, GatedHorizons);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an LQG's filter, through the law", C, lqg_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(lqg_filter, LqgFilters);
@@ -1735,6 +1771,7 @@ TEST_CASE("The estimator contract: a store with an option left out is no larger 
     check_pays_for_use(static_cast<PlacedTables*>(nullptr));
     check_pays_for_use(static_cast<Horizons*>(nullptr));
     check_pays_for_use(static_cast<RecursiveHorizons*>(nullptr));
+    check_pays_for_use(static_cast<GatedHorizons*>(nullptr));
     check_pays_for_use(static_cast<LqgFilters*>(nullptr));
     check_pays_for_use(static_cast<LqgiFilters*>(nullptr));
     check_pays_for_use(static_cast<MpcFilters*>(nullptr));
