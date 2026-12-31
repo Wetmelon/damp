@@ -1350,13 +1350,19 @@ private:
         if (!at_seed && (arrival_.given || empty_ <= NH)) {
             gate_time_update(); // P∞ before the first sample is a prediction's already
         }
-        const ColVec<NXR, T> late = at_seed ? late_ : late_after(expected);
-        ColVec<NY, T>        reads_as{};
-        size_t               lag = 0; // the longest
-        for (size_t i = 0; i < NY; ++i) {
-            const size_t m = art().reading_lag[i] + art().part_period[i]; // its delay state that arrives
-            reads_as(i) = (m == 0) ? read_of(expected, i) : late(((m - 1) * NY) + i);
-            lag = damp::max(lag, art().reading_lag[i]);
+        ColVec<NY, T> reads_as{};
+        size_t        lag = 0; // the longest
+        if constexpr (kLate) {
+            const ColVec<NXR, T> late = at_seed ? late_ : late_after(expected);
+            for (size_t i = 0; i < NY; ++i) {
+                const size_t m = art().reading_lag[i] + art().part_period[i]; // its delay state that arrives
+                reads_as(i) = (m == 0) ? read_of(expected, i) : late(((m - 1) * NY) + i);
+                lag = damp::max(lag, art().reading_lag[i]);
+            }
+        } else {
+            for (size_t i = 0; i < NY; ++i) {
+                reads_as(i) = read_of(expected, i);
+            }
         }
         const bool   in_window = ((empty_ > 0) ? (empty_ - 1) : 0) + lag <= NH; // each entry is of a state the window holds once it has slid
         UpdateStatus status = UpdateStatus::refused;
