@@ -65,7 +65,8 @@
  * parts deduced. Its table meets a LinkAttitude or none and ImuMounts or none, each on an arm of
  * revolute joints and on one with a prismatic joint. Each case checks 1, 2, 3, and 6 on the joints,
  * P, the rates, and the attitude filter's state, 7 on a gyro, a dt, a joint's reading, and a
- * position, that a refused setter changes nothing, and that joints that are not finite leave it not
+ * position, that a refused setter changes nothing, that an InnovationGate that passes a reading
+ * changes nothing either and one that rejects it leaves the estimate, and that joints that are not finite leave it not
  * valid(), after reset() too, until a reset with ones that are. 9 is checked with the other families'. Three do not apply: it takes no
  * operating point (4), since its joints' rates come from the gyros and not from a model's
  * linearization, no set_gains(res) (5), since it computes its gains on the tick, and it has one
@@ -1436,7 +1437,7 @@ void ticks_arm(E& e, int n = 30) {
     }
 }
 
-/** @brief Whether @p a and @p b hold the same estimate to @p ulps, 0 for bit for bit: the joints, their rates, P, and the attitude filter's state. */
+/** @brief Whether @p a and @p b hold the same estimate to @p ulps, 0 for bit for bit (its orientation to 4): the joints, their rates, P, and the attitude filter's state. */
 template<typename C, typename E, typename T = damp::remove_cvref_t<decltype(damp::declval<const E&>().state()[0])>>
 bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
     bool same = a.valid() == b.valid() && within_ulps(a.covariance(), b.covariance(), ulps, T{1});
@@ -1446,7 +1447,8 @@ bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
     if constexpr (C::axes.attitude) {
         same = same && within_ulps(a.attitude().covariance(), b.attitude().covariance(), ulps, T{1}) && within_ulps(a.attitude().gyro_bias(), b.attitude().gyro_bias(), ulps, T{1});
         for (size_t i = 0; i < 4; ++i) {
-            same = same && within_ulps(a.attitude().orientation()(i, 0), b.attitude().orientation()(i, 0), ulps, T{1});
+            // a reset normalizes the quaternion a filter is built with, on a CPU's own estimate of 1/√ under fast-math
+            same = same && within_ulps(a.attitude().orientation()(i, 0), b.attitude().orientation()(i, 0), damp::max(ulps, T{4}), T{1});
         }
     }
     return same;
@@ -1496,6 +1498,33 @@ void check_arm_case(bool telescope) {
     CHECK(same_arm<C>(damp::as<Lower>(copy), damp::as<Lower>(e), Lower{4}));
     copy.reset();
     CHECK(same_arm<C>(damp::as<Lower>(copy), damp::as<Lower>(built), Lower{4}));
+    // The gate. One that passes every reading gives the filter without one bit for bit; one that passes none, and a
+    // threshold that is none, change nothing. nis() is 0 at a start, and a copy in the other scalar carries it.
+    CHECK(fresh.nis() == T{0});
+    CHECK(e.nis() > T{0});
+    CHECK(within_ulps(static_cast<Lower>(typename C::template Filter<U>{e}.nis()), static_cast<Lower>(e.nis()), Lower{4}));
+    const Vec3<T>                   tool{T{1}, T{0.5}, T{1.5}};
+    const design::InnovationGate<T> open{.max_nis = T{1e6}};
+    Filter                          gated = e;
+    Filter                          ungated = e;
+    gated.update_joint(1, static_cast<T>(0.3), open);
+    gated.update_position(2, tool, open);
+    ungated.update_joint(1, static_cast<T>(0.3));
+    ungated.update_position(2, tool);
+    CHECK(gated.last_status() == UpdateStatus::ok);
+    CHECK(gated.nis() == ungated.nis());
+    CHECK(gated.log_likelihood() == ungated.log_likelihood());
+    CHECK(same_arm<C>(gated, ungated, T{0}));
+    gated.reset();
+    CHECK(gated.nis() == T{0});
+    gated = e;
+    for (const auto& [max_nis, status] : {std::pair{static_cast<T>(1e-9), UpdateStatus::rejected}, std::pair{T{0}, UpdateStatus::refused}, std::pair{runtime_nan<T>(), UpdateStatus::refused}}) {
+        gated.update_joint(1, static_cast<T>(0.9), {.max_nis = max_nis});
+        CHECK(gated.last_status() == status);
+        gated.update_position(2, tool, {.max_nis = max_nis});
+        CHECK(gated.last_status() == status);
+        CHECK(same_arm<C>(gated, e, T{0}));
+    }
     // 7. A NaN gyro, dt, joint reading, or position is refused: the estimate, P, and valid() kept.
     const Filter before = e;
     const T      nan = runtime_nan<T>();

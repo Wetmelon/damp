@@ -59,6 +59,24 @@ constexpr auto kSum = design::augment(kPi, kLead);
 constexpr auto kSumRetuned = design::augment(kPi, design::lead_lag({.K = 2.5, .z = 1.0, .p = 5.0}, kTs));
 constexpr auto kSumOfTwo = design::augment(kPi, kLead, kLead);
 
+// The families beside PID, LQ, and MPC
+constexpr StateSpace kFastLag{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
+constexpr auto       kPr = design::pr(
+    {.Kp = 1.0, .Ki = 50.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{1, 5}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}
+);
+constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, 1e-3);
+constexpr auto kStsmc = design::stsmc({.k1 = 2.0, .k2 = 2.25, .b0 = 1.0, .lambda = 5.0}, 1e-3);
+constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 250.0, .gain = 60.0, .lowpass_omega = 50.0}, 1e-3, design::OptimumLimits{.lower = {0.0}, .upper = {2.0}});
+constexpr auto kRepetitive = design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
+constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
+constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+constexpr auto kEso = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+constexpr auto kDob = design::dob(kFastLag, 0.01, design::DOBSpec{.bandwidth = 20.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kInnovationDob = design::innovation_dob({.bandwidth = 70.0}, 1e-3);
+constexpr auto kMhe = design::mhe<4>(kSampled, design::KalmanNoise{.Q = 0.01, .R = 0.1}, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {2.0}});
+constexpr auto kPll = design::pll({.frequency = 50.0, .omega_n = 60.0, .damping_ratio = 0.7}, 1e-4, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
+constexpr auto kEskf = design::eskf_imu(design::AttitudeNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
+
 // A PI shaped on the lag, without and with a Require, which carries its margins
 constexpr auto kShaped = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0});
 constexpr auto kRequired = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0}, design::Require{.phase_margin = 30});
@@ -205,6 +223,8 @@ TEST_SUITE("Design report") {
         CHECK(line_of(r, "design: design::state_feedback, LQR") == "design: design::state_feedback, LQR");
         CHECK(line_of(r, "design: design::state_feedback, LQGI") == "design: design::state_feedback, LQGI");
         CHECK(line_of(r, "design: design::kalman") == "design: design::kalman");
+        CHECK(line_of(r, "M (innovation)") != "");
+        CHECK(line_of(r, "Q (density)") == ""); // a filter with a model lists its gains, not an error-state filter's noise
         CHECK(line_of(r, "PASS error poles") == "PASS error poles inside the unit circle");
         CHECK(line_of(r, "design: design::schedule") == "design: design::schedule, 3 points");
         CHECK(line_of(r, "point 2 at") == "point 2 at 3:");
@@ -216,6 +236,111 @@ TEST_SUITE("Design report") {
         // K reads back to the gain the law holds in T
         const std::string k = r.substr(r.find("K (1 x 1):") + 10);
         CHECK(static_cast<T>(std::stod(k)) == static_cast<T>(kLqr.K(0, 0)));
+    }
+
+    TEST_CASE_TEMPLATE("Each further family's report: its name, its values, and a checksum that moves with a gain", T, double, float) {
+        std::ostringstream os;
+        const auto         report = [&os](const auto& res, const auto&... plant) {
+            os.str("");
+            CHECK(analysis::write_report<T>(os, "part", res, plant...));
+            CHECK(line_of(os.str(), "checksum:").find(hex(law_crc<T>(res))) != std::string::npos);
+            CHECK(line_of(os.str(), "FAIL").empty());
+            return os.str();
+        };
+        /** Whether the line that opens with @p key ends in @p v, read back in T. */
+        const auto reads = [](const std::string& r, const std::string& key, double v) {
+            const std::string line = line_of(r, key + " = ");
+            return !line.empty() && static_cast<T>(std::stod(line.substr(key.size() + 3))) == static_cast<T>(v);
+        };
+
+        const std::string pr = report(kPr);
+        CHECK(line_of(pr, "design:") == "design: design::pr, 2 resonators");
+        CHECK(reads(pr, "Ki", 50.0));
+        CHECK(reads(pr, "frequency [Hz]", 50.0));
+        CHECK(line_of(pr, "harmonics:") == "harmonics: 1 5");
+        CHECK(line_of(pr, "actuator:") == "actuator: [-1, 1]");
+
+        const std::string lead = report(kLead);
+        CHECK(line_of(lead, "design:") == "design: design::lead_lag (or lead, lag), 1 section");
+        CHECK(reads(lead, "K", 2.0));
+        CHECK(reads(lead, "z [rad/s]", 1.0));
+        CHECK(reads(lead, "p [rad/s]", 5.0));
+
+        const std::string smc = report(kSmc);
+        CHECK(line_of(smc, "design:") == "design: design::smc");
+        CHECK(reads(smc, "lambda [1/s]", 20.0));
+        CHECK(reads(smc, "k", 5.0));
+        CHECK(reads(smc, "phi", 0.05));
+
+        const std::string stsmc = report(kStsmc);
+        CHECK(line_of(stsmc, "design:") == "design: design::stsmc");
+        CHECK(reads(stsmc, "k1", 2.0));
+        CHECK(reads(stsmc, "k2", 2.25));
+
+        const std::string esc = report(kEsc);
+        CHECK(line_of(esc, "design:") == "design: design::esc");
+        CHECK(reads(esc, "dither omega [rad/s]", 250.0));
+        CHECK(reads(esc, "high-pass omega [rad/s]", 50.0)); // the default, resolved
+        CHECK(line_of(esc, "optimum:") == "optimum: [0, 2]");
+
+        const std::string repetitive = report(kRepetitive);
+        CHECK(line_of(repetitive, "design:") == "design: design::repetitive");
+        CHECK(line_of(repetitive, "period:") == "period: 200 samples");
+        CHECK(reads(repetitive, "Q center tap", kRepetitive.gains.q_filter));
+        CHECK_FALSE(line_of(repetitive, "Q side taps:").empty());
+
+        const std::string smith = report(kSmith);
+        CHECK(line_of(smith, "design:") == "design: design::smith_predictor");
+        CHECK(reads(smith, "Kp", kSmith.pid.gains.Kp));
+        CHECK(reads(smith, "tau [s]", 2.0));
+        CHECK(line_of(smith, "delay: ") == "delay: 10 whole samples");
+
+        const std::string adrc = report(kAdrc);
+        CHECK(line_of(adrc, "design:") == "design: design::adrc");
+        CHECK(reads(adrc, "controller bandwidth [rad/s]", 10.0));
+        CHECK(reads(adrc, "observer bandwidth [rad/s]", 50.0));
+
+        const std::string eso = report(kEso);
+        CHECK(line_of(eso, "design:") == "design: design::eso");
+        CHECK(reads(eso, "bandwidth [rad/s]", 50.0));
+        CHECK(line_of(eso, "PASS poles") == "PASS poles inside the unit circle");
+
+        const std::string dob = report(kDob);
+        CHECK(line_of(dob, "design:") == "design: design::dob");
+        CHECK(reads(dob, "Q step", kDob.q_step));
+        CHECK(line_of(dob, "disturbance:") == "disturbance: [-3, 3]");
+
+        const std::string innovation = report(kInnovationDob);
+        CHECK(line_of(innovation, "design:") == "design: design::innovation_dob");
+        CHECK(reads(innovation, "innovation weight", kInnovationDob.innovation_weight));
+
+        const std::string mhe = report(kMhe);
+        CHECK(line_of(mhe, "design:") == "design: design::mhe");
+        CHECK(line_of(mhe, "QP:").rfind("QP: a window of 4 steps, 6 decision variables,", 0) == 0); // five states and a slack
+        CHECK(line_of(mhe, "state:") == "state: [0, 2]");
+
+        const std::string pll = report(kPll);
+        CHECK(line_of(pll, "design:") == "design: design::pll");
+        CHECK(reads(pll, "omega_n [rad/s]", 60.0));
+        CHECK(reads(pll, "Kp", kPll.loop_filter.gains.Kp));
+        CHECK(line_of(pll, "band [Hz]:") == "band [Hz]: [45, 55]");
+
+        const std::string eskf = report(kEskf);
+        CHECK(line_of(eskf, "design:") == "design: an error-state Kalman filter (design::eskf_imu, design::ins_eskf, ...)");
+        CHECK(eskf.find("Q (density) (6 x 6):") != std::string::npos);
+
+        // each value is in the checksum: a design with one number moved has another
+        static_assert(law_crc<float>(kPr) != law_crc<float>(design::pr({.Kp = 1.0, .Ki = 50.5, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{1, 5}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}})));
+        static_assert(law_crc<float>(kLead) != law_crc<float>(design::lead_lag({.K = 2.0, .z = 1.5, .p = 5.0}, kTs)));
+        static_assert(law_crc<float>(kSmc) != law_crc<float>(design::smc({.lambda = 20.0, .k = 5.5, .b0 = 1.0, .phi = 0.05}, 1e-3)));
+        static_assert(law_crc<float>(kStsmc) != law_crc<float>(design::stsmc({.k1 = 2.0, .k2 = 2.5, .b0 = 1.0, .lambda = 5.0}, 1e-3)));
+        static_assert(law_crc<float>(kRepetitive) != law_crc<float>(design::repetitive({.frequency = 50.0, .gain = 0.75}, 1e-4, design::BinomialFilter{.half_width = 2})));
+        static_assert(law_crc<float>(kAdrc) != law_crc<float>(design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 51.0, .b0 = 2.0}, 1e-3)));
+        static_assert(law_crc<float>(kEso) != law_crc<float>(design::eso<2>({.bandwidth = 51.0, .b0 = 2.0}, 1e-3)));
+        static_assert(law_crc<float>(kDob) != law_crc<float>(design::dob(kFastLag, 0.01, design::DOBSpec{.bandwidth = 21.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}})));
+        static_assert(law_crc<float>(kInnovationDob) != law_crc<float>(design::innovation_dob({.bandwidth = 71.0}, 1e-3)));
+        static_assert(law_crc<float>(kMhe) != law_crc<float>(design::mhe<4>(kSampled, design::KalmanNoise{.Q = 0.02, .R = 0.1}, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {2.0}})));
+        static_assert(law_crc<float>(kEsc) != 0U && law_crc<float>(kSmith) != 0U && law_crc<float>(kPll) != 0U && law_crc<float>(kEskf) != 0U);
     }
 
     TEST_CASE("matches_golden compares line by line, a carriage return ignored") {

@@ -24,6 +24,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::cartesian_move` and `design::topp` plan a tool's path through your inverse kinematics within the `JointLimits`, slowed as a whole or time-optimal, and the move they give calls no inverse kinematics on the tick (#464).
 - `SerialArm` solves the forward and inverse kinematics and the Jacobian of an arm of any number of joints, from `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm`; `FiveBar`, `RotaryDelta`, `LinearDelta`, `CoreXY`, `PolarMap`, `CartesianMap`, and `StewartPlatform` solve the other machines (#465).
 - `design::serial_arm_pose` designs a filter that estimates an arm's joints from an IMU on each link, with sparse encoder, length, and position readings to correct it (#466).
+- `SerialArmPoseFilter` reports `nis()` and `log_likelihood()`, and `update_joint`, `update_position`, and `update_height` take an `InnovationGate{.max_nis}` last that rejects an outlier, a position whole (#649).
 - `examples/motion/vehicle_teleop/` drives a tracked rover and a mecanum base from their sticks through `JerkLimitedAxis` (#463).
 - `examples/motion/input_shaper/` stops a crane's load from swinging over a range of cable lengths, `examples/motion/coordinated_joints/` brings two motors to a line together and draws it in the least time, and `examples/motion/profile_gallery/` plots the profiles and the cams (#481).
 - `examples/motion/gantry_crane/` moves a crane's swinging load while it hoists, in still air and in a gust: an LQR on a planned swing-free path, and an MPC that takes only the target and stops at the end of the track.
@@ -42,6 +43,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::schedule(points, design_fn)` builds a checked table of PID, LQ (LQR, LQI, LQG, LQGI), or filter designs (`design::kalman`, `design::observer`) over one scheduling variable, and its `Law<kTable, T>` interpolates their gains with `set_schedule(p)`, linearly and clamped to the grid, with the command kept continuous and a filter's estimate kept where it is as the gains move (#93).
 - A table may hold designs about a different operating point at each grid point, as linearizations are: the law blends the plant's point and moves to it, a PID's I term taking back the move of u_op and a filter keeping its estimate absolute (#93).
 - `analysis::write_report<T>(os, name, res, plant, design::Require{…})` writes a law's design report for review: its family, sizes, deployed values, limits, closed-loop poles, and margins, with PASS or FAIL checks recomputed from the plant, as text that diffs well; `analysis::matches_golden` checks it against a committed copy, as `examples/control/cart_pole/cart_pole_report.cpp` does in `make` (#105).
+- A design report names and lists a PR, a lead-lag, a sliding-mode law, an ESC, a repetitive controller, a Smith predictor, an ADRC, an ESO, a DOB, an MHE, a PLL, and an error-state filter too, where it gave their status, period, and checksum alone (#565).
+- `make` checks that `arm-none-eabi-g++` makes the cart-pole's design with the checksum that its committed report prints (#565).
 - `damp::law_crc<T>(kRes)` is the CRC-32 of a design's values in the scalar its `Law` deploys in, one constant the firmware can log at boot or pin with a `static_assert`, the same value the design report prints (#105).
 - An example, `examples/control/scheduled_speed/`, schedules a spindle's speed PI on the measured speed as the drive weakens the field, and its SIL checks the table holds one step response across the speed range where a fixed design does not, with no bump as the schedule sweeps (#93).
 - `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, or integrated outputs (#93).
@@ -173,6 +176,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- GCC 17's trunk compiles a `constexpr` model or design written out with `Matrix{{…}}`, `identity()`, or `diag(…)` inside a template, where it stopped with an internal error. For a member computed from other matrices see [known issues](docs/known_issues.md) (#693).
 - An `MHE` whose first `update` comes before any `predict` keeps its start when that reading is not finite, as a `KalmanFilter` does. It took the prediction one period on (#549).
 - `arm-none-eabi-g++` prints no note about its ABI ("changed … in GCC 10.1") on a file that includes `control.hpp`, nor on a PID without `IntegralLimits` (#829).
 - `design::state_feedback` and the terminal cost of `design::mpc` in `float` give the gain that the design in `double` does where an input barely reaches a slow mode. One design in 400 of random plants was a success with a cost up to several times the optimum (#799).

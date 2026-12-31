@@ -671,9 +671,10 @@ public:
     static constexpr Matrix identity()
         requires(Rows == Cols)
     {
-        Matrix result{};
+        Matrix   result{};
+        T* const entry = result.data(); // not data_[…]: see rows_elements()
         for (size_t r = 0; r < Rows; ++r) {
-            result.data_[(r * Cols) + r] = T{1};
+            entry[(r * Cols) + r] = T{1};
         }
         return result;
     }
@@ -689,9 +690,11 @@ public:
     static constexpr Matrix diagonal(const damp::array<T, Rows>& diag)
         requires(Rows == Cols)
     {
-        Matrix result{};
+        Matrix         result{};
+        T* const       entry = result.data(); // not data_[…]: see rows_elements()
+        const T* const given = diag.data();
         for (size_t r = 0; r < Rows; ++r) {
-            result.data_[(r * Cols) + r] = diag[r];
+            entry[(r * Cols) + r] = given[r];
         }
         return result;
     }
@@ -1299,16 +1302,23 @@ protected:
     /** @brief A value as an element: the implicit conversion, so -Wconversion still sees a lossy one. */
     [[nodiscard]] static constexpr T element(T value) { return value; }
 
-    /** @brief Elements of a literal's rows: Rows rows of Cols entries each, the shape in their types. */
+    /**
+     * @brief Elements of a literal's rows: Rows rows of Cols entries each, the shape in their types
+     *
+     * Written through a pointer, as identity(), diagonal(), and diag(a, b, …) are, not through the array's
+     * operator[]: libstdc++'s asks whether it is constant-evaluated before it checks the index, and GCC 17's
+     * trunk crashes on a constexpr aggregate in a template, a StateSpace, whose member's initializer asks
+     * that (#693, docs/known_issues.md).
+     */
     template<size_t... Ns>
     [[nodiscard]] static constexpr damp::array<T, Rows * Cols> rows_elements(const T (&... rows)[Ns]) {
         damp::array<T, Rows * Cols> out{};
-        size_t                      r = 0;
+        T*                          entry = out.data();
         const auto                  put = [&](const T(&row)[Cols]) {
             for (size_t c = 0; c < Cols; ++c) {
-                out[(r * Cols) + c] = row[c];
+                *entry = row[c];
+                ++entry;
             }
-            ++r;
         };
         (put(rows), ...);
         return out;
