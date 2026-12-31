@@ -23,10 +23,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -883,8 +885,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK_FALSE(eskf.set_gyro_bias(bad_bias));
         CHECK_FALSE(eskf.reset(q0, bad_bias, damp::as<T>(kImu).P0));
         for (const Quaternion<T>& q : {comp.orientation(), madgwick.orientation(), mahony.orientation(), eskf.orientation()}) {
-            CHECK(q.w() == q0.w());
-            CHECK(q.z() == q0.z());
+            CHECK(within_ulps(q.w(), q0.w(), T{4})); // set_orientation normalizes, on a CPU's own estimate of 1/√ under fast-math
+            CHECK(within_ulps(q.z(), q0.z(), T{4}));
         }
         CHECK(mahony.gyro_bias() == b);
         CHECK(eskf.gyro_bias() == b);

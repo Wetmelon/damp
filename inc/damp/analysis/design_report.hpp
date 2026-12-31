@@ -115,6 +115,20 @@ void value(std::ostream& os, const std::string& indent, std::string_view name, c
     // anything else, a part the design leaves out (an Off), has nothing to show
 }
 
+/** @brief Writes the first @p n entries of the array @p v under @p name, on one line. */
+template<typename V>
+void list(std::ostream& os, const std::string& indent, std::string_view name, const V& v, size_t n) {
+    os << indent << name << ':';
+    for (size_t i = 0; i < n && i < v.size(); ++i) {
+        if constexpr (damp::is_floating_point_v<damp::remove_cvref_t<decltype(v[0])>>) {
+            os << ' ' << exact(v[i]);
+        } else {
+            os << ' ' << v[i];
+        }
+    }
+    os << '\n';
+}
+
 /** @brief Writes a design's limits, those it has among the names the families use. */
 template<typename L>
 void limits(std::ostream& os, const std::string& indent, const L& lim) {
@@ -135,6 +149,9 @@ void limits(std::ostream& os, const std::string& indent, const L& lim) {
     }
     if constexpr (requires { lim.disturbance; }) {
         value(os, indent, "disturbance", lim.disturbance);
+    }
+    if constexpr (requires { lim.optimum; }) {
+        value(os, indent, "optimum", lim.optimum);
     }
 }
 
@@ -182,6 +199,98 @@ concept ScheduleReport = requires(const R& r) {
 template<typename R>
 concept LqReport = requires { typename lq_design_of<R>::Scalar; };
 
+/** @brief A PR law's result: its bank of resonators. */
+template<typename R>
+concept PrReport = requires(const R& r) {
+    r.gains.Kp;
+    r.gains.frequency;
+    r.harmonics;
+};
+
+/** @brief A lead-lag law's result: a zero and a pole per section. */
+template<typename R>
+concept LeadLagReport = requires(const R& r) {
+    r.gains[0].K;
+    r.gains[0].z;
+    r.gains[0].p;
+};
+
+/** @brief A sliding-mode law's result. */
+template<typename R>
+concept SmcReport = requires(const R& r) {
+    r.gains.k;
+    r.gains.phi;
+};
+
+/** @brief A super-twisting law's result. */
+template<typename R>
+concept StsmcReport = requires(const R& r) {
+    r.gains.k1;
+    r.gains.k2;
+};
+
+/** @brief An extremum-seeking law's result. */
+template<typename R>
+concept EscReport = requires(const R& r) { r.gains.dither_amplitude; };
+
+/** @brief A repetitive controller's result. */
+template<typename R>
+concept RepetitiveReport = requires(const R& r) {
+    r.gains.period;
+    r.gains.q_filter;
+};
+
+/** @brief A Smith predictor's result: its primary PID and its model. */
+template<typename R>
+concept SmithReport = requires(const R& r) {
+    r.pid.gains;
+    r.delay_samples;
+};
+
+/** @brief An extended state observer's result. */
+template<typename R>
+concept EsoReport = requires(const R& r) {
+    r.beta;
+    r.Phi;
+    r.b0;
+};
+
+/** @brief A disturbance observer's result on a nominal plant. */
+template<typename R>
+concept DobReport = requires(const R& r) {
+    r.pn_num;
+    r.q_step;
+};
+
+/** @brief An innovation disturbance observer's result. */
+template<typename R>
+concept InnovationDobReport = requires(const R& r) {
+    r.innovation_weight;
+    r.leak;
+};
+
+/** @brief A moving-horizon estimator's result. */
+template<typename R>
+concept MheReport = requires(const R& r) {
+    r.window;
+    r.arrival_factor;
+};
+
+/** @brief A PLL's result. */
+template<typename R>
+concept PllReport = requires(const R& r) {
+    r.gains.omega_n;
+    r.loop_filter;
+};
+
+/** @brief An error-state Kalman filter's result: its noise and its start, with no model and no gain. */
+template<typename R>
+concept EskfReport = !ObserverReport<R> && requires(const R& r) {
+    r.Q;
+    r.R;
+    r.P0;
+} && !requires(const R& r) { r.chain; };
+
 /** @brief A linear law's result, which closes a loop on a plant (design::loop_margins takes it). */
 template<typename R>
 concept LoopReport = requires(const R& r) { r.to_state_space(); } && (design::detail::siso_law_result<R> || design::detail::state_law_result<R>);
@@ -190,9 +299,13 @@ concept LoopReport = requires(const R& r) { r.to_state_space(); } && (design::de
 template<typename R>
 [[nodiscard]] std::string family(const R& /*res*/) {
     if constexpr (LqReport<R>) {
-        constexpr auto        kind = lq_design_of<R>::kind;
-        constexpr const char* names[] = {"LQR", "LQI", "LQG", "LQGI"};
-        return std::string("design::state_feedback, ") + names[static_cast<size_t>(kind)];
+        if constexpr (requires(const R& r) { r.adrc_spec.observer_bandwidth; }) {
+            return "design::adrc"; // an LQ law's result too, of a kind the names below do not have
+        } else {
+            constexpr auto        kind = lq_design_of<R>::kind;
+            constexpr const char* names[] = {"LQR", "LQI", "LQG", "LQGI"};
+            return std::string("design::state_feedback, ") + names[static_cast<size_t>(kind)];
+        }
     } else if constexpr (MpcReport<R>) {
         return "design::mpc";
     } else if constexpr (PidReport<R>) {
@@ -201,6 +314,32 @@ template<typename R>
         return R::kKalman ? "design::kalman" : "design::observer";
     } else if constexpr (ScheduleReport<R>) {
         return "design::schedule, " + std::to_string(R::kPoints) + " points";
+    } else if constexpr (PrReport<R>) {
+        return "design::pr, " + std::to_string(R::resonators) + (R::resonators == 1 ? " resonator" : " resonators");
+    } else if constexpr (LeadLagReport<R>) {
+        return "design::lead_lag (or lead, lag), " + std::to_string(R::sections) + (R::sections == 1 ? " section" : " sections");
+    } else if constexpr (SmcReport<R>) {
+        return "design::smc";
+    } else if constexpr (StsmcReport<R>) {
+        return "design::stsmc";
+    } else if constexpr (EscReport<R>) {
+        return "design::esc";
+    } else if constexpr (RepetitiveReport<R>) {
+        return "design::repetitive";
+    } else if constexpr (SmithReport<R>) {
+        return "design::smith_predictor";
+    } else if constexpr (EsoReport<R>) {
+        return "design::eso";
+    } else if constexpr (DobReport<R>) {
+        return "design::dob";
+    } else if constexpr (InnovationDobReport<R>) {
+        return "design::innovation_dob";
+    } else if constexpr (MheReport<R>) {
+        return "design::mhe";
+    } else if constexpr (PllReport<R>) {
+        return "design::pll";
+    } else if constexpr (EskfReport<R>) {
+        return "an error-state Kalman filter (design::eskf_imu, design::ins_eskf, ...)";
     } else if constexpr (requires(const R& r) { r.b2; r.a2; }) {
         return "a biquad (design::notch, design::bandpass, ...)";
     } else if constexpr (requires(const R& r) { r.sections; }) {
@@ -211,6 +350,106 @@ template<typename R>
         return "an FIR (design::fir)";
     } else {
         return "a design this report does not name yet: its values are in the checksum";
+    }
+}
+
+/** @brief Writes the gains of a nonlinear or a resonant law, @p r: a PR, a lead-lag, an SMC, an STSMC, an ESC, or a repetitive one. */
+template<typename R>
+void other_gains(std::ostream& os, const std::string& indent, const R& r) {
+    const std::string in = indent + "  ";
+    os << indent << "gains:\n";
+    if constexpr (PrReport<R>) {
+        value(os, in, "Kp", r.gains.Kp);
+        value(os, in, "Ki", r.gains.Ki);
+        value(os, in, "frequency [Hz]", r.gains.frequency);
+        value(os, in, "bandwidth [rad/s]", r.gains.bandwidth);
+        value(os, in, "tracking time [s]", r.gains.tracking_time);
+        list(os, in, "harmonics", r.harmonics, r.harmonics.size());
+    } else if constexpr (LeadLagReport<R>) {
+        for (size_t i = 0; i < r.gains.size(); ++i) {
+            os << in << "section " << i << ", K(s + z)/(s + p):\n";
+            value(os, in + "  ", "K", r.gains[i].K);
+            value(os, in + "  ", "z [rad/s]", r.gains[i].z);
+            value(os, in + "  ", "p [rad/s]", r.gains[i].p);
+        }
+    } else if constexpr (SmcReport<R>) {
+        value(os, in, "lambda [1/s]", r.gains.lambda);
+        value(os, in, "k", r.gains.k);
+        value(os, in, "b0", r.gains.b0);
+        value(os, in, "phi", r.gains.phi);
+    } else if constexpr (StsmcReport<R>) {
+        value(os, in, "k1", r.gains.k1);
+        value(os, in, "k2", r.gains.k2);
+        value(os, in, "b0", r.gains.b0);
+        value(os, in, "lambda [1/s]", r.gains.lambda);
+        value(os, in, "k_lin", r.gains.k_lin);
+        value(os, in, "phi", r.gains.phi);
+    } else if constexpr (EscReport<R>) {
+        value(os, in, "dither amplitude", r.gains.dither_amplitude);
+        value(os, in, "dither omega [rad/s]", r.gains.dither_omega);
+        value(os, in, "gain", r.gains.gain);
+        value(os, in, "high-pass omega [rad/s]", r.gains.highpass_omega);
+        value(os, in, "low-pass omega [rad/s]", r.gains.lowpass_omega);
+        value(os, in, "demodulation phase [deg]", r.demodulation_phase);
+        value(os, in, "direction", r.direction);
+        value(os, in, "initial estimate", r.u_init);
+    } else if constexpr (RepetitiveReport<R>) {
+        os << in << "period: " << r.gains.period << " samples\n";
+        value(os, in, "gain", r.gains.gain);
+        value(os, in, "Q center tap", r.gains.q_filter);
+        if (r.gains.q_half > 0) {
+            list(os, in, "Q side taps", r.gains.q_side, r.gains.q_half);
+        }
+        os << in << "lead: " << r.gains.lead_samples << " samples\n";
+    }
+}
+
+/** @brief Writes the values of an estimator that is no linear filter on a model: an ESO, a DOB, an MHE, a PLL, or an error-state filter. */
+template<typename R>
+void estimator_values(std::ostream& os, const std::string& indent, const R& r) {
+    const std::string in = indent + "  ";
+    if constexpr (EsoReport<R>) {
+        os << indent << "observer:\n";
+        value(os, in, "bandwidth [rad/s]", r.bandwidth);
+        value(os, in, "b0", r.b0);
+        value(os, in, "Phi", r.Phi);
+        value(os, in, "Gamma", r.Gamma);
+        value(os, in, "L (innovation)", r.L);
+    } else if constexpr (DobReport<R>) {
+        os << indent << "observer:\n";
+        value(os, in, "bandwidth [rad/s]", r.gains.bandwidth);
+        value(os, in, "Q step", r.q_step);
+        os << in << "Q sections: " << (r.fu_den.size() - 1) << '\n';
+        list(os, in, "nominal plant numerator (in 1/z)", r.pn_num, r.pn_num.size());
+        list(os, in, "nominal plant denominator (in 1/z)", r.pn_den, r.pn_den.size());
+    } else if constexpr (InnovationDobReport<R>) {
+        os << indent << "observer:\n";
+        value(os, in, "innovation weight", r.innovation_weight);
+        value(os, in, "leak", r.leak);
+        value(os, in, "deadband", r.deadband);
+    } else if constexpr (MheReport<R>) {
+        os << indent << "QP: a window of " << R::shape.nh << " steps, " << R::NZ1 << " decision variables, " << R::NI << " two-sided rows, at most "
+           << r.max_iterations << " iterations a tick\n";
+        os << indent << "window (each state in its unit):\n";
+        value(os, in, "units", r.scale_state);
+        value(os, in, "A", r.A);
+        value(os, in, "B", r.Ap_u);
+        value(os, in, "C", r.C);
+        value(os, in, "arrival covariance's factor", r.arrival_factor);
+    } else if constexpr (PllReport<R>) {
+        os << indent << "phase loop:\n";
+        value(os, in, "frequency [Hz]", r.gains.frequency);
+        value(os, in, "omega_n [rad/s]", r.gains.omega_n);
+        value(os, in, "damping ratio", r.gains.damping_ratio);
+        value(os, in, "Kp", r.loop_filter.gains.Kp);
+        value(os, in, "Ki", r.loop_filter.gains.Ki);
+        value(os, in, "tracking time [s]", r.loop_filter.gains.tracking_time);
+        os << in << "band [Hz]: [" << exact(r.limits.lower) << ", " << exact(r.limits.upper) << "]\n";
+    } else if constexpr (EskfReport<R>) {
+        os << indent << "filter:\n";
+        value(os, in, "Q (density)", r.Q);
+        value(os, in, "R", r.R);
+        value(os, in, "P0", r.P0);
     }
 }
 
@@ -227,8 +466,30 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
         value(os, in, "b", r.gains.b);
         value(os, in, "c", r.gains.c);
         value(os, in, "tracking time [s]", r.gains.tracking_time);
+    } else if constexpr (PrReport<R> || LeadLagReport<R> || SmcReport<R> || StsmcReport<R> || EscReport<R> || RepetitiveReport<R>) {
+        other_gains(os, indent, r);
+    } else if constexpr (EsoReport<R> || DobReport<R> || InnovationDobReport<R> || MheReport<R> || PllReport<R> || EskfReport<R>) {
+        estimator_values(os, indent, r);
+    } else if constexpr (SmithReport<R>) {
+        gains(os, indent, r.pid);
+        os << indent << "limits:\n";
+        limits(os, in, r.pid.limits);
+        os << indent << "model:\n";
+        value(os, in, "K", r.K);
+        value(os, in, "tau [s]", r.tau);
+        value(os, in, "delay [s]", r.delay);
+        value(os, in, "a", r.a);
+        value(os, in, "b", r.b);
+        value(os, in, "b, fresh command", r.b_fresh);
+        value(os, in, "b, stale command", r.b_stale);
+        os << in << "delay: " << r.delay_samples << " whole samples\n";
     } else if constexpr (LqReport<R>) {
         os << indent << "gains:\n";
+        if constexpr (requires { r.adrc_spec.observer_bandwidth; }) {
+            value(os, in, "controller bandwidth [rad/s]", r.adrc_spec.bandwidth);
+            value(os, in, "observer bandwidth [rad/s]", r.adrc_spec.observer_bandwidth);
+            value(os, in, "b0", r.adrc_spec.b0);
+        }
         value(os, in, "K", r.K);
         if constexpr (requires { r.integral.Ci; }) {
             value(os, in, "integrated outputs Ci", r.integral.Ci);
@@ -571,7 +832,8 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * - its checksum, damp::law_crc<T>(res), the value the firmware computes from the same design;
  * - its values as the Law holds them in `T`, under the names an engineer knows: a PID's gains, an
  *   LQ law's K and its target's maps, a filter's model and gains, an MPC's QP sizes and its
- *   unconstrained law, a filter's coefficients, and each point of a schedule;
+ *   unconstrained law, a filter's coefficients, an observer's bandwidth and gains, an MHE's window,
+ *   a PLL's phase loop, and each point of a schedule;
  * - its limits and its operating point;
  * - with a plant, for a linear law (design::pid, pr, lead_lag, adrc, smith_predictor,
  *   state_feedback, or mpc): the closed loop's poles on that plant at the law's period, and its

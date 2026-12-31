@@ -97,5 +97,7 @@ void tick__parameter_estimator(Law<kFit, float>& f, const ColVec<1, float>& y) {
 void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
 void tick__arm_joint(kinematics::SerialArmPoseFilter<4, float>& f, float y) { f.update_joint(1, y); }
 void tick__arm_position(kinematics::SerialArmPoseFilter<4, float>& f, const Vec3<float>& p) { f.update_position(4, p); }
+void tick__arm_joint_gated(kinematics::SerialArmPoseFilter<4, float>& f, float y, const design::InnovationGate<float>& gate) { f.update_joint(1, y, gate); }
+void tick__arm_position_gated(kinematics::SerialArmPoseFilter<4, float>& f, const Vec3<float>& p, const design::InnovationGate<float>& gate) { f.update_position(4, p, gate); }
 
 } // extern "C"

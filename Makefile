@@ -101,6 +101,7 @@ SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/b
             "the g++ floor:tests/build/gcc_floor/*.ok" \
             "the ARM asm dumps:checks/build/*.asm" \
             "the pay-for-use check:checks/build/pay_for_use.ok" \
+            "the target's law checksum:checks/build/target_crc.ok" \
             "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \
             "the codegen budget on clang 19:checks/codegen/build/clang19-*/*.asm" \
             "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm" \
