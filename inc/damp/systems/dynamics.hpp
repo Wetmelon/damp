@@ -7,7 +7,7 @@
 
 /**
  * @file dynamics.hpp
- * @brief Marks a nonlinear model as discrete with `DiscreteModel`, and says how the filters and designs step and differentiate a continuous one.
+ * @brief Marks equations that are discrete already, x⁺ = f(x, u), with `DiscreteModel`, and steps and differentiates continuous ones.
  *
  * A continuous `Dynamics` model is stepped over a sample time by one classical RK4 step with the
  * input held, in the extended and unscented Kalman filters, and differentiated by `design::linearize`

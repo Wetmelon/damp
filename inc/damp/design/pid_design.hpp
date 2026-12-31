@@ -398,7 +398,7 @@ struct DerivativeFilter {
  * delay included.
  *
  * @see design::state_feedback for a plant with several states to feed back, several inputs, or an
- *      unstable plant, which one PID per loop does not hold (State feedback (MIMO))
+ *      unstable plant, which one PID per loop does not hold (State feedback)
  * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
  *      J. Process Control 13(4)
  * @see "Revisiting the Ziegler–Nichols step response method for PID control" (Åström & Hägglund,

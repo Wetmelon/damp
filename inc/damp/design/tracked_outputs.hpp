@@ -18,8 +18,8 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Gives a law a y_ref without integral action or a disturbance model, or picks which outputs
- *        y_ref covers.
+ * @brief Makes a controller follow a reference y_ref without integral action, or picks which outputs
+ *        follow it.
  *
  * A law takes a `y_ref` when one of its options says which outputs it covers: this one, an
  * `IntegralAction`, or a disturbance model. With none of them it is a regulator: it ticks with

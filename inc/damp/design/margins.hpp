@@ -112,7 +112,8 @@ struct [[nodiscard]] WithMargins : Result {
  * @brief Measures a designed law's loop on its plant: gain, phase, and delay margins, the peak
  *        sensitivity Ms, the balanced disk margin, and the bandwidth, at each plant input.
  *
- * The loop is the one the firmware runs: the plant sampled at the law's period with the design's
+ * Computes the gain, phase, and delay margins of a controller on its plant, and how sensitive the loop is
+ * to an error in the model. The loop is the one the firmware runs: the plant sampled at the law's period with the design's
  * delays and the filter on its reading (the same InputDelay, OutputDelay, and MeasurementFilter
  * among @p opts), closed with the law's tick (`res.to_state_space()`), every limit inactive, and
  * broken at the plant's inputs. A law on a continuous plant designed without a period (a continuous

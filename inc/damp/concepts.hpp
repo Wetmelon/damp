@@ -7,7 +7,8 @@
 
 /**
  * @file concepts.hpp
- * @brief Names the shapes Damp's runtimes follow: the tick every controller, estimator, and signal source has.
+ * @brief Lists the functions that every controller, estimator, and signal source has, as C++ concepts, for code
+ *        of yours that takes any of them.
  *
  * First-principles roles, by signal signature (reference r, measurement y,
  * command u, state x — reference-first argument order everywhere):

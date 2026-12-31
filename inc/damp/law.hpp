@@ -7,7 +7,7 @@
 
 /**
  * @file law.hpp
- * @brief Names the runtime a design deploys as, from the design's result: Law<kRes, T>.
+ * @brief Turns a design into the object that your firmware ticks: Law<kRes, T>.
  *
  * Law is written once, here. Each runtime's header registers the results it runs
  * (detail::law_family, detail/law_family.hpp) and exports this header.
@@ -25,12 +25,12 @@
 namespace damp {
 
 /**
- * @brief Names the runtime a design deploys as: `Law<kRes, float> law;`.
+ * @brief Turns a design into the object that your firmware ticks: `Law<kRes, float> law;`.
  *
- * `kRes` is a design result with a name and static storage: at namespace scope, or a `static`
- * member or local. The type is named by the design instead of its sizes, so it can be written where
- * C++ deduces no type, such as a struct member. Every law and filter design deploys this way, from
- * a PID to an MPC, and getting started shows a first one (docs/getting_started.md, "A first law").
+ * `kRes` is the result of a design call, stored under a name: a `constexpr` variable at namespace scope, or a
+ * `static` one in a class or a function. Every controller and filter deploys this way, from a PID to an MPC,
+ * and you never write its sizes, also not for a member of a struct. Getting started shows a first one
+ * (docs/getting_started.md, "A first law").
  *
  * @code
  * constexpr double kTs = 0.01; // [s]
@@ -41,7 +41,7 @@ namespace damp {
  * static constinit Law<kPi, float> law; // the design's law, in float: each tick, u = law.step(r, y);
  *
  * struct Axis {
- *     Law<kPi, float> law; // as a member, where C++ deduces no type
+ *     Law<kPi, float> law; // as a member of a struct
  *     float           offset{0.0f};
  * };
  * @endcode

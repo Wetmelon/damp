@@ -7,17 +7,17 @@
 
 /**
  * @file mhe_shape.hpp
- * @brief Names the sizes of a moving-horizon estimator and the parts it holds, as one value:
- *        `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>`.
+ * @brief Gives the sizes of a moving-horizon estimator in its C++ type, for the rare place where you write the
+ *        type out yourself: `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>`.
  *
- * A design call fills the shape of its `design::MHEResult` from the plant, the horizon, and the
- * options, and `MHE estimator{res}` and `Law<kRes, T>` deduce it. A type written out names each size
- * it sets, and leaves out the rest:
+ * Most code never needs this. A design call works the sizes out from the plant, the window, and the
+ * options, and `Law<kRes, T>` and `MHE estimator{res}` take them from its result. Where you write the type
+ * out, name each size that is not 0:
  * @code
  * MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nxc = 1}, float> estimator{}; // assigned a design at start-up
  * @endcode
- * `runtime_t<decltype(res), float>` names the same runtime from a result's type, with no shape
- * written out.
+ * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
+ * with no size written out.
  */
 
 #include "damp/backend.hpp"
@@ -41,8 +41,8 @@ enum class InputDelayStates : uint8_t {
 };
 
 /**
- * @brief Names the sizes of a moving-horizon estimator and what it holds beyond its window: the shape
- *        of a `design::MHEResult` and of the `MHE` that runs it.
+ * @brief Lists the sizes of a moving-horizon estimator, such as its states, readings, and window, and its
+ *        optional features.
  *
  * Each field is named where it is written, and a field left out is the design's without the option
  * that sets it: `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nd = 1, .nxc = 1}, float>` is an

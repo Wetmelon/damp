@@ -43,8 +43,8 @@ struct [[nodiscard]] PiecewiseAffineResult {
 };
 
 /**
- * @brief Runs a piecewise-affine law: finds the region its parameter θ lies in and applies that
- *        region's affine map, F·θ + g.
+ * @brief Runs an explicit MPC: finds the region that the state and the reference are in, and applies that
+ *        region's gains, u = F·θ + g.
  *
  * The regions are polyhedra P·θ ≤ q, each facet a side of a hyperplane whose row is of unit length in
  * the units of the range, and each region holds its own map. Two regions that meet share a hyperplane,
@@ -275,11 +275,11 @@ struct [[nodiscard]] ExplicitMPCResult {
 };
 
 /**
- * @brief Solves an MPC's QP offline over a range of its parameter, so that its law looks up a
- *        piecewise-affine map in place of solving the QP on each tick.
+ * @brief Solves an MPC ahead of time over a range of states and references, so that each tick looks up
+ *        its gains in place of solving a QP.
  *
- * Solves an MPC's QP offline over a range of its parameter, so that its law looks up a
- * piecewise-affine map in place of solving the QP on each tick. The parameter is
+ * Solves an MPC ahead of time over a range of states and references, so that each tick looks up its
+ * gains in place of solving a QP. The range is over the QP's parameter,
  * θ = [x; u_prev; d; y_ref]: the state, the input held from the last tick, the disturbance channels,
  * and the reference. On each polyhedral region of θ the optimal set of active limits is fixed, and
  * the first move is affine in θ there. The law then finds θ's region and applies its map: no

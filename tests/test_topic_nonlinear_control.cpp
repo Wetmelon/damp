@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Nonlinear": tools/gen_site.py shows the lines between
+// The example on the site's page of the topic "Nonlinear control": tools/gen_site.py shows the lines between
 // the markers, and the checks after them hold what its comments say.
 
 #include "damp/control.hpp"
@@ -46,7 +46,7 @@ float tick(float r, float y, float v) {
 
 } // namespace
 
-TEST_CASE("Topic example: nonlinear") {
+TEST_CASE("Topic example: nonlinear control") {
     static_assert(kSmc.success);
 
     // The cart, by Euler at kTs, under a load d = −1 m/s² against the motion: a 1 m move.

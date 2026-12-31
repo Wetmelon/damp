@@ -31,7 +31,7 @@
 namespace damp {
 
 /**
- * @brief Solves a tick's QP by the active set from the beginning, and keeps nothing between ticks.
+ * @brief Solves an MPC's or an MHE's QP by the active-set method, from a cold start on every tick.
  *
  * A solver policy of `MPC` and `MHE`, named without a size:
  *
@@ -68,8 +68,8 @@ struct ActiveSetSolver {
 };
 
 /**
- * @brief Solves a tick's QP by the active set, starting from the last tick's: the default of `MPC` and
- *        `MHE`.
+ * @brief Solves an MPC's or an MHE's QP by the active-set method, starting from the last tick's answer.
+ *        It is their default.
  *
  * `MPC law{res}` and `MHE estimator{res}` run on this solver without naming it, and `Law<kRes, T>`
  * always does. It solves the QP of `design::solve_qp` exactly,

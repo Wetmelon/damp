@@ -24,11 +24,11 @@ The options pick the kind of law:
 
 Every kind takes the same limits and delays as options: `ActuatorLimits`, `ActuatorRateLimits`, and a `StateLimits` on the reference of one state, which the gain's outer terms ask for, and `InputDelay` or `OutputDelay` for a plant whose command or reading arrives late. The law clamps into its limits and its integrators hold against the clamp ([Limits and anti-windup](guide.html#limits-and-anti-windup)).
 
-The rest of the topic feeds a law and builds on it:
+The rest of the topic feeds a law:
 
 | What you want | What to use |
 | --- | --- |
 | The input that moves the model along a state trajectory, for a law's `x_ref` and `u_ref` | [`design::state_feedforward`](design.state_feedforward.html), in the [trajectory feedforward example](https://github.com/Wetmelon/damp/tree/main/examples/control/trajectory_feedforward) |
 | The state and the input that make the outputs follow a previewed reference | [`design::output_inverse`](design.output_inverse.html), in the same example |
-| An outer law designed on a closed inner loop, as in a cascade | [`design::close_loop`](design.close_loop.html), in the [servo cascade example](https://github.com/Wetmelon/damp/tree/main/examples/control/servo_cascade): a position LQGI on a motor's closed current loop |
-| The outer law and the inner one run as one law, the inner one several times per outer tick | [`design::cascade`](design.cascade.html) |
+
+An outer law around an inner one is under [Cascade control](topic.cascade-control.html). The [servo cascade example](https://github.com/Wetmelon/damp/tree/main/examples/control/servo_cascade) runs a position LQGI around a motor's current loop.

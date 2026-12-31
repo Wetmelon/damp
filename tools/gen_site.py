@@ -188,7 +188,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Design reports and checksums", "Concepts: laws and estimators"], "State feedback (MIMO)": ["LQ shape"], "MPC": ["MPC shape", "QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
@@ -235,23 +235,26 @@ LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-lib
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("Matrices and matrix operations", []),
+        ("Matrices", []),
         ("Scalar math and rotations", []),
         ("LTI models", ["pade_delay_1st", "pade_delay_2nd"]),
         ("Nonlinear models", ["trim", "linearize"]),
         ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
-        ("Laws and limits", ["cascade", "loop_margins", "schedule", "adaptive", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
-        ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
-        ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop"]),
-        ("MPC", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
-        ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt"]),
+        ("Laws and limits", []),
+        ("Single-loop control", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
+        ("State feedback", ["state_feedback", "state_feedforward", "output_inverse"]),
+        ("Model predictive control", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
+        ("Cascade control", ["cascade", "close_loop", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
+        ("Adaptive control", ["schedule", "adaptive", "parameter_estimator", "first_order_plant_estimator", "parameter_drift_monitor"]),
+        ("Stability margins", ["loop_margins"]),
+        ("Nonlinear control", ["smc", "stsmc", "esc", "esc_mppt"]),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator"]),
         ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
         ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
-        ("Identification and adaptation", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "first_order_plant_estimator", "parameter_estimator", "parameter_drift_monitor", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("System identification", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
         ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
@@ -259,27 +262,29 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
-        ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
+        ("Matrices", ["Matrix", "ColVec", "RowVec"]),
         ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Nonlinear models", ["LuGre"]),
-        ("Laws and limits", ["Law", "Cascade", "Scheduled", "Adaptive", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
-        ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
-        ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
-        ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
-        ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
+        ("Laws and limits", ["Law"]),
+        ("Single-loop control", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
+        ("State feedback", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
+        ("Model predictive control", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
+        ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
+        ("Adaptive control", ["Scheduled", "Adaptive", "PlantParameterEstimator", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
+        ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
         ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "LateReadings", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator", "DelayedInsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
         ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
         ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
-        ("Identification and adaptation", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter", "FirstOrderPlantEstimator", "PlantParameterEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
+        ("System identification", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter"]),
         ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
         ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
-        ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
+        ("Matrices", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         *MODEL_BLOCKS.items(),
         *CONTROL_BLOCKS.items(),
@@ -299,27 +304,29 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Margins", ["Require", "Separation"]),
         ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
-        ("Classical SISO", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
-        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations", "SwitchHysteresis"]),
+        ("Single-loop control", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
+        ("Model predictive control", ["DareCost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations"]),
+        ("Adaptive control", ["SwitchHysteresis", "ParameterWalk"]),
         ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationGate", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
-        ("Identification and adaptation", ["LimitCycle", "Timeout", "ParameterWalk"]),
+        ("System identification", ["LimitCycle", "Timeout"]),
         ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "PathSpeeds", "SnapLimit"]),
         ("Robot kinematics", ["LinkAttitude", "ImuMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
     "spec": [
-        ("Classical SISO", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
-        ("State feedback (MIMO)", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
-        ("MPC", ["MPCCost", "ExplicitRange", "AdmmSpec"]),
-        ("Laws and limits", ["Through"]),
-        ("Nonlinear", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
+        ("Single-loop control", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
+        ("State feedback", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
+        ("Model predictive control", ["MPCCost", "ExplicitRange", "AdmmSpec"]),
+        ("Cascade control", ["Through"]),
+        ("Adaptive control", ["FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec"]),
+        ("Nonlinear control", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOSpec", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
         ("Filters", ["CutoffSpec", "SecondOrderSpec", "ResonanceSpec", "EqualizerSpec", "FirSpec", "FirBandSpec", "DelaySpec"]),
         ("PLLs and tones", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
-        ("Identification and adaptation", ["RLSGains", "FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
+        ("System identification", ["RLSGains", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
         ("Robot kinematics", ["DhChain", "SphericalWristGeometry", "ScaraGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
@@ -343,6 +350,7 @@ MORE = {
 # call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.
 SUBLISTS = {
     "QP solvers": ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver", "QP results and bounds"],
+    "C++ types": ["Holds", "LQ shape", "MPC shape", "MHE shape", "Observer shape", "Concepts: laws and estimators"],  # for a type written out by hand, which few users do
 }
 APART = {n for ns in SUBLISTS.values() for n in ns}
 # A topic whose blocks are what it is for, not a detail of its designs: its sidebar walks its pages in this order, types,
@@ -352,7 +360,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "cascade", "Cascade", "schedule", "Scheduled", "adaptive", "Adaptive", "prefilter", "Prefilter", "series", "Series", "augment", "feedforward", "Sum", "Feedforward", "actuator_map", "ActuatorMap", "per_channel", "PerChannel", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "Bounds"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
@@ -366,6 +374,16 @@ PLAIN_NAMES = {
     "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
     "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
 }
+# What a topic holds, beside its name in the sidebar where the name alone does not show it.
+TOPIC_HINTS = {
+    "Scalar math and rotations": "backends",
+    "Single-loop control": "PID, lead-lag",
+    "State feedback": "LQR, LQI, LQG",
+    "Cascade control": "feedforward",
+    "Adaptive control": "gain scheduling",
+    "Stability margins": "design reports",
+    "Nonlinear control": "sliding mode",
+}
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
@@ -376,12 +394,12 @@ SLOT_TYPES = {
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
-    ("Linear algebra", ["Matrices and matrix operations", "Scalar math and rotations"]),
+    ("Linear algebra", ["Matrices", "Scalar math and rotations"]),
     ("Plant models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
-    ("Control", ["Laws and limits", "Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
+    ("Control", ["Laws and limits", "Single-loop control", "State feedback", "Model predictive control", "Cascade control", "Adaptive control", "Stability margins", "Nonlinear control"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
-    ("Identification", ["Identification and adaptation", "Test signals"]),
+    ("Identification", ["System identification", "Test signals"]),
     ("Motion", ["Trajectories", "Robot kinematics"]),
     ("Analysis and simulation", ["Analysis and simulation"]),
     ("Embedded toolbox", ["Embedded toolbox"]),
@@ -394,11 +412,17 @@ REDIRECTS = {
     "topic.identification.html": "group.identification.html",
     "topic.models.html": "group.plant-models.html",
     "group.models.html": "group.plant-models.html",  # whose models
-    "topic.pid-and-single-loop-control.html": "topic.classical-siso.html",
+    "topic.pid-and-single-loop-control.html": "topic.single-loop-control.html",
     "topic.plls-and-signal-analysis.html": "topic.plls-and-tones.html",
-    "topic.qp-solvers-and-safety-filters.html": "topic.mpc.html",
+    "topic.qp-solvers-and-safety-filters.html": "topic.model-predictive-control.html",
     "topic.state-feedback-and-mpc.html": "group.control.html",
     "topic.toolbox.html": "topic.embedded-toolbox.html",
+    "topic.matrices-and-matrix-operations.html": "topic.matrices.html",  # one name for each topic
+    "topic.classical-siso.html": "topic.single-loop-control.html",
+    "topic.state-feedback-mimo.html": "topic.state-feedback.html",
+    "topic.mpc.html": "topic.model-predictive-control.html",
+    "topic.nonlinear.html": "topic.nonlinear-control.html",
+    "topic.identification-and-adaptation.html": "topic.system-identification.html",
     "spec.LogStride.html": "option.LogStride.html",  # the sampled simulations' options were filed as specs
     "spec.TickJitter.html": "option.TickJitter.html",
     "runtime.RobustExactDifferentiator.html": "runtime.ExactDifferentiator.html",  # renamed for its design (#552)
@@ -424,6 +448,14 @@ REDIRECTS = {
     "spec.SteppedSineConfig.html": "spec.SteppedSineSpec.html",
     "spec.FirstOrderPlantEstimatorConfig.html": "spec.FirstOrderPlantEstimatorSpec.html",
     "spec.ModeExtractorConfig.html": "spec.ModeExtractorSpec.html",
+    "option.DemandLimit.html": "option.StateLimits.html",  # one type for a limit on a state (#701)
+    "option.DemandLimits.html": "option.StateLimits.html",
+    "runtime.ADRCController.html": "design.adrc.html",  # it runs as an LQ law (#91)
+    "spec.ADRCGains.html": "spec.ADRCSpec.html",  # what a design is given is a *Spec (#663)
+    "spec.ESOGains.html": "spec.ESOSpec.html",
+    "spec.AdmmSettings.html": "spec.AdmmSpec.html",
+    "design.discretize_lqr_cost.html": "design.state_feedback.html",  # each design integrates its own cost and noise (#759)
+    "design.discretize_process_noise.html": "design.kalman.html",
     "option.OperatingPointLimits.html": "option.OptimumLimits.html",  # one name has one meaning (#586)
 }
 
@@ -437,74 +469,79 @@ def redirect_page(target: str) -> str:
 
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
-    "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
-    "Plant models": "Models of the plant every design starts from: linear models and their conversions, nonlinear models with their rest points and linearizations, and the checks and reductions to run before a design.",
-    "Control": "Laws that command a plant: classical single-loop control, state feedback on every state, model-predictive control, and nonlinear control.",
-    "Estimation": "Filters and observers that estimate a plant's state, its disturbances, and its attitude and position from its readings.",
-    "Filters": "Signal filters, from one pole to cascades and FIRs, and the loops that lock onto a sine.",
-    "Identification": "Measuring a plant: its parameters, online or from a test, and the signals that excite it.",
-    "Motion": "The motion pack, outside `control.hpp`: moves planned ahead or followed online, and the kinematics of robot arms and machines.",
+    "Linear algebra": "Matrices, linear solves, and scalar math, which run in a design and on the target.",
+    "Plant models": "Write your plant down, as matrices, as a transfer function, or as its own equations, and check the model before you design on it.",
+    "Control": "Controllers for one loop or many: PID, state feedback, and MPC, cascades and adaptive control around them, and the stability margins of each.",
+    "Estimation": "Estimate what you cannot measure: a plant's states, the load on it, or its attitude and position.",
+    "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
+    "Identification": "Find a plant's model from a test on it, and the test signals to use.",
+    "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.
 CATEGORY_NOTES = {
-    "Matrices and matrix operations": "Fixed-size matrices and vectors, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, the Riccati and Lyapunov equations, and sparse and constant matrices. The ODE solvers of a simulation are under Analysis and simulation.",
-    "Scalar math and rotations": "Scalar math in designs and ticks, complex numbers, angles in turns, 3D rotations, and the three-phase transforms.",
-    "LTI models": "State-space, transfer-function, and zero-pole-gain models, the conversions between them, connections in series, in parallel, and in feedback, discretization, realizations and zeros, and Padé delays.",
-    "Nonlinear models": "Plants written as their equations, in a lambda or a struct, with their Jacobians or without, friction, equilibrium (trim) finding, and linearization at an operating point.",
-    "Model checks and reduction": "Stability, controllability, and observability tests, Gramians, minimal realizations, balanced reduction, and the elimination of chosen states.",
-    "Laws and limits": "How every design deploys, as a Law whose gains and limits are constants of its type, members you retune, or the runtime of a design made at start-up, the Bounds every limit is, and the shapes every law and estimator follows.",
-    "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, and repetitive control.",
-    "State feedback (MIMO)": "LQ controllers on every state, with tracking, integrators, filters, delays, and limits, model inverses for feedforward, and inner loops closed for a cascade.",
-    "MPC": "Model-predictive control and the QP solvers it runs on, continuous and mixed-integer.",
-    "Nonlinear": "Sliding mode, extremum-seeking control, and the safety filters that project a command onto its constraints.",
-    "Kalman filters and observers": "Kalman filters, linear, extended, and unscented, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, encoder velocity tracking, and exact differentiation.",
-    "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, strapdown inertial navigation with aiding, and the navigation frames, a heading, an initial orientation, and GNSS coordinates in them.",
-    "First order": "First-order low-pass and high-pass sections, and the conversion of a first-order model of your own.",
-    "Biquads and cascades": "Second-order low-pass, high-pass, band-pass, notch, peaking, shelving, and all-pass sections, and the cascades of higher-order designs.",
-    "FIR and averages": "FIR designs, adaptive FIR, moving averages, medians, and delays.",
-    "PLLs and tones": "Phase- and frequency-locked loops, quadrature generators (SOGI), and the amplitude and harmonics of a tone.",
-    "Identification and adaptation": "Recursive least squares, first-order plants, friction, the derivatives of a signal for a regression, drift monitoring, relay autotuning, and frequency-response measurement.",
-    "Trajectories": "Trapezoidal and S-curve moves, polynomials, splines, moves along a path under joint limits, an online jerk-limited axis, cams, gears, and input shapers.",
-    "Robot kinematics": "Forward and inverse kinematics of serial arms, SCARAs, deltas, gantries, and Stewart platforms, and an arm's pose from an IMU on each link.",
-    "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sine sweeps to excite a plant with.",
-    "Analysis and simulation": "On the host: frequency responses, margins, and norms, step and run metrics, simulations of a law on its plant, single- or multi-rate, with noise and quantization, smoothing, and recording and export.",
-    "Embedded toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, actuators, thermistors, and encoder decoding.",
+    "Matrices": "Fixed-size matrices and vectors, and what you do with them: solve linear systems, find eigenvalues and singular values, take matrix functions, and solve the Riccati and Lyapunov equations.",
+    "Scalar math and rotations": "Sine, square root, and the other math functions, with a choice of versions for your target, and angles, 3D rotations, and the Clarke and Park transforms.",
+    "LTI models": "Linear models as state space, a transfer function, or zeros and poles. Convert between them, connect them, and sample them for a digital controller.",
+    "Nonlinear models": "Write a plant as its own equations, find where it rests, and linearize it there. Friction models are here too.",
+    "Model checks and reduction": "Check that a model is stable, controllable, and observable, and take out the states it does not need.",
+    "Laws and limits": "How a design becomes the object your firmware ticks, with its gains fixed in flash, tuned in RAM, or designed on the target, and how its limits work.",
+    "Single-loop control": "Controllers with one input and one reading: PID, PR for a sine, lead-lag, ADRC, the Smith predictor for a long dead time, and repetitive control.",
+    "State feedback": "LQR, LQI, LQG, and pole placement, for a plant with several states, inputs, or readings. Integral action, a Kalman filter, delays, and limits are options.",
+    "Model predictive control": "MPC plans the command ahead, inside limits on inputs, outputs, and states. It solves a small optimization problem, a QP, on each tick, or looks up an answer worked out ahead of time.",
+    "Cascade control": "Run one loop inside another, such as a current loop inside a speed loop, as one controller. Add a feedforward, a setpoint filter, a notch, or a disturbance observer to a controller.",
+    "Adaptive control": "Controllers for a plant that changes: schedule the gains on a speed or a pressure you measure, or estimate the plant while it runs and design the controller again.",
+    "Stability margins": "The gain, phase, and delay margins of a controller on its plant, a design that fails when it misses them, and a report of the gains for a review.",
+    "Nonlinear control": "Sliding mode for a plant you model poorly, extremum seeking to find the best operating point, and safety filters that keep a command inside its constraints.",
+    "Kalman filters and observers": "Estimate a plant's states and the load on it from noisy readings: Kalman filters for linear and nonlinear plants, observers, moving-horizon estimation, disturbance observers, and speed from an encoder.",
+    "Attitude and navigation": "Orientation from an IMU, with or without a magnetometer, and position and velocity from an IMU and GNSS.",
+    "First order": "First-order low-pass and high-pass filters: an RC filter, an exponential average, or a DC block.",
+    "Biquads and cascades": "Second-order filters, such as a notch, a band-pass, or an equalizer section, and steeper filters built from them.",
+    "FIR and averages": "FIR filters with linear phase or with weights that adapt, moving averages, medians, and delays.",
+    "PLLs and tones": "Lock onto a sine, such as a grid's voltage, to get its phase and frequency, and measure a tone's amplitude and harmonics.",
+    "System identification": "Fit a model to a step test, a relay test, or a frequency response, fit friction, and fit parameters by recursive least squares while the loop runs.",
+    "Trajectories": "Plan a move with trapezoidal or S-curve profiles or with splines, follow a moving target, gear or cam one axis to another, and shape a command so that a load does not swing.",
+    "Robot kinematics": "Forward and inverse kinematics of robot arms, SCARAs, deltas, gantries, and Stewart platforms, and an arm's joint angles from an IMU on each link.",
+    "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sines to test a plant with.",
+    "Analysis and simulation": "On your PC: simulate a controller on its plant, with noise and with loops at several rates, and compute its Bode plot, its margins, and its step response.",
+    "Embedded toolbox": "The code around a controller: sensor scaling, lookup tables, thermistors, encoders, timers, and operator inputs.",
 }
 # The same for each category of options and of specs, its lede on options.html and specs.html: many share a topic's name.
 TYPE_NOTES: dict[str, dict[str, str]] = {
     "option": {
-        "Limits": "Bounds on the command, its slew rate, and the integral's share of it, an MPC's constraints on outputs, states, and combinations of its signals, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
-        "Actuators": "What the actuator after a law does, inverted ahead of it: its gain curve and its dead zone.",
-        "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
-        "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward, now or over an MPC's horizon.",
-        "Delays and filters in the loop": "The time from a reading to its command reaching the plant, the age of a late reading, and the filter on the reading, modeled in the sampled design.",
-        "Margins": "The gain, phase, and delay margins a design's loop must keep on its plant, and how much faster a cascade's inner loop must be than its outer one, or the design is refused.",
-        "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",
+        "Limits": "Limits on the command, on how fast it moves, and on the integral, on a plant's outputs and states, and on what an estimator or a PLL may estimate.",
+        "Actuators": "The gain curve and the dead zone of an actuator, which the controller then compensates.",
+        "Reference and handover": "How a controller follows its reference: integral action, the outputs that follow it, and a PID's setpoint weights, and how it takes over without a bump.",
+        "Disturbances": "A disturbance you do not measure, which the controller estimates and cancels, and one you do measure, which it feeds forward.",
+        "Delays and filters in the loop": "The delay from a reading to the command at the plant, a reading that arrives late, and a filter on the reading, all taken into account by the design.",
+        "Margins": "The least margins a loop must have, and how much faster an inner loop must be than its outer one. A design that misses them fails.",
+        "Closed inner loops": "How two loops of a cascade connect: which references the outer loop drives, which outputs each loop reads, and how often each runs.",
         "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
-        "MPC": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, the periods each planned move is held, the inputs that take integer values, the QP's iteration cap, and the margin past which a table of MPCs switches.",
+        "Model predictive control": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, the periods each planned move is held, the inputs that take integer values, and the QP's iteration cap.",
+        "Adaptive control": "The margin past which a table of MPCs switches, and how fast an estimated parameter may drift.",
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
-        "Identification and adaptation": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
+        "System identification": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
         "Trajectories": "The limits a move keeps in the least time, along a path the joints' too, or the times it passes its points at, the speeds at the ends of a path, and an extra limit on the snap.",
         "Robot kinematics": "An attitude filter on one link of an arm, and how the IMUs sit on their links.",
         "Analysis and simulation": "How often a sampled simulation logs, and how late its ticks run.",
-        "Classical SISO": "A PID's derivative filter, anti-windup tracking and limits, the harmonic resonators of PR control, and the robustness filter of a repetitive controller.",
+        "Single-loop control": "A PID's derivative filter, anti-windup tracking and limits, the harmonic resonators of PR control, and the robustness filter of a repetitive controller.",
         "Kalman filters and observers": "A filter's gain, one of a noise, error poles, or a gain you give, an estimator's start and a Kalman filter's starting covariance, a DOB's deadband, an MHE's arrival weight, and an encoder tracker's position between counts.",
     },
     "spec": {
         "Attitude and navigation": "Gains of the complementary, Madgwick, and Mahony filters, and sensor noise for the error-state Kalman filters.",
         "Filters": "Cutoffs, centers, quality factors, and gains in Hz and dB, and the delay a Padé model approximates.",
         "PLLs and tones": "Settings for PLLs, the SOGI, and its FLL.",
-        "Identification and adaptation": "Settings for RLS, first-order plant identification, the state-variable filter, drift monitoring, relay-feedback tests, and the search for resonances.",
+        "Adaptive control": "Settings of the first-order plant estimator and of drift monitoring.",
+        "System identification": "Settings for RLS, the state-variable filter, relay-feedback tests, and the search for resonances.",
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
         "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
         "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
-        "Classical SISO": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
-        "State feedback (MIMO)": "The spec of an LQ law: a cost, Bryson's tolerances, closed-loop poles, or a gain you give.",
-        "MPC": "An MPC's cost, the range an explicit MPC covers, and the penalty, tolerances, and iteration cap of the ADMM solver.",
-        "Laws and limits": "What design::per_channel lists for a channel of a law that takes no filter, curve, or dead zone.",
-        "Nonlinear": "Gains and tuning specs of sliding-mode and extremum-seeking controllers.",
+        "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
+        "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",
+        "Model predictive control": "An MPC's cost, the range an explicit MPC covers, and the penalty, tolerances, and iteration cap of the ADMM solver.",
+        "Cascade control": "A channel without a filter, a curve, or a dead zone, on a controller with several channels.",
+        "Nonlinear control": "Gains and tuning specs of sliding-mode and extremum-seeking controllers.",
         "Kalman filters and observers": "Tuning specs for extended-state and disturbance observers, encoder tracking, and the exact differentiator. A Kalman filter's or an observer's spec, a KalmanNoise, ObserverPoles, or an ObserverGain, is an option too.",
     },
 }
@@ -543,6 +580,8 @@ def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
             problems.append(f"SUBLISTS names {', '.join(gone)}, which CATEGORIES does not place")
         if kind == "design" and (gone := sorted((MORE | set(PLAIN_NAMES)) - set(names))):
             problems.append(f"MORE or PLAIN_NAMES names {', '.join(gone)}, which is no design function")
+        if kind == "design" and (gone := sorted(set(TOPIC_HINTS) - {cat for cat, _ in CATEGORIES["design"]})):
+            problems.append(f"TOPIC_HINTS names {', '.join(gone)}, which is no topic")
         for cat, ns in CATEGORIES[kind]:
             for n in ns:
                 where[page_file(kind, n)] = cat
@@ -1822,7 +1861,8 @@ def nav_html(current: str, tree: list[Topic]) -> str:
     def link(page: str, text: str, title: str = "") -> str:
         cls = " ".join(k for k, has in (("title", page.startswith("block.")), ("on", page == marked)) if has)
         on = (f' class="{cls}"' if cls else "") + (' aria-current="page"' if page == marked else "")
-        plain = f" <i>{esc(PLAIN_NAMES[text])}</i>" if page.startswith("design.") and text in PLAIN_NAMES else ""
+        hint = PLAIN_NAMES.get(text) if page.startswith("design.") else TOPIC_HINTS.get(text) if page.startswith("topic.") else None
+        plain = f" <i>{esc(hint)}</i>" if hint else ""
         return f'<a href="{page}"{on}' + (f' title="{esc(title)}"' if title else "") + f">{esc(text)}{plain}</a>"
 
     def docs(heading: str, entries: list[tuple[str, str, str]]) -> str:
@@ -3067,6 +3107,8 @@ def doc_href(target: str, base: str = "", text: str = "") -> str:
     """The href of a link in a doc at @p base (a path from the repo root) to @p target: a doc the site writes is its page,
     a header linked by the name of an option or a spec it holds (@p text, `OperatingPoint`) is that type's page, and
     anything else in the repo is the file on GitHub."""
+    if target.startswith(SITE_URL):  # a page of this site, which GitHub's readers need the whole address of
+        return target.removeprefix(SITE_URL) or "index.html"
     if "://" in target or target.startswith(("#", "mailto:")):
         return target
     path, _, anchor = target.partition("#")
@@ -3227,7 +3269,7 @@ def counted(cat: str) -> str:
 
 def cards_of(titles: list[str]) -> str:
     """The topics @p titles as a grid of cards: each one's name, its note, and its count, a link to its page."""
-    return '<div class="cards">' + "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles) + "</div>"
+    return '<div class="cards">' + "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{md_inline(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles) + "</div>"
 
 
 def topic_cards() -> str:
@@ -3244,7 +3286,7 @@ def topic_intro(name: str) -> str:
         if not text.startswith("|"):
             return f"<p>{md_inline(' '.join(text.split()))}</p>"
         head, _, *rows = [[md_inline(c.strip()) for c in line.strip().strip("|").split("|")] for line in text.splitlines()]
-        return table(head, rows)
+        return table(head, rows, "choose" if len(head) == 2 else "choose three")  # its first column is a sentence, not a name
 
     return "".join(shown(p.strip()) for p in path.read_text(encoding="utf-8").split("\n\n") if p.strip()) if path.exists() else ""
 
@@ -3259,7 +3301,7 @@ def topic_example(name: str) -> str:
 
 def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
     """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
-    body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
+    body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{md_inline(GROUP_NOTES[group])}</p>']
     toc: list[tuple[str, str]] = []
     section("overview", "Overview", topic_intro(group), toc, body)  # under a heading, apart from the lede
     section("topics", "Topics", cards_of(dict(TOPIC_GROUPS)[group]), toc, body)
@@ -3352,7 +3394,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
 
     for group, titles in TOPIC_GROUPS:
         if len(titles) > 1:
-            add(group_file(group), group, "Topic", GROUP_NOTES[group])
+            add(group_file(group), group, "Topic", GROUP_NOTES[group].replace("`", ""))
     for t in tree:
         add(topic_file(t.title), t.title, "Topic", CATEGORY_NOTES[t.title])
     for kind in ("option", "spec"):  # the indexes of options and specs, and each of their categories

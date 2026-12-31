@@ -7,15 +7,20 @@
 
 /**
  * @file holds.hpp
- * @brief Names the parts a runtime holds beyond its gains, which its design's options switch on:
- *        `PIController<float, Holds::point>`.
+ * @brief Says in a controller's C++ type which optional features it has, for the rare place where you write
+ *        the type out yourself.
  *
- * A runtime's type says what it holds, so an option a design leaves out costs its runtime nothing. A
- * declaration deduces it (`PIController law{res}`, `Law<kRes, T>`), and one that cannot, such as the
- * return type of a function that designs at start-up, names the parts with `|`:
+ * Most code never needs this: `Law<kRes, float>` and `PIDController law{res}` get the type from the design.
+ *
+ * In a few places C++ needs the type written out, such as the return type of a function. There the type has
+ * to say which optional features the design uses, because a feature that is left out takes no memory. A plain
+ * PI is a `PIController<float>`, and one that works about an operating point is a
+ * `PIController<float, Holds::point>`:
  * @code
- * PIController<float, Holds::point> oven_law(const StepLog& log); // a PI about the step test's point
+ * // A PI tuned from a step test on an oven: it works about the power and the temperature that the test started from
+ * PIController<float, Holds::point> oven_law(const StepLog& log);
  * @endcode
+ * Join two features with `|`: `Holds::point | Holds::handover`.
  */
 
 #include "damp/backend.hpp"
@@ -24,16 +29,16 @@
 namespace damp {
 
 /**
- * @brief Lists the parts a runtime holds beyond its gains, each switched on by an option of its design;
- *        combine them with `|`.
+ * @brief Lists the optional features that a controller's or an estimator's type can name, each with the
+ *        design option that gives it.
  */
 enum class Holds : uint16_t {
-    none = 0,                    ///< The gains and the memory alone
-    point = 1U << 0,             ///< An operating point (an OperatingPoint option or a linearized plant): readings, references, and commands absolute, deviations inside
-    handover = 1U << 1,          ///< A Handover's fade, from the input applied after a track() to the law's own command
-    recursive_arrival = 1U << 2, ///< An MHE's arrival covariance, which the tick propagates (a RecursiveArrival)
-    start_covariance = 1U << 3,  ///< The P₀ that covariance starts from (an InitialCovariance), in place of P∞
-    innovation_gate = 1U << 4,   ///< An MHE's gate, and the covariance at the newest sample that it weighs each reading with (an InnovationGate)
+    none = 0,                    ///< No optional feature
+    point = 1U << 0,             ///< Works about an operating point, on absolute readings and commands (an OperatingPoint option, or a linearized plant)
+    handover = 1U << 1,          ///< Fades back to its own command after another source drove the actuator (a Handover)
+    recursive_arrival = 1U << 2, ///< An MHE that updates the covariance of its oldest state on every tick (a RecursiveArrival)
+    start_covariance = 1U << 3,  ///< An MHE that starts from a covariance you gave (an InitialCovariance)
+    innovation_gate = 1U << 4,   ///< An MHE that rejects an outlier reading (an InnovationGate)
 };
 
 namespace detail {

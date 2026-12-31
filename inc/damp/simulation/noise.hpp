@@ -7,7 +7,7 @@
 
 /**
  * @file noise.hpp
- * @brief Generates seeded random numbers that repeat on every toolchain, and reads an output map with noise.
+ * @brief Adds noise to simulated readings, from random numbers that are the same on every compiler for one seed.
  *
  * A law on the target reads its sensors through noise and a converter, not the plant's exact
  * state. A SIL that reads what the sensor reads checks the law's filtering and its margins too:

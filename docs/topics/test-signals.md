@@ -1,4 +1,4 @@
-A test signal excites a plant on purpose, for one of the measurements of [Identification and adaptation](topic.identification-and-adaptation.html). Each is a design, `design::step({…}, kTs)` and the like, deployed as a generator whose `step()` returns the next sample. The signal is about 0: add it to the command that holds the plant at its operating point, `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits, since a clipped command is not the one the measurement assumes.
+A test signal excites a plant on purpose, for one of the measurements of [System identification](topic.system-identification.html). Each is a design, `design::step({…}, kTs)` and the like, deployed as a generator whose `step()` returns the next sample. The signal is about 0: add it to the command that holds the plant at its operating point, `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits, since a clipped command is not the one the measurement assumes.
 
 | What you want to measure or do | Signal |
 | --- | --- |

@@ -75,8 +75,9 @@ concept redesigned_law = requires(typename law_dense<design_type<Design>, double
 /**
  * @brief Designs a law that designs itself again when its plant changes, by a function from the plant to the design.
  *
- * Makes a law adaptive: it calls @p design_at on the first plant, and the law that it deploys as calls it again
- * on each plant you give to `set_plant(plant)`. The new design is installed as `set_gains(res)` installs one, so
+ * Makes a controller that you can design again while it runs, for a plant that changes. You give the design as a
+ * function of the plant, @p design_at. It is called once on the first plant, and again on each plant you give to
+ * `set_plant(plant)`. The new design is installed as `set_gains(res)` installs one, so
  * the limits in force, the last command, the integrators, and a filter's estimate stay. A plant whose design
  * fails changes nothing, and the law runs on.
  *

@@ -1182,7 +1182,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
 } // namespace detail
 
 /**
- * @brief Runs the phase-locked loop of a `design::pll`, its type deduced from the input the design locks to.
+ * @brief Runs a phase-locked loop, which follows the phase and the frequency of a single-phase or a three-phase sine.
  *
  * `PLL pll{res.as<float>()}` is a `ThreePhasePLL`, a `SinglePhasePLL`, or a `DSOGIPLL`, as the design has
  * no input option, a `design::SinglePhase` or a `design::PositiveSequence`. Its gains are members, which
