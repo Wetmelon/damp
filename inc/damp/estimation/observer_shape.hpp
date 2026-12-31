@@ -7,17 +7,17 @@
 
 /**
  * @file observer_shape.hpp
- * @brief Names the sizes of a linear filter, as one value:
- *        `KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>`.
+ * @brief Gives the sizes of a Kalman filter or an observer in its C++ type, for the rare place where you write
+ *        the type out yourself: `KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>`.
  *
- * A design call fills the shape of its `design::ObserverResult` from the plant and the options, and
- * `KalmanFilter kf{res}`, `FixedGainObserver obs{res}`, and `Law<kRes, T>` deduce it. A type
- * written out names each size it sets, and leaves out the rest:
+ * Most code never needs this. A design call works the sizes out from the plant and the options, and
+ * `Law<kRes, T>`, `KalmanFilter kf{res}`, and `FixedGainObserver obs{res}` take them from its result. Where
+ * you write the type out, name each size that is not 0:
  * @code
  * FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float> obs{}; // assigned a design at start-up
  * @endcode
- * `runtime_t<decltype(res), float>` names the same runtime from a result's type, with no shape
- * written out.
+ * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
+ * with no size written out.
  */
 
 #include "damp/backend.hpp"
@@ -26,8 +26,7 @@
 namespace damp {
 
 /**
- * @brief Names the sizes of a linear filter: the shape of a `design::ObserverResult` and of the
- *        `KalmanFilter` or `FixedGainObserver` that runs it.
+ * @brief Lists the sizes of a Kalman filter or an observer: its states, inputs, readings, and disturbances.
  *
  * The sizes are the filter model's: `nx` counts the plant's states, its delay states, and the
  * disturbance states, and `nu` the plant's inputs, then a MeasuredDisturbance's. Each field is named

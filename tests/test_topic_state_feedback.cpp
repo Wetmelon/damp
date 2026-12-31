@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "State feedback (MIMO)": tools/gen_site.py shows the
+// The example on the site's page of the topic "State feedback": tools/gen_site.py shows the
 // lines between the markers, and the checks after them hold what its comments say.
 
 #include "damp/control.hpp"
@@ -51,7 +51,7 @@ ColVec<2, float> heater_tick(const ColVec<2, float>& y_ref, const ColVec<2, floa
 
 } // namespace
 
-TEST_CASE("Topic example: state feedback (MIMO)") {
+TEST_CASE("Topic example: state feedback") {
     static_assert(kRes.success);
     static_assert(kRes.is_stable());
 

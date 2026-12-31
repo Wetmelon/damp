@@ -1,10 +1,10 @@
 # Find a tool
 
-Start from the task, or from the name you know. On the site, the search box finds both.
+Start from the task, or from the name you know. The search box finds both.
 
 ## I want to…
 
-One table per topic, in the order of the site's sidebar. The page of each design has its options and its limits. Start by copying an example folder: its SIL calls the same tick as its sketch.
+One table for each topic. The page of each design has its options and its limits. Start by copying an example folder: its SIL calls the same tick as its sketch.
 
 ### LTI models
 
@@ -35,39 +35,26 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Goal | Use | Example |
 | --- | --- | --- |
 | Enforce actuator, output, or state limits | `design::ActuatorLimits` on any law's design. For outputs and states, `design::mpc` with `design::OutputLimits` or `design::StateLimits` | [`heater_lqg/`](../examples/control/heater_lqg/), [`heater_mpc/`](../examples/control/heater_mpc/) |
-| Schedule the gains on a measured variable (gain scheduling, LPV, a speed-dependent loop) | `design::schedule` → `Law<kTable, float>`, `set_schedule(p)` before each tick | [`scheduled_speed/`](../examples/control/scheduled_speed/) |
-| Change a law with its plant while it runs, from an identified model or parameters (adaptive control, self-tuning regulator, online redesign) | `design::adaptive(plant, design_at)` → `Law<kLoop, float>`, `set_plant(plant)` | [`test_adaptive.cpp`](../tests/test_adaptive.cpp) |
 | Account for the time from a reading to its command reaching the plant (a computation, PWM, or bus delay, latency) | `design::InputDelay` on the design, `design::InputDelay{kTs}` in a PWM interrupt | [`test_delay_design.cpp`](../tests/test_delay_design.cpp) |
-| Check a law's gain, phase, and delay margins and its peak sensitivity on its plant | `design::loop_margins` | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
-| Fail the build when a design loses its margins | `design::Require` on the design | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
-| Review a product's gains: a record of each deployed law's gains, limits, poles, and margins | `analysis::write_report`, with `analysis::matches_golden` against the committed copy: [guide](guide.md#a-design-report-for-review) | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
-| Log a checksum of the deployed gains at boot | `law_crc<float>(kRes)` | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
 | Clamp a vector channel by channel (a saturation), or read a law's limits | `Bounds`, `saturate(x)`, and `contains(x)` | [`bounds.hpp`](../inc/damp/toolbox/bounds.hpp) |
 
-### Classical SISO
+### Single-loop control
 
 | Goal | Use | Example |
 | --- | --- | --- |
 | Tune and run a PID loop (PID tuning, proportional-integral-derivative) from a step test, a relay test, or a model | `design::pid` → `PIDController`. The rule is `SIMC` or `AMIGO` on an `FOPDT`, `LoopShape` on an `Ultimate`, and `LoopShape`, `PolePlacement`, or `Poles` on a plant | [`pid/`](../examples/control/pid/) |
-| Smooth the setpoint ahead of a law (a prefilter, a setpoint filter, a reference filter, less overshoot on a step) | `design::prefilter(law, filter)` → `Law<kLoop, float>` | [`test_prefilter.cpp`](../tests/test_prefilter.cpp) |
-| Give each input or reference of a MIMO law its own filter, notch, dead zone, or valve curve (per-axis filters, one part per channel) | `design::per_channel(a, b)`, with `design::Through{}` for a channel that takes none, in the filter's place on `design::series` and `design::prefilter`, and in the curve's or the dead zone's on `design::actuator_map` | [`test_per_channel.cpp`](../tests/test_per_channel.cpp) |
-| Put a notch, a low-pass, or a lead on a law's command, ahead of the actuator's limits (a torque filter, a mechanical resonance, an output filter with anti-windup) | `design::series(law, filter, ActuatorLimits{…})` → `Law<kDrive, float>` | [`test_series.cpp`](../tests/test_series.cpp) |
-| Add a disturbance observer, a repetitive controller, or a resonant term to a PID or an LQ law, behind one clamp (parallel controllers with anti-windup) | `design::augment(law, terms..., ActuatorLimits{…})` → `Law<kDrive, float>` | [`test_sum.cpp`](../tests/test_sum.cpp) |
-| Add a feedforward of the setpoint to a PID or an LQ law, a static gain or a filter (feedforward plus feedback, a faster step), behind one clamp | `design::feedforward(law, 1.0 / kPlantGain, ActuatorLimits{…})` → `Law<kDrive, float>`, with a `Matrix` as the gain on an LQ law with several inputs or references | [`test_sum.cpp`](../tests/test_sum.cpp) |
-| Invert a valve's or another actuator's dead zone and gain curve after a law (deadband compensation, linearize an actuator, a flow-to-current table), with the limits and the anti-windup in the actuator's unit | `design::actuator_map(law, ActuatorCurve{…}, DeadZone{…}, ActuatorLimits{…})` → `Law<kValve, float>` | [`proportional_valve/`](../examples/control/proportional_valve/) |
 | Weight the setpoint in a PID: two degrees of freedom (2DOF), setpoint weighting, no derivative kick | `design::SetpointWeights` on `design::pid` | [`test_pid_design.cpp`](../tests/test_pid_design.cpp) |
-| Keep an integral from winding up behind a clamp, on a PID, a PR, or an LQI (integral windup, anti-windup, back calculation) | `design::ActuatorLimits` alone, or with `design::AntiWindup` to unwind by back-calculation. `design::IntegralLimits` bounds the integral's share of the command (integrator limits) | [`test_topic_classical_siso.cpp`](../tests/test_topic_classical_siso.cpp) |
+| Keep an integral from winding up behind a clamp, on a PID, a PR, or an LQI (integral windup, anti-windup, back calculation) | `design::ActuatorLimits` alone, or with `design::AntiWindup` to unwind by back-calculation. `design::IntegralLimits` bounds the integral's share of the command (integrator limits) | [`test_topic_single_loop_control.cpp`](../tests/test_topic_single_loop_control.cpp) |
 | Account for a filter on the reading in a loop's tuning (a low-pass ahead of the loop, its phase lag, an anti-alias RC) | `design::MeasurementFilter` on `design::pid`, `lead`, `lag`, `lead_lag`, or `smith_predictor` | [`test_measurement_filter.cpp`](../tests/test_measurement_filter.cpp) |
 | Shape a loop with a lead or a lag compensator, crossing at a frequency (loop shaping) | `design::lead`, `design::lag`, or `design::lead_lag` → `LeadLagController` | [`test_lead_lag.cpp`](../tests/test_lead_lag.cpp) |
 | Track a sine reference or reject a grid harmonic (grid current, stationary frame, proportional-resonant) | `design::pr` → `PRController`, with `design::Harmonics{1, 5, 7}` for more than one | [`test_pr.cpp`](../tests/test_pr.cpp) |
 | Reject a periodic disturbance and all its harmonics (repetitive control) | `design::repetitive` → `RepetitiveController`, added to the loop's own law | [`test_repetitive.cpp`](../tests/test_repetitive.cpp) |
 | Control a loop with a long dead time (deadtime, transport delay, Smith predictor) | `design::smith_predictor` → `SmithPredictor`, on a stable plant | [`test_smith_predictor.cpp`](../tests/test_smith_predictor.cpp) |
 | Run a SISO loop with ADRC (ESO + state feedback) | `design::adrc` → `ADRC` | [`adrc/`](../examples/control/adrc/) |
-| Run an outer loop around an inner loop, of any kind and any number of inputs (cascade control, nested loops, multirate, a speed loop around a current loop) | `design::cascade(outer, close_loop(plant, inner, InnerTicks{10}))` → `Law<kDrive, float>` | [`test_cascade.cpp`](../tests/test_cascade.cpp) |
 | Switch one actuator between a normal law, a test, and a backup without a bump | `SwitchedController` | [`test_composition.cpp`](../tests/test_composition.cpp) |
 | Control a motor's current (FOC) | `motor::current_loop_pi` → `motor::FOController`, in `damp/motor/foc.hpp`, which `control.hpp` leaves out | [`foc/`](../examples/motor/foc/) |
 
-### State feedback (MIMO)
+### State feedback
 
 | Goal | Use | Example |
 | --- | --- | --- |
@@ -81,10 +68,8 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Feed forward a previewed output reference (stable inversion of the zero dynamics) | `design::output_inverse` → `OutputInverse`, for a law's `x_ref` and `u_ref` | [`trajectory_feedforward/`](../examples/control/trajectory_feedforward/) |
 | Feed forward a measured load | `design::state_feedback` or `design::mpc` with a `MeasuredDisturbance` | [`test_measured_disturbance.cpp`](../tests/test_measured_disturbance.cpp) |
 | Limit the setpoint a gain's outer terms ask of one state (a balancer's lean) | `design::state_feedback` with a `StateLimits`, and an `IntegralLimits` for the integral's share of it: [lq_state_limits.md](lq_state_limits.md) | [`test_lq_state_limits.cpp`](../tests/test_lq_state_limits.cpp) |
-| Check that an inner loop is fast enough for its outer loop (bandwidth ratio, time-scale separation) | `design::cascade(outer, inner_loop, design::Separation{.min_ratio = 5})` | [`servo_cascade/`](../examples/control/servo_cascade/) |
-| Design an outer loop on a closed inner loop (cascade design) | `design::close_loop`, the plant of the outer design | [`servo_cascade/`](../examples/control/servo_cascade/) |
 
-### MPC
+### Model predictive control
 
 | Goal | Use | Example |
 | --- | --- | --- |
@@ -102,13 +87,46 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Solve a linear program (LP), or a QP whose Hessian is singular | `design::solve_qp_admm`, with `H = 0` for an LP | [`test_qp_solvers.cpp`](../tests/test_qp_solvers.cpp) |
 | Solve a QP with integer variables (mixed-integer, MIQP) | `design::solve_miqp` | [`test_qp_solvers.cpp`](../tests/test_qp_solvers.cpp) |
 
-### Nonlinear
+### Cascade control
 
 | Goal | Use | Example |
 | --- | --- | --- |
-| Reject a bounded disturbance on a plant you model poorly (sliding mode) | `design::smc` → `SMCController`, or `design::stsmc` → `STSMCController` for a continuous command | [`test_topic_nonlinear.cpp`](../tests/test_topic_nonlinear.cpp) |
+| Run an outer loop around an inner loop, of any kind and any number of inputs (cascade control, nested loops, multirate, a speed loop around a current loop) | `design::cascade(outer, close_loop(plant, inner, InnerTicks{10}))` → `Law<kDrive, float>` | [`test_cascade.cpp`](../tests/test_cascade.cpp) |
+| Design an outer loop on a closed inner loop (cascade design) | `design::close_loop`, the plant of the outer design | [`servo_cascade/`](../examples/control/servo_cascade/) |
+| Check that an inner loop is fast enough for its outer loop (bandwidth ratio, time-scale separation) | `design::cascade(outer, inner_loop, design::Separation{.min_ratio = 5})` | [`servo_cascade/`](../examples/control/servo_cascade/) |
+| Smooth the setpoint ahead of a law (a prefilter, a setpoint filter, a reference filter, less overshoot on a step) | `design::prefilter(law, filter)` → `Law<kLoop, float>` | [`test_prefilter.cpp`](../tests/test_prefilter.cpp) |
+| Put a notch, a low-pass, or a lead on a law's command, ahead of the actuator's limits (a torque filter, a mechanical resonance, an output filter with anti-windup) | `design::series(law, filter, ActuatorLimits{…})` → `Law<kDrive, float>` | [`test_series.cpp`](../tests/test_series.cpp) |
+| Add a disturbance observer, a repetitive controller, or a resonant term to a PID or an LQ law, behind one clamp (parallel controllers with anti-windup) | `design::augment(law, terms..., ActuatorLimits{…})` → `Law<kDrive, float>` | [`test_sum.cpp`](../tests/test_sum.cpp) |
+| Add a feedforward of the setpoint to a PID or an LQ law, a static gain or a filter (feedforward plus feedback, a faster step), behind one clamp | `design::feedforward(law, 1.0 / kPlantGain, ActuatorLimits{…})` → `Law<kDrive, float>`, with a `Matrix` as the gain on an LQ law with several inputs or references | [`test_sum.cpp`](../tests/test_sum.cpp) |
+| Invert a valve's or another actuator's dead zone and gain curve after a law (deadband compensation, linearize an actuator, a flow-to-current table), with the limits and the anti-windup in the actuator's unit | `design::actuator_map(law, ActuatorCurve{…}, DeadZone{…}, ActuatorLimits{…})` → `Law<kValve, float>` | [`proportional_valve/`](../examples/control/proportional_valve/) |
+| Give each input or reference of a MIMO law its own filter, notch, dead zone, or valve curve (per-axis filters, one part per channel) | `design::per_channel(a, b)`, with `design::Through{}` for a channel that takes none, in the filter's place on `design::series` and `design::prefilter`, and in the curve's or the dead zone's on `design::actuator_map` | [`test_per_channel.cpp`](../tests/test_per_channel.cpp) |
+
+### Adaptive control
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Schedule the gains on a measured variable (gain scheduling, LPV, a speed-dependent loop) | `design::schedule` → `Law<kTable, float>`, `set_schedule(p)` before each tick | [`scheduled_speed/`](../examples/control/scheduled_speed/) |
+| Change a law with its plant while it runs, from an identified model or parameters (adaptive control, self-tuning regulator, online redesign) | `design::adaptive(plant, design_at)` → `Law<kLoop, float>`, `set_plant(plant)` | [`test_adaptive.cpp`](../tests/test_adaptive.cpp) |
+| Estimate the masses, frictions, and other physical parameters of a plant while its loop runs (grey-box identification, online parameter estimation, joint state and parameter estimation), and design its law again on them | `design::parameter_estimator(model, nominal, Ts, noise, opts...)` → `Law<kFit, float>`, its `parameters()` to `set_plant(plant)` of a `design::adaptive` law on the same model function, when an `AdaptationGate` allows it. An `InputDisturbance` among the options keeps a load out of the parameters | [`adaptive_cart/`](../examples/control/adaptive_cart/) |
+| Estimate an axis's inertia and viscous friction, or a first-order plant's time constant, online | `design::first_order_plant_estimator` → `FirstOrderPlantEstimator` | [`fo_plant_inertia/`](../examples/estimation/fo_plant_inertia/) |
+| Tell when the plant has moved from its model, and gate an update of its parameters (adaptation): one that is confident, has settled, and is worth a new design | `design::parameter_drift_monitor` → `ParameterDriftMonitor`, and an `AdaptationGate{AdaptationGateSpec{…}}` | [`test_parameter_estimation.cpp`](../tests/test_parameter_estimation.cpp) |
+
+### Stability margins
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Check a law's gain, phase, and delay margins and its peak sensitivity on its plant | `design::loop_margins` | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
+| Fail the build when a design loses its margins | `design::Require` on the design | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
+| Review a product's gains: a record of each deployed law's gains, limits, poles, and margins | `analysis::write_report`, with `analysis::matches_golden` against the committed copy: [guide](guide.md#a-design-report-for-review) | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
+| Log a checksum of the deployed gains at boot | `law_crc<float>(kRes)` | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
+
+### Nonlinear control
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Reject a bounded disturbance on a plant you model poorly (sliding mode) | `design::smc` → `SMCController`, or `design::stsmc` → `STSMCController` for a continuous command | [`test_topic_nonlinear_control.cpp`](../tests/test_topic_nonlinear_control.cpp) |
 | Find the input that maximizes or minimizes a measured quantity (MPPT, efficiency) | `design::esc` → `ExtremumSeekingController`, or `design::esc_mppt` for a maximum power point | [`test_esc.cpp`](../tests/test_esc.cpp) |
-| Keep a command inside coupled limits or a safe set (safety filter, projection, control barrier function) | `ActionGovernor` after the law, with rows from `cbf_relative_degree_1` or `cbf_relative_degree_2`; `project_affine` is one projection | [`test_topic_nonlinear.cpp`](../tests/test_topic_nonlinear.cpp) |
+| Keep a command inside coupled limits or a safe set (safety filter, projection, control barrier function) | `ActionGovernor` after the law, with rows from `cbf_relative_degree_1` or `cbf_relative_degree_2`; `project_affine` is one projection | [`test_topic_nonlinear_control.cpp`](../tests/test_topic_nonlinear_control.cpp) |
 
 ### Kalman filters and observers
 
@@ -185,7 +203,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Measure one frequency | `Goertzel` | [`spectral.hpp`](../inc/damp/filters/spectral.hpp) |
 | Measure a signal's harmonics and THD | `HarmonicAnalyzer` | [`spectral.hpp`](../inc/damp/filters/spectral.hpp) |
 
-### Identification and adaptation
+### System identification
 
 | Goal | Use | Example |
 | --- | --- | --- |
@@ -194,10 +212,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Measure a plant's frequency response on the target (a Bode plot measured, a sine sweep), and notch a resonance | `design::stepped_sine` → `SteppedSine`, and `design::frequency_response_estimator` → `FrequencyResponseEstimator` on the same spec; then `design::extract_modes` and `design::notch` | [`resonance_notch/`](../examples/estimation/resonance_notch/) |
 | Find the resonances, anti-resonances, or margins of a measured frequency response, or measure a running loop's open loop | `design::extract_modes`, `design::extract_valleys`, and `design::margins_from_frf`, on a `FrequencyResponseEstimator`'s `table()` | [`resonance_notch/`](../examples/estimation/resonance_notch/) |
 | Identify plant parameters online (system identification, parameter estimation, recursive least squares) | `design::rls` → `RLS`, with derivatives from `design::state_variable_filter` → `StateVariableFilter` | [`test_parameter_estimation.cpp`](../tests/test_parameter_estimation.cpp) |
-| Estimate an axis's inertia and viscous friction, or a first-order plant's time constant, online | `design::first_order_plant_estimator` → `FirstOrderPlantEstimator` | [`fo_plant_inertia/`](../examples/estimation/fo_plant_inertia/) |
-| Estimate the masses, frictions, and other physical parameters of a plant while its loop runs (grey-box identification, online parameter estimation, joint state and parameter estimation), and design its law again on them | `design::parameter_estimator(model, nominal, Ts, noise, opts...)` → `Law<kFit, float>`, its `parameters()` to `set_plant(plant)` of a `design::adaptive` law on the same model function, when an `AdaptationGate` allows it. An `InputDisturbance` among the options keeps a load out of the parameters | [`adaptive_cart/`](../examples/control/adaptive_cart/) |
 | Estimate a parameter of a nonlinear model with its state, online | `ExtendedKalmanFilter`, with the parameter as a state: its row of `f` is 0, and its walk goes in `.Q` | [`joint_inertia/`](../examples/estimation/joint_inertia/) |
-| Tell when the plant has moved from its model, and gate an update of its parameters (adaptation): one that is confident, has settled, and is worth a new design | `design::parameter_drift_monitor` → `ParameterDriftMonitor`, and an `AdaptationGate{AdaptationGateSpec{…}}` | [`test_parameter_estimation.cpp`](../tests/test_parameter_estimation.cpp) |
 | Fit a friction model (Coulomb, Stribeck, and viscous friction) to steady speeds, and feed it forward | `design::fit_friction`, then `stribeck_force(params, v)`; `LuGre` is the dynamic model | [`test_friction_identification.cpp`](../tests/test_friction_identification.cpp) |
 
 ### Test signals

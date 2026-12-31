@@ -206,7 +206,7 @@ tbody tr:nth-child(even){background:var(--stripe)}
 :is(td,.rows summary .s) code{background:var(--steel)}  /* a chip of --soft would vanish in a panel */
 td>p{margin:0}td>p+p{margin-top:8px}
 .stack{table-layout:fixed}
-.stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}.stack.errs th:nth-child(2){width:30%}
+.stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}.stack.errs th:nth-child(2){width:30%}.stack.choose th:first-child{width:46%}.stack.choose.three th:first-child{width:38%}
 .stack td:first-child code,.stack td:is([data-l=Type],[data-l="Taken by"]) code{background:none;padding:0}  /* a column of code needs no chips: they mark code in prose */
 .stack td:first-child code{font-weight:600;font-size:14.5px;color:var(--ink)}
 .full td:first-child code{background:none;padding:0;font-weight:600;font-size:14px;color:var(--ink);white-space:nowrap}  /* the full lists: a name is never broken */

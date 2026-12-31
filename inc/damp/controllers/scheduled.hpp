@@ -48,8 +48,8 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * @brief Designs a table of designs over one scheduling variable, one at each grid point, for a law
  *        that interpolates their gains, or for an MPC switches between them.
  *
- * Builds a table of designs over one scheduling variable, one per grid point, which a law
- * interpolates between as the variable moves, such as a motor's loop whose plant moves with speed.
+ * Designs a gain schedule: one design at each of several values of a variable you measure, such as a
+ * motor's speed, with the gains interpolated between them as it moves.
  * It calls @p design_fn at each point and checks every design, so a table
  * that deploys is one whose every point succeeded.
  *
@@ -175,8 +175,8 @@ struct NoActivePoint {};
 } // namespace detail
 
 /**
- * @brief Runs a table of designs over one scheduling variable, its gains interpolated between grid
- *        points as the variable moves, or for an MPC the nearest point's design switched to.
+ * @brief Runs a gain schedule: interpolates the gains as the variable you measure moves, or for an MPC
+ *        switches to the nearest design.
  *
  * Deploy a table of `design::schedule` as `Law<kTable, T>`, and before each tick give it the
  * scheduling variable with `set_schedule(p)`: the gains are a share of the way between the two grid

@@ -7,17 +7,17 @@
 
 /**
  * @file mpc_shape.hpp
- * @brief Names the sizes of an MPC and the parts it holds, as one value:
+ * @brief Gives the sizes of an MPC in its C++ type, for the rare place where you write the type out yourself:
  *        `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>`.
  *
- * A design call fills the shape of its `design::MPCResult` from the plant, the horizons, and the
- * options, and `MPC law{res}` and `Law<kRes, T>` deduce it. A type written out names each size it
- * sets, and leaves out the rest:
+ * Most code never needs this. A design call works the sizes out from the plant, the horizons, and the
+ * options, and `Law<kRes, T>` and `MPC law{res}` take them from its result. Where you write the type out,
+ * name each size that is not 0:
  * @code
  * MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 15, .nc = 5, .nz = 1}, float> law{}; // assigned a design at start-up
  * @endcode
- * `runtime_t<decltype(res), float>` names the same runtime from a result's type, with no shape
- * written out.
+ * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
+ * with no size written out.
  */
 
 #include "damp/backend.hpp"
@@ -27,8 +27,8 @@
 namespace damp {
 
 /**
- * @brief Names the sizes of an MPC and what it holds beyond its QP: the shape of a
- *        `design::MPCResult`, of its QP (`design::MPCArtifacts`), and of the `MPC` that runs it.
+ * @brief Lists the sizes of an MPC, such as its states, inputs, horizons, and limited outputs, and its
+ *        optional features.
  *
  * Each field is named where it is written, and a field left out is the design's without the option
  * that sets it: `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nyc = 1}, float>`

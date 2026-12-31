@@ -139,7 +139,7 @@ inline constexpr auto feedforward_gain = damp::as<T>(Res.gain);
 } // namespace detail
 
 /**
- * @brief Runs a law and a gain from its references to its commands, behind their limits, as `design::feedforward` designs them with a matrix.
+ * @brief Runs a controller and a feedforward from its references to its commands, inside the limits of the actuators.
  *
  * Call it as you call the law: `step(r, …)` with the arguments of the law's own `step`, `step(r, x)` on an LQI and
  * `step(r, y)` on an LQG.

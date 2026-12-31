@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Matrices and matrix operations": tools/gen_site.py shows
+// The example on the site's page of the topic "Matrices": tools/gen_site.py shows
 // the lines between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
@@ -45,7 +45,7 @@ ColVec<2, float> free_response(const ColVec<2, float>& x) {
 
 } // namespace
 
-TEST_CASE("Topic example: matrices and matrix operations") {
+TEST_CASE("Topic example: matrices") {
     static_assert(Ai.rows() == 3 && Ai.cols() == 3 && Bi.rows() == 3);
     CHECK(Ai(2, 0) == 1.0);
     CHECK(Ai(1, 1) == -0.8);

@@ -1,34 +1,17 @@
-Every design returns a result, and every result deploys as a [`Law`](runtime.Law.html). `Law<kRes, T>` of a `constexpr` design holds the gains and the limits as constants of its type: they go in flash, the law's RAM is its memory alone (an integral, the last command, an estimate), and each matrix product skips the gain's zeros. A design that failed does not compile where its law is declared. `Law<kRes, T>::Tunable` is the same law with the gains and the limits as members, which `set_gains` and `set_limits` retune on the design's structure, for a tuning menu.
+Every design function returns a result: the gains, the limits, and whether the design worked. [`Law`](runtime.Law.html) turns that result into the object your firmware ticks. There are three kinds, and they differ in where the gains are:
 
-A design made at start-up, from a value read at boot, deploys as `Law<kRes, T>::Dense`, the family's runtime on dense members (a `PIDController`, a `StateFeedback`, a `FixedGainObserver`), as does a member that a redesign assigns. A declaration deduces the runtime's type; one that cannot, such as the return type of a function that designs at start-up, names what the runtime holds beyond its gains with [`Holds`](block.holds.html): `PIController<float, Holds::point>` for a PI about an operating point.
-
-A limit is a [`Bounds`](block.bounds.html), a closed interval per channel, `.lower` and `.upper`. The limits come from the design's options (`ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`), and a law that holds them as members takes the same options at run time: `law.set_limits(design::ActuatorLimits{.upper = 0.8f})` changes that limit, keeps the others, and refuses one that is not a box (false, nothing changed). `actuator_limits()` returns the limit in force as the option, and so does a getter for each other kind.
-
-The tick returns a command inside the limits, and the law's memory holds against the clamp, so the integral does not wind up. A clamp the law cannot see, such as a driver's current limit, goes back to it with `back_calculate(u_sat)`.
-
-A law's robustness is measured on its plant: [`design::loop_margins`](design.loop_margins.html) closes the loop the firmware runs, the plant sampled at the law's period with the design's delays, and reads the gain, phase, and delay margins, the peak sensitivity Ms, and the disk margin at each plant input, on a step test's `FOPDT` too, its dead time exact. A design given a [`Require`](option.Require.html) computes the same margins and fails with `margins_not_met` where its loop misses one, so `static_assert(kRes)` fails the build where a retune or a new plant erodes them.
-
-[`design::cascade`](design.cascade.html) runs an outer law around an inner one, each of any kind and any number of inputs, as one `Law`: the outer law's commands are the inner law's references. Design the outer law on the closed inner loop that [`design::close_loop`](design.close_loop.html) returns, and give the cascade that loop. It runs each law at its period, and while the inner law is on a limit, on its command or on a state or an output, the outer law holds where the inner loop is, so neither winds up. A [`Separation`](option.Separation.html) refuses a cascade whose inner loop is not some times faster than its outer one.
-
-[`design::prefilter`](design.prefilter.html) puts a filter on a law's reference, and the two deploy as one `Law` with the contract of any law. The filter is outside the feedback loop, so it shapes the answer to a setpoint and leaves the margins and the answer to a load as they are.
-
-[`design::adaptive`](design.adaptive.html) takes your design as a function of the plant, and its law makes the design again when you call `set_plant(plant)`, with a model linearized or identified at run time. The limits in force, the last command, and the estimates stay, and a plant whose design fails changes nothing. For a plant that changes with a variable you measure, [`design::schedule`](design.schedule.html) makes the designs ahead.
-
-[`design::series`](design.series.html) puts a filter on a law's command, such as a notch at a resonance of the plant, and the actuator's limits after it. The law is held against that clamp through the filter, so it does not wind up. Behind a filter that rings, a low-pass with a Q above 1, give the law a tracking time of `Q/(π·f_c)` or more, or none. Give the `ActuatorLimits` to `design::series` and not to the law: the plant gets the filter's output. This filter is inside the feedback loop, so tune the law with it, as a `MeasurementFilter` of `design::pid`.
-
-[`design::augment`](design.augment.html) adds controllers that run beside a law to its command, a disturbance observer, a repetitive controller, or a PR at a harmonic, and clamps the sum. Each part is told of its own share of what the clamp cut off, so none winds up. Give the `ActuatorLimits` to `design::augment` and not to the parts. The terms are in the feedback loop, so its margins are not the law's own: `design::loop_margins` measures them, for every term but a repetitive controller.
-
-[`design::feedforward`](design.feedforward.html) adds a gain on the reference, or a filter of it, to a law's command, and clamps the sum. A step of the reference then moves the actuator at once, and the law's margins and its answer to a disturbance stay its own. Give the `ActuatorLimits` to `design::feedforward` and not to the law.
-
-[`design::actuator_map`](design.actuator_map.html) goes last, where the actuator has a dead zone or a gain that varies over its range. The law asks in its own unit, such as a flow, and the tick returns the actuator's command, such as a coil current. The limits are the actuator's, in its own unit, and the law is told what the actuator gives there, so its integral holds. The [proportional valve example](https://github.com/Wetmelon/damp/tree/main/examples/control/proportional_valve) moves a hydraulic cylinder this way.
-
-On a law with several commands or references, [`design::per_channel`](design.per_channel.html) lists one part for each: a filter per command for `design::series`, one per reference for `design::prefilter`, and a curve or a dead zone per command for `design::actuator_map`. `design::Through{}` leaves a channel as it is, and costs nothing. `design::feedforward` takes a matrix there, a row for each command and a column for each reference. Each command is clamped on its own, and the law is told of all of them at once.
-
-| On a law with | One channel | Several |
+| What you want | What to write | Where the gains are |
 | --- | --- | --- |
-| `design::series` | `series(law, notch, limits)` | `series(law, per_channel(notch, Through{}), limits)` |
-| `design::prefilter` | `prefilter(law, smooth)` | `prefilter(law, per_channel(smooth, smooth))` |
-| `design::actuator_map` | `actuator_map(law, curve, zone, limits)` | `actuator_map(law, per_channel(curve, curve), per_channel(zone, Through{}), limits)` |
-| `design::feedforward` | `feedforward(law, 2.0, limits)` | `feedforward(law, Matrix{{2.0, 0.0}, {0.1, 1.5}}, limits)` |
+| Gains that are fixed when you compile | `Law<kRes, float>` | In flash. A design that failed does not compile |
+| Gains and limits to tune while it runs | `Law<kRes, float>::Tunable` | In RAM, changed with `set_gains` and `set_limits` |
+| A design made on the target, such as from a value read at boot | `Law<kRes, float>::Dense` | In RAM, assigned from the design's result |
 
-The [concepts](block.concepts-laws-and-estimators.html) name the shapes the runtimes follow, for code written once for any law: `SisoController` is `step(r, y)`, `SisoLaw` the whole contract of a single-loop law (limits, `track`, `last_command`, and `valid`), and `HoldsLimits` a law whose limits are set at run time. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.
+With fixed gains, the only RAM is the law's own memory, such as an integral, the last command, or an estimate, and a zero in a gain matrix costs nothing.
+
+A limit is an option of the design, such as `ActuatorLimits{.lower = -10.0, .upper = 10.0}`. The command never leaves it, and the integral does not wind up against it. If something after the law cuts the command further, such as a driver's current limit, tell the law what the plant got with `back_calculate(u_sat)`.
+
+To change a limit while the law runs, give a `::Tunable` or a `::Dense` law the same option: `law.set_limits(design::ActuatorLimits{.lower = -5.0f, .upper = 5.0f})`. Its other limits stay as they are. A limit that makes no sense, such as a lower end above the upper one, returns false and changes nothing. `actuator_limits()` reads the limit in force. It is a [`Bounds`](block.bounds.html): a lower and an upper end for each channel.
+
+[Cascade control](topic.cascade-control.html) covers what goes around a law and runs with it as one `Law`, [Adaptive control](topic.adaptive-control.html) the laws whose gains move while they run, and [Stability margins](topic.stability-margins.html) how far a loop is from its limit.
+
+Two pages are for writing C++ types yourself, which most programs never do. [`Holds`](block.holds.html) is for a function that returns a controller, and the [concepts](block.concepts-laws-and-estimators.html) are for code of yours that takes any controller: `SisoController` has `step(r, y)`, `SisoLaw` adds the limits, `track`, `last_command`, and `valid`, and `HoldsLimits` is a law whose limits change while it runs. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.

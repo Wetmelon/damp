@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Identification and adaptation": tools/gen_site.py shows
+// The example on the site's page of the topic "System identification": tools/gen_site.py shows
 // the lines between the markers, and the checks after them hold what its comments say.
 
 #include <algorithm>
@@ -82,7 +82,7 @@ struct Heater {
 
 } // namespace
 
-TEST_CASE("Topic example: identification and adaptation") {
+TEST_CASE("Topic example: system identification") {
     Heater heater;
     double y = heater.y;
     for (size_t i = 0; i < kRecord; ++i) {

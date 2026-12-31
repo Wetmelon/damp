@@ -7,7 +7,7 @@
 
 /**
  * @file bounds.hpp
- * @brief Holds the closed-interval limits of a state, output, or input vector, one interval per channel.
+ * @brief Gives a lower and an upper limit for each entry of a vector.
  *
  * Every limit in the library has the same shape: a closed interval
  * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A set of state limits is a

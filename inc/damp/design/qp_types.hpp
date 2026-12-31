@@ -8,8 +8,8 @@
 
 /**
  * @file qp_types.hpp
- * @brief Holds what a QP is given and answers with: its status, its results, its two-sided rows, and
- *        the bound of a row without a limit.
+ * @brief Defines the status and the result of a QP solve, and its constraints with a lower and an upper
+ *        limit.
  *
  * The one-shot solves (`design::solve_qp` and its siblings), the solvers an `MPC` or an `MHE` runs
  * on each tick (`ActiveSetSolver`, `WarmStartActiveSetSolver`, `AdmmSolver`, and

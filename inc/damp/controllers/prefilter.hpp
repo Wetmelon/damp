@@ -96,7 +96,7 @@ constexpr DesignStatus reference_filter_status(const FilterDesign& filter, T Ts)
 /**
  * @brief Designs a law whose reference goes through a filter first.
  *
- * It puts a filter on a law's reference, so that a step of the setpoint reaches the law smoothed. The
+ * Puts a filter on a law's reference, so that a step of the setpoint reaches the law smoothed. The
  * filter is outside the feedback loop: the law answers a disturbance as it does alone, and its
  * margins stay the ones of its own design. Use it to take the overshoot off a step of the
  * reference, or to keep the step from driving the command into its limit, without a slower loop.

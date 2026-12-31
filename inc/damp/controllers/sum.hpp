@@ -531,7 +531,7 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
 } // namespace detail
 
 /**
- * @brief Runs a law and the terms added to its command, behind one clamp, as `design::augment` and `design::feedforward` design them.
+ * @brief Runs a controller and what `design::augment` or `design::feedforward` adds to its command, inside the limits of the actuator.
  *
  * Call it as you call the law: `step(r, y)`. Where the law does not read y itself, as an LQ law that reads
  * the state, y comes first and the law's own reading after it: `step(r, y, x)`. Beside a feedforward alone,

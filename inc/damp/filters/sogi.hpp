@@ -405,7 +405,7 @@ private:
 } // namespace detail
 
 /**
- * @brief Generates a signal's in-phase and quadrature pair about one frequency, which each tick sets.
+ * @brief Filters a sine, and gives the same sine a quarter period behind, at a frequency you set on each tick.
  *
  * It is a second-order generalized integrator (SOGI): it band-passes its input about the center
  * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per

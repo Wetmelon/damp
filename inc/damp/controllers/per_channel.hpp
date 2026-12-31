@@ -28,7 +28,7 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Leaves a channel as it is: a part of `design::per_channel` for a command or a reference that takes none.
+ * @brief Leaves a channel without a filter, a curve, or a dead zone, in the list of `design::per_channel`.
  *
  * It has no state, and costs no code and no RAM.
  *
@@ -205,8 +205,8 @@ constexpr DesignStatus first_failed_channel(const F& status_of) {
 /**
  * @brief Lists one part for each channel of a law with several commands or references, in the channels' order.
  *
- * Gives an operator a filter, a curve, or a dead zone for each channel of a law, where it takes one part on a law with
- * one command or one reference: `design::series` a filter for each command, `design::prefilter` a filter for each
+ * Lists a filter, an actuator curve, or a dead zone for each channel of a controller with several commands or
+ * references. It goes where one part goes on a controller with one: `design::series` takes a filter for each command, `design::prefilter` a filter for each
  * reference, and `design::actuator_map` a curve, a dead zone, or both for each command. `design::Through{}` leaves a
  * channel as it is.
  *

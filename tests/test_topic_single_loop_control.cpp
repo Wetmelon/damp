@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Classical SISO": tools/gen_site.py shows the lines
+// The example on the site's page of the topic "Single-loop control": tools/gen_site.py shows the lines
 // between the markers, and the checks after them hold what its comments say.
 
 #include <algorithm>
@@ -118,7 +118,7 @@ Run run(PIController<float, Holds::point>& law) {
 
 } // namespace
 
-TEST_CASE("Topic example: classical SISO") {
+TEST_CASE("Topic example: single-loop control") {
     const StepLog log = step_test(20.0, 35.0);
     const auto    fit = design::fit_fopdt(log.t, log.u, log.y);
     REQUIRE(fit.success);

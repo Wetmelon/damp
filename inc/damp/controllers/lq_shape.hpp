@@ -7,17 +7,17 @@
 
 /**
  * @file lq_shape.hpp
- * @brief Names the sizes of an LQ law and the parts it holds, as one value:
- *        `LQR<LqShape{.nx = 2, .nu = 1}, float>`.
+ * @brief Gives the sizes of an LQ controller in its C++ type, for the rare place where you write the type
+ *        out yourself: `LQR<LqShape{.nx = 2, .nu = 1}, float>`.
  *
- * A design call fills the shape of its `design::StateFeedbackResult` from the plant and the
- * options, and `StateFeedback law{res}`, `LQR law{res}`, and `Law<kRes, T>` deduce it. A type
- * written out names each size it sets, and leaves out the rest:
+ * Most code never needs this. A design call works the sizes out from the plant and the options, and
+ * `Law<kRes, T>`, `LQR law{res}`, and `StateFeedback law{res}` take them from its result. Where you write
+ * the type out, name each size that is not 0:
  * @code
  * LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1}, float> law{}; // assigned a design at start-up
  * @endcode
- * `runtime_t<decltype(res), float>` names the same runtime from a result's type, with no shape
- * written out.
+ * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
+ * with no size written out.
  */
 
 #include "damp/backend.hpp"
@@ -35,8 +35,8 @@ enum class LqFamily : uint8_t {
 };
 
 /**
- * @brief Names the sizes of an LQ law and what it holds beyond its gains: the shape of a
- *        `design::StateFeedbackResult` and of the `StateFeedback` that runs it.
+ * @brief Lists the sizes of an LQ controller, such as its states, inputs, and integrators, and its optional
+ *        features.
  *
  * Each field is named where it is written, and a field left out is the design's without the option
  * that sets it: `LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1}, float>` is an LQI on two states that

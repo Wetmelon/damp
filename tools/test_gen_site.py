@@ -497,6 +497,15 @@ class TopicTypes(unittest.TestCase):
         self.assertEqual({t.title: t.types for t in tree}, {"A": [("Specs", [("spec.Cost.html", "Cost")])], "B": [("Options", [("option.Noise.html", "Noise")]), ("Specs", [("spec.Cost.html", "Cost")])], "C": []})
 
 
+class DocLinks(unittest.TestCase):
+    def test_own_site(self) -> None:
+        """A doc's link to the published site is the page beside it, in a local build and offline too."""
+        self.assertEqual(gen_site.doc_href(gen_site.SITE_URL + "matlab.html", "docs/guide.md"), "matlab.html")
+        self.assertEqual(gen_site.doc_href(gen_site.SITE_URL + "block.bounds.html#Bounds", "docs/guide.md"), "block.bounds.html#Bounds")
+        self.assertEqual(gen_site.doc_href(gen_site.SITE_URL, "docs/guide.md"), "index.html")
+        self.assertEqual(gen_site.doc_href("https://example.com/a.html", "docs/guide.md"), "https://example.com/a.html")
+
+
 class Rows(unittest.TestCase):
     def test_constants(self) -> None:
         x = library()

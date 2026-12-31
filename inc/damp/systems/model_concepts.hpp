@@ -7,7 +7,7 @@
 
 /**
  * @file model_concepts.hpp
- * @brief Names the shapes of a nonlinear model: Dynamics ẋ = f(x, u) and Measurement y = h(x, u), with their Jacobians.
+ * @brief Describes a nonlinear plant by your own equations, ẋ = f(x, u) and y = h(x, u), with their Jacobians if you have them.
  *
  * Nonlinear models have one shape, written once: Dynamics ẋ = f(x, u) and
  * Measurement y = h(x, u). The same objects drive design::linearize, design::trim, the
