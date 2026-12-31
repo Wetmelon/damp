@@ -117,10 +117,11 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/mhe_design.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
-#include "damp/estimation/mhe_shape.hpp"     // IWYU pragma: export
-#include "damp/estimation/mhe_types.hpp"     // IWYU pragma: export
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export
-#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/mhe_shape.hpp"       // IWYU pragma: export
+#include "damp/estimation/mhe_types.hpp"       // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -215,6 +216,11 @@ namespace design {
  *   as to the noise. A P₀ so large that its weight is lost in the rounding of what the first reading says
  *   (above about 1/ε of that reading's variance, 10¹⁵ in `double` and 10⁷ in `float`, where it reads a mix of
  *   states) is refused in the scalar that loses it: a `double` design can succeed and its `.as<float>()` fail.
+ * - `InnovationGate`: puts every reading behind a threshold on its NIS, and gives the estimator `nis()`,
+ *   `log_likelihood()`, and `innovation()`. It needs a RecursiveArrival, else it does not compile: a window without
+ *   a reading leaves a covariance above P∞. A rejected reading, or one that is not finite, costs one tick, and the
+ *   window goes on without it. The estimator then carries one more covariance, of its newest state, and a tick
+ *   whose window misses a reading forms the window's factor again, a few n³ for each of its states.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `mhe<NH>(plant, Ts, …)`.
@@ -225,7 +231,8 @@ namespace design {
  * - `bad_index_lists`: an index in StateLimits is past the plant's states or listed twice.
  * - `invalid_parameter`: an end of a StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower
  *   end is above its upper one; the budget is `QPIterations{0}`; the operating point or the
- *   InitialEstimate has an entry that is not finite; or an InitialCovariance is not finite, not
+ *   InitialEstimate has an entry that is not finite; an InnovationGate's `max_nis` is not finite and
+ *   positive, in the scalar of `.as<U>()` too; or an InitialCovariance is not finite, not
  *   symmetric, not positive semidefinite, or 0 in every entry, which leaves the arrival no weight.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
@@ -485,6 +492,21 @@ struct MheMembers {
  * arrival covariance, and the weight with it (design::RecursiveArrival). last_arrival_status() says
  * whether the last step was taken.
  *
+ * @par Outliers
+ * With an InnovationGate among the design's options, every reading is weighed before the window takes it: its NIS
+ * νᵀS⁻¹ν, with ν its difference from the reading that the prediction gives, and S the covariance that a KalmanFilter on
+ * the same readings has for it. One past the threshold is `rejected`, one that is not finite `refused`, and each costs
+ * its own tick alone: the prediction stands, and the later ticks solve the window without that reading. With no
+ * limit active the estimate and the NIS are those of a KalmanFilter with the same gate. While readings are
+ * rejected the covariance grows, so a plant that did jump is found again.
+ *
+ * @code
+ * constexpr auto kGated = design::mhe<8>(kTank, kTs, design::KalmanNoise{.Q = 1e-4, .R = 1e-4}, level,
+ *                                        design::RecursiveArrival{}, design::InnovationGate{.max_nis = 6.63}); // rejects 1 % of good readings
+ * static constinit Law<kGated, float> estimator;
+ * // estimator.step(y, u) as before; estimator.last_status() == UpdateStatus::rejected after a glitch
+ * @endcode
+ *
  * @par Operating point
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the window
  * works in deviations from the point, and everything the estimator takes or reports is absolute:
@@ -529,6 +551,7 @@ class MHE {
 
     static constexpr bool   kPoint = Shape.about_point();           ///< It runs about an operating point
     static constexpr bool   kRecursive = Shape.recursive_arrival(); ///< It propagates the arrival covariance each tick (a RecursiveArrival)
+    static constexpr bool   kGated = Shape.gated();                 ///< Every reading passes a gate (an InnovationGate)
     static constexpr size_t NXL = Shape.nxl();                      ///< The plant's states, then the input delay states: the late readings' first state on the model
 
 public:
@@ -598,6 +621,24 @@ private:
     };
     using Start = detail::maybe<kFactorsStart, HeldStart, detail::MheSlot::mhe_start>; ///< With a RecursiveArrival on the default solver
 
+    /** @brief What the gate weighs a reading with, and what it made of those in the window. */
+    struct HeldGate {
+        Matrix<Shape.nxg(), Shape.nxg(), T>     S{};            ///< The factor of the covariance of the last update's estimate (or the seed's), a KalmanFilter's: on the window's states, or with late readings on MheLateModel's
+        ColVec<NY, T>                           innovation{};   ///< The innovation of the last reading taken or rejected
+        detail::InnovationFit<T>                fit{};          ///< Its NIS, and what its log-likelihood takes
+        damp::array<UpdateStatus, Shape.nh + 1> readings{};     ///< What the update made of each reading of ys_: one not ok is missing from the window
+        bool                                    partial{false}; ///< The Hessian of a solver that factors it itself is without the missing readings
+    };
+    using Gate = detail::maybe<kGated, HeldGate, detail::MheSlot::mhe_gate>; ///< Where the design took an InnovationGate
+
+    /** @brief The window's blocks without the missing readings, as a tick forms them (window_without_lost). */
+    struct WindowWithoutLost {
+        damp::array<detail::HessianFactor<NXW, T>, Shape.nh> later{};        ///< WindowFactor::later
+        damp::array<Matrix<NXW, NXW, T>, Shape.nh>           step{};         ///< WindowFactor::step
+        detail::HessianFactor<NXW, T>                        start{};        ///< The first state's block
+        bool                                                 factors{false}; ///< The first state's block factors
+    };
+
     // ---- members ------------------------------------------------------------------------
 
     // the design and its solver
@@ -633,6 +674,7 @@ private:
     bool   moved_{false};  ///< A predict since the last update, or since the restart
 
     [[no_unique_address]] Arrival arrival_{}; ///< The arrival covariance the tick propagates (a RecursiveArrival)
+    [[no_unique_address]] Gate    gate_{};    ///< The gate's covariance, and what it made of the window's readings (an InnovationGate)
     [[no_unique_address]] Point   point_{};   ///< The operating point the window's deviations are about (a design that took one)
 
 public:
@@ -665,6 +707,9 @@ public:
         if constexpr (kRecursive) {
             arrival_ = arrival_of(result);
         }
+        if constexpr (kGated) {
+            gate_.S = gate_start();
+        }
         hold_limits();
         seed(start_estimate()); // the design's start, its deviation from the point formed once (deviation): else 0, the window's 0 at the point
         if (valid_) {
@@ -692,6 +737,9 @@ public:
         }
         if constexpr (kRecursive) {
             arrival_ = arrival_of(art());
+        }
+        if constexpr (kGated) {
+            gate_.S = gate_start();
         }
         hold_limits();
         seed(start_estimate());
@@ -724,55 +772,33 @@ public:
      * `refused` when the QP gave none, and the prediction stands. On an estimator that is not valid() it is
      * `refused` and nothing else changes.
      *
+     * On a design with an InnovationGate every reading passes that gate first. One whose NIS passes the threshold is
+     * `rejected`, and one that is not finite `refused`: the prediction stands, no QP is solved, and the window goes on
+     * without that reading.
+     *
      * @param y The reading, as it arrives where the design has an OutputDelay.
      */
     constexpr void update(const ColVec<NY, T>& y) {
-        if (!valid_) {
-            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
-            last_qp_status_ = QPStatus::Refused;
-            return;
-        }
-        const ColVec<NUW, T> uw = window_input(u_held_);
-        const bool           at_seed = empty_ > NH && !moved_; // the first sample, no predict before it: the seed is the state now, its delay states too (start)
-        slide(reading_deviation(y), uw);
-        moved_ = false;
-        if (!at_seed) {
-            v_ = shifted(v_, u_held_);
-        }
-        const ColVec<NV, T> free = noise_free();
-        const auto          qp = solve_window(free);
-        last_qp_status_ = qp.status;
-        last_iterations_ = qp.iterations;
-        const bool solved = (qp.status == QPStatus::Success) || (qp.status == QPStatus::MaxIterations);
-        last_status_ = solved ? UpdateStatus::ok : UpdateStatus::refused;
-        if (solved) {
-            for (size_t v = 0; v < NV; ++v) {
-                z_(v) = free(v) + qp.x(v);
-            }
-            if constexpr (Result::NS > 0) {
-                last_slack_ = qp.x(NV) * art().scale_slack; // back to the states' own units
-            }
+        if constexpr (kGated) {
+            take(y, design::InnovationGate<T>{.max_nis = art().gate.max_nis});
         } else {
-            // Only here is the prediction read: A ĉ + B [u; d; v] from the last estimate, which
-            // neither the slide nor the solve has moved.
-            last_slack_ = T{0}; // no solve, no limit relaxed
-            const ColVec<NXW, T> prediction = predicted(uw);
-            for (size_t v = 0; v + NXW < NV; ++v) {
-                z_(v) = z_(v + NXW); // the window moves on, the prediction its last state
-            }
-            for (size_t i = 0; i < NXW; ++i) {
-                z_(NV - NXW + i) = prediction(i);
-            }
+            take(y, detail::NoGate{});
         }
-        for (size_t v = 0; v < empty_ * NXW; ++v) {
-            z_(v) = x_bar_(v % NXW); // no sample there yet: the prior
-        }
-        if constexpr (NXC > 0 || NDC > 0) {
-            hold_hard_limits();
-        }
-        c_last_ = window_part_of_z(NH);
-        late_ = late_at(NH);
-        report(x_hat_, c_last_, v_, late_);
+    }
+
+    /**
+     * @brief Slides the window with a reading behind a gate of its own, in place of the design's.
+     *
+     * A gate whose threshold is not finite and positive refuses the reading. The function is absent on a design
+     * without an InnovationGate, which holds no covariance to weigh a reading with.
+     *
+     * @param y    The reading.
+     * @param gate The largest NIS taken, a χ² quantile for NY entries: `{.max_nis = 9.21F}` for two.
+     */
+    constexpr void update(const ColVec<NY, T>& y, const design::InnovationGate<T>& gate)
+        requires kGated
+    {
+        take(y, gate);
     }
 
     /**
@@ -787,6 +813,25 @@ public:
     constexpr const ColVec<NXK, T>& step(const ColVec<NY, T>& y, const ColVec<NUT, T>& u) {
         predict(u);
         update(y);
+        return x_hat_;
+    }
+
+    /**
+     * @brief Runs one tick with the reading behind a gate of its own, in place of the design's: predicts with the last
+     *        input, then updates with the reading unless its NIS passes the threshold.
+     *
+     * The function is absent on a design without an InnovationGate.
+     *
+     * @param y    The reading taken now.
+     * @param u    The input applied over the period before it, with a measured disturbance after it.
+     * @param gate The largest NIS taken, as `update(y, gate)` takes it.
+     * @return The estimate, as `state()` gives it.
+     */
+    constexpr const ColVec<NXK, T>& step(const ColVec<NY, T>& y, const ColVec<NUT, T>& u, const design::InnovationGate<T>& gate)
+        requires kGated
+    {
+        predict(u);
+        update(y, gate);
         return x_hat_;
     }
 
@@ -864,6 +909,11 @@ public:
             if (!weigh_arrival(S, NH)) {
                 return false;
             }
+            if constexpr (kGated) {
+                if (moved_ && (arrival_.given || empty_ <= NH)) {
+                    gate_time_update(); // as estimate_factor()
+                }
+            }
             arrival_.S = S;
             arrival_.given = arrival_.given || empty_ <= NH; // P∞ before the first sample stays a prediction's
         }
@@ -921,10 +971,22 @@ public:
         if (!S) {
             return false;
         }
-        if (!weigh_arrival(*S, NH)) { // the weight is tested on the first sample's Hessian, the window P0 starts, not the one held
-            return false;
+        if constexpr (kGated && kLate) {
+            const auto on_late = detail::mhe_gate_start<Shape>(P0);
+            if (!on_late || !weigh_arrival(*S, NH)) {
+                return false;
+            }
+            forget_window();
+            gate_.S = *on_late;
+        } else {
+            if (!weigh_arrival(*S, NH)) { // the weight is tested on the first sample's Hessian, the window P0 starts, not the one held
+                return false;
+            }
+            forget_window(); // the arrival's weight is P0's now, not the design's
+            if constexpr (kGated) {
+                gate_.S = *S;
+            }
         }
-        forget_window(); // the arrival's weight is P0's now, not the design's
         arrival_.S = *S;
         arrival_.given = true;
         seed(x0);
@@ -1077,8 +1139,40 @@ public:
     /** @brief Returns true when the estimator was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Returns whether the last update gave an estimate (`ok`), or gave none and the prediction stands (`refused`). `last_qp_status()` says why. */
+    /** @brief Returns whether the last update gave an estimate (`ok`), or gave none and the prediction stands: `refused`, and `last_qp_status()` says why, or `rejected` where the reading failed the InnovationGate. */
     constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /**
+     * @brief Returns the innovation of the last reading taken or rejected: the reading less the one the prediction
+     *        gives, 0 before any. A refused reading leaves it as it was. Only a design with an InnovationGate has one.
+     */
+    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const
+        requires kGated
+    {
+        return gate_.innovation;
+    }
+
+    /**
+     * @brief Returns the normalized innovation squared νᵀ S⁻¹ ν of the last reading taken or rejected, 0 before any.
+     *
+     * S is the innovation covariance of a KalmanFilter that took the same readings, propagated from the covariance
+     * that the RecursiveArrival starts from. With no limit active, and a model and a noise that fit the plant, the NIS
+     * is χ² with NY degrees of freedom: its mean over many readings is NY. To read it and reject nothing, give the design a
+     * threshold that no reading passes, `InnovationGate{.max_nis = 1e30F}`.
+     */
+    [[nodiscard]] constexpr T nis() const
+        requires kGated
+    {
+        return gate_.fit.nis;
+    }
+
+    /** @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + NY·log 2π), 0 before any reading. */
+    [[nodiscard]] constexpr T log_likelihood() const
+        requires kGated
+    {
+        return gate_.fit.log_likelihood();
+    }
+
     /** @brief Returns the status of the last QP solve, or Refused for a reading given to an estimator that is not valid(). */
     constexpr QPStatus last_qp_status() const { return last_qp_status_; }
     /** @brief Returns the iterations of the last QP solve. */
@@ -1094,7 +1188,8 @@ public:
      *        of it (`refused`).
      *
      * It refuses an input or a reading that is not finite, a reading that the covariance update refuses, and a
-     * weight that is not finite or whose Hessian does not factor. See Arrival cost for what it then holds.
+     * weight that is not finite or whose Hessian does not factor. See Arrival cost for what it then holds. Behind an
+     * InnovationGate it is what the gate made of that sample's reading, `rejected` for one it rejected.
      */
     constexpr UpdateStatus last_arrival_status() const { return arrival_status_; }
     /** @brief Returns the covariance of the window's first state in the arrival cost: the steady-state one, or with a RecursiveArrival the propagated one. */
@@ -1158,6 +1253,232 @@ private:
         }
     }
 
+    // ---- the tick: a reading ------------------------------------------------------------
+
+    /** @brief update(@p y) behind @p gate: the design's or the reading's own InnovationGate, or detail::NoGate on a design without one. */
+    template<typename Gated>
+    constexpr void take(const ColVec<NY, T>& y, const Gated& gate) {
+        if (!valid_) {
+            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
+            last_qp_status_ = QPStatus::Refused;
+            return;
+        }
+        const ColVec<NUW, T> uw = window_input(u_held_);
+        const bool           at_seed = empty_ > NH && !moved_; // the first sample, no predict before it: the seed is the state now, its delay states too (start)
+        ColVec<NY, T>        reading = reading_deviation(y);
+        UpdateStatus         weighed = UpdateStatus::ok;
+        if constexpr (kGated) {
+            weighed = weigh(reading, at_seed ? c_last_ : predicted(uw), at_seed, gate);
+        } else {
+            static_cast<void>(gate);
+        }
+        slide(reading, uw);
+        if constexpr (kGated) {
+            gate_.readings[NH] = weighed;
+        }
+        moved_ = false;
+        if (!at_seed) {
+            v_ = shifted(v_, u_held_);
+        }
+        if (weighed != UpdateStatus::ok) {
+            last_status_ = weighed; // the reading alone is lost: no solve
+            stand_on_prediction(uw, at_seed);
+        } else {
+            fit_window(uw, at_seed);
+        }
+        for (size_t v = 0; v < empty_ * NXW; ++v) {
+            z_(v) = x_bar_(v % NXW); // no sample there yet: the prior
+        }
+        if constexpr (NXC > 0 || NDC > 0) {
+            hold_hard_limits();
+        }
+        c_last_ = window_part_of_z(NH);
+        late_ = late_at(NH);
+        report(x_hat_, c_last_, v_, late_);
+    }
+
+    /** @brief Solve the window's QP for its states, or where it gives none let the prediction stand. */
+    constexpr void fit_window(const ColVec<NUW, T>& uw, bool at_seed) {
+        const ColVec<NV, T> free = noise_free();
+        const auto          qp = solve_window(free);
+        last_qp_status_ = qp.status;
+        last_iterations_ = qp.iterations;
+        const bool solved = (qp.status == QPStatus::Success) || (qp.status == QPStatus::MaxIterations);
+        last_status_ = solved ? UpdateStatus::ok : UpdateStatus::refused;
+        if (!solved) {
+            stand_on_prediction(uw, at_seed);
+            return;
+        }
+        for (size_t v = 0; v < NV; ++v) {
+            z_(v) = free(v) + qp.x(v);
+        }
+        if constexpr (Result::NS > 0) {
+            last_slack_ = qp.x(NV) * art().scale_slack; // back to the states' own units
+        }
+    }
+
+    /** @brief The window moves on with the prediction A ĉ + B [u; d; v] as its last state, from the last estimate, or the seed on a first sample that no predict came before. */
+    constexpr void stand_on_prediction(const ColVec<NUW, T>& uw, bool at_seed) {
+        last_slack_ = T{0}; // no solve, no limit relaxed
+        const ColVec<NXW, T> prediction = at_seed ? c_last_ : predicted(uw);
+        for (size_t v = 0; v + NXW < NV; ++v) {
+            z_(v) = z_(v + NXW);
+        }
+        for (size_t i = 0; i < NXW; ++i) {
+            z_(NV - NXW + i) = prediction(i);
+        }
+    }
+
+    // ---- the tick: the gate -------------------------------------------------------------
+
+    /**
+     * @brief Weighs the reading @p y, before the window slides, against the one that the estimate @p expected of its
+     *        sample gives: the NIS with the covariance of a KalmanFilter on the same readings, and whether it passes @p gate
+     *
+     * The covariance S Sᵀ takes the period to the sample, then the reading if it is taken. It is of the estimate
+     * with no limit active: a limit narrows the estimate, and the gate is then the wider for it. With late readings
+     * a reading of a state before the window moves nothing of the window, so it does not narrow the covariance.
+     *
+     * A reading not taken leaves in @p y the one expected, which late_at() reads for a state before the window. An
+     * estimate that is not finite, as after an input that is not, weighs nothing: a finite reading is then taken, or
+     * no reading would bring the estimate back once that input has left the window.
+     */
+    constexpr UpdateStatus weigh(ColVec<NY, T>& y, const ColVec<NXW, T>& expected, bool at_seed, const design::InnovationGate<T>& gate)
+        requires kGated
+    {
+        const auto& noise = art().reading_factor;
+        if (!at_seed && (arrival_.given || empty_ <= NH)) {
+            gate_time_update(); // P∞ before the first sample is a prediction's already
+        }
+        ColVec<NY, T> reads_as{};
+        size_t        lag = 0; // the longest
+        if constexpr (kLate) {
+            const ColVec<NXR, T> late = at_seed ? late_ : late_after(expected);
+            for (size_t i = 0; i < NY; ++i) {
+                const size_t m = art().reading_lag[i] + art().part_period[i]; // its delay state that arrives
+                reads_as(i) = (m == 0) ? read_of(expected, i) : late(((m - 1) * NY) + i);
+                lag = damp::max(lag, art().reading_lag[i]);
+            }
+        } else {
+            for (size_t i = 0; i < NY; ++i) {
+                reads_as(i) = read_of(expected, i);
+            }
+        }
+        const bool   in_window = ((empty_ > 0) ? (empty_ - 1) : 0) + lag <= NH; // each entry is of a state the window holds once it has slid
+        UpdateStatus status = UpdateStatus::refused;
+        if (!detail::entries_finite(reads_as)) {
+            if (detail::entries_finite(y)) {
+                return UpdateStatus::ok;
+            }
+            reads_as = ColVec<NY, T>{};
+        } else {
+            const ColVec<NY, T> innovation = y - reads_as;
+            const auto          measure = [&](const auto& C) {
+                using Factor = Matrix<Shape.nxg(), Shape.nxg(), T>;
+                Factor                     S = gate_.S;
+                ColVec<Shape.nxg(), T>     none{}; // the covariance alone: the window gives the estimate
+                Matrix<NY, Shape.nxg(), T> CS{detail::unfilled};
+                detail::reading_times_factor(C, S, CS);
+                status = detail::sqrt_measurement_update_on_factor(
+                    S, none, innovation, CS, noise, arrival_.scale, detail::FactorRowReach<Matrix<NY, Shape.nxg(), T>, Shape.nxg(), T>{C, S}, gate_.fit, gate
+                );
+                if (status == UpdateStatus::ok && in_window) {
+                    gate_.S = S;
+                }
+            };
+            if constexpr (kLate) {
+                measure(art().gate.late.C);
+            } else {
+                measure(art().C);
+            }
+            if (status != UpdateStatus::refused) {
+                gate_.innovation = innovation;
+            }
+        }
+        if (status != UpdateStatus::ok) {
+            y = reads_as;
+        }
+        return status;
+    }
+
+    /** @brief The gate's covariance over one period. */
+    constexpr void gate_time_update()
+        requires kGated
+    {
+        if constexpr (kLate) {
+            detail::sqrt_time_update<detail::FactorShape::lower>(gate_.S, art().gate.late.A, art().gate.late.process_factor);
+        } else {
+            detail::sqrt_time_update<detail::FactorShape::lower>(gate_.S, art().A, art().process_factor);
+        }
+    }
+
+    /** @brief The factor of the covariance the gate starts from: the arrival's, or on the late readings' model its own. */
+    [[nodiscard]] constexpr const Matrix<Shape.nxg(), Shape.nxg(), T>& gate_start() const
+        requires kGated
+    {
+        if constexpr (kLate) {
+            return art().gate.late.start_factor;
+        } else {
+            return art().arrival_factor;
+        }
+    }
+
+    /** @brief Whether the window is without a reading that has arrived: one rejected or refused. */
+    [[nodiscard]] constexpr bool lost_any() const
+        requires kGated
+    {
+        bool lost = false;
+        for (size_t k = empty_; k <= NH; ++k) {
+            lost = lost || gate_.readings[k] != UpdateStatus::ok;
+        }
+        return lost;
+    }
+
+    /** @brief C on the readings the window has of its state @p k: 0 in the row of one still on its way, or missing. */
+    constexpr Matrix<NY, NXW, T> rows_read(size_t k) const {
+        Matrix<NY, NXW, T> C{};
+        for (size_t i = 0; i < NY; ++i) {
+            for (size_t c = 0; c < NXW; ++c) {
+                C(i, c) = reads(k, i) ? art().C(i, c) : T{0};
+            }
+        }
+        return C;
+    }
+
+    /**
+     * @brief The blocks of the window's factor without its missing readings: the design's elimination
+     *        (detail::WindowFactor), with their weight left out
+     *
+     * The pass is the one that the design takes for a RecursiveArrival, on factors (detail::readings_before), as
+     * the sums of the other lose their digits in float. Block k is the factor of W + Πₖ, triangularized from
+     * W's and Πₖ's. It costs a few n³ for each window state, on the ticks whose window misses a reading.
+     */
+    [[nodiscard]] constexpr WindowWithoutLost window_without_lost() const
+        requires kGated
+    {
+        const Matrix<NXW, NXW, T>& LW = art().gate.process_weight;
+        const Matrix<NXW, NXW, T>  WA = LW * Matrix<NXW, NXW, T>(LW.transpose() * art().A);
+        WindowWithoutLost          out{};
+        Matrix<NXW, NXW, T>        G{};
+        for (size_t k = NH; k > empty_; --k) {
+            detail::add_readings(G, rows_read(k), art().reading_factor);
+            Matrix<NXW, NXW, T> L = LW;
+            detail::sqrt_add_noise(L, G);
+            out.step[k - 1] = detail::lower_solve(L, WA);
+            for (size_t i = 0; i < NXW; ++i) {
+                L(i, i) = T{1} / L(i, i);
+            }
+            out.later[k - 1].L = L;
+            G = detail::readings_before(G, LW, art().A);
+        }
+        detail::add_readings(G, rows_read(empty_), art().reading_factor);
+        if (const auto start = detail::first_state_factor(arrival_.weight, G)) {
+            out.start = *start;
+            out.factors = true;
+        }
+        return out;
+    }
+
     // ---- the tick: the window -----------------------------------------------------------
 
     /**
@@ -1175,6 +1496,11 @@ private:
         }
         for (size_t k = 0; k < NH; ++k) {
             ys_[k] = ys_[k + 1];
+        }
+        if constexpr (kGated) {
+            for (size_t k = 0; k < NH; ++k) {
+                gate_.readings[k] = gate_.readings[k + 1]; // the newest is the update's to say
+            }
         }
         ys_[NH] = y;
         for (size_t k = 0; k + 1 < NH; ++k) {
@@ -1228,7 +1554,15 @@ private:
             return;
         }
         const bool reading = mat::all_of(y0, finite);
-        if constexpr (kRecursive) {
+        if constexpr (kGated) {
+            const Matrix<NY, NXW, T> C = rows_read(0); // a missing entry reads nothing: 0 in y0 too (reading_of)
+            const bool               taken = detail::correct_estimate(x_bar_, [this, &y0, &C](ColVec<NXW, T>& xb) {
+                return detail::sqrt_measurement_update(arrival_.S, xb, ColVec<NY, T>(y0 - (C * xb)), C, art().reading_factor, arrival_.scale);
+            });
+            x_bar_ = (maps().A * x_bar_) + (maps().Ap_u * u0);
+            detail::sqrt_time_update<detail::FactorShape::lower>(arrival_.S, art().A, art().process_factor);
+            arrival_status_ = (weigh_arrival(arrival_.S, 0) && taken) ? status_of_readings(0) : UpdateStatus::refused;
+        } else if constexpr (kRecursive) {
             bool taken = reading && detail::correct_estimate(x_bar_, [this, &y0](ColVec<NXW, T>& xb) {
                 return detail::sqrt_measurement_update(arrival_.S, xb, ColVec<NY, T>(y0 - (art().C * xb)), art().C, art().reading_factor, arrival_.scale);
             });
@@ -1277,6 +1611,47 @@ private:
      *        it holds does not factor. Its unknowns are the window's moves from @p free (noise_free).
      */
     [[nodiscard]] constexpr auto solve_window(const ColVec<NV, T>& free) {
+        if constexpr (kGated) {
+            return solve_window_read(free);
+        } else {
+            return solve_window_whole(free);
+        }
+    }
+
+    /** @brief solve_window() on a design with a gate: on the design's blocks, or where a reading is missing on those formed without it (window_without_lost). */
+    [[nodiscard]] constexpr auto solve_window_read(const ColVec<NV, T>& free)
+        requires kGated
+    {
+        const bool lost = lost_any();
+        if constexpr (kHoldsFactor) {
+            using Blocks = detail::WindowBlocks<NXW, NH, T>;
+            const auto solve = [this, &free](const auto& later, const auto& step, const auto& start) {
+                const Bounds<NI, T> b = bounds_from(free);
+                const Blocks        blocks{later, step, art().window.slack};
+                prepare();
+                return qp_.solve(detail::WindowSolve<NXW, NH, NZ1, T, Result::kWeight, Blocks>{blocks, start, empty_}, gradient(free), detail::two_sided(art().A_con, b), art().max_iterations);
+            };
+            decltype(solve(art().window.later, art().window.step, start_.factor)) none{};
+            none.status = QPStatus::NotPositiveDefinite;
+            if (lost) {
+                const WindowWithoutLost w = window_without_lost();
+                return w.factors ? solve(w.later, w.step, w.start) : none;
+            }
+            return start_.factors ? solve(art().window.later, art().window.step, start_.factor) : none;
+        } else {
+            if (lost || gate_.partial) {
+                H_ = detail::mhe_hessian(art(), Matrix<NXW, NXW, T>(arrival_.weight * arrival_.weight.transpose()), empty_, [this](size_t k) { return rows_read(k); });
+                if constexpr (requires { qp_.solver.reset(); }) {
+                    qp_.solver.reset();
+                }
+                gate_.partial = lost;
+            }
+            return qp_.solve(H_, gradient(free), art().A_con, bounds_from(free), art().max_iterations);
+        }
+    }
+
+    /** @brief solve_window() on a design without a gate, whose window holds every reading. */
+    [[nodiscard]] constexpr auto solve_window_whole(const ColVec<NV, T>& free) {
         const auto solve = [this, &free] {
             const Bounds<NI, T> b = bounds_from(free);
             if constexpr (kHoldsFactor) {
@@ -1525,9 +1900,9 @@ private:
         return late;
     }
 
-    /** @brief The readings of window state @p k as they arrived: ys_[k] on time, each late one reading_lag samples on, 0 for one still on its way (reads). */
+    /** @brief The readings of window state @p k as they arrived: ys_[k] on time, each late one reading_lag samples on, 0 for one still on its way or missing (reads). */
     constexpr ColVec<NY, T> reading_of(size_t k) const {
-        if constexpr (!kLate) {
+        if constexpr (!kLate && !kGated) {
             return ys_[k];
         } else {
             ColVec<NY, T> y{};
@@ -1540,8 +1915,27 @@ private:
         }
     }
 
-    /** @brief Whether output @p i's reading of window state @p k has arrived. */
-    [[nodiscard]] constexpr bool reads(size_t k, size_t i) const { return k + art().reading_lag[i] <= NH; }
+    /** @brief Whether the window has output @p i's reading of its state @p k: it has arrived, and passed the gate. */
+    [[nodiscard]] constexpr bool reads(size_t k, size_t i) const {
+        const size_t arrival = k + art().reading_lag[i];
+        if constexpr (kGated) {
+            return arrival <= NH && gate_.readings[arrival] == UpdateStatus::ok;
+        } else {
+            return arrival <= NH;
+        }
+    }
+
+    /** @brief What the gate made of the readings of window state @p k, which have all arrived: `ok` when it took every one. */
+    constexpr UpdateStatus status_of_readings(size_t k) const
+        requires kGated
+    {
+        UpdateStatus status = UpdateStatus::ok;
+        for (size_t i = 0; i < NY; ++i) {
+            const UpdateStatus one = gate_.readings[k + art().reading_lag[i]];
+            status = (one != UpdateStatus::ok) ? one : status;
+        }
+        return status;
+    }
 
     // ---- reset --------------------------------------------------------------------------
 
@@ -1616,6 +2010,9 @@ private:
     constexpr void forget_samples() {
         empty_ = NH + 1;
         moved_ = false;
+        if constexpr (kGated) {
+            gate_.readings = {};
+        }
         ys_ = {};
         us_ = {};
         z_ = ColVec<NV, T>{};
@@ -1626,6 +2023,11 @@ private:
         forget_samples();
         if constexpr (kRecursive) {
             arrival_.given = false;
+        }
+        if constexpr (kGated) {
+            gate_.S = gate_start();
+            gate_.innovation = ColVec<NY, T>{};
+            gate_.fit = {};
         }
         x_bar_ = ColVec<NXW, T>{};
         c_last_ = ColVec<NXW, T>{};
@@ -1766,6 +2168,9 @@ private:
             next.arrival_.scale = start.scale;
             if (empty_ > NH && !arrival_.given) {
                 next.arrival_ = start; // no sample, and no covariance of its own: the design's
+                if constexpr (kGated) {
+                    next.gate_.S = next.gate_start();
+                }
             }
         }
         if (!next.renew_solver()) {
@@ -1788,6 +2193,11 @@ private:
                 for (size_t j = 0; j < NXW; ++j) {
                     arrival_.S(i, j) *= ratio;      // P = S Sᵀ
                     arrival_.weight(i, j) /= ratio; // 2P⁻¹
+                }
+            }
+            if constexpr (kGated && !kLate) { // a late reading's covariance is in the plant's units
+                for (size_t j = 0; j < NXW; ++j) {
+                    gate_.S(i, j) *= ratio;
                 }
             }
         }
@@ -1962,6 +2372,7 @@ struct MheConstants {
         static constexpr auto arrival_factor = kQp.arrival_factor; ///< The factor of the covariance the arrival starts from, P∞ or P₀
         static constexpr auto process_factor = kQp.process_factor; ///< The factor of Q (with a RecursiveArrival)
         static constexpr auto reading_factor = kQp.reading_factor; ///< The factor of R (with a RecursiveArrival)
+        static constexpr auto gate = kQp.gate;                     ///< What the gate reads (with an InnovationGate)
 
         // the window's model
         static constexpr auto A = kQp.A;                     ///< The state transition

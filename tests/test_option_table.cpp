@@ -346,6 +346,7 @@ static_assert(takes_exactly<
               kind::Disturbance,
               kind::MeasuredDisturbance,
               kind::ArrivalCost,
+              kind::InnovationGate,
               kind::OperatingPoint,
               kind::InitialEstimate,
               kind::InitialCovariance>);
@@ -422,7 +423,8 @@ static_assert(needs_exactly<detail::observer_options, detail::needs<kind::Distur
 static_assert(needs_exactly<
               detail::mhe_options,
               detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
-              detail::needs<kind::InitialCovariance, kind::ArrivalCost>>); // its arrival's covariance, which the steady-state one does not propagate
+              detail::needs<kind::InitialCovariance, kind::ArrivalCost>, // its arrival's covariance, which the steady-state one does not propagate
+              detail::needs<kind::InnovationGate, kind::ArrivalCost>>);  // the same covariance, which grows past the steady-state one while readings are missing
 static_assert(needs_exactly<
               detail::trajectory_options,
               detail::needs<kind::Waypoints, kind::Times>,
@@ -460,6 +462,7 @@ static_assert(!detail::mpc_options::met<Load> && !detail::mpc_options::met<Late>
 static_assert(!detail::kalman_options::met<LoadLimits> && detail::kalman_options::met<LoadLimits, Load> && detail::kalman_options::met<Late>);
 static_assert(!detail::kalman_options::met<LoadLimits, detail::Absent>); // a disturbance model passed on as left out is none
 static_assert(!detail::mhe_options::met<LoadLimits> && detail::mhe_options::met<LoadLimits, Load>);
+static_assert(!detail::mhe_options::met<InnovationGate<double>> && detail::mhe_options::met<InnovationGate<double>, RecursiveArrival>);
 static_assert(!detail::mhe_options::met<InitialCovariance<2>> && detail::mhe_options::met<InitialCovariance<2>, RecursiveArrival>);
 static_assert(detail::kalman_options::met<InitialCovariance<2>>); // a recursive filter itself
 static_assert(detail::trajectory_options::excludes<kind::Times, kind::VelocityLimit> && !detail::trajectory_options::excludes<kind::VelocityLimit, kind::AccelerationLimit>);

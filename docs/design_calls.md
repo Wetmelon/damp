@@ -247,6 +247,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ParameterWalk` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `InitialCovariance` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `InnovationGate` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
 | `OrientationEstimate` or `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
 | `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
@@ -259,6 +260,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 - On `observer`, `kalman`, `mhe`, and `parameter_estimator`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
 - On `mhe`, `InitialCovariance` needs `RecursiveArrival`.
+- `InnovationGate` needs `RecursiveArrival`.
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.

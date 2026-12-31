@@ -388,7 +388,7 @@ No design can check the kind of a number given to it.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(f)` moves the resonance alone, and `gains()` reads it back. It takes Hz, as a PLL's `frequency()` gives it.
   - `set_process_noise(Q)` and `set_measurement_noise(R)` replace a recursive filter's noise, and `process_noise()` and `measurement_noise()` read it. A filter whose readings each bring their R has the first pair alone.
-  - `ESKFOrientationFilter::set_accel_gate(gate)` and `set_covariance(P)` replace the accelerometer's magnitude gate and the error covariance. An `InnovationGate` is held by no filter: each update or `step` takes its own.
+  - `ESKFOrientationFilter::set_accel_gate(gate)` and `set_covariance(P)` replace the accelerometer's magnitude gate and the error covariance. An `InnovationGate` is held by no recursive filter: each update or `step` takes its own. An `MHE` holds its design's, as a law's filter does.
 - A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 
 ### A reading that is not finite

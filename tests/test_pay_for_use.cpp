@@ -131,6 +131,7 @@ constexpr design::DareCost          kDare{};
 constexpr design::HoldSteps         kHold{2, 4};
 constexpr design::QPIterations      kIterations{20};
 constexpr design::RecursiveArrival  kPropagated{};
+constexpr design::InnovationGate    kGlitch{.max_nis = 9.0};
 
 /** @brief The option of @p With holds RAM on its ::Tunable, and on no store does the design without it hold more. */
 template<const auto& Bare, const auto& With>
@@ -196,6 +197,7 @@ TEST_SUITE("Pay for what you use") {
         static_assert(holds_its_own<kMheOn<>, kMheOn<kWalk>> && holds_its_own<kMheOn<>, kMheOn<kSpeed>>);
         //! A RecursiveArrival holds its covariance, and without one no store does, ::Dense neither
         static_assert(holds_its_own<kMheOn<>, kMheOn<kPropagated>> && holds_its_own<kMheOn<kWalk>, kMheOn<kWalk, kPropagated>>);
+        static_assert(holds_its_own<kMheOn<kPropagated>, kMheOn<kPropagated, kGlitch>>); // the covariance at the newest sample
         static_assert(sizeof(Law<kMheOn<>, float>) < sizeof(Law<kMheOn<kPropagated>, float>) && sizeof(Law<kMheOn<>, float>::Dense) < sizeof(Law<kMheOn<kPropagated>, float>::Dense));
         static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kHeldAt>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateInput>> && holds_its_own<kKalmanOn<>, kKalmanOn<kLateReading>>);
         static_assert(holds_its_own<kKalmanOn<>, kKalmanOn<kMeasured>> && holds_its_own<kKalmanOn<>, kKalmanOn<kWalk>> && holds_its_own<kKalmanOn<kWalk>, kKalmanOn<kWalk, kLoad>>);

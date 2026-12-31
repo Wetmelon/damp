@@ -37,6 +37,11 @@ namespace design {
  * on that law puts one reading behind another threshold. A rejected reading costs that reading alone, as one that is
  * refused does: the law commands from the prediction, and its integrators hold for that tick.
  *
+ * On `design::mhe` it is an option too, beside a `RecursiveArrival`, whose covariance weighs each reading:
+ * `design::mhe<8>(plant, kTs, KalmanNoise{...}, RecursiveArrival{}, InnovationGate{.max_nis = 6.63})`. Every reading passes
+ * the gate, and `update(y, gate)` puts one behind another threshold. The window goes on without a reading that is
+ * rejected.
+ *
  * @tparam T Scalar type
  */
 template<typename T>

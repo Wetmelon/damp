@@ -33,6 +33,7 @@ enum class Holds : uint16_t {
     handover = 1U << 1,          ///< A Handover's fade, from the input applied after a track() to the law's own command
     recursive_arrival = 1U << 2, ///< An MHE's arrival covariance, which the tick propagates (a RecursiveArrival)
     start_covariance = 1U << 3,  ///< The P₀ that covariance starts from (an InitialCovariance), in place of P∞
+    innovation_gate = 1U << 4,   ///< An MHE's gate, and the covariance at the newest sample that it weighs each reading with (an InnovationGate)
 };
 
 namespace detail {
