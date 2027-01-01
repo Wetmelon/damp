@@ -27,11 +27,11 @@
  *   `set_orientation`.
  * - `ned_from_geodetic(p, origin)` and `enu_from_geodetic(p, origin)` place a GNSS position,
  *   latitude, longitude, and height on the WGS-84 ellipsoid, in the local frame about an origin
- *   (MATLAB®'s `lla2ned` and `lla2enu`), for `InsNavigator::update_position`.
+ *   (MATLAB®'s `lla2ned` and `lla2enu`), for `INSNavigator::update_position`.
  *
  * @par Example
  * @code
- * // filt: an attitude filter in NED, such as a MahonyFilter; nav: an InsNavigator in NED
+ * // filt: an attitude filter in NED, such as a MahonyFilter; nav: an INSNavigator in NED
  * // at start-up, with the vehicle at rest, from one reading of accel [m/s²] and mag [µT]:
  * const auto q0 = align_orientation(accel, mag);
  * const bool started = q0 && filt.set_orientation(*q0); // nothing for a reading of 0 or at a magnetic pole
@@ -139,7 +139,7 @@ template<typename T>
  *
  * The heading is the angle of the axis's horizontal part from north, positive toward east, in
  * [−π, π]: 0 north and π/2 east, in either frame. With the axis +x, it is the yaw of the ZYX Euler
- * angles in NED, and the heading `InsNavigator::heading()` and `update_heading` use.
+ * angles in NED, and the heading `INSNavigator::heading()` and `update_heading` use.
  *
  * @code
  * const float psi = heading(filt.orientation());                    // NED, the body's +x
@@ -147,10 +147,10 @@ template<typename T>
  * const float psi_mast = heading(q, NavFrame::NED, Vec3<float>{0.0F, 1.0F, 0.0F}); // the body's +y
  * @endcode
  *
- * @param q         Orientation, body to navigation frame, as every attitude filter and InsState give it.
+ * @param q         Orientation, body to navigation frame, as every attitude filter and INSState give it.
  * @param frame     Navigation frame of @p q (default: NED).
  * @param body_axis Direction in the body frame, of any length (default: +x, forward).
- * @return The heading [rad]. 0 for an axis that is vertical.
+ * @return The heading [rad]. An axis within rounding of vertical has none, and gives any angle.
  */
 template<typename T>
 [[nodiscard]] constexpr T heading(const Quaternion<T>& q, NavFrame frame = NavFrame::NED, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {
@@ -266,7 +266,7 @@ inline constexpr double kWgs84Flattening = 1.0 / 298.257223563;
  *
  * The result is exact on the ellipsoid, not a flat-Earth approximation: north, east, and down along
  * the axes of the local level frame at the origin. Take the origin once, a first fix or a surveyed
- * point, and give each fix's result to `InsNavigator::update_position` on a navigator in NED.
+ * point, and give each fix's result to `INSNavigator::update_position` on a navigator in NED.
  *
  * @code
  * const Geodetic     origin{.latitude = 0.7854, .longitude = -1.2915, .height = 40.0}; // [rad, rad, m]
