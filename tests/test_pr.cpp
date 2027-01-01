@@ -136,27 +136,26 @@ size_t settle_ticks(double rate, double Ts) {
 
 TEST_SUITE("PR Controller") {
     TEST_CASE("PR design result") {
-        constexpr double w0 = 2.0 * std::numbers::pi * 50.0; // 50 Hz
         constexpr double wc = 10.0;
         constexpr double Ts = 1.0 / 10000.0; // 10 kHz
 
-        constexpr auto result = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = w0, .wc = wc}, Ts);
+        constexpr auto result = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = wc}, Ts);
         static_assert(result.success);
         static_assert(result.gains.Kp == 1.0);
         static_assert(result.gains.Ki == 100.0);
-        CHECK(result.gains.w0 == doctest::Approx(w0));
-        CHECK(result.gains.wc == doctest::Approx(wc));
+        CHECK(result.gains.frequency == 50.0);
+        CHECK(result.gains.bandwidth == doctest::Approx(wc));
     }
 
     TEST_CASE("PR rejects invalid parameters") {
-        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 0.0, .wc = 10.0}, 1e-4).success);    // w0 <= 0
-        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = -1.0}, 1e-4).success);  // wc < 0
-        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, -1e-4).success); // Ts < 0
-        static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 0.0}, 1e-4).success);    // ideal PR
+        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 0.0, .bandwidth = 10.0}, 1e-4).success);   // frequency <= 0
+        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = -1.0}, 1e-4).success);  // bandwidth < 0
+        static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, -1e-4).success); // Ts < 0
+        static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 0.0}, 1e-4).success);    // ideal PR
         // Ts = 0 was a continuous design for analysis; now the design is deployed at a Ts, and to_continuous_state_space()/to_continuous_transfer_function() are the continuous law.
-        static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
+        static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
 
-        PRController<double> bad(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 0.0, .wc = 10.0}, 1e-4));
+        PRController<double> bad(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 0.0, .bandwidth = 10.0}, 1e-4));
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0) == 0.0);
     }
@@ -164,7 +163,7 @@ TEST_SUITE("PR Controller") {
     TEST_CASE("Ideal PR (wc=0) has non-zero resonant term") {
         constexpr double w0 = 2.0 * std::numbers::pi * 50.0;
         constexpr double Ts = 1.0 / 10000.0;
-        constexpr auto   r = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w0, .wc = 0.0}, Ts);
+        constexpr auto   r = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 0.0}, Ts);
         static_assert(r.success);
 
         // Continuous ideal law: num = {Kp, Ki, Kp*w0²}, den = {1, 0, w0²}
@@ -193,7 +192,7 @@ TEST_SUITE("PR Controller") {
         double wc = 10.0;
         double Ts = 1.0 / 10000.0;
 
-        auto                 result = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w0, .wc = wc}, Ts);
+        auto                 result = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = wc}, Ts);
         PRController<double> ctrl(result);
 
         // Simulate: reference = sin(w0*t), plant = unit gain (identity)
@@ -221,14 +220,14 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR controller type conversion") {
-        constexpr auto      result = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
+        constexpr auto      result = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001);
         PRController<float> ctrl(result.as<float>());
         CHECK(ctrl.gains().Kp == doctest::Approx(1.0f));
-        CHECK(ctrl.gains().w0 == doctest::Approx(314.0f).epsilon(0.1));
+        CHECK(ctrl.gains().frequency == doctest::Approx(50.0f));
     }
 
     TEST_CASE("PR controller reset") {
-        auto                 result = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
+        auto                 result = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001);
         PRController<double> ctrl(result);
 
         // Run some steps
@@ -245,17 +244,16 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR frequency update") {
-        auto                 result = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
+        auto                 result = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001);
         PRController<double> ctrl(result);
 
         // Change to 60 Hz
-        double w0_60 = 2.0 * std::numbers::pi * 60.0;
-        CHECK(ctrl.set_frequency(w0_60));
-        CHECK(ctrl.gains().w0 == doctest::Approx(w0_60));
+        CHECK(ctrl.set_frequency(60.0));
+        CHECK(ctrl.gains().frequency == 60.0);
     }
 
     TEST_CASE("PR control(r,y) matches control(error)") {
-        auto                 result = design::pr({.Kp = 2.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
+        auto                 result = design::pr({.Kp = 2.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001);
         PRController<double> a(result);
         PRController<double> b(result);
         for (int k = 0; k < 50; ++k) {
@@ -266,7 +264,7 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR converting ctor preserves tracking_time and state") {
-        PRController<double> d(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 5.0}));
+        PRController<double> d(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 5.0}));
         (void)d.step(0.7);
         (void)d.step(-0.2);
 
@@ -279,7 +277,7 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR back_calculate unwinds resonant state") {
-        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 2.0}));
+        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 2.0}));
         const double         u = ctrl.step(1.0);
         double               y_before = ctrl.resonant();
 
@@ -293,7 +291,7 @@ TEST_SUITE("PR Controller") {
 
         // tracking_time == 0: the resonant section holds. It gives back what the tick added (from rest, its
         // whole output), up to the excess, and a second report of the clamp takes nothing more.
-        PRController<double> nctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001));
+        PRController<double> nctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001));
         const double         un = nctrl.step(1.0);
         REQUIRE(nctrl.resonant() > 0.0);
         nctrl.back_calculate(un - 2.0);
@@ -305,11 +303,11 @@ TEST_SUITE("PR Controller") {
     TEST_CASE_TEMPLATE("ActuatorLimits: the resonant section holds against the clamp, as against one reported", T, float, double) {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
-        const auto   res = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
+        const auto   res = design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
         REQUIRE(res.success);
         CHECK(res.limits.actuator.upper(0) == 0.1);
         PRController<T> inside{damp::as<T>(res)};
-        const auto      open = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts);
+        const auto      open = design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts);
         PRController<T> outside{damp::as<T>(open)};
         const T         lim = static_cast<T>(0.1);
         T               peak{0};
@@ -324,11 +322,61 @@ TEST_SUITE("PR Controller") {
         CHECK(peak <= lim * static_cast<T>(1.001)); // was 200: the resonance wound up behind the clamp
     }
 
+    TEST_CASE_TEMPLATE("a step that takes the proportional part past the limit holds the input there, at any tracking time", T, float, double) {
+        // #736: the correction moved the resonator's increment too, so the resonator went on by as much again on the
+        // next tick, and the input was at the other limit for 3 or 4 ticks.
+        const double Ts = 1e-3;
+        const auto   run = [&](auto pr, T sign) {
+            const T a = static_cast<T>(std::exp(-10.0 * Ts)); // 10/(s + 10)
+            T       y{0};
+            T       lowest{1};
+            T       peak{0};
+            T       last{0};
+            for (int k = 0; k < 4000; ++k) {
+                const T r = sign * ((k >= 1000 && k < 3000) ? T{3} : static_cast<T>(0.3));
+                const T u = pr.step(r - y);
+                if (k >= 1000 && k < 3000) {
+                    lowest = damp::min(lowest, sign * u);
+                    peak = damp::max(peak, damp::abs(pr.resonant()));
+                }
+                last = u - (pr.gains().Kp * (r - y));
+                y = (a * y) + ((T{1} - a) * u);
+            }
+            CHECK(lowest >= static_cast<T>(0.9));
+            CHECK(peak <= pr.gains().Kp * T{3});          // no more than the proportional part asks past the limit
+            CHECK(damp::abs(last) < static_cast<T>(0.3)); // what the clamp left in the resonators
+        };
+        const auto lim = design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}};
+        for (const double tracking : {Ts, 2.0 * Ts, 10.0 * Ts, 50.0 * Ts}) {
+            for (const double kp : {0.5, 2.0, 5.0}) {
+                CAPTURE(tracking);
+                CAPTURE(kp);
+                const auto spec = design::PRSpec<double>{.Kp = kp, .Ki = 40.0, .frequency = 50.0, .bandwidth = 1.0};
+                for (const T sign : {T{1}, T{-1}}) {
+                    run(PRController{damp::as<T>(design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tracking}))}, sign);
+                    run(PRController{damp::as<T>(design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tracking}, design::Harmonics{{1, 3, 5}}))}, sign);
+                }
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("resonant limits set inside the sum bring it there and leave it there", T, float, double) {
+        PRController<T> pr{damp::as<T>(design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))};
+        pr.track(T{1}, T{0});
+        pr.track(T{1}, T{0}); // at rest at 1: no increment
+        auto lim = pr.integral_limits();
+        lim = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        CHECK(pr.set_limits(lim));
+        for (int k = 0; k < 10; ++k) {
+            CHECK(pr.step(T{0}) > static_cast<T>(0.09)); // cos ω₀t from 0.1: was at the lower limit on the first tick
+        }
+    }
+
     TEST_CASE("a tracking time under the sample period unwinds at most the whole excess") {
         // ΔR = (Ts/tracking_time)·excess overshot the realizable command past tracking_time < Ts and diverged past tracking_time < Ts/2.
         const double         Ts = 1e-4;
         const double         w0 = 2.0 * std::numbers::pi * 50.0;
-        PRController<double> pr{design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::AntiWindup{.tracking_time = Ts / 4.0})};
+        PRController<double> pr{design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::AntiWindup{.tracking_time = Ts / 4.0})};
         double               peak = 0.0;
         for (int k = 0; k < 4000; ++k) {
             const double u = pr.step(std::sin(w0 * Ts * k));
@@ -345,7 +393,7 @@ TEST_SUITE("PR Controller") {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
         const double tt = 2e-3;
-        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0};
+        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0};
         const auto   lim = design::ActuatorLimits{.lower = {-3.0}, .upper = {3.0}};
         const auto   one = design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tt});
         const auto   bank = design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.tracking_time = tt}, lim);
@@ -397,8 +445,8 @@ TEST_SUITE("PR Controller") {
     TEST_CASE_TEMPLATE("AntiWindup{.limits} clamps the resonant terms' sum, as a PID's integral limits clamp its I term", T, float, double) {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
-        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0};
-        const auto   res = design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
+        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0};
+        const auto   res = design::pr(spec, Ts, design::IntegralLimits{.lower = -0.5, .upper = 0.5});
         REQUIRE(res.success);
         CHECK(res.limits.resonant.upper(0) == 0.5);
         CHECK(res.gains.tracking_time == 0.0);
@@ -407,7 +455,7 @@ TEST_SUITE("PR Controller") {
 
         // An open loop: the error at ω₀ winds the resonators up toward Kᵢ = 200 of it, and the limits stop them.
         PRController<T>    pr{damp::as<T>(res)};
-        PRController<T, 3> bank{damp::as<T>(design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}}))};
+        PRController<T, 3> bank{damp::as<T>(design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::IntegralLimits{.lower = -0.5, .upper = 0.5}))};
         REQUIRE(bank.valid());
         T peak{0};
         T bank_peak{0};
@@ -425,20 +473,20 @@ TEST_SUITE("PR Controller") {
         CHECK(bank_peak <= bound + slack);
 
         // set_limits clamps the sum at once; the limits read back, and a scalar conversion keeps them.
-        auto lim = pr.limits();
-        CHECK(lim.resonant.upper(0) == bound);
-        lim.resonant = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        auto lim = pr.integral_limits();
+        CHECK(lim.upper[0] == bound);
+        lim = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
         REQUIRE(pr.set_limits(lim));
         CHECK(damp::abs(pr.resonant()) <= static_cast<T>(0.1) + slack);
         PRController<double> wide{pr};
-        CHECK(wide.limits().resonant.upper(0) == static_cast<double>(static_cast<T>(0.1)));
+        CHECK(wide.integral_limits().upper[0] == static_cast<double>(static_cast<T>(0.1)));
 
         // A box without 0 is refused: a resonant term has no constant part.
-        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 0.1, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
-        lim.resonant = {.lower = static_cast<T>(0.1), .upper = T{1}};
+        CHECK(design::pr(spec, Ts, design::IntegralLimits{.lower = 0.1, .upper = 1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr(spec, Ts, design::IntegralLimits{.lower = 1.0, .upper = -1.0}).status == design::DesignStatus::invalid_parameter);
+        lim = {.lower = static_cast<T>(0.1), .upper = T{1}};
         CHECK_FALSE(pr.set_limits(lim));
-        CHECK(pr.limits().resonant.upper(0) == static_cast<T>(0.1)); // nothing changed
+        CHECK(pr.integral_limits().upper[0] == static_cast<T>(0.1)); // nothing changed
         auto edited = res;
         edited.limits.resonant = {.lower = 0.1, .upper = 1.0};
         CHECK_FALSE(PRController<T>{damp::as<T>(edited)}.valid());
@@ -450,16 +498,16 @@ TEST_SUITE("PR Controller") {
         CHECK(damp::abs(tracked.resonant() - bound) <= slack);
 
         // A back-calculation past the lower limit stops there too.
-        PRController<T> unwinding{damp::as<T>(design::pr(spec, Ts, design::AntiWindup{.tracking_time = Ts, .limits = {.lower = -0.5, .upper = 0.5}}))};
+        PRController<T> unwinding{damp::as<T>(design::pr(spec, Ts, design::IntegralLimits{.lower = -0.5, .upper = 0.5}, design::AntiWindup{.tracking_time = Ts}))};
         const T         u = unwinding.step(T{1});
         unwinding.back_calculate(u - T{10});
         CHECK(damp::abs(unwinding.resonant() + bound) <= slack);
     }
 
     TEST_CASE("a limit that is not a box is refused: by the design, and by a runtime built from an edited result") {
-        const auto refused = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
+        const auto refused = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
         CHECK(refused.status == design::DesignStatus::invalid_parameter);
-        auto res = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
+        auto res = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 0.0001);
         res.limits.actuator = {.lower = 1.0, .upper = -1.0};
         PRController<double> pr{res};
         CHECK_FALSE(pr.valid());
@@ -471,42 +519,42 @@ TEST_SUITE("PR Controller") {
         const double inf = runtime_inf();
         for (const double Ts : {0.0, -1e-4, inf, runtime_nan()}) {
             CAPTURE(Ts);
-            const auto res = design::pr({.Kp = 2.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts);
+            const auto res = design::pr({.Kp = 2.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts);
             CHECK(res.status == design::DesignStatus::invalid_sample_time);
             CHECK(res.gains.Kp == 0.0); // a refused design holds zero gains
             PRController<double> ctrl(res);
             CHECK_FALSE(ctrl.valid());
             CHECK(ctrl.step(1.0) == 0.0);
         }
-        auto edited = design::pr({.Kp = 2.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 1e-4);
+        auto edited = design::pr({.Kp = 2.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 1e-4);
         edited.Ts = 0.0;
         CHECK_FALSE(PRController<double>{edited}.valid());
     }
 
     TEST_CASE("PR refuses a resonance at or above Nyquist; set_frequency refuses one") {
         constexpr double Ts = 1e-4; // fs = 10 kHz, Nyquist 5 kHz
-        const auto       above = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 2.0 * std::numbers::pi * 6000.0, .wc = 10.0}, Ts);
+        const auto       above = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 6000.0, .bandwidth = 10.0}, Ts);
         CHECK_FALSE(above.success);
         CHECK(above.status == design::DesignStatus::invalid_parameter);
-        CHECK_FALSE(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = std::numbers::pi / Ts, .wc = 10.0}, Ts).success);
-        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 2.0 * std::numbers::pi * 4000.0, .wc = 10.0}, Ts).success);
+        CHECK_FALSE(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 0.5 / Ts, .bandwidth = 10.0}, Ts).success);
+        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 4000.0, .bandwidth = 10.0}, Ts).success);
 
-        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts));
-        CHECK_FALSE(ctrl.set_frequency(2.0 * std::numbers::pi * 6000.0));
-        CHECK(ctrl.gains().w0 == 314.0);
+        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts));
+        CHECK_FALSE(ctrl.set_frequency(6000.0));
+        CHECK(ctrl.gains().frequency == 50.0);
 
         const double nan = runtime_nan();
-        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, nan).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts, design::AntiWindup{.tracking_time = -1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, nan).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::AntiWindup{.tracking_time = -1.0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("PRResult to_continuous_transfer_function / to_continuous_state_space match the PR law at DC and resonance") {
-        constexpr double w0 = 314.0;
+        constexpr double w0 = 2.0 * std::numbers::pi * 50.0;
         constexpr double wc = 10.0;
         constexpr double Kp = 2.0;
         constexpr double Ki = 100.0;
-        auto             tf = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_continuous_transfer_function(); // the continuous law, whatever Ts
-        auto             ss = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_continuous_state_space();
+        auto             tf = design::pr({.Kp = Kp, .Ki = Ki, .frequency = 50.0, .bandwidth = wc}, 1e-4).to_continuous_transfer_function(); // the continuous law, whatever Ts
+        auto             ss = design::pr({.Kp = Kp, .Ki = Ki, .frequency = 50.0, .bandwidth = wc}, 1e-4).to_continuous_state_space();
 
         // DC gain (s=0): num[2]/den[2] = Kp*w0²/w0² = Kp
         CHECK(tf.num[2] / tf.den[2] == doctest::Approx(Kp));
@@ -535,11 +583,10 @@ TEST_SUITE("PR Controller") {
             return (ss.C(0, 0) * x0) + (ss.C(0, 1) * x1) + ss.D(0, 0);
         };
 
-        constexpr double w_fund = 2.0 * std::numbers::pi * 50.0;
         constexpr double Ts = 1.0 / 5000.0;
         // One resonator at each harmonic, Kp = 0: the resonator alone, Ki/h at h·ω₀.
-        constexpr auto eleventh = design::pr({.Kp = 0.0, .Ki = 100.0, .w0 = w_fund, .wc = 10.0}, Ts, design::Harmonics{{11}});
-        constexpr auto thirteenth = design::pr({.Kp = 0.0, .Ki = 100.0, .w0 = w_fund, .wc = 10.0}, Ts, design::Harmonics{{13}});
+        constexpr auto eleventh = design::pr({.Kp = 0.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::Harmonics{{11}});
+        constexpr auto thirteenth = design::pr({.Kp = 0.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::Harmonics{{13}});
         static_assert(eleventh.success && thirteenth.success);
 
         for (const auto& [order, dss] : {std::pair{11.0, *select(eleventh.to_state_space(), 0, 0)}, std::pair{13.0, *select(thirteenth.to_state_space(), 0, 0)}}) {
@@ -569,12 +616,11 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PRResult to_state_space matches PRController tick by tick") {
-        constexpr double w0 = 2.0 * std::numbers::pi * 550.0;
         constexpr double Ts = 1.0 / 5000.0;
 
         for (const double wc : {10.0, 0.0}) { // non-ideal and ideal PR
             CAPTURE(wc);
-            const auto r = design::pr({.Kp = 1.5, .Ki = 80.0, .w0 = w0, .wc = wc}, Ts);
+            const auto r = design::pr({.Kp = 1.5, .Ki = 80.0, .frequency = 550.0, .bandwidth = wc}, Ts);
             const auto dss = *select(r.to_state_space(), 0, 0);
 
             for (const bool impulse : {false, true}) {
@@ -593,25 +639,24 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("Multi-harmonic PR design") {
-        constexpr double w_fund = 2.0 * std::numbers::pi * 50.0;
         constexpr double wc = 10.0;
         constexpr double Ts = 1.0 / 10000.0;
-        constexpr auto   bank = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = w_fund, .wc = wc}, Ts, design::Harmonics{{1, 3, 5, 7}});
+        constexpr auto   bank = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = wc}, Ts, design::Harmonics{{1, 3, 5, 7}});
         static_assert(bank.success && decltype(bank)::resonators == 4);
         CHECK(bank.harmonics[3] == 7);
 
         // First harmonic should have Kp and Ki_fund
         CHECK(bank.resonator(0).Kp == doctest::Approx(1.0));
         CHECK(bank.resonator(0).Ki == doctest::Approx(100.0));
-        CHECK(bank.resonator(0).w0 == doctest::Approx(w_fund));
+        CHECK(bank.resonator(0).frequency == 50.0);
 
-        // Third harmonic: Ki/3, w0*3
+        // Third harmonic: Ki/3, at 150 Hz
         CHECK(bank.resonator(1).Kp == doctest::Approx(0.0));
         CHECK(bank.resonator(1).Ki == doctest::Approx(100.0 / 3.0));
-        CHECK(bank.resonator(1).w0 == doctest::Approx(3.0 * w_fund));
+        CHECK(bank.resonator(1).frequency == 150.0);
 
         // 7th harmonic
-        CHECK(bank.resonator(3).w0 == doctest::Approx(7.0 * w_fund));
+        CHECK(bank.resonator(3).frequency == 350.0);
     }
 
     TEST_CASE("PRController<float> holds the design's gain and phase from f0/fs = 5e-5 to 0.1") {
@@ -631,13 +676,13 @@ TEST_SUITE("PR Controller") {
                  Case{.f0 = 2000.0, .fs = 20e3, .wc = 5.0},
              }) {
             const auto res = design::pr<float>(
-                {.Kp = 0.0f, .Ki = 100.0f, .w0 = static_cast<float>(2.0 * std::numbers::pi * c.f0), .wc = static_cast<float>(c.wc)},
+                {.Kp = 0.0f, .Ki = 100.0f, .frequency = static_cast<float>(c.f0), .bandwidth = static_cast<float>(c.wc)},
                 static_cast<float>(1.0 / c.fs)
             );
             REQUIRE(res.success);
             // The design is the float numbers it holds: the oracle takes them as they are.
-            const double w0 = static_cast<double>(res.gains.w0);
-            const double wc = static_cast<double>(res.gains.wc);
+            const double w0 = 2.0 * std::numbers::pi * static_cast<double>(res.gains.frequency);
+            const double wc = static_cast<double>(res.gains.bandwidth);
             const double Ts = static_cast<double>(res.Ts);
             const double tol = resonator_tol<float>(w0, wc, Ts);
 
@@ -674,15 +719,15 @@ TEST_SUITE("PR Controller") {
              }) {
             CAPTURE(c.f0);
             const auto res = design::pr<float>(
-                {.Kp = 1.0f, .Ki = 100.0f, .w0 = static_cast<float>(2.0 * std::numbers::pi * c.f0), .wc = static_cast<float>(c.wc)},
+                {.Kp = 1.0f, .Ki = 100.0f, .frequency = static_cast<float>(c.f0), .bandwidth = static_cast<float>(c.wc)},
                 static_cast<float>(1.0 / c.fs)
             );
             REQUIRE(res.success);
             PRController<float>  ctrl(res);
             PRController<double> ref(res.as<double>()); // the same design: the float numbers, in double
-            const double         w0 = static_cast<double>(res.gains.w0);
+            const double         w0 = 2.0 * std::numbers::pi * static_cast<double>(res.gains.frequency);
             const double         Ts = static_cast<double>(res.Ts);
-            const double         tol = resonator_tol<float>(w0, static_cast<double>(res.gains.wc), Ts);
+            const double         tol = resonator_tol<float>(w0, static_cast<double>(res.gains.bandwidth), Ts);
 
             SineSource src(w0, Ts);
             bool       finite = true;
@@ -709,25 +754,23 @@ TEST_SUITE("PR Controller") {
         // 1 Hz at 20 kHz is f0/fs = 5e-5: in float the retuned Direct Form I section ran to Inf as
         // the design at 1 Hz did, near tick 710000.
         const T    Ts = static_cast<T>(1.0 / 20e3);
-        const T    w_old = static_cast<T>(2.0 * std::numbers::pi * 50.0);
-        const T    w_new = static_cast<T>(2.0 * std::numbers::pi * 1.0);
-        const auto res = design::pr<T>({.Kp = T{1}, .Ki = T{100}, .w0 = w_old, .wc = T{5}}, Ts);
+        const auto res = design::pr<T>({.Kp = T{1}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{5}}, Ts);
         REQUIRE(res.success);
         PRController<T> ctrl(res);
         const double    wc = 5.0;
         const double    Tsd = static_cast<double>(res.Ts);
 
         // Settled on 50 Hz first, so the retune finds a running resonator. Kp + Ki = 101 at ω₀, phase 0.
-        const double       w50 = static_cast<double>(w_old);
+        const double       w50 = 2.0 * std::numbers::pi * 50.0;
         const SineResponse before = sine_response(ctrl, w50, Tsd, 1.0, settle_ticks<T>(wc, Tsd), 800U);
         CHECK(damp::abs(before.gain - 101.0) <= resonator_tol<T>(w50, wc, Tsd) * 101.0);
 
-        REQUIRE(ctrl.set_frequency(w_new));
-        CHECK(ctrl.gains().w0 == w_new);
+        REQUIRE(ctrl.set_frequency(T{1}));
+        CHECK(ctrl.gains().frequency == T{1});
 
         // A million ticks at 1 Hz, the last two periods fitted: past the tick that reached Inf, and
         // long after the retune has died out (settle_ticks is 180000 in double).
-        const double       w1 = static_cast<double>(w_new);
+        const double       w1 = 2.0 * std::numbers::pi * 1.0;
         const SineResponse after = sine_response(ctrl, w1, Tsd, 1.0, 960000U, 40000U);
         const double       tol = resonator_tol<T>(w1, wc, Tsd);
         CHECK(after.finite);
@@ -739,11 +782,11 @@ TEST_SUITE("PR Controller") {
 
     TEST_CASE_TEMPLATE("PR controller tracks a sinusoidal reference in float and double", T, float, double) {
         // Mean |r − y| over the last ticks of a unit sine at ω₀, around a unit-gain plant y[k] = u[k].
-        const auto mean_error = [](T Kp, T Ki, T w0, T wc, T Ts, size_t settle, size_t ticks) {
-            const auto res = design::pr<T>({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, Ts);
+        const auto mean_error = [](T Kp, T Ki, T f0, T wc, T Ts, size_t settle, size_t ticks) {
+            const auto res = design::pr<T>({.Kp = Kp, .Ki = Ki, .frequency = f0, .bandwidth = wc}, Ts);
             REQUIRE(res.success);
             PRController<T> ctrl(res);
-            SineSource      ref(static_cast<double>(w0), static_cast<double>(Ts));
+            SineSource      ref(2.0 * std::numbers::pi * static_cast<double>(f0), static_cast<double>(Ts));
             T               y = T{0};
             double          sum = 0.0;
             for (size_t k = 0; k < settle + ticks; ++k) {
@@ -758,22 +801,20 @@ TEST_SUITE("PR Controller") {
         };
 
         // The double test above, in T: 50 Hz at 10 kHz, a non-ideal resonator.
-        const T w50 = static_cast<T>(2.0 * std::numbers::pi * 50.0);
-        CHECK(mean_error(T{1}, T{200}, w50, T{10}, static_cast<T>(1e-4), 15000U, 5000U) < 0.05);
+        CHECK(mean_error(T{1}, T{200}, T{50}, T{10}, static_cast<T>(1e-4), 15000U, 5000U) < 0.05);
 
         // 1 Hz at 20 kHz, f0/fs = 5e-5, with an ideal resonator: no error is left at ω₀ but what T
         // holds of it. The loop (1 + Kp)(s² + ω₀²) + Kᵢ·s decays at Kᵢ/(2(1 + Kp)) = 5 rad/s.
-        const T      w1 = static_cast<T>(2.0 * std::numbers::pi * 1.0);
         const T      Ts = static_cast<T>(1.0 / 20e3);
         const double rate = 15.0 / (2.0 * 1.5);
         const double Tsd = static_cast<double>(Ts);
-        const double left = mean_error(static_cast<T>(0.5), T{15}, w1, T{0}, Ts, settle_ticks<T>(rate, Tsd), 20000U);
-        CHECK(left <= resonator_tol<T>(static_cast<double>(w1), rate, Tsd));
+        const double left = mean_error(static_cast<T>(0.5), T{15}, T{1}, T{0}, Ts, settle_ticks<T>(rate, Tsd), 20000U);
+        CHECK(left <= resonator_tol<T>(2.0 * std::numbers::pi, rate, Tsd));
     }
 }
 
 namespace {
-constexpr auto kGrid = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 10.0}, 1e-4, design::Harmonics{{1, 5, 7}});
+constexpr auto kGrid = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 
 //! #258: the orders take one pair of braces, as Poles{…} does, and {{…}} still deduces; a single
 //! order is one resonator. Here, in a function template and in a generic lambda (clang's
@@ -782,13 +823,13 @@ constexpr design::Harmonics kBankFlat{1, 5, 7};
 static_assert(damp::is_same_v<decltype(kBankFlat), const design::Harmonics<3>> && kBankFlat.orders[1] == 5);
 static_assert(damp::is_same_v<decltype(design::Harmonics{11}), design::Harmonics<1>> && damp::is_same_v<decltype(design::Harmonics{{11}}), design::Harmonics<1>>);
 static_assert(damp::is_same_v<decltype(design::Harmonics{.orders = {1, 3}}), design::Harmonics<2>>);
-static_assert(design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 10.0}, 1e-4, kBankFlat).harmonics == kGrid.harmonics);
+static_assert(design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, 1e-4, kBankFlat).harmonics == kGrid.harmonics);
 
 template<typename T>
 constexpr bool harmonics_deduce_in_a_template() {
     constexpr design::Harmonics flat{1, 5, 7};
     constexpr design::Harmonics braced{{1, 5, 7}};
-    const auto                  bank = design::pr<T>({.Kp = T{1}, .Ki = T{200}, .w0 = T{300}, .wc = T{10}}, T{1} / T{8192}, flat);
+    const auto                  bank = design::pr<T>({.Kp = T{1}, .Ki = T{200}, .frequency = T{48}, .bandwidth = T{10}}, T{1} / T{8192}, flat);
     return damp::is_same_v<decltype(flat), const design::Harmonics<3>> && damp::is_same_v<decltype(braced), const design::Harmonics<3>> && bank.success;
 }
 static_assert(harmonics_deduce_in_a_template<float>() && harmonics_deduce_in_a_template<double>());
@@ -811,37 +852,36 @@ concept Retuned = requires(L& l, float w) { l.set_frequency(w); };
 TEST_SUITE("PR Controller: the runtime contract") {
     TEST_CASE_TEMPLATE("set_limits and set_gains take effect at the next tick; a value out of its domain is refused and changes nothing", T, float, double) {
         const T         Ts = static_cast<T>(1e-4);
-        const T         w0 = static_cast<T>(2.0 * std::numbers::pi * 50.0);
-        PRController<T> pr{design::pr<T>({.Kp = T{1}, .Ki = T{100}, .w0 = w0, .wc = T{10}}, Ts)};
+        PRController<T> pr{design::pr<T>({.Kp = T{1}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{10}}, Ts)};
         REQUIRE(pr.valid());
 
-        auto lim = pr.limits();
-        lim.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        auto lim = pr.actuator_limits();
+        lim = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(pr.set_limits(lim));
         CHECK(pr.step(T{10}) == static_cast<T>(0.5));
-        CHECK_FALSE(pr.set_limits({.actuator = {.lower = T{1}, .upper = T{-1}}}));
-        CHECK(pr.limits().actuator.upper(0) == static_cast<T>(0.5));
+        CHECK_FALSE(pr.set_limits(design::ActuatorLimits{.lower = T{1}, .upper = T{-1}}));
+        CHECK(pr.actuator_limits().upper[0] == static_cast<T>(0.5));
 
         // A retune keeps each resonator's output, so the command does not jump.
         const T held = pr.resonant();
         auto    g = pr.gains();
         g.Kp = T{2};
-        g.wc = T{5};
+        g.bandwidth = T{5};
         REQUIRE(pr.set_gains(g));
         CHECK(pr.gains().Kp == T{2});
         CHECK(pr.resonant() == held);
         for (const auto& bad : {
-                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .w0 = w0, .wc = T{-1}},
-                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .w0 = w0, .wc = T{5}, .tracking_time = T{-1}},
-                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .w0 = damp::numbers::pi_v<T> / Ts, .wc = T{5}}, // at Nyquist
-                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .w0 = T{0}, .wc = T{5}},
+                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{-1}},
+                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{5}, .tracking_time = T{-1}},
+                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .frequency = T{0.5} / Ts, .bandwidth = T{5}}, // at Nyquist
+                 design::PRGains<T>{.Kp = T{2}, .Ki = T{100}, .frequency = T{0}, .bandwidth = T{5}},
              }) {
             CHECK_FALSE(pr.set_gains(bad));
         }
-        CHECK(pr.gains().wc == T{5});
-        CHECK(pr.gains().w0 == w0);
+        CHECK(pr.gains().bandwidth == T{5});
+        CHECK(pr.gains().frequency == T{50});
         CHECK_FALSE(pr.set_frequency(T{-1}));
-        CHECK(pr.gains().w0 == w0);
+        CHECK(pr.gains().frequency == T{50});
     }
 
     TEST_CASE_TEMPLATE("track: the resonant memory holds the input applied, so a handover at the resonance continues it", T, float, double) {
@@ -849,7 +889,7 @@ TEST_SUITE("PR Controller: the runtime contract") {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
         const double Kp = 0.5;
-        const auto   res = design::pr({.Kp = Kp, .Ki = 200.0, .w0 = w0, .wc = 0.0}, Ts, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
+        const auto   res = design::pr({.Kp = Kp, .Ki = 200.0, .frequency = 50.0, .bandwidth = 0.0}, Ts, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         REQUIRE(res.success);
         const T tol = T{64} * eps<T>();
 
@@ -893,7 +933,7 @@ TEST_SUITE("PR Controller: the runtime contract") {
         CHECK(bank.last_command() == 0.7);
         CHECK((1.0 * 0.1) + bank.resonant() == doctest::Approx(0.7).epsilon(1e-14));
 
-        PRController<double> p{design::pr({.Kp = 2.0, .Ki = 0.0, .w0 = 314.0, .wc = 10.0}, 1e-4)};
+        PRController<double> p{design::pr({.Kp = 2.0, .Ki = 0.0, .frequency = 50.0, .bandwidth = 10.0}, 1e-4)};
         p.track(3.0, 0.5);
         CHECK(p.last_command() == 3.0);
         CHECK(p.resonant() == 0.0);
@@ -920,13 +960,13 @@ TEST_SUITE("PR Law") {
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
         //! set_frequency moves the bank whole; set_gains refuses a resonance at or above Nyquist, nothing changed.
-        REQUIRE(law.set_frequency(static_cast<float>(2.0 * std::numbers::pi * 60.0)));
-        CHECK(law.gains().w0 == static_cast<float>(2.0 * std::numbers::pi * 60.0));
+        REQUIRE(law.set_frequency(60.0f));
+        CHECK(law.gains().frequency == 60.0f);
         CHECK(law.harmonics()[2] == 7);
         auto g = law.gains();
-        g.w0 = static_cast<float>(2.0 * std::numbers::pi * 1000.0); // its 7th harmonic at 7 kHz, above Nyquist at 10 kHz / 2
+        g.frequency = 1000.0f; // its 7th harmonic at 7 kHz, above Nyquist at 10 kHz / 2
         CHECK_FALSE(law.set_gains(g));
-        CHECK(law.gains().w0 == static_cast<float>(2.0 * std::numbers::pi * 60.0));
+        CHECK(law.gains().frequency == 60.0f);
         g = law.gains();
         g.Kp = 0.5f;
         REQUIRE(law.set_gains(g));
@@ -938,14 +978,12 @@ TEST_SUITE("PR Law") {
         CHECK(law.gains().tracking_time == 0.0f);
         Law<kGrid, float>::Dense full{kGrid.as<float>()};
         CHECK(full.set_gains(unwound));
-        //! kGrid gives no limit: its Law holds none, reads them back unbounded and refuses to add one
-        //! (#221), nothing changed; the ::Dense takes it.
-        auto lim = law.limits();
-        CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
-        REQUIRE(law.set_limits(lim)); // unbounded again: nothing added
-        lim.actuator.upper(0) = 0.5f;
-        CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max());
+        //! kGrid gives no limit: its Law holds none, reads them back unbounded and does not compile with
+        //! one added (#221, #701); the ::Dense takes it.
+        auto lim = law.actuator_limits();
+        CHECK(lim.upper[0] == damp::numeric_limits<float>::max());
+        static_assert(!detail::limits_held<Law<kGrid, float>::Tunable, design::ActuatorLimits<>>);
+        lim.upper = 0.5f;
         REQUIRE(full.set_limits(lim));
         CHECK(full.step(10.0f) == 0.5f);
     }
@@ -973,19 +1011,19 @@ TEST_SUITE("PR Law") {
         }
         //! Its limits are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kGrid, float>> && !HoldsLimits<Law<kGrid, float>>);
-        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
+        CHECK(law.actuator_limits().upper[0] == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == doctest::Approx(law.resonant()).epsilon(1e-6));      // two inlined sums of the three resonators may associate differently under -ffast-math
-        CHECK(copied.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
+        CHECK(copied.actuator_limits().upper[0] == damp::numeric_limits<float>::max()); // unbounded, as its Law
         for (int k = 0; k < 50; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));
             const auto  a = copied.step(e);
             const auto  b = law.step(e);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
-        CHECK(copied.set_frequency(static_cast<float>(2.0 * std::numbers::pi * 60.0)));
+        CHECK(copied.set_frequency(60.0f));
     }
 }
