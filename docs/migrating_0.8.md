@@ -96,7 +96,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `frequency_hz()` on a `SteppedSine`, `.frequency_hz` of `ResonantMode` | `frequency()`, `.frequency` |
 | `.gain_crossover_hz` and `.phase_crossover_hz` of `FrfMargins` | `.gain_crossover_frequency` and `.phase_crossover_frequency`, in Hz. The `.gain_crossover` and `.phase_crossover` of `design::LoopMargins` are in rad/s |
 | `EncoderGateConfig` | `EncoderGateSpec` |
-| `AdmmSettings`, `kinematics::IkSettings` | `ADMMSpec`, `kinematics::IKSpec` |
+| `AdmmSettings` | `ADMMSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |
 
 ## An MPC's cost
@@ -248,7 +248,6 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | 0.7 | 0.8 |
 | --- | --- |
 | `SwitchedController<Normal, Test, Backup, double>` | `SwitchedController<Normal, Test, Backup>`, or `SwitchedController ctrl{normal, test, backup};` |
-| `design::series(law, filter)`, the law in `double` and the filter in `float` | `design::series(law.as<float>(), filter)`, and so `prefilter`, `feedforward`, and `augment` |
 
 ## A cascade is a design
 
