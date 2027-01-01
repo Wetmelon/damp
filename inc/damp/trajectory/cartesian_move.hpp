@@ -121,7 +121,7 @@ constexpr CartesianMoveResult<NJoints, NGrid, T> slowed_move(
         detail::set_status(move, move.nominal.status);
         return move;
     }
-    if (!move.joints.reachable || !joint_limits.valid()) {
+    if (!move.joints.reachable || !joint_limits.valid() || !detail::joints_go_on(move.joints, joint_limits)) {
         detail::set_status(move, DesignStatus::invalid_parameter);
         return move;
     }
@@ -202,9 +202,11 @@ using cartesian_move_options = option_set<kind::VelocityLimit, kind::Acceleratio
  * limits, and one on `SerialArm::inverse`, which iterates, is not at a useful NGrid.
  *
  * @par Errors
- * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, or a
- *   point of the path the inverse kinematics does not reach (`joints.reachable` is false). The
- *   move holds the path's start.
+ * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, a
+ *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), or a
+ *   path on which a joint jumps: an angle that wraps at ±π, an inverse that changes branch, or a joint too fast for NGrid points
+ *   (`joints.position_error` is then large). Keep an angle near the one before it, by whole turns, and it goes on through ±π.
+ *   The move holds the path's start.
  *
  * @par Options
  * - `VelocityLimit`: the tool's speed along the path, a number, before the joints slow it. The call needs one.

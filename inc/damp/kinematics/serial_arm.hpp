@@ -314,7 +314,8 @@ public:
      * linearization holds no further, and from a far seed a full step throws a joint onto its
      * limit, where it stays. The seed and every step are held to the joint limits, a joint whose
      * range is one whole turn (DHJoint::continuous) goes on through ±π, and a locked one is left
-     * out of the step. The iteration budget is fixed.
+     * out of the step. The iteration budget is fixed. The values are within the limits, so the angle of a
+     * joint that goes on through ±π steps by a whole turn there, which design::topp and design::cartesian_move refuse.
      *
      * @param target   Desired end-effector pose.
      * @param seed     Joint values to start from, such as the current ones; they fix the branch.

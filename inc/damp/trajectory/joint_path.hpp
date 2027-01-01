@@ -97,7 +97,7 @@ struct JointPath {
 
     damp::array<damp::array<T, NJoints>, NGrid> position{};       ///< Joint positions at each grid point, [rad] or [LU]
     damp::array<damp::array<T, NJoints>, NGrid> curvature{};      ///< d²q/ds² at each grid point
-    damp::array<T, NJoints>                     position_error{}; ///< The most each joint is off the inverse kinematics, measured midway between the grid points
+    damp::array<T, NJoints>                     position_error{}; ///< The most each joint is off the inverse kinematics, measured midway between the grid points: large where the joint jumps
     T                                           length{T{0}};     ///< Path length [LU]
     T                                           cell{T{0}};       ///< Distance between grid points [LU]
     T                                           cell_rate{T{0}};  ///< 1/cell
@@ -261,7 +261,8 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
     }
     solve_curvature(p);
 
-    for (size_t i = 0; i + 1 < NGrid; ++i) {
+    // Back from the end, where the last solve was: an inverse that starts from its last answer then stays on its branch
+    for (size_t i = NGrid - 1; i-- > 0;) {
         const T                 middle = (static_cast<T>(i) + static_cast<T>(0.5)) * p.cell;
         damp::array<T, NJoints> q{};
         const bool              reached = solve(middle, q);
@@ -273,6 +274,35 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
         }
     }
     return p;
+}
+
+/**
+ * @brief Whether the joints go on along the whole path, with none that jumps between two grid points.
+ *
+ * An angle that wraps at ±π, or an inverse that changes branch, steps from one grid point to the next. The spline goes
+ * through the middle of the step, so midway between the points it is off by 0.25 to 0.5 of it, and the move would
+ * swing the joint across. On a smooth path that error is 0.15 of the largest cell's travel at four grid points to a period of the joint,
+ * and 0.03 at six, so the two are told apart at 0.2. A path too fast for its grid is refused with the jumps.
+ *
+ * Both are taken as the time that the joint needs for them at its velocity limit, so the units do not matter, and a joint that hardly
+ * moves is not refused for the error of its inverse kinematics.
+ *
+ * @param p      The joints along the path, every point reached
+ * @param limits The joints' limits, valid
+ */
+template<size_t NJoints, size_t NGrid, typename T>
+[[nodiscard]] constexpr bool joints_go_on(const JointPath<NJoints, NGrid, T>& p, const JointLimits<NJoints, T>& limits) {
+    T travel{}; // the largest cell's
+    T off{};    // the spline's error, above its own rounding
+    for (size_t j = 0; j < NJoints; ++j) {
+        T size = damp::abs(p.position[0][j]);
+        for (size_t i = 0; i + 1 < NGrid; ++i) {
+            size = damp::max(size, damp::abs(p.position[i + 1][j]));
+            travel = damp::max(travel, damp::abs(p.position[i + 1][j] - p.position[i][j]) / limits.velocity[j]);
+        }
+        off = damp::max(off, (p.position_error[j] - (T{16} * eps<T>() * size)) / limits.velocity[j]);
+    }
+    return off <= static_cast<T>(0.2) * travel;
 }
 
 /** @brief A call limits the joints: a JointLimits is among @p Opts. */
