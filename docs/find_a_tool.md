@@ -221,6 +221,32 @@ One table for each topic. The page of each design has its options and its limits
 | --- | --- | --- |
 | Excite a plant for a test (a test signal: a step, a pseudo-random binary sequence, a chirp, a sine sweep) | `design::step`, `design::prbs`, `design::chirp`, `design::stepped_sine`, `design::multi_sine`, `design::ramp`, `design::impulse`, or `design::step_train`, added to the command that holds the plant | [`fo_plant_inertia/`](../examples/estimation/fo_plant_inertia/), a PRBS |
 
+### Trajectories
+
+These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leaves out.
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Move an axis along a motion profile (trapezoidal, S-curve), or several axes in a straight line (MoveJ, linear interpolation) | `design::trajectory` with a `VelocityLimit` and an `AccelerationLimit`, a `JerkLimit` for an S-curve, and a `ColVec` for several axes → `Trajectory` | [`coordinated_joints/`](../examples/motion/coordinated_joints/), [`profile_gallery/`](../examples/motion/profile_gallery/) |
+| Go to a new target while the axis moves (online trajectory generation, as Ruckig and Reflexxes) | `design::trajectory` from the state that the player commanded last → `Trajectory::set_profile` | [`test_topic_trajectories.cpp`](../tests/test_topic_trajectories.cpp) |
+| Bring several axes to new targets together while they move (multi-axis synchronization, as Ruckig's) | The same call from the states that the player returned, with a limit for each axis, `VelocityLimit{ColVec{…}}` | [`test_trajectory_design.cpp`](../tests/test_trajectory_design.cpp) |
+| Limit the snap of a move, for a stage whose structure the jerk's steps excite (fourth-order motion profile) | `design::trajectory` with a `design::SnapLimit`. Few machines need it: for one that rings at a frequency, try `design::input_shaper` first | [`trajectory_design.hpp`](../inc/damp/trajectory/trajectory_design.hpp) |
+| Follow a target that moves as you go, such as a joystick, without a jerk | `JerkLimitedAxis`, one per axis | [`vehicle_teleop/`](../examples/motion/vehicle_teleop/) |
+| Pass through waypoints at given times (cubic spline, quintic spline) | `design::trajectory` with `Waypoints` and `Times` → `Trajectory` | [`test_trajectory_design.cpp`](../tests/test_trajectory_design.cpp) |
+| Move in a given time, smoothly (minimum jerk, minimum snap, quintic polynomial) | `design::trajectory` with `Times{T}`: each derivative given at the ends raises the order by two → `Trajectory` | [`profile_gallery/`](../examples/motion/profile_gallery/) |
+| Move a tool along a path under joint limits | `design::topp` in the least time, or `design::cartesian_move` with an S-curve along the path → `Trajectory` | [`coordinated_joints/`](../examples/motion/coordinated_joints/) |
+| Follow another axis: an electronic cam or a gear | `design::cam_profile` → `CamFollower`, or `ElectronicGear` | [`profile_gallery/`](../examples/motion/profile_gallery/) |
+| Stop a payload or a gantry from swinging after a move (input shaping) | `design::input_shaper` with a `design::ZVD` → `InputShaper` | [`input_shaper/`](../examples/motion/input_shaper/) |
+| Move a crane's load without a swing in the wind, or while it hoists | The load's path by `design::trajectory` and an LQR's `x_ref` and `u_ref`, or a `design::mpc` that takes only the target, over the cable's length by `design::schedule` | [`gantry_crane/`](../examples/motion/gantry_crane/) |
+
+### Robot kinematics
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Solve a robot arm's forward or inverse kinematics | `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm` → `SerialArm` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
+| Solve the kinematics of a delta, a five-bar, a CoreXY, or a Stewart platform | `RotaryDelta`, `LinearDelta`, `FiveBar`, `CoreXY`, or `StewartPlatform` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
+| Estimate an arm's joints from an IMU on each link (an excavator) | `design::serial_arm_pose` → `SerialArmPoseFilter` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
+
 ### Analysis and simulation
 
 These are in `damp/workbench.hpp`, for the host only.

@@ -21,11 +21,13 @@ ship: gains copied by hand, and a tick written twice. Judge a change, and rank a
 5. **One options API.** One option type per thing, on every design that takes it
    ([One thing, one spelling](#one-thing-one-spelling)).
 
-The SISO laws are there for completeness, by the same rules. DSP and identification are
+The SISO laws are there for completeness, by the same rules. DSP, identification, and motion are
 extras around the core.
 
-The public tree is the design-is-deploy **core** and an opt-in motor FOC slice outside
-`control.hpp` (`damp/motor/`). There is no power or motion pack in this tree. The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
+The public tree is the design-is-deploy **core** and two opt-in packs outside
+`control.hpp`: the motion pack (`damp/motion_pack.hpp`: `damp/trajectory/` and
+`damp/kinematics/`) and the motor FOC slice (`damp/motor/`). There is no power pack
+in this tree. The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
 
 ## Where to look
 
@@ -98,7 +100,8 @@ of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_che
 `make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes
-`tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it).
+`tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it), and
+`tools/gen_move_oracle.py` writes `tests/move_oracle_cases.hpp` the same way (Ruckig's move times).
 
 ## Architecture (essentials)
 
@@ -147,6 +150,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A parameter estimate's range | `ParameterLimits` | `RLSLimits` (#701) |
 | A tracked frequency's band | `FrequencyLimits`: already the design option and `set_limits`' argument, the model for the rows above | |
 | An ESC's optimum | `OptimumLimits` (#663) | `OperatingPointLimits` |
+| A move's limits | `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, and `SnapLimit`, each a magnitude, `.max` (#699), on a planned move, a tool along its path, and a `JerkLimitedAxis`, with a getter per kind, `velocity_limit()` (#701) | `TrajectoryLimits` |
+| The limits of the joints that move a tool | `JointLimits{.velocity, .acceleration}`, a magnitude for each joint (#701) | an array of `TrajectoryLimits` |
 | **Models and settings** | | |
 | A delay of the plant | `InputDelay<N>{θ}`, `OutputDelay<M>{θ}`, options of the sampled design | a delay argument on a tick |
 | A reading whose latency varies | Its age in seconds, `update(…, R, age, gate)`, and `reach()`, the oldest one taken (#703) | a count of predicts, an `update_late` |
@@ -204,7 +209,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 - The trailing pack is the one spelling: no options or config struct.
 - A new option is a new type in `damp::design` that names its kind, `using option_kind = design::kind::…;`, and a new kind is a tag in `design/options.hpp`. Every option is `design::`, wherever else it is taken (`discretize`, a runtime): `make option-table-check` fails on one outside.
 - What the gain does not depend on is an option, not a weight.
-- A limit option's ends are `.lower` and `.upper`, given by name alone (its first member is a `detail::NamedEnds`, #825), a box inside another option is `.limits`, and a list of indices is a C array.
+- A limit option's ends are `.lower` and `.upper`, given by name alone (its first member is a `detail::NamedEnds`, #825), a box inside another option is `.limits`, and a list of indices is a C array. A planned move's limits are the exception: each is a magnitude, `.max`, the same in both directions, as a `DecelerationLimit` goes by the speed falling and not by the acceleration's sign (#706).
 - A field with one entry per input, state, or output takes a bare number for one entry, and a braced list for several: its guides are written with `design/detail/field.hpp`, on every option type whose fields' positions tell them apart.
 - A new design has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 - A new design lists the kinds it takes once, `using fn_options = option_set<kind::…>;`: `tests/test_option_table.cpp` pins it, and `make option-table` rewrites the matrices. Kinds that exclude each other are listed as `one_of<kind::A, kind::B>`, and a kind that needs another as `needs<kind::A, kind::B>`, never as a check in the design; a new relation gets its message in `refuse_together` or `refuse_unmet`. A runtime built from its model takes options in its constructor and lists them the same way, `<runtime>_options` in `damp::detail`, with a line in `RUNTIMES` of `tools/option_table.py`.
@@ -286,7 +291,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - A specialization that repeats its primary's fields repeats their comments too: keep them identical, or put the shared fields in one base.
 - No `bool` template parameter: `HeldObserver<…, true, false>` says nothing where it is read. What a store or a result holds beyond its base is one parameter of a parts enum, an enum class whose values are bits, marked with `detail::is_parts` and combined with `|`, `has()`, and `part_if()` (`detail/parts.hpp`, as `ObserverParts`); a choice between two behaviors is a two-valued enum class named for the choice. `make template-bool-check` fails on one, `detail::maybe` aside.
 - A function on a linear model takes `template<StateSpaceModel Sys> f(const Sys& sys)`, or `SISOModel Sys`, never a `StateSpace`'s six sizes: its body reads `Sys::states`, `Sys::inputs`, `Sys::outputs`, and `Sys::scalar`. A parameter the caller gives comes first, `template<size_t NR, StateSpaceModel Sys>`. A result that holds the model takes its type, `DiscretizationResult<Sys>`. The sizes stay where a signature ties several matrices to them (`matlab::lqg`).
-- No `.template` on a call: in a template, write `mat::block<R, C>(m, r, c)`, `damp::as<U>(x)`, `mat::segment<N>(v, i)`, `mat::head<N>`, `mat::tail<N>`, `mat::reshape<R, C>`, `mat::at<R, C>`, and `mat::set_block<R, C>(m, b)` (`matrix/core.hpp`), always qualified: most types have a member `as`, which hides an unqualified one. The matrix types' own members and a `requires` probe keep the member call.
+- No `.template` on a call: in a template, write `mat::block<R, C>(m, r, c)`, `damp::as<U>(x)`, `mat::segment<N>(v, i)`, `mat::head<N>`, `mat::tail<N>`, `mat::reshape<R, C>`, `mat::at<R, C>`, and `mat::set_block<R, C>(m, b)` (`matrix/core.hpp`), and `trajectory::eval_jet<N>(profile, t)`, always qualified: most types have a member `as`, which hides an unqualified one. The matrix types' own members and a `requires` probe keep the member call.
 - Templated literals: `T{1}` / `T{0.5}`; non-dyadic decimals
   `static_cast<T>(0.98)`.
 - A literal names no size: a `ColVec` is written flat, `ColVec{a, b}` and `ColVec{x}`, a `Matrix` by rows, `Matrix{{a}, {b}}`, and both deduce their size and scalar from the entries (integers give double).
@@ -302,7 +307,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   headers. New names go in both branches of `backend.hpp`. No structured bindings
   on `damp::tuple`; use `damp::get`.
 - No virtuals, heap, exceptions, or global mutable state in core.
-- Before 1.0, no backwards-compat burden: clarity over API stability. From 1.0, [docs/stability.md](docs/stability.md) says what may change in which release: the core and the host tools keep their API within a major version, and motor control is not covered yet.
+- Before 1.0, no backwards-compat burden: clarity over API stability. From 1.0, [docs/stability.md](docs/stability.md) says what may change in which release: the core, the motion pack, and the host tools keep their API within a major version, and motor control is not covered yet.
 - **`detail` namespaces:** an internal lives in the `detail` of the namespace whose code calls it: `damp::detail` for the runtimes and systems, `design::detail` for the designs, `mat::detail`, `sim::detail` and so on. No one-off `foo_detail` namespaces.
   - A helper both sides call stays in `damp::detail`, and the other side's `detail` names it with one using-declaration in the header that defines it, as `status.hpp` does `refused`. So does a helper of `systems/`, `math/`, or `toolbox/` that only designs call.
   - A check a runtime's `set_gains` or `set_limits` shares with its design is one both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`).
@@ -341,7 +346,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 `make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec, and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place, and `make site-check` fails on any warning it prints (a link, an anchor, or a repository file that does not exist, an id given twice, an option or a spec whose page leaves out a design that takes it). The generator's own logic (which designs take a type, what is a spec, how overloads merge) is tested by `tools/test_gen_site.py` on a small library in MrDocs' XML form, which `make` runs as `make site-test`: a change to that logic adds its case there. `TOPIC_GROUPS` puts each topic in a group, in the order a new user meets them (linear algebra, models, control, estimation, filters, and on), and stops on a topic in none. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion, or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. `SUBLISTS` lists apart, under a heading of its own, what a topic runs on that a reader can also call alone (the QP solvers under MPC). `PLAIN_NAMES` says beside an acronym what it stands for, and `TOPIC_HINTS` beside a topic what it holds where its name alone does not show it (Single-loop control: PID, lead-lag). A topic's or a group's page opens with its overview, the paragraphs and tables of `docs/topics/<slug>.md`, and shows its own example, a walk across its pages that none of them shows: the lines between `// [example]` and `// [end]` of `tests/test_topic_<name>.cpp`, which the test runner compiles and checks; `make site` warns of a topic without one. The search (`search.js`) reads each page's lede and the tables of docs/find_a_tool.md, so a design that users look for by a task or by MATLAB®'s name needs its row there.
 
-AI assistants read `llms.txt` (docs/site/llms.md: the rules for writing Damp code, then a line on each page), `llms-full.txt`, and each page's `.md`. A change to how users call Damp changes the rules there too, and the sample, which `checks/llms_sample.cpp` compiles, and the page API at a glance, docs/site/at_a_glance.md, whose sample is from the same file: its rules, its tick calls, and its units are written by hand, and its `{designs}` and `{options}` are tables that `glance_page` writes from the headers. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
+AI assistants read `llms.txt` (docs/site/llms.md: the rules for writing Damp code, then a line on each page), `llms-full.txt`, and each page's `.md`. A change to how users call Damp changes the rules there too, and the sample, which `checks/llms_sample.cpp` compiles, and the page API at a glance, docs/site/at_a_glance.md, whose sample is from the same file: its rules, its tick calls, and its units are written by hand, and its `{designs}` and `{options}` are tables that `glance_page` writes from the headers. A design whose result a runtime takes as a template argument, as `Trajectory` does, needs its line in `PLAYERS`. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
 
 - **A design's overloads:**
   - `@brief`: one sentence on what that form designs, shown beside the form's call under Description and as the call builder's tooltip on the form.

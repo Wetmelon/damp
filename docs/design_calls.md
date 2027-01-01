@@ -34,7 +34,7 @@ u = law.step(r, y);                                            // the tick
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, .Ru}`, `MPCCost{}` for its defaults, or `BrysonWeights{.y_max, .u_max, .du_max}`. A weight left out ahead of another is written `{}`.
-  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`; `serial_arm_pose`, after the arm's chain: `ArmPoseNoise`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
 - A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other designs called as `fn(spec, kTs, opts...)`.
@@ -274,6 +274,56 @@ A filter built from its model takes options too, in its constructor, after the m
 | `InitialCovariance` | ✓ | ✓ | ✓ | ✓ |  |
 | `SigmaPoints` |  |  | ✓ |  |  |
 <!-- /option-matrix -->
+
+### Robotics
+
+<!-- option-matrix: serial_arm_pose -->
+| Option | `serial_arm_pose` |
+| --- | --- |
+| `LinkAttitude` | ✓ |
+| `IMUMounts` | ✓ |
+<!-- /option-matrix -->
+
+- The noise is the argument after the chain, never an option: `ArmPoseNoise{.angle_walk, .angle_std, …}`, angles and lengths in fields of their own.
+
+### Trajectories
+
+<!-- option-matrix: trajectory cartesian_move topp jerk_limited_axis -->
+| Option | `trajectory` | `cartesian_move` | `topp` | `JerkLimitedAxis` |
+| --- | --- | --- | --- | --- |
+| `Waypoints` | ✓ |  |  |  |
+| `VelocityLimit` ¹ | ✓ | ✓ |  | ✓ |
+| `AccelerationLimit` | ✓ | ✓ |  | ✓ |
+| `DecelerationLimit` | ✓ | ✓ |  | ✓ |
+| `JerkLimit` | ✓ | ✓ |  | ✓ |
+| `SnapLimit` | ✓ |  |  |  |
+| `Times` ¹ | ✓ |  |  |  |
+| `JointLimits` |  | ✓ | ✓ |  |
+| `PathSpeeds` |  |  | ✓ |  |
+
+- ¹ At most one of `VelocityLimit` and `Times` per call.
+- `Waypoints` needs `Times`.
+- On `trajectory`, `VelocityLimit` needs `AccelerationLimit`.
+- On `trajectory`, `AccelerationLimit` needs `VelocityLimit`.
+- On `trajectory`, `DecelerationLimit` and `JerkLimit` each need `VelocityLimit` and `AccelerationLimit`.
+- `SnapLimit` needs `JerkLimit`.
+<!-- /option-matrix -->
+
+- The move's two ends are the first two arguments, a `StartBoundary` and an `EndBoundary`. What else is given picks the move, and a set that no planner takes does not compile:
+
+| Given | Each end holds up to | Move |
+| --- | --- | --- |
+| `VelocityLimit`, `AccelerationLimit` | a velocity | trapezoidal |
+| and a `JerkLimit` | an acceleration | S-curve |
+| and a `SnapLimit` | a velocity | S-curve, smoothed |
+| `Times`, the end's alone | five derivatives, the same at both ends | polynomial of order 1, 3, 5, 7, 9, or 11 |
+| `Waypoints`, and `Times` for each and the end | a velocity, or an acceleration too, the same at both ends | cubic or quintic spline |
+
+- A limit left out would be no limit at all, so the ones above it need it.
+- `design::cartesian_move` needs the tool's `VelocityLimit`, `AccelerationLimit`, and `JerkLimit`, each a number along the path, and the `JointLimits`. `design::topp` needs the `JointLimits`.
+- `JerkLimitedAxis{kTs, gains, opts...}` has no design call. It needs a `VelocityLimit`, an `AccelerationLimit`, and a `JerkLimit`, each a number, and `set_limits(opts...)` takes any of its limits.
+- An entry is a number for one axis, or a `ColVec` for several. A limit that is a number is then along the line, and one that is a `ColVec` holds each axis.
+- Under limits, a derivative left out at an end is 0. A `StartBoundary{ref}` of the state commanded last gives as many as the move holds.
 
 ### Nonlinear models
 

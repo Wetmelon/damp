@@ -66,7 +66,9 @@
  * @defgroup trajectory Trajectory generators
  * @brief Motion profiles and path generators for multi-axis motion.
  *
- * It has the value type that a profile is written in, `TrajectoryState` (trajectory_types.hpp): a planner of
- * your own fills one per axis and sample.
+ * Opt-in headers under `damp/trajectory/`, outside `control.hpp`. A planned move (trapezoidal,
+ * S-curve, polynomial, spline, or a path under joint limits) is a `design::` value that Trajectory
+ * plays on a clock, for one axis or several. A JerkLimitedAxis follows a moving target,
+ * a CamFollower a leader, and an InputShaper leaves a flexible mode at rest.
  * Pair with toolbox actuator bridges for drive-native units.
  */

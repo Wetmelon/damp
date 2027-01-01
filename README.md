@@ -70,6 +70,7 @@ inc/damp/
   workbench.hpp     # host: analysis, simulation, matlab::
   math/  matrix/  systems/  design/  controllers/  estimation/
   identification/  filters/  encoder/  toolbox/  simulation/  analysis/
+  motion_pack.hpp       # opt-in: trajectory/ and kinematics/
   motor/  trajectory/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double
 checks/        # contract checks built by make: pay-for-use, nostd, two-file law, target checksum, codegen budget, refusals

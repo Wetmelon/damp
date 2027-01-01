@@ -98,7 +98,7 @@ RUNTIME_DIRS = {"controllers", "estimation", "identification", "filters", "desig
 
 # The pages of small blocks, several types and functions each: title -> the headers it shows. Every header of BLOCK_DIRS is
 # on one, unless all it holds are runtimes. A runtime's page shows the free functions of its own header.
-BLOCK_DIRS = {"toolbox", "encoder", "trajectory"}
+BLOCK_DIRS = {"toolbox", "encoder", "trajectory", "kinematics"}
 BLOCKS: dict[str, list[str]] = {
     "Signal conditioning": ["toolbox/conditioning.hpp"],
     "Scaling": ["toolbox/scaling.hpp"],
@@ -118,7 +118,12 @@ BLOCKS: dict[str, list[str]] = {
     "QP results and bounds": ["design/qp_types.hpp"],
     "Safety filters": ["controllers/action_governor.hpp"],
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
-    "Trajectory types": ["trajectory/trajectory_types.hpp"],
+    "Trajectory types": ["trajectory/trajectory_types.hpp", "trajectory/joint_path.hpp", "trajectory/jerk_limited_axis.hpp"],
+    "Cams and rise laws": ["trajectory/cam.hpp"],
+    "Poses and solutions": ["kinematics/pose.hpp", "kinematics/solution.hpp"],
+    "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/five_bar.hpp", "kinematics/stewart.hpp"],
+    "Delta geometry": ["kinematics/delta.hpp"],
+    "Arm readings and simulated IMUs": ["kinematics/serial_arm_pose.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
     "Navigation frames, alignment, and geodetic coordinates": ["estimation/navigation.hpp"],
     "Conversions and connections": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
@@ -151,6 +156,11 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "ParameterWalk", "InnovationDeadband", "ArrivalCost"],
+    "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
+    "Joints": ["JointLimits"],
+    "Ends of the path": ["PathSpeeds"],
+    "Or times of your own": ["Times", "Waypoints"],
+    "Extra smoothing": ["SnapLimit"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Actuator": ["ActuatorCurve", "DeadZone"],
     "Terminal cost": ["Terminal"],
@@ -181,6 +191,7 @@ NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
 CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
+MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
@@ -245,6 +256,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
         ("System identification", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
+        ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
@@ -267,6 +280,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("FIR and averages", ["FIRFilter", "MovingAverage", "MedianFilter", "Delay", "NLMSFilter"]),
         ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
         ("System identification", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter"]),
+        ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
+        ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
@@ -276,8 +291,9 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         *CONTROL_BLOCKS.items(),
         *ESTIMATION_BLOCKS.items(),
         ("Attitude and navigation", ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]),
+        *MOTION_BLOCKS.items(),
         ("Analysis and simulation", HOST_BLOCKS),
-        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + sum(MODEL_BLOCKS.values(), []) + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), []) + sum(ESTIMATION_BLOCKS.values(), [])]),
+        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + sum(MODEL_BLOCKS.values(), []) + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), []) + sum(ESTIMATION_BLOCKS.values(), []) + sum(MOTION_BLOCKS.values(), [])]),
     ],
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
@@ -296,6 +312,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("System identification", ["LimitCycle", "Timeout"]),
+        ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "PathSpeeds", "SnapLimit"]),
+        ("Robot kinematics", ["LinkAttitude", "IMUMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
     "spec": [
@@ -311,6 +329,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLLs and tones", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
         ("System identification", ["RLSGains", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
+        ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
+        ("Robot kinematics", ["DHChain", "SphericalWristGeometry", "SCARAGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
         ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
@@ -325,6 +345,7 @@ MORE = {
     "schroeder_multi_sine", "with_schroeder_phases",
     "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
     "steinhart_hart", "thermistor_beta",
+    "periodic_spline", "poly_rise", "sample_rise_law",
 }
 # Pages a topic lists apart, under a heading of their own after its main designs: what the topic runs on, which a reader can also
 # call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.
@@ -342,11 +363,11 @@ TOPIC_ORDER = {
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
     "Laws and limits": ["Law", "Bounds"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
-                         "Actuators", "Trajectory types", "IEC 61131-3 blocks", "Encoder decoding"],
+                         "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
 # What llms-full.txt holds: the docs, and the pages of the core's main designs, options, and specs. The packs outside control.hpp and the
 # test signals stay out, whatever room there is, and llms.txt links their pages.
-LEFT_OUT = {"Test signals"}
+LEFT_OUT = {"Trajectories", "Robot kinematics", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -368,8 +389,11 @@ TOPIC_HINTS = {
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
+    ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
     ("per_channel", "parts"): ["Through"],
 }
+# The runtimes that take a design's result as a template argument, which names no result for built_from to read, by design.
+PLAYERS = {"trajectory": "Trajectory", "cartesian_move": "Trajectory", "topp": "Trajectory"}
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
@@ -379,6 +403,7 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
     ("Identification", ["System identification", "Test signals"]),
+    ("Motion", ["Trajectories", "Robot kinematics"]),
     ("Analysis and simulation", ["Analysis and simulation"]),
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
@@ -467,6 +492,7 @@ GROUP_NOTES = {
     "Estimation": "Estimate what you cannot measure: a plant's states, the load on it, or its attitude and position.",
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
+    "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.
 CATEGORY_NOTES = {
@@ -490,6 +516,8 @@ CATEGORY_NOTES = {
     "FIR and averages": "FIR filters with linear phase or with weights that adapt, moving averages, medians, and delays.",
     "PLLs and tones": "Lock onto a sine, such as a grid's voltage, to get its phase and frequency, and measure a tone's amplitude and harmonics.",
     "System identification": "Fit a model to a step test, a relay test, or a frequency response, fit friction, and fit parameters by recursive least squares while the loop runs.",
+    "Trajectories": "Plan a move with trapezoidal or S-curve profiles or with splines, follow a moving target, gear or cam one axis to another, and shape a command so that a load does not swing.",
+    "Robot kinematics": "Forward and inverse kinematics of robot arms, SCARAs, deltas, gantries, and Stewart platforms, and an arm's joint angles from an IMU on each link.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sines to test a plant with.",
     "Analysis and simulation": "On your PC: simulate a controller on its plant, with noise and with loops at several rates, and compute its Bode plot, its margins, and its step response.",
     "Embedded toolbox": "The code around a controller: sensor scaling, lookup tables, thermistors, encoders, timers, and operator inputs.",
@@ -510,6 +538,8 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
         "System identification": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
+        "Trajectories": "The limits a move keeps in the least time, along a path the joints' too, or the times it passes its points at, the speeds at the ends of a path, and an extra limit on the snap.",
+        "Robot kinematics": "An attitude filter on one link of an arm, and how the IMUs sit on their links.",
         "Analysis and simulation": "How often a sampled simulation logs, and how late its ticks run.",
         "Single-loop control": "A PID's derivative filter, anti-windup tracking and limits, the harmonic resonators of PR control, and the robustness filter of a repetitive controller.",
         "Kalman filters and observers": "A filter's gain, one of a noise, error poles, or a gain you give, an estimator's start and a Kalman filter's starting covariance, a DOB's deadband, an MHE's arrival weight, and an encoder tracker's position between counts.",
@@ -521,6 +551,8 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Adaptive control": "Settings of the first-order plant estimator and of drift monitoring.",
         "System identification": "Settings for RLS, the state-variable filter, relay-feedback tests, and the search for resonances.",
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
+        "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
+        "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
         "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
         "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",
@@ -2160,9 +2192,9 @@ def option_spelling(rec: ET.Element, c: Corpus) -> str:
 # The template arguments a call has to name, as no field gives them.
 NAMED_TARGS = {"InvariantSet": "<NT_max>"}
 # Options that are a list whose entries have no field names of their own, as a call writes them.
-LISTED: dict[str, str] = {}
+LISTED = {"StartBoundary": "position, velocity, …", "EndBoundary": "position, velocity, …", "Waypoints": "p1, p2, …", "Times": "t1, t2, …"}
 # The options that a design's call builder starts with, where a call without them does not compile.
-BUILDER_STARTS: dict[str, list[str]] = {}
+BUILDER_STARTS = {"trajectory": ["VelocityLimit", "AccelerationLimit"]}
 
 
 def option_call(rec: ET.Element, c: Corpus) -> str:
@@ -3653,7 +3685,7 @@ def main() -> int:
     placed = [n for _, ns in CATEGORIES["runtime"] for n in ns]
     for n, d in designs.items():
         own = in_topic("runtime", where[page_file("design", n)])
-        runs = [m for m in placed if any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
+        runs = [m for m in placed if PLAYERS.get(n) == m or any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
         c.runs[n] = sorted(runs, key=lambda m: m not in own)  # its own topic's first, each in CATEGORIES' order
     check_runs(designs, c)
     c.spec_runtimes = runtimes_taking({r.findtext("name") or "" for _, r in spec_recs}, runtimes, c) | options_of_runtimes(lists, labels, c)
