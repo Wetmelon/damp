@@ -58,7 +58,7 @@ TEST_CASE("Middlebrook: impedance - pure resistance") {
     for (const auto& pt : result.points) {
         CHECK(pt.magnitude == doctest::Approx(R).epsilon(1e-10));
         CHECK(pt.magnitude_db == doctest::Approx(20.0).epsilon(1e-6));
-        CHECK(pt.phase_deg == doctest::Approx(0.0).epsilon(1e-6));
+        CHECK(pt.phase == doctest::Approx(0.0).epsilon(1e-6));
     }
 }
 
@@ -256,7 +256,7 @@ TEST_CASE("impedance: discrete plant evaluates on unit circle z=e^{jωTs}") {
     REQUIRE(result.points.size() == 20);
     for (const auto& pt : result.points) {
         CHECK(pt.magnitude == doctest::Approx(R).epsilon(1e-10));
-        CHECK(pt.phase_deg == doctest::Approx(0.0).epsilon(1e-6));
+        CHECK(pt.phase == doctest::Approx(0.0).epsilon(1e-6));
     }
 }
 
