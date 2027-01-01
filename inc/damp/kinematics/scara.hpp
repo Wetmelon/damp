@@ -58,23 +58,23 @@ namespace damp::design {
  *     kinematics::SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15})};
  * @endcode
  *
- * @param g The links, the stroke, and the revolute joints' limit
+ * @param geometry The links, the stroke, and the revolute joints' limit
  * @return The arm, a @ref SerialArmResult for a kinematics::SerialArm to run.
  *
  * @par Errors
  * - `invalid_parameter`: a link or a stroke that is not positive, or a value that is not finite.
  */
 template<typename T>
-constexpr SerialArmResult<4, T> scara_arm(const kinematics::SCARAGeometry<T>& g) {
-    if (!damp::finite_positive(g.link1) || !damp::finite_positive(g.link2) || !damp::finite_positive(g.z_stroke)) {
+constexpr SerialArmResult<4, T> scara_arm(const kinematics::SCARAGeometry<T>& geometry) {
+    if (!damp::finite_positive(geometry.link1) || !damp::finite_positive(geometry.link2) || !damp::finite_positive(geometry.z_stroke)) {
         return detail::refused<SerialArmResult<4, T>>(DesignStatus::invalid_parameter);
     }
     kinematics::DHChain<4, T> c{};
-    //                a       alpha  d            θ_off  lower         upper        type
-    c.joints[0] = {g.link1, T{0}, g.base_height, T{0}, -g.joint_limit, g.joint_limit, kinematics::JointType::revolute};
-    c.joints[1] = {g.link2, T{0}, T{0}, T{0}, -g.joint_limit, g.joint_limit, kinematics::JointType::revolute};
-    c.joints[2] = {T{0}, T{0}, T{0}, T{0}, T{0}, g.z_stroke, kinematics::JointType::prismatic};
-    c.joints[3] = {T{0}, T{0}, g.tool, T{0}, -g.joint_limit, g.joint_limit, kinematics::JointType::revolute};
+    //             a               alpha d                     θ_off lower                  upper                 type
+    c.joints[0] = {geometry.link1, T{0}, geometry.base_height, T{0}, -geometry.joint_limit, geometry.joint_limit, kinematics::JointType::revolute};
+    c.joints[1] = {geometry.link2, T{0}, T{0}, T{0}, -geometry.joint_limit, geometry.joint_limit, kinematics::JointType::revolute};
+    c.joints[2] = {T{0}, T{0}, T{0}, T{0}, T{0}, geometry.z_stroke, kinematics::JointType::prismatic};
+    c.joints[3] = {T{0}, T{0}, geometry.tool, T{0}, -geometry.joint_limit, geometry.joint_limit, kinematics::JointType::revolute};
     return serial_arm(c);
 }
 

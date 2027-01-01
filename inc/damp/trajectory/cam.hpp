@@ -97,18 +97,18 @@ struct [[nodiscard]] CamProfileResult {
  * const auto ref = follower.follow(turns, turns_per_second); // each tick
  * @endcode
  *
- * @param sp The spline, whose span is the cycle: a periodic one, or the follower steps in acceleration each cycle
+ * @param spline The spline, whose span is the cycle: a periodic one, or the follower steps in acceleration each cycle
  * @return The cam table, a @ref CamProfileResult for a CamFollower to run.
  *
  * @par Errors
  * A failed spline's status, as it is. The cam then holds the spline's first waypoint.
  */
 template<size_t NPts, size_t Order, typename T>
-constexpr CamProfileResult<NPts, Order, T> cam_profile(const SplineResult<NPts, Order, T>& sp) {
+constexpr CamProfileResult<NPts, Order, T> cam_profile(const SplineResult<NPts, Order, T>& spline) {
     CamProfileResult<NPts, Order, T> cam{};
-    cam.spline = sp;
-    cam.cycle = sp.duration;
-    detail::set_status(cam, sp.status);
+    cam.spline = spline;
+    cam.cycle = spline.duration;
+    detail::set_status(cam, spline.status);
     return cam;
 }
 
