@@ -116,9 +116,7 @@ TEST_SUITE("Handover") {
 
         //! At a reference weight of 0 the first command is still u (ξ integrates the error the track
         //! held, zero), and the next moves by the integrators' step of the new error, not a jump.
-        auto action = kIntegral;
-        action.reference_weight = 0.0;
-        LQI moved{design::state_feedback(plant(), kTs, kWeights, action)};
+        LQI moved{design::state_feedback(plant(), kTs, kWeights, kIntegral, design::SetpointWeights{.b = 0.0})};
         x = ColVec<2>{u, 0.0};
         for (int k = 0; k < 50; ++k) {
             moved.track(ColVec<1>{u}, r, x);
@@ -165,15 +163,15 @@ TEST_SUITE("Handover") {
             settled.track(ColVec<1>{u}, ColVec<1>{u}, kSampled.C * x);
             x = advance(x, u);
         }
-        CHECK(settled.applied() == u); // the input the step's predict takes: the tracked one
+        CHECK(settled.last_command() == u); // the input the step's predict takes: the tracked one
         CHECK(settled.step(ColVec<1>{u}, kSampled.C * x) == doctest::Approx(u).epsilon(1e-12));
     }
 
     TEST_CASE("with fewer integrators than inputs the preload is the least-squares one, and a Handover fades what it leaves without the integrators reading it as saturation") {
-        constexpr design::LQRCost<2, 2>  weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
-        constexpr design::IntegralAction unwinding{.Q = 80.0, .tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
-        const auto                       plain = design::state_feedback(two_forces(), kTs, weights, unwinding);
-        const auto                       faded = design::state_feedback(two_forces(), kTs, weights, unwinding, kHandover);
+        constexpr design::LQRCost<2, 2> weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
+        constexpr design::AntiWindup    unwinding{.tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
+        const auto                      plain = design::state_feedback(two_forces(), kTs, weights, kIntegral, unwinding);
+        const auto                      faded = design::state_feedback(two_forces(), kTs, weights, kIntegral, unwinding, kHandover);
         REQUIRE(plain.success);
         REQUIRE(faded.success);
         const auto   sampled = discretize(two_forces(), kTs).value();
@@ -300,17 +298,17 @@ TEST_SUITE("Handover") {
             mpc.track(ColVec<1>{u}, ColVec<1>{y_r}, y);
             x = advance(x, u, w);
         }
-        CHECK(lq.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
-        CHECK(mpc.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
+        CHECK(lq.disturbance_estimate() == doctest::Approx(w).epsilon(1e-9));
+        CHECK(mpc.disturbance_estimate() == doctest::Approx(w).epsilon(1e-9));
         const ColVec<1> y = kSampled.C * x;
         CHECK(lq.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
         CHECK(mpc.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
-        CHECK(mpc.applied() == doctest::Approx(u).epsilon(1e-9));
+        CHECK(mpc.last_command() == doctest::Approx(u).epsilon(1e-9));
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
-        const design::MPCCost                light{.Rdu = Matrix{{1e-3}}};
-        const design::MPCCost                heavy{.Rdu = Matrix{{1.0}}};
+        const design::MPCCost                light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
+        const design::MPCCost                heavy{.Qy = {}, .Rdu = Matrix{{1.0}}};
         constexpr design::ActuatorRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
         const auto                           a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
         const auto                           b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
@@ -330,7 +328,7 @@ TEST_SUITE("Handover") {
             boxed.track(ColVec<1>{u}, ColVec{0.0}, x);
             x = advance(x, u);
         }
-        CHECK(fast.applied() == u); // the base of the first move
+        CHECK(fast.last_command() == u); // the base of the first move
         const double first_fast = fast.step(ColVec{0.0}, x);
         const double first_slow = slow.step(ColVec{0.0}, x);
         const double first_boxed = boxed.step(ColVec{0.0}, x);
@@ -348,7 +346,7 @@ TEST_SUITE("Handover") {
         constexpr double                        slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
         constexpr design::ActuatorRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
         constexpr design::ActuatorRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
-        design::MPCCost                         light{.Rdu = Matrix{{1e-3}}};
+        design::MPCCost                         light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
         const auto                              lqr = design::state_feedback(plant(), kTs, kWeights, moves);
         const auto                              lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
         const auto                              mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
@@ -413,7 +411,7 @@ TEST_SUITE("Handover") {
         static_assert(!tracks<Every, ColVec<1>, ColVec<2>>);          // it takes r
         static_assert(tracks<Every, ColVec<1>, ColVec<1>, ColVec<2>>);
 
-        design::MPCCost                   light{.Rdu = Matrix{{1e-3}}};
+        design::MPCCost                   light{.Qy = {}, .Rdu = Matrix{{1e-3}}};
         constexpr double                  u = 0.4;
         constexpr double                  w = 0.2;
         const design::MeasuredDisturbance load{.Bd = plant().B};
@@ -440,7 +438,7 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, x);
                 x = advance(x, u);
             }
-            CHECK(a.applied() == u); // the base of the first move
+            CHECK(a.last_command() == u); // the base of the first move
             const ColVec<1> first = a.step(x);
             same(first, b.step(r0, x));
             same(af.step(x_ref, u_ref, x), bf.step(r0, x_ref, u_ref, x));
@@ -466,7 +464,7 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, d, x);
                 x = advance(x, u, w);
             }
-            CHECK(a.applied() == u);
+            CHECK(a.last_command() == u);
             same(a.step(d, x), b.step(r0, d, x));
             same(af.step(x_ref, u_ref, d, x), bf.step(r0, x_ref, u_ref, d, x));
         }
@@ -529,7 +527,7 @@ TEST_SUITE("Handover") {
                 x = advance(x, u);
             }
             CHECK(b.step(x_ref, u_ref, x) == doctest::Approx(u).epsilon(1e-12));
-            CHECK(c.applied() == u);
+            CHECK(c.last_command() == u);
             static_cast<void>(c.step(ColVec{0.0}, x_ref, u_ref, x));
         }
     }
@@ -585,10 +583,10 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqiFaded = design::state_feedback(plant(), kTs, kWeights, kIntegral, kHandover);
-        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQI{kLqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LqShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, detail::HeldGains>>);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqr)>, design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQI{kLqi}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LQShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, detail::HeldGains>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqr)>, design::StateFeedbackResult<LQShape{.nx = 2, .nu = 1}, double>>);
         static_assert(sizeof(kLqrFaded) == sizeof(kLqr) + sizeof(double)); // the fade time
         using Fade = detail::LqHandoverFade<1, float, detail::HeldGains>;
         using ConstantFade = detail::LqHandoverFade<1, float, detail::LqStore<kLqrFaded, float, detail::Storage::constants>>;

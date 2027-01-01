@@ -8,7 +8,7 @@
 // The smallest composite on the shared machinery (controllers/detail/composite.hpp, #430), for the
 // tests: an outer part whose command moves an inner law's reference, both on one measurement,
 //     u = inner(w·r + outer(r, y), y),
-// w the operator's own data, checked positive. It is a SisoLaw, so it nests as either part.
+// w the operator's own data, checked positive. It is a SISOLaw, so it nests as either part.
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
@@ -82,7 +82,7 @@ class Chain : public detail::CompositeCore<T, Store, 2> {
         if constexpr (damp::is_same_v<OuterPart, detail::NoPart>) {
             static_cast<void>(y);
             return own;
-        } else if constexpr (SisoController<OuterPart, T>) {
+        } else if constexpr (SISOController<OuterPart, T>) {
             return own + outer().step(r, y);
         } else {
             return own + outer().step(ColVec<1, T>{y}); // a static state feedback
@@ -99,7 +99,7 @@ public:
     [[nodiscard]] constexpr T step(T r, T y) { return this->valid() ? inner().step(reference(r, y), y) : T{0}; }
 
     constexpr void track(T u, T r, T y) {
-        if constexpr (SisoTracking<OuterPart, T>) {
+        if constexpr (SISOTracking<OuterPart, T>) {
             outer().track(y - (this->data().weight * r), r, y); // the inner reference at the measurement
             inner().track(u, y, y);
         } else {

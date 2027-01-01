@@ -8,17 +8,19 @@
  * @brief The SISO runtime contract (#142) and the estimators' (#152), checked for every runtime at
  *        compile time
  *
- * Every SISO law holds its limits behind limits()/set_limits(), a move limit among them,
+ * Every SISO law holds its limits behind a getter per kind and set_limits(opts...), a move limit among them,
  * hands over with track(u, r, y),
  * reports its command with last_command() and whether it runs with valid(), and is built from its
- * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
- * contract". What a law still lacks is listed under "Known gaps" as a static_assert that it lacks
- * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
- * stale, and a new law can't ship off the contract without saying so here.
+ * design's result (concepts.hpp: SISOLaw). A law on the whole contract is listed under "Full
+ * contract", and every law is. One that lacks part of it gets a list of its own, "Known gaps", a
+ * static_assert that it lacks it each: a PR that closes a gap breaks that line, and moves the law up.
  *
  * A `constexpr` design's three spellings, Law<kRes, T>, its ::Tunable and its ::Dense, are
  * checked against each other, for the SISO laws and for the matrix families (the LQ laws, the
  * observers, the ESO and MPC): what each holds, which retunes, and that they run the same law.
+ *
+ * Every law's ticks run under constant evaluation as well (AGENTS.md, Tenets), on each spelling: a row of
+ * `ticks_at_compile_time`, and the matrix families' beside their runs.
  *
  * A runtime law default-constructed has no design, so it is not valid() until it is assigned one
  * (#256), as an estimator is; its Law and ::Tunable carry the design in their type.
@@ -38,6 +40,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/adrc.hpp"
+#include "damp/controllers/cascade.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/esc.hpp"
@@ -59,26 +62,30 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/encoder/tracker.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
-#include "damp/estimation/excitation.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
-#include "damp/estimation/parameter_estimation.hpp"
-#include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
-#include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/filters/delay.hpp"
 #include "damp/filters/differentiator.hpp"
+#include "damp/filters/iir_design.hpp"
+#include "damp/filters/lowpass.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/identification/excitation.hpp"
+#include "damp/identification/parameter_estimation.hpp"
+#include "damp/identification/relay_autotune.hpp"
+#include "damp/identification/rls.hpp"
+#include "damp/identification/state_variable_filter.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/math/split_real.hpp"
@@ -89,6 +96,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -96,7 +104,11 @@ using namespace damp;
 namespace {
 
 using PI = PIController<float>;
-using CascadePI = Cascade<PI, PI, float>;
+inline constexpr auto kCascaded = design::cascade(
+    design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01),
+    design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = -1.0, .upper = 1.0}, design::ActuatorRateLimits{.lower = -20.0, .upper = 20.0})
+); // design::cascade (#88)
+using CascadePI = Law<kCascaded, float>::Dense;
 using SwitchedPI = SwitchedController<PI, PI, PI, float>;
 
 /** @brief A cascade's handover: track(u, r, y_outer, y_inner), as its step takes both readings. */
@@ -112,11 +124,17 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
-/** @brief A law whose limits carry a move limit, limits().actuator_rate, a rate per second (an ActuatorRateLimits among its design's options). */
+/** @brief A law with a move limit, a rate per second, read and set as the design's ActuatorRateLimits. */
 template<typename C, typename T>
-concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
-    { c.limits().actuator_rate } -> damp::convertible_to<Bounds<1, T>>;
-};
+concept HoldsMoveLimit = HoldsLimits<C>
+                      && requires(C& law, const C& c) {
+                             { c.actuator_rate_limits() } -> damp::same_as<design::ActuatorRateLimits<1, T>>;
+                             { law.set_limits(c.actuator_rate_limits()) } -> damp::same_as<bool>;
+                         };
+
+/** @brief The limits of a runtime are the library's storage, which no user reads (#701). */
+template<typename C>
+concept ShowsStorage = requires(const C& c) { c.limits(); };
 
 } // namespace
 
@@ -124,41 +142,49 @@ concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
 // Full contract
 // ---------------------------------------------------------------------------------------------
 
-static_assert(SisoLaw<PIDController<float>, float>);
-static_assert(SisoLaw<PIDController<double>, double>);
-static_assert(SisoLaw<PIController<float>, float>);
-static_assert(SisoLaw<PDController<float>, float>);
-static_assert(SisoLaw<PController<float>, float>);
-static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
-static_assert(SisoLaw<PDController<float, Holds::point>, float>);
-static_assert(SisoLaw<SMCController<float>, float>);
-static_assert(SisoLaw<SMCController<double>, double>);
-static_assert(SisoLaw<STSMCController<float>, float>);
-static_assert(SisoLaw<ADRCController<1, float>, float>);
-static_assert(SisoLaw<ADRCController<2, float>, float>);
-static_assert(SisoLaw<SmithPredictor<16, float>, float>);
-static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
-static_assert(SisoLaw<SwitchedPI, float>);
+static_assert(SISOLaw<PIDController<float>, float>);
+static_assert(SISOLaw<PIDController<double>, double>);
+static_assert(SISOLaw<PIController<float>, float>);
+static_assert(SISOLaw<PDController<float>, float>);
+static_assert(SISOLaw<PController<float>, float>);
+static_assert(SISOLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
+static_assert(SISOLaw<PDController<float, Holds::point>, float>);
+static_assert(SISOLaw<SMCController<float>, float>);
+static_assert(SISOLaw<SMCController<double>, double>);
+static_assert(SISOLaw<STSMCController<float>, float>);
+static_assert(SISOLaw<SmithPredictor<16, float>, float>);
+static_assert(SISOLaw<SmithPredictor<16, float, SMCController<float>>, float>);
+static_assert(SISOLaw<SwitchedPI, float>);
 
 // Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
 static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLimit<SMCController<float>, float> && HoldsMoveLimit<STSMCController<float>, float>);
-static_assert(HoldsMoveLimit<ADRCController<2, float>, float> && HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
+static_assert(HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
 static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 
-// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
+// A limit is read as the option its design takes: none of them gives its storage, nor a getter for a kind it has not (#701).
+static_assert(!ShowsStorage<PIDController<float>> && !ShowsStorage<PRController<float>> && !ShowsStorage<LeadLagController<float>> && !ShowsStorage<SMCController<float>> && !ShowsStorage<STSMCController<float>>);
+static_assert(!ShowsStorage<ESC> && !ShowsStorage<SmithPredictor<16, float>> && !ShowsStorage<SwitchedPI> && !ShowsStorage<CascadePI> && !ShowsStorage<RelayAutotuner<float>>);
+static_assert(!ShowsStorage<InnovationDOB<float>> && !ShowsStorage<DOB<1, 2, 1, 2, float>> && !ShowsStorage<RLS<2, float>> && !ShowsStorage<SOGIFLL<float>> && !ShowsStorage<SinglePhasePLL<float>>);
+static_assert(!ShowsStorage<StateFeedback<LQShape{.nx = 2, .nu = 1}>> && !ShowsStorage<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && !ShowsStorage<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
+template<typename C>
+concept HasIntegralLimits = requires(const C& c) { c.integral_limits(); };
+static_assert(HasIntegralLimits<PIDController<float>> && HasIntegralLimits<PRController<float>> && HasIntegralLimits<SmithPredictor<16, float>> && HasIntegralLimits<CascadePI>);
+static_assert(!HasIntegralLimits<PController<float>> && !HasIntegralLimits<PDController<float>> && !HasIntegralLimits<SMCController<float>> && !HasIntegralLimits<SwitchedPI>);
+
+// Cascade: not a SISOController (step(r, y_outer, y_inner)); its contract is its limits (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
 static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
 
-// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
+// ExtremumSeekingController: an optimizer (step(J, valid)), not a SISOController; its contract is its limits, track(u), last_command() and valid().
 static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
-static_assert(!SisoController<ESC, float>);
+static_assert(!SISOController<ESC, float>);
 static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
-static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
-static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
-static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
-static_assert(SisoLaw<LeadLagController<double, 2>, double>);                      // design::lead_lag's series
-static_assert(SisoLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
-static_assert(SisoLaw<LeadLagController<float, 1, void, Holds::handover>, float>); // with a Handover, its pole at z = 0 (#523)
+static_assert(SISOLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
+static_assert(SISOLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
+static_assert(SISOLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
+static_assert(SISOLaw<LeadLagController<double, 2>, double>);                      // design::lead_lag's series
+static_assert(SISOLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
+static_assert(SISOLaw<LeadLagController<float, 1, void, Holds::handover>, float>); // with a Handover, its pole at z = 0 (#523)
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.
 static_assert(ErrorTracking<RepetitiveController<64, float>, float>);
@@ -176,7 +202,6 @@ static_assert(damp::constructible_from<LeadLagController<float, 2>, design::Lead
 static_assert(damp::constructible_from<RepetitiveController<64, float>, design::RepetitiveResult<float, 0>>);
 static_assert(damp::constructible_from<SMCController<float>, design::SMCResult<float>>);
 static_assert(damp::constructible_from<STSMCController<float>, design::STSMCResult<float>>);
-static_assert(damp::constructible_from<ADRCController<2, float>, design::ADRCResult<2, float>>);
 static_assert(damp::constructible_from<ExtremumSeekingController<float>, design::ESCResult<float>>);
 static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithPredictorResult<float, 16>>);
 
@@ -188,9 +213,8 @@ static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithP
 // members, so it retunes with set_gains where its ::Dense does. ::Dense is the family's runtime,
 // which any design of the same shape fits. RAM is Law ≤ ::Tunable ≤ ::Dense: every family's
 // ::Tunable has gains the Law drops, so the Law is strictly smaller, and ::Tunable is smaller than
-// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
-// repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
-// predictor retunes through its primary).
+// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). A Smith
+// predictor has no set_gains: it retunes through its primary.
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -201,20 +225,23 @@ inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, 
 inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});                                                               // T_f = 0, b = c = 1, T_t = 0: no member
 inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.wc = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                    // 0.02 a tick
-inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
-inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
-inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
-inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                   // its pole at z = 0 (#523)
-inline constexpr auto kRepetitive = design::repetitive({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
+inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.crossover = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                           // 0.02 a tick
+inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
+inline constexpr auto kLeadLag = design::lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3);
+inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
+inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                     // its pole at z = 0 (#523)
+inline constexpr auto kRepetitive = design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
-inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
+inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kAdrc1 = design::adrc<1>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kAdrcSlewed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
+inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
-inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                              // a composite (#430) of two PIDs
-inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5); // and of one within another, its outer part left out
+inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                                                                                                                                  // a composite (#430) of two PIDs
+inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5);                                                                                                                     // and of one within another, its outer part left out
+inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.bandwidth = 20.0});
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -232,9 +259,9 @@ inline constexpr bool retunes_as_its_runtime = (Retunable<typename Law<Res, floa
 template<typename S>
 using primary_t = damp::remove_cvref_t<decltype(damp::declval<S&>().primary())>;
 
-/** @brief Each of the three spellings of @p Res's Law in float is a SisoLaw. */
+/** @brief Each of the three spellings of @p Res's Law in float is a SISOLaw. */
 template<const auto& Res>
-inline constexpr bool all_on_contract = SisoLaw<typename Law<Res, float>::Tunable, float> && SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
+inline constexpr bool all_on_contract = SISOLaw<typename Law<Res, float>::Tunable, float> && SISOLaw<Law<Res, float>, float> && SISOLaw<typename Law<Res, float>::Dense, float>;
 
 } // namespace
 
@@ -256,6 +283,7 @@ static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains
 
 static_assert(ram_ordered<kChain> && all_on_contract<kChain>); // a composite is a law as any
 static_assert(ram_ordered<kChainNested> && all_on_contract<kChainNested> && HoldsMoveLimit<Law<kChainNested, float>::Tunable, float>);
+static_assert(ram_ordered<kCascaded> && HoldsMoveLimit<Law<kCascaded, float>::Tunable, float> && CascadeTracking<Law<kCascaded, float>, float> && ReportsCommand<Law<kCascaded, float>, float> && ReportsValidity<Law<kCascaded, float>>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -267,21 +295,19 @@ static_assert(sizeof(Law<kSmith, float>::Tunable) < sizeof(Law<kSmith, float>::D
 // All three spellings are on the contract the ::Dense is on.
 static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
-static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
+static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kSmith>);
+static_assert(all_on_contract<kAdrc> && all_on_contract<kAdrc1> && all_on_contract<kAdrcSlewed> && HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>); // ADRC is a SISO law, of any order (#91)
+static_assert(SISOLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>);                                                                       // and a Smith predictor's primary
+static_assert(damp::constructible_from<Law<kAdrc, float>::Dense, decltype(kAdrc.as<float>())>);
 static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
 static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
 static_assert(!HoldsLimits<Law<kEsc, float>>); // its limits are the type's, as its gains are
 static_assert(ErrorTracking<Law<kRepetitive, float>::Tunable, float> && ReportsCommand<Law<kRepetitive, float>::Tunable, float> && ReportsValidity<Law<kRepetitive, float>::Tunable>);
 static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float>);
 
-// ---------------------------------------------------------------------------------------------
-// Known gaps: none. A runtime that misses part of the contract is listed here, as a
-// static_assert(!…) of what it lacks, until a PR closes it and moves the runtime up.
-// ---------------------------------------------------------------------------------------------
-
 // =============================================================================================
 // The estimator side (#152). A recursive filter is a RecursiveEstimator (concepts.hpp):
-// valid(), last_status(), state(), covariance(), predict(u), reset() and reset(x0, P0), its
+// valid(), last_status(), state(), covariance(), predict(u), reset(), reset(x0), and reset(x0, P0), its
 // measurement update returning whether the reading was taken, and built from its design (or its
 // model and the KalmanNoise the designs take). The other estimators are checked on the share of
 // it their shape has, and every design they are built from carries success, status and as<U>().
@@ -297,12 +323,12 @@ struct CartPosition { // y = p
 };
 
 using KF = KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>;
-using Mhe = MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>;
+using Mhe = MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>;
 using EKF = ExtendedKalmanFilter<Cart, float>;
 using UKF = UnscentedKalmanFilter<Cart, float>;
 using ESKF = ErrorStateKalmanFilter<6, float>;
 using Attitude = ESKFOrientationFilter<float, 6>;
-using Navigator = InsNavigator<float>;
+using Navigator = INSNavigator<float>;
 
 /** @brief A measurement update through a Measurement h that returns nothing, last_status() saying whether the reading was taken: update(h, y, R). */
 template<typename E, typename H, size_t NY, typename T>
@@ -387,7 +413,7 @@ static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && da
 // ---------------------------------------------------------------------------------------------
 
 static_assert(StateEstimator<Mhe, 1, 1, 1, float> && ReportsValidity<Mhe> && ReportsUpdateStatus<Mhe>);
-static_assert(damp::constructible_from<Mhe, design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>>);
+static_assert(damp::constructible_from<Mhe, design::MHEResult<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>>);
 static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 static_assert(damp::constructible_from<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, float>>);
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
@@ -440,7 +466,7 @@ static_assert(ReportsUpdateStatus<SOGIFLL<float>> && ReportsUpdateStatus<ExactDi
 
 // The INS aiding helpers are the ESKF's measurement updates: they return nothing, the filter's
 // last_status() says whether the reading was taken.
-static_assert(requires(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
+static_assert(requires(ErrorStateKalmanFilter<kInsErrorDim, float>& f, INSState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
     requires std::is_void_v<decltype(ins_update_position(f, x, p, R))> && std::is_void_v<decltype(ins_update_velocity(f, x, p, R))>;
     requires std::is_void_v<decltype(ins_update_zupt(f, x, R))> && std::is_void_v<decltype(ins_update_orientation(f, x, Quaternion<float>{}, R))>;
     requires std::is_void_v<decltype(ins_update_pose(f, x, p, Quaternion<float>{}, R, R))>;
@@ -471,7 +497,7 @@ static_assert(ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, 
 static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float>>);
 
 // Every estimator design carries success, its status and as<U>().
-static_assert(CarriesStatus<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, double>> && CarriesStatus<design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>> && CarriesStatus<design::ESOResult<2, double>>);
+static_assert(CarriesStatus<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, double>> && CarriesStatus<design::MHEResult<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
 static_assert(CarriesStatus<design::InnovationDOBResult<double>> && CarriesStatus<design::DOBResult<1, 2, 1, 2, double>>);
 static_assert(CarriesStatus<design::RLSResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
@@ -499,7 +525,7 @@ namespace {
  * never bit for bit.
  */
 template<const auto& Res, typename T, typename Tick>
-double worst_of_three(Tick tick, int n) {
+constexpr double worst_of_three(Tick tick, int n) {
     Law<Res, T>                   constant;
     typename Law<Res, T>::Tunable law;
     typename Law<Res, T>::Dense   runtime{Res};
@@ -508,25 +534,73 @@ double worst_of_three(Tick tick, int n) {
         const T      uc = tick(constant, k);
         const T      ul = tick(law, k);
         const T      ur = tick(runtime, k);
-        const double scale = 1.0 + std::abs(static_cast<double>(ur));
-        worst = std::max({worst, std::abs(static_cast<double>(uc) - static_cast<double>(ur)) / scale, std::abs(static_cast<double>(ul) - static_cast<double>(ur)) / scale});
+        const double scale = 1.0 + damp::abs(static_cast<double>(ur));
+        worst = std::max({worst, damp::abs(static_cast<double>(uc) - static_cast<double>(ur)) / scale, damp::abs(static_cast<double>(ul) - static_cast<double>(ur)) / scale});
     }
     return worst;
 }
 
 /** @brief A reference that keeps every law inside its limits and away from a steady state. */
 template<typename T>
-T reference_at(int k) {
-    return static_cast<T>(0.5 * std::sin(0.05 * k));
+constexpr T reference_at(int k) {
+    return static_cast<T>(0.5 * damp::sin(0.05 * k));
 }
 
 /** @brief The reading paired with reference_at. */
 template<typename T>
-T reading_at(int k) {
-    return static_cast<T>((0.3 * std::sin(0.031 * k)) + 0.1);
+constexpr T reading_at(int k) {
+    return static_cast<T>((0.3 * damp::sin(0.031 * k)) + 0.1);
 }
 
+/** @brief Tick @p k of a law's every form: step, once an input applied that was not the command (back_calculate), and once a handover (track). */
+inline constexpr auto kEveryTick = []<typename L>(L& law, int k) {
+    using T = damp::remove_cvref_t<decltype(law.last_command())>;
+    const T r = reference_at<T>(k);
+    const T y = reading_at<T>(k);
+    const T applied = static_cast<T>(0.2);
+    T       u{};
+    if constexpr (SISOLaw<L, T>) {
+        if (k == 3) {
+            law.track(applied, r, y);
+        }
+        u = law.step(r, y);
+    } else {
+        if (k == 3) {
+            if constexpr (OptimizerTracking<L, T>) {
+                law.track(applied);
+            } else {
+                law.track(applied, r - y);
+            }
+        }
+        u = law.step(r - y); // an error, or an ESC's objective
+    }
+    if (k == 1) {
+        law.back_calculate(static_cast<T>(0.5) * u);
+    }
+    return u;
+};
+
+/** @brief Whether the three spellings of every design of @p Res tick under constant evaluation, and give the same commands there. */
+template<const auto&... Res>
+inline constexpr bool ticks_at_compile_time = ((worst_of_three<Res, float>(kEveryTick, 6) <= 1024.0 * static_cast<double>(eps<float>())) && ...);
+
 } // namespace
+
+// Every SISO law's ticks are constant-evaluated (AGENTS.md, Tenets), on its Law, its ::Tunable, and its ::Dense.
+static_assert(ticks_at_compile_time<kPid, kPidRaw, kIpd, kPiLoop, kPidPoint, kPiSlewed>);
+static_assert(ticks_at_compile_time<kPr, kPrFaded, kLeadLag, kLeadLagFaded, kRepetitive>);
+static_assert(ticks_at_compile_time<kSmc, kStsmc, kAdrc, kAdrc1, kAdrcSlewed, kEsc, kSmith>);
+static_assert(ticks_at_compile_time<kChain, kChainNested>);
+
+/** @brief Whether each composite and wrapper built from a design in @p T, `SmithPredictor law{res}`, is deduced to run in it. */
+template<typename T>
+inline constexpr bool deduced_in = detail::laws_run_in<
+    T,
+    decltype(test::Chain{damp::as<T>(kChain)}),
+    decltype(SmithPredictor{damp::as<T>(kSmith)}),
+    decltype(SmithPredictor{PIController{damp::as<T>(kPiLoop)}, damp::as<T>(kSmith)}),
+    decltype(SwitchedController{PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}})>;
+static_assert(deduced_in<float> && deduced_in<double>);
 
 TEST_SUITE("Runtime contract") {
     TEST_CASE("a recursive filter that cannot run changes nothing and refuses every reading") {
@@ -568,7 +642,7 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("an estimator handed a reading while not valid() reports refused, never the status it had") {
-        //! ESKFOrientationFilter and InsNavigator skipped the update and kept the last one's status.
+        //! ESKFOrientationFilter and INSNavigator skipped the update and kept the last one's status.
         const float       nan = damp::test::runtime_nan<float>();
         const Vec3<float> level{0.0F, 0.0F, 9.81F};
         const Vec3<float> north{0.0F, 1.0F, 0.0F};
@@ -585,29 +659,29 @@ TEST_SUITE("Runtime contract") {
         CHECK(imu.last_status() == UpdateStatus::refused);
         CHECK(nav.last_status() == UpdateStatus::refused);
 
-        // Running with an update taken, then made invalid: the next reading is refused, not a stale ok.
+        // Running with an update taken: a covariance that is not one is refused, and the filter runs on (#589).
         constexpr design::AttitudeNoise<double> noise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0};
         ESKFOrientationFilter<float, 6>         running{design::eskf_marg(noise)};
         running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
         REQUIRE(running.last_status() == UpdateStatus::ok);
-        running.set_covariance(Matrix<6, 6, float>::identity() * nan);
-        REQUIRE_FALSE(running.valid());
+        CHECK_FALSE(running.set_covariance(Matrix<6, 6, float>::identity() * nan));
+        CHECK(running.valid());
         running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
-        CHECK(running.last_status() == UpdateStatus::refused);
+        CHECK(running.last_status() == UpdateStatus::ok);
 
         const auto ins = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
         Navigator  aided{ins, NavFrame::ENU};
         aided.update_position(Vec3<float>{});
         REQUIRE(aided.last_status() == UpdateStatus::ok);
-        InsState<float> x0{};
+        INSState<float> x0{};
         x0.q = Quaternion<float>::identity();
-        aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan);
-        REQUIRE_FALSE(aided.valid());
+        CHECK_FALSE(aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan));
+        CHECK(aided.valid());
         aided.update_velocity(Vec3<float>{}, Matrix<3, 3, float>::identity());
-        CHECK(aided.last_status() == UpdateStatus::refused);
+        CHECK(aided.last_status() == UpdateStatus::ok);
 
         // A navigator whose error filter runs but whose position R is not a covariance.
-        Navigator bad_r{ErrorStateKalmanFilterConfig<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
+        Navigator bad_r{design::KalmanNoise{.Q = ins.Q.as<float>(), .R = Matrix<3, 3, float>::identity() * nan}, design::InitialCovariance{.P0 = ins.P0.as<float>()}, NavFrame::ENU};
         REQUIRE(bad_r.filter().valid());
         REQUIRE_FALSE(bad_r.valid());
         bad_r.update_position(Vec3<float>{});
@@ -681,7 +755,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(inert.last_status() == UpdateStatus::refused);
 
         // StateVariableFilter: a sample with a NaN in any channel is refused whole, every channel held.
-        StateVariableFilter<2, T> svf{design::state_variable_filter({.corner = 20.0}, 1e-3)};
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.cutoff = 20.0}, 1e-3)};
         for (int k = 0; k < 10; ++k) {
             svf.step(ColVec<2, T>{static_cast<T>(k), static_cast<T>(2 * k)});
         }
@@ -719,7 +793,49 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {
-        CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
+        CHECK(SISOLaw<PIDController<float>, float>); // the static_asserts above are the test
+    }
+
+    TEST_CASE_TEMPLATE("set_limits takes the design's options: one kind leaves the others, several are all or nothing, and a bad box is refused (#591, #701)", T, float, double) {
+        using test::check_limits;
+        const design::ActuatorLimits     u{.lower = T{-0.75}, .upper = T{0.5}};
+        const design::ActuatorRateLimits du{.lower = T{-7}, .upper = T{6}};
+        const design::IntegralLimits     i{.lower = T{-0.25}, .upper = T{0.375}};
+        const design::DisturbanceLimits  d{.lower = T{-3}, .upper = T{2}};
+        using Loop = typename Law<kPiLoop, T>::Dense;
+        const Loop loop{kPiLoop};
+        check_limits(typename Law<kPid, T>::Dense{kPid}, u, du, i);
+        check_limits(loop, i, u, du); // in any order
+        check_limits(PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(0.01))}, du, u);
+        check_limits(PRController<T>{design::pr({.Kp = T{1}, .Ki = T{20}, .frequency = T{50}}, static_cast<T>(1e-3))}, u, du, i);
+        check_limits(typename Law<kSmc, T>::Dense{kSmc}, u, du);
+        check_limits(typename Law<kStsmc, T>::Dense{kStsmc}, u, du);
+        check_limits(typename Law<kLeadLag, T>::Dense{kLeadLag}, u, du);
+        check_limits(typename Law<kEsc, T>::Dense{kEsc}, u, design::OptimumLimits{.lower = T{-0.5}, .upper = T{0.25}});
+        check_limits(SwitchedController<Loop, Loop, Loop, T>{loop, loop, loop}, u, du);
+        check_limits(typename Law<kCascaded, T>::Dense{kCascaded}, u, du, i);
+        check_limits(SmithPredictor{damp::as<T>(kSmith)}, u, du, i);
+        check_limits(InnovationDOB<T>{design::innovation_dob({.bandwidth = 700.0}, 1e-3)}, d);
+        check_limits(DOB{design::dob(StateSpace{.A = Matrix{{T{-1}}}, .B = Matrix{{T{1}}}, .C = Matrix{{T{1}}}}, static_cast<T>(0.01), design::DOBSpec{.bandwidth = T{20}})}, d);
+        check_limits(RLS<2, T>{design::rls<2>({.memory = 1.0, .p0 = 100.0}, 0.01)}, design::ParameterLimits{.lower = {T{-1}, T{0}}, .upper = {T{1}, T{9}}});
+        check_limits(RelayAutotuner<T>{design::relay_test({.amplitude = 0.25}, 0.01, design::OperatingPoint{.x = {}, .u = {0.0}, .y = {1.0}})}, u);
+        const design::FrequencyLimits band{.lower = T{46}, .upper = T{57}};
+        check_limits(SOGIFLL{design::sogi_fll({.frequency = T{50}}, static_cast<T>(1e-3))}, band);
+        check_limits(SinglePhasePLL<T>{design::pll({.frequency = T{50}, .omega_n = T{60}}, static_cast<T>(1e-4), design::SinglePhase{})}, band);
+    }
+
+    TEST_CASE("set_limits takes an option in the design's scalar, an end left out unbounded, on a float law (#701)") {
+        PIController<float> pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01, design::ActuatorLimits{.lower = -2.0, .upper = 2.0}).as<float>()};
+        REQUIRE(pi.set_limits(design::ActuatorLimits{.upper = 0.75}, design::ActuatorRateLimits{.lower = -5, .upper = 5})); // double, and integers
+        CHECK(pi.actuator_limits().upper[0] == 0.75f);
+        CHECK(pi.actuator_limits().lower[0] == -damp::numeric_limits<float>::max());
+        CHECK(pi.actuator_rate_limits().upper[0] == 5.0f);
+        auto lim = pi.actuator_limits(); // one end moved, the unbounded one stays
+        lim.upper = 0.5f;
+        REQUIRE(pi.set_limits(lim));
+        CHECK(pi.actuator_limits().lower[0] == -damp::numeric_limits<float>::max());
+        CHECK(pi.step(10.0f, 0.0f) == doctest::Approx(0.05f)); // the move limit stayed: 5 per second over 10 ms
+        CHECK_FALSE(pi.set_limits(design::ActuatorLimits{.lower = damp::test::runtime_nan<double>(), .upper = 1.0}));
     }
 
     TEST_CASE_TEMPLATE("a constexpr design's Law and its ::Tunable give its ::Dense's commands over a run", T, float, double) {
@@ -732,7 +848,7 @@ TEST_SUITE("Runtime contract") {
         // A few ulps a tick, which a recursion near the unit circle (a resonance, a lag's slow pole,
         // an integrator) carries on: PR's bank and the Smith predictor's PI drift furthest, up to about
         // 2⁷ ulps of the command over the run, in float and in double, with fused multiply-adds or without.
-        // ADRC closes its ESO through its PD, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
+        // ADRC closes its observer through its gain, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
         // rounding for about 1/(ω_c·Ts)² = 10⁴ ticks: about 2¹¹ ulps in float under clang, 2¹⁰ in double.
         const double tol = 1024.0 * static_cast<double>(eps<T>());
         const double adrc_tol = 16.0 * tol;
@@ -781,7 +897,7 @@ TEST_SUITE("Runtime contract") {
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
 // set_gains(K) and set_gains(res), an observer's set_gains(M), refused on a Kalman design's, and
-// set_gains(res), an ESO's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
+// set_gains(res), an ESO's set_gains(res), every SISO law's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -828,8 +944,8 @@ inline constexpr auto kLqgDistSpring = design::state_feedback(kSpringDelayed, de
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
-inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kEsoChain = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /** @brief An LQ law that retunes its gain: it takes back the K it reports. */
 template<typename L>
@@ -878,6 +994,24 @@ static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_with
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kLqgDistSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
+
+// A law tests none of its arguments (docs/guide.md, "Tick"), so last_status() is on the laws that run on a filter,
+// which refuses a reading that is not finite, and on a composite of one. tests/test_law_bad_reading.cpp runs them.
+template<const auto& Res>
+inline constexpr bool has_status = ReportsUpdateStatus<Law<Res, float>> && ReportsUpdateStatus<typename Law<Res, float>::Tunable> && ReportsUpdateStatus<typename Law<Res, float>::Dense>;
+template<const auto& Res>
+inline constexpr bool has_no_status = !ReportsUpdateStatus<Law<Res, float>> && !ReportsUpdateStatus<typename Law<Res, float>::Tunable> && !ReportsUpdateStatus<typename Law<Res, float>::Dense>;
+static_assert(has_status<kLqgSpring> && has_status<kLqgiSpring> && has_status<kLqgDistSpring> && has_status<kAdrc>);
+static_assert(has_no_status<kLqrSpring> && has_no_status<kLqiSpring>);
+static_assert(has_no_status<kPid> && has_no_status<kPr> && has_no_status<kLeadLag> && has_no_status<kSmc> && has_no_status<kStsmc> && has_no_status<kEsc> && has_no_status<kRepetitive> && has_no_status<kSmith>);
+static_assert(has_no_status<kCascaded>);
+
+// Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
+static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
+static_assert(redesign_retunes<kPr> && redesign_retunes<kPrFaded> && redesign_retunes<kLeadLag> && redesign_retunes<kLeadLagFaded> && redesign_retunes<kRepetitive>);
+static_assert(redesign_retunes<kSmc> && redesign_retunes<kStsmc> && redesign_retunes<kEsc> && redesign_retunes<kAdrc> && redesign_retunes<kAdrc1>);
+static_assert(redesign_retunes<kChain> && redesign_retunes<kChainNested>);
+static_assert(!Redesignable<Law<kSmith, float>::Tunable, result_t<kSmith>> && Redesignable<primary_t<Law<kSmith, float>::Tunable>, damp::remove_cvref_t<decltype(kSmith.pid)>>); // through its primary
 static_assert(FilterOfRetunable<Law<kMpcDistSpring, float>::Tunable> && FilterOfRetunable<Law<kMpcDistSpring, float>::Dense> && !FilterOfRetunable<Law<kMpcDistSpring, float>>);
 
 // The issue's two-axis LQR: ::Tunable holds K's 4 nonzeros, ::Dense all 8, the Law none.
@@ -892,7 +1026,7 @@ static_assert(sizeof(Law<kEsoChain, float>::Tunable) < sizeof(Law<kEsoChain, flo
 
 // ---------------------------------------------------------------------------------------------
 // A law with one input returns its command as a number (#376), as a SISO law does, in every
-// family and every spelling: control and step return T, applied() reads T, and back_calculate,
+// family and every spelling: control and step return T, last_command() reads T, and back_calculate,
 // track and u_ref take T. With more inputs the command is a ColVec<NU, T>.
 // ---------------------------------------------------------------------------------------------
 
@@ -900,19 +1034,19 @@ namespace {
 
 inline constexpr auto kPolesSpring = design::state_feedback(kSpring, design::Poles{0.9, 0.92});
 inline constexpr auto kGainSpring = design::state_feedback(kSpring, design::Gain{.K = kPolesSpring.K});
-inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}); // a regulator on the measured state
+inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}); // a regulator on the measured state
 inline constexpr auto kFeedforwardSpring = design::state_feedforward(kSpring);
 
-/** @brief A law that keeps the input applied: applied(). */
+/** @brief A law that keeps its last command: last_command(). */
 template<typename L>
-concept KeepsApplied = requires(const L& held) { held.applied(); };
+concept KeepsCommand = requires(const L& held) { held.last_command(); };
 
 /**
  * @brief A law that takes the input applied as a number, back_calculate(u_sat, u_ff), and reports
- *        it as one where it keeps it, applied() (a law with no memory has none)
+ *        it as one where it keeps it, last_command() (a law with no memory has none)
  */
 template<typename L, typename T>
-concept InputIsNumber = requires(L& l, T u) { l.back_calculate(u, u); } && (!KeepsApplied<L> || damp::is_same_v<decltype(damp::declval<const L&>().applied()), T>);
+concept InputIsNumber = requires(L& l, T u) { l.back_calculate(u, u); } && (!KeepsCommand<L> || damp::is_same_v<decltype(damp::declval<const L&>().last_command()), T>);
 
 /** @brief The command of @p L's step(args...), as a type. */
 template<typename L, typename... Args>
@@ -936,7 +1070,7 @@ static_assert(single_input_on_contract<kLqgiSpring, float, float>);             
 static_assert(single_input_on_contract<kLqgDistSpring, float, float>);                                                                                                           // LQG with a disturbance model
 static_assert(single_input_on_contract<kMpcDistSpring, float, float>);                                                                                                           // MPC with a disturbance model
 static_assert(single_input_on_contract<kMpcSpring, F2>);                                                                                                                         // MPC on the measured state
-static_assert(KeepsApplied<Law<kLqiSpring, float>> && KeepsApplied<Law<kLqgSpring, float>> && KeepsApplied<Law<kMpcDistSpring, float>> && KeepsApplied<Law<kMpcSpring, float>>); // applied() is checked where it is
+static_assert(KeepsCommand<Law<kLqiSpring, float>> && KeepsCommand<Law<kLqgSpring, float>> && KeepsCommand<Law<kMpcDistSpring, float>> && KeepsCommand<Law<kMpcSpring, float>>); // last_command() is checked where it is
 static_assert(damp::is_same_v<step_t<Law<kPolesSpring, float>, F2>, float> && damp::is_same_v<step_t<Law<kGainSpring, float>, F2>, float>);                                      // Poles and Gain
 static_assert(damp::is_same_v<step_t<Law<kLqrAxes, float>, ColVec<4, float>>, ColVec<2, float>>);                                                                                // two inputs: a ColVec
 // Every form returns the same command: control, and the trajectory's forms with u_ref a number.
@@ -954,7 +1088,7 @@ namespace {
  *        output|. @p tick maps a law and k to its output.
  */
 template<const auto& Res, typename T, typename Tick>
-double worst_of_three_matrices(Tick tick, int n) {
+constexpr double worst_of_three_matrices(Tick tick, int n) {
     Law<Res, T>                   constant;
     typename Law<Res, T>::Tunable law;
     typename Law<Res, T>::Dense   dense{damp::as<T>(Res)};
@@ -963,22 +1097,22 @@ double worst_of_three_matrices(Tick tick, int n) {
         const double uc = static_cast<double>(tick(constant, k));
         const double ul = static_cast<double>(tick(law, k));
         const double ud = static_cast<double>(tick(dense, k));
-        const double scale = 1.0 + std::abs(ud);
-        worst = std::max({worst, std::abs(uc - ud) / scale, std::abs(ul - ud) / scale});
+        const double scale = 1.0 + damp::abs(ud);
+        worst = std::max({worst, damp::abs(uc - ud) / scale, damp::abs(ul - ud) / scale});
     }
     return worst;
 }
 
 /** @brief A reading with some structure, inside every law's limits. */
 template<typename T>
-T matrix_reading(int k) {
-    return static_cast<T>((0.5 * std::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2));
+constexpr T matrix_reading(int k) {
+    return static_cast<T>((0.5 * damp::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2));
 }
 
 /** @brief A second signal: a reference, an input. */
 template<typename T>
-T matrix_second(int k) {
-    return static_cast<T>((0.2 * std::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
+constexpr T matrix_second(int k) {
+    return static_cast<T>((0.2 * damp::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
 }
 
 // Every tick form of detail::TickForms (#270), on a law of each shape: no r and no d, r, a measured
@@ -988,10 +1122,10 @@ inline constexpr auto   kFormsSf = design::state_feedback(kSpring, design::LQRCo
 inline constexpr auto   kFormsSfR = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{});
 inline constexpr auto   kFormsSfD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::MeasuredDisturbance{kLoadSpring});
 inline constexpr auto   kFormsSfRD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
-inline constexpr auto   kFormsMpc = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0});
-inline constexpr auto   kFormsMpcR = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{});
-inline constexpr auto   kFormsMpcD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::MeasuredDisturbance{kLoadSpring});
-inline constexpr auto   kFormsMpcRD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpc = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0});
+inline constexpr auto   kFormsMpcR = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::TrackedOutputs{});
+inline constexpr auto   kFormsMpcD = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpcRD = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
 static_assert(kFormsSf.success && kFormsSfR.success && kFormsSfD.success && kFormsSfRD.success);
 static_assert(kFormsMpc.success && kFormsMpcR.success && kFormsMpcD.success && kFormsMpcRD.success);
 
@@ -1002,9 +1136,9 @@ static_assert(kFormsMpc.success && kFormsMpcR.success && kFormsMpcD.success && k
  *        returns 0). Track takes a step's place every 20 ticks.
  */
 template<typename L, typename Forms>
-double forms_gap(L a, L b, const Forms& forms) {
+constexpr double forms_gap(L a, L b, const Forms& forms, int n = 60) {
     double worst = 0.0;
-    for (int k = 0; k < 60; ++k) {
+    for (int k = 0; k < n; ++k) {
         if (k % 20 == 10) {
             static_cast<void>(forms(a, k, 4));
             static_cast<void>(forms(b, k, 5));
@@ -1013,7 +1147,7 @@ double forms_gap(L a, L b, const Forms& forms) {
         for (const int i : {2, 0}) {
             const double ua = static_cast<double>(forms(a, k, i));
             const double ub = static_cast<double>(forms(b, k, i + 1));
-            worst = std::max(worst, std::abs(ua - ub) / (1.0 + std::abs(ub)));
+            worst = std::max(worst, damp::abs(ua - ub) / (1.0 + damp::abs(ub)));
         }
     }
     return worst;
@@ -1025,14 +1159,14 @@ TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("every tick form of StateFeedback and MPC gives the widest form's command, the trajectory zero", T, float, double) {
         using C1 = ColVec<1, T>;
         using X = ColVec<2, T>;
-        const X    x0{};
-        const C1   u0{};
-        const auto m = [](int k) { return X{matrix_reading<T>(k), matrix_second<T>(k)}; };
-        const auto r = [](int k) { return matrix_second<T>(k + 11); };
-        const auto d = [](int k) { return C1{matrix_reading<T>(k + 5)}; };
-        const auto u = [](int k) { return static_cast<T>(0.5) * matrix_reading<T>(k); };
+        static constexpr X    x0{};
+        static constexpr C1   u0{};
+        static constexpr auto m = [](int k) { return X{matrix_reading<T>(k), matrix_second<T>(k)}; };
+        static constexpr auto r = [](int k) { return matrix_second<T>(k + 11); };
+        static constexpr auto d = [](int k) { return C1{matrix_reading<T>(k + 5)}; };
+        static constexpr auto u = [](int k) { return static_cast<T>(0.5) * matrix_reading<T>(k); };
 
-        const auto plain = [&](auto& l, int k, int i) -> T {
+        static constexpr auto plain = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control();
                 case 1: return l.control(x0, u0);
@@ -1042,7 +1176,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), x0, u0, m(k)); return T{0};
             }
         };
-        const auto held = [&](auto& l, int k, int i) -> T {
+        static constexpr auto held = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(r(k));
                 case 1: return l.control(r(k), x0, u0);
@@ -1052,7 +1186,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), r(k), x0, u0, m(k)); return T{0};
             }
         };
-        const auto loaded = [&](auto& l, int k, int i) -> T {
+        static constexpr auto loaded = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(d(k));
                 case 1: return l.control(x0, u0, d(k));
@@ -1062,7 +1196,7 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), x0, u0, d(k), m(k)); return T{0};
             }
         };
-        const auto both = [&](auto& l, int k, int i) -> T {
+        static constexpr auto both = [](auto& l, int k, int i) -> T {
             switch (i) {
                 case 0: return l.control(r(k), d(k));
                 case 1: return l.control(r(k), x0, u0, d(k));
@@ -1072,7 +1206,16 @@ TEST_SUITE("Runtime contract") {
                 default: l.track(u(k), r(k), x0, u0, d(k), m(k)); return T{0};
             }
         };
-        const double tol = 64.0 * static_cast<double>(eps<T>());
+        constexpr double tol = 64.0 * static_cast<double>(eps<T>());
+        //! The first ticks of each form under constant evaluation, a track among them (k = 10).
+        static_assert(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, held, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsSfRD, T>::Tunable{}, typename Law<kFormsSfRD, T>::Tunable{}, both, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsMpc, T>{}, Law<kFormsMpc, T>{}, plain, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, held, 12) <= tol);
+        static_assert(forms_gap(Law<kFormsMpcD, T>{}, Law<kFormsMpcD, T>{}, loaded, 12) <= tol);
+        static_assert(forms_gap(typename Law<kFormsMpcRD, T>::Tunable{}, typename Law<kFormsMpcRD, T>::Tunable{}, both, 12) <= tol);
         CHECK(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain) <= tol);
         CHECK(forms_gap(typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, held) <= tol);
         CHECK(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded) <= tol);
@@ -1085,21 +1228,33 @@ TEST_SUITE("Runtime contract") {
 
     TEST_CASE_TEMPLATE("the matrix families' Law and ::Tunable give their ::Dense's outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
-        const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
-        const auto lqr = [&](auto& l, int k) { return l.step(state_of(k)); };
-        const auto lqi = [&](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k)); };
-        const auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)}); };
-        const auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
-        const auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
-        const auto observe = [](auto& o, int k) {
+        static constexpr auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
+        static constexpr auto lqr = [](auto& l, int k) { return l.step(state_of(k)); };
+        static constexpr auto lqi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k)); };
+        static constexpr auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)}); };
+        static constexpr auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
+        static constexpr auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
+        static constexpr auto observe = [](auto& o, int k) {
             o.predict(C1{matrix_second<T>(k)});
             o.update(C1{matrix_reading<T>(k)});
             return o.state()[0] + o.state()[1];
         };
-        const auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
-        const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
+        static constexpr auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
+        static constexpr auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
         // A few ulps a tick, which the filters' and the integrators' memory carries on.
-        const double tol = 4096.0 * static_cast<double>(eps<T>());
+        constexpr double tol = 4096.0 * static_cast<double>(eps<T>());
+        //! The first ticks under constant evaluation, on each store.
+        static_assert(worst_of_three_matrices<kLqrAxes, T>(axes, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqrSpring, T>(lqr, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqiSpring, T>(lqi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgSpring, T>(lqg, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgiSpring, T>(lqgi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kLqgDistSpring, T>(lqgi, 3) <= tol);
+        static_assert(worst_of_three_matrices<kKalmanSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kPlacedSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kGivenSpring, T>(observe, 3) <= tol);
+        static_assert(worst_of_three_matrices<kEsoChain, T>(eso, 3) <= tol);
+        static_assert(worst_of_three_matrices<kMpcDistSpring, T>(mpc, 3) <= tol);
         CHECK(worst_of_three_matrices<kLqrAxes, T>(axes, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqrSpring, T>(lqr, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqiSpring, T>(lqi, 2000) <= tol);
@@ -1139,9 +1294,9 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
-        CHECK(lqgi.estimator.gains()(0, 0) == doctest::Approx(heavier.observer.M(0, 0)));
+        CHECK(lqgi.estimator.gains()(0, 0) == doctest::Approx(heavier.estimator.M(0, 0)));
         auto unfit = heavier;
-        unfit.observer.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
+        unfit.estimator.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
         CHECK(!lqgi.set_gains(unfit));
         CHECK(lqgi.estimator.gains()(2, 0) == 0.0);
         auto failed = heavier;
@@ -1174,12 +1329,12 @@ TEST_SUITE("Runtime contract") {
         CHECK(kf.valid());
 
         Law<kEsoChain, float>::Tunable eso;
-        CHECK(eso.set_gains(design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
+        CHECK(eso.set_gains(design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
         CHECK(eso.valid());
-        auto unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        auto unfit = design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3);
         unfit.Phi(2, 0) = 1e-3;
         CHECK(!eso.set_gains(unfit));
-        unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        unfit = design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3);
         unfit.L[0] = damp::test::runtime_nan<double>();
         CHECK(!eso.set_gains(unfit));
 
@@ -1191,7 +1346,7 @@ TEST_SUITE("Runtime contract") {
         // An MPC's filter retunes through its estimator, within the same zeros.
         Law<kMpcDistSpring, float>::Tunable mpc;
         CHECK(mpc.estimator.set_gains(mpc.estimator.gains() * 0.5F));
-        auto   unfit_filter = kMpcDistSpring.observer;
+        auto   unfit_filter = kMpcDistSpring.estimator;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
         for (size_t i = 0; i < 16; ++i) {
             zero = (zero == 16 && unfit_filter.sys.A(i / 4, i % 4) == 0.0) ? i : zero;
@@ -1199,7 +1354,7 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(zero < 16);
         unfit_filter.sys.A(zero / 4, zero % 4) = 0.5;
         CHECK(!mpc.estimator.set_gains(unfit_filter));
-        CHECK(mpc.estimator.set_gains(kMpcDistSpring.observer));
+        CHECK(mpc.estimator.set_gains(kMpcDistSpring.estimator));
     }
 }
 
@@ -1211,6 +1366,12 @@ TEST_SUITE("Runtime contract") {
 
 namespace {
 
+/** @brief An estimator whose limits on its parameters are read and set as the design's ParameterLimits. */
+template<typename E>
+concept MovesParameterLimits = requires(E& moved, const E& e) {
+    { moved.set_limits(e.parameter_limits()) } -> damp::same_as<bool>;
+};
+
 /** @brief An estimator that says what its last measurement update did: taken, or refused. */
 template<typename E>
 concept ReportsLastUpdate = requires(const E& e) {
@@ -1221,18 +1382,20 @@ concept ReportsLastUpdate = requires(const E& e) {
 
 static_assert(ReportsLastUpdate<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 // The parameter estimators (#199): an RLS and the first-order estimator on it say what their last
-// update did, read and move their box with limits()/set_limits() and retune their memory with
+// update did, read and move their box with parameter_limits() and set_limits(opts...) and retune their memory with
 // gains()/set_gains(), and say whether they run.
-static_assert(ReportsLastUpdate<RLS<2, float>> && HoldsLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
-static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && HoldsLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
-static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !HoldsLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
+static_assert(ReportsLastUpdate<RLS<2, float>> && MovesParameterLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
+static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && MovesParameterLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
+static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !MovesParameterLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
 static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<ParameterDriftMonitor<float>> && ReportsValidity<ParameterDriftMonitor<float>>);
 
 // The contract's names only (#259): no gain() beside gains() meaning another number, an action
 // governor's polyhedron its limits, and no get_ prefix.
 static_assert(!NamesGain<InnovationDOB<float>> && requires(const InnovationDOB<float>& d) { d.innovation_weight(); });
 static_assert(!NamesGain<FirstOrderPlantEstimator<float>> && requires(const FirstOrderPlantEstimator<float>& e) { e.steady_state_gain(); });
-static_assert(HoldsLimits<ActionGovernor<2, 1, float>> && !SetsBounds<ActionGovernor<2, 1, float>>);
+static_assert(!SetsBounds<ActionGovernor<2, 1, float>> && requires(ActionGovernor<2, 1, float>& g) {
+    { g.set_limits(g.limits()) } -> damp::same_as<bool>;
+});
 static_assert(requires(const Delay<4, float>& d) {
     { d.delay_samples() } -> std::same_as<size_t>;
 });
@@ -1359,7 +1522,7 @@ TEST_SUITE("Runtime contract") {
 namespace {
 
 constinit PIDController<float>                  idle_pid;
-constinit LQR<LqShape{.nx = 2, .nu = 1}, float> idle_lqr;
+constinit LQR<LQShape{.nx = 2, .nu = 1}, float> idle_lqr;
 constinit Law<kLqgiSpring, float>::Dense        idle_lqgi;
 constinit Law<kMpcDistSpring, float>::Dense     idle_mpc;
 constinit CascadePI                             idle_cascade;
@@ -1389,6 +1552,85 @@ bool runs_from_its_type() {
 
 } // namespace
 
+namespace {
+
+inline constexpr auto kLqrSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqgAbout = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::TrackedOutputs{}, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.5}});
+inline constexpr auto kLqiSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::IntegralLimits{.lower = -2.0, .upper = 2.0}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqgDistBoxed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+inline constexpr auto kKalmanBoxed = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+
+/** @brief @p res as designed for twice its period, its filter's model with it. */
+template<typename R>
+constexpr R at_twice_the_period(R res) {
+    if constexpr (requires { res.Ts; }) {
+        res.Ts *= 2.0;
+    } else {
+        res.sys.Ts *= 2.0;
+    }
+    if constexpr (requires { res.estimator.sys.Ts; }) {
+        res.estimator.sys.Ts *= 2.0;
+    }
+    return res;
+}
+
+/** @brief Whether every limit of @p a is @p b's: none on a runtime that reports none. */
+template<typename L>
+bool same_limits(const L& a, const L& b) {
+    bool       same = true;
+    const auto box = [&same](const auto& p, const auto& q) { same = same && p.lower == q.lower && p.upper == q.upper; };
+    if constexpr (detail::Access::has_limits<L>) {
+        const auto p = detail::Access::limits(a);
+        const auto q = detail::Access::limits(b);
+        if constexpr (requires { p.actuator; }) {
+            box(p.actuator, q.actuator);
+        }
+        if constexpr (requires { p.actuator_rate; }) {
+            box(p.actuator_rate, q.actuator_rate);
+        }
+        if constexpr (requires { p.integral; }) {
+            box(p.integral, q.integral);
+        }
+        if constexpr (requires { p.disturbance; }) {
+            box(p.disturbance, q.disturbance);
+        }
+    }
+    return same;
+}
+
+/** @brief set_gains(res) on @p Res's runtime with no design, and of a design for another period on a running one, on its members and its nonzeros. */
+template<const auto& Res, typename T>
+void check_redesign_rule() {
+    using Dense = Law<Res, T>::Dense;
+    static_assert(Res.success);
+    const Dense built{damp::as<T>(Res)};
+    Dense       none{};
+    REQUIRE_FALSE(none.valid());
+    REQUIRE(none.set_gains(Res)); // in the design's scalar, double
+    CHECK(none.valid());
+    CHECK(none.sample_time() == built.sample_time());
+    CHECK(none.sample_time() == detail::design_period<T>(Res));
+    CHECK(same_limits(none, built));
+
+    const auto refuses = [](auto law) {
+        const auto before = law;
+        CHECK_FALSE(law.set_gains(at_twice_the_period(Res)));
+        CHECK(law.valid());
+        CHECK(law.sample_time() == before.sample_time());
+        CHECK(same_limits(law, before));
+        if constexpr (requires { law.gains(); }) {
+            const auto now = law.gains();
+            const auto was = before.gains();
+            CHECK(__builtin_memcmp(&now, &was, sizeof(now)) == 0);
+        }
+        CHECK(law.set_gains(Res)); // its own period's is taken
+    };
+    refuses(built);
+    refuses(typename Law<Res, T>::Tunable{});
+}
+
+} // namespace
+
 TEST_SUITE("Runtime contract") {
     TEST_CASE("a law default-constructed is constant-initialized and not valid()") {
         CHECK_FALSE(idle_pid.valid());
@@ -1404,14 +1646,14 @@ TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("a law default-constructed has no design: not valid(), and its tick commands 0", T, float, double) {
         // Every SISO runtime, and each design's ::Dense.
         CHECK(all_siso_idle<T, PIDController<T>, PIController<T>, PDController<T>, PController<T>, PRController<T>, PRController<T, 3>, LeadLagController<T>, LeadLagController<T, 2>>());
-        CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, ADRCController<1, T>, ADRCController<2, T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
+        CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
         CHECK(all_siso_idle<T, typename Law<kPid, T>::Dense, typename Law<kPiLoop, T>::Dense, typename Law<kPr, T>::Dense, typename Law<kLeadLag, T>::Dense, typename Law<kSmc, T>::Dense>());
-        CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kSmith, T>::Dense>());
-        RepetitiveController<64, T>                  repetitive{};
-        typename Law<kRepetitive, T>::Dense          repetitive_dense{};
-        ExtremumSeekingController<T>                 esc{};
-        typename Law<kEsc, T>::Dense                 esc_dense{};
-        Cascade<PIController<T>, PIController<T>, T> cascade{};
+        CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kAdrc1, T>::Dense, typename Law<kSmith, T>::Dense>());
+        RepetitiveController<64, T>         repetitive{};
+        typename Law<kRepetitive, T>::Dense repetitive_dense{};
+        ExtremumSeekingController<T>        esc{};
+        typename Law<kEsc, T>::Dense        esc_dense{};
+        typename Law<kCascaded, T>::Dense   cascade{};
         CHECK_FALSE(repetitive.valid());
         CHECK_FALSE(repetitive_dense.valid());
         CHECK_FALSE(esc.valid());
@@ -1467,6 +1709,78 @@ TEST_SUITE("Runtime contract") {
         CHECK(runs_from_its_type<kLqgiSpring, T>());
         CHECK(runs_from_its_type<kLqgDistSpring, T>());
         CHECK(runs_from_its_type<kMpcDistSpring, T>());
+    }
+
+    TEST_CASE_TEMPLATE("last_command() is the command on every law that keeps it, and what back_calculate reported after it on an LQ law and an MPC (#590)", T, float, double) {
+        const auto keeps = [](auto law, const auto& r, const auto& m, bool command_apart) {
+            const T u = law.step(r, m);
+            CHECK(u != T{0});
+            CHECK(law.last_command() == u);
+            law.back_calculate(u / T{2});
+            CHECK(law.last_command() == (command_apart ? u : u / T{2}));
+            const T next = law.step(r, m);
+            CHECK(law.last_command() == next);
+            law.track(static_cast<T>(0.25), r, m);
+            CHECK(law.last_command() == static_cast<T>(0.25));
+        };
+        const ColVec<3, T> x{static_cast<T>(0.01), T{0}, T{0}};
+        SUBCASE("LQI") { keeps(Law<kLqiSpring, T>{}, T{0}, x, false); }
+        SUBCASE("LQG with a disturbance model") { keeps(typename Law<kLqgDistSpring, T>::Tunable{}, static_cast<T>(0.01), T{0}, false); }
+        SUBCASE("MPC with a disturbance model") { keeps(Law<kMpcDistSpring, T>{}, static_cast<T>(0.01), T{0}, false); }
+        SUBCASE("ADRC") { keeps(Law<kAdrc1, T>{}, static_cast<T>(0.01), T{0}, true); }
+        SUBCASE("PID") { keeps(Law<kPidRaw, T>{}, static_cast<T>(0.01), T{0}, true); }
+        SUBCASE("LQR with a move limit") {
+            Law<kLqrSlewed, T> law;
+            const T            u = law.step(x);
+            CHECK(u != T{0});
+            CHECK(law.last_command() == u);
+            law.back_calculate(u / T{2});
+            CHECK(law.last_command() == u / T{2});
+        }
+        SUBCASE("a switch of LQG laws about a point rests at its u") {
+            using Lqg = Law<kLqgAbout, T>;
+            SwitchedController<Lqg, Lqg, Lqg, T> sw{Lqg{}, Lqg{}, Lqg{}};
+            CHECK(Lqg{}.last_command() == T{2});
+            CHECK(sw.last_command() == T{2});
+        }
+    }
+
+    TEST_CASE_TEMPLATE("set_gains(res) is one rule on every law and observer: with no design it starts on res, limits included, and a running one refuses another period (#716)", T, float, double) {
+        SUBCASE("PID") { check_redesign_rule<kPidRaw, T>(); }
+        SUBCASE("PI with a move limit") { check_redesign_rule<kPiSlewed, T>(); }
+        SUBCASE("PR") { check_redesign_rule<kPrFaded, T>(); }
+        SUBCASE("lead-lag") { check_redesign_rule<kLeadLag, T>(); }
+        SUBCASE("SMC") { check_redesign_rule<kSmc, T>(); }
+        SUBCASE("STSMC") { check_redesign_rule<kStsmc, T>(); }
+        SUBCASE("ESC") { check_redesign_rule<kEsc, T>(); }
+        SUBCASE("repetitive") { check_redesign_rule<kRepetitive, T>(); }
+        SUBCASE("ADRC") { check_redesign_rule<kAdrc1, T>(); }
+        SUBCASE("ADRC with a move limit") { check_redesign_rule<kAdrcSlewed, T>(); }
+        SUBCASE("LQR") { check_redesign_rule<kLqrSpring, T>(); }
+        SUBCASE("LQR with a move limit") { check_redesign_rule<kLqrSlewed, T>(); }
+        SUBCASE("LQI") { check_redesign_rule<kLqiSpring, T>(); }
+        SUBCASE("LQI with its integrators' limits and a move limit") { check_redesign_rule<kLqiSlewed, T>(); }
+        SUBCASE("LQG") { check_redesign_rule<kLqgSpring, T>(); }
+        SUBCASE("LQGI") { check_redesign_rule<kLqgiSpring, T>(); }
+        SUBCASE("LQG with a disturbance model and its limits") { check_redesign_rule<kLqgDistBoxed, T>(); }
+        SUBCASE("Kalman filter") { check_redesign_rule<kKalmanSpring, T>(); }
+        SUBCASE("Kalman filter with a disturbance model and its limits") { check_redesign_rule<kKalmanBoxed, T>(); }
+        SUBCASE("placed observer") { check_redesign_rule<kPlacedSpring, T>(); }
+        SUBCASE("ESO") { check_redesign_rule<kEsoChain, T>(); }
+        SUBCASE("DOB") { check_redesign_rule<kAugmentDob, T>(); }
+
+        // An LQI built without a design commands inside its design's limits, as a PID does.
+        typename Law<kLqiSpring, T>::Dense lqi;
+        REQUIRE(lqi.set_gains(kLqiSpring));
+        CHECK(damp::abs(lqi.step(T{1000}, ColVec<3, T>{})) == T{5});
+
+        // An LQR running on a gain alone has no period: the first design it takes gives it one, and its limits stay.
+        LQR lqr{damp::as<T>(kLqrSpring.K)};
+        CHECK(lqr.sample_time() == T{0});
+        REQUIRE(lqr.set_gains(kLqrSpring));
+        CHECK(lqr.sample_time() == static_cast<T>(kLqrSpring.Ts));
+        CHECK_FALSE(detail::bounds_anything(detail::Access::limits(lqr).actuator));
+        CHECK_FALSE(lqr.set_gains(at_twice_the_period(kLqrSpring)));
     }
 
     TEST_CASE_TEMPLATE("a set_gains that installs the whole law makes it valid; one that installs part of it does not", T, float, double) {
@@ -1532,7 +1846,7 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(lead_lag.set_gains(damp::as<T>(kLeadLag).gains));
         CHECK_FALSE(smc.set_gains(damp::as<T>(kSmc).gains));
         CHECK_FALSE(stsmc.set_gains(damp::as<T>(kStsmc).gains));
-        CHECK_FALSE(adrc.set_gains(damp::as<T>(kAdrc).gains));
+        CHECK_FALSE(adrc.set_gains(damp::as<T>(kAdrc).K)); // K is part of it, as of an LQG: a design installs the rest
         CHECK_FALSE(esc.set_gains(damp::as<T>(kEsc).gains));
         CHECK_FALSE(pr.valid());
         CHECK_FALSE(lead_lag.valid());
@@ -1542,5 +1856,158 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(esc.valid());
         smc = damp::as<T>(kSmc);
         CHECK(smc.valid());
+    }
+}
+
+// ---- the limits of the laws and the estimator that solve a QP ---------------------------
+// An MPC's and an MHE's limit options hold more than a box (a list, a softness, the rows of a
+// CoupledLimits), which is the design's: a getter returns it whole, and set_limits refuses another (#701).
+
+namespace {
+
+constexpr double     kQpTs = 0.05; // [s]
+constexpr StateSpace kQpPlant{.A = Matrix{{-0.2, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0, 0.1}, {1.0, 0.5}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+constexpr double     kQpFar = 4096.0; // the operating point's states and inputs: a float holds 0.0005 there
+
+/** An MPC with every kind of limit, about a point at @p op on each signal, or about none. */
+template<typename... Point>
+constexpr auto mpc_with_every_limit(double op, const Point&... point) {
+    return design::mpc<8, 3>(
+        kQpPlant, kQpTs, design::MPCCost{.Qy = diag(4.0, 1.0), .Rdu = diag(0.1, 0.1), .Ru = diag(0.01, 0.01)},
+        design::KalmanNoise{.Q = diag(0.1, 0.1), .R = diag(0.01, 0.01)}, design::OutputDisturbance{.walk = diag(0.1, 0.1)},
+        design::ActuatorLimits{.lower = {op - 1.0, op - 1.0}, .upper = {op + 1.0, op + 1.0}}, design::ActuatorRateLimits{.lower = {-5.0, -7.0}, .upper = {5.0, 7.0}},
+        design::OutputLimits{.outputs = {1, 0}, .lower = {op - 2.0, op - 3.0}, .upper = {op + 2.0, op + 3.0}, .softness = {.lower = {0.3, 0.7}, .upper = {0.3, 0.0}}},
+        design::StateLimits{.states = {1}, .lower = op - 1.0, .upper = op + 1.0},
+        design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .Edu = Matrix{{0.0, 0.0}, {0.1, 0.3}}, .lower = {(2.0 * op) - 1.7, -1.5}, .upper = {(2.0 * op) + 1.7, 1.5}},
+        design::DisturbanceLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}}, point...
+    );
+}
+constexpr auto kQpEvery = mpc_with_every_limit(0.0);
+constexpr auto kQpEveryFar = mpc_with_every_limit(kQpFar, design::OperatingPoint{.x = {kQpFar, kQpFar}, .u = {kQpFar, kQpFar}, .y = {kQpFar, kQpFar}});
+constexpr auto kQpMhe = design::mhe<4>(
+    kQpPlant, kQpTs, design::KalmanNoise{.Q = diag(0.1, 0.1), .R = diag(0.01, 0.01)}, design::OutputDisturbance{.walk = diag(0.1, 0.1)},
+    design::StateLimits{.states = {1, 0}, .lower = {-1.0, -2.0}, .upper = {1.0, 2.0}, .softness = {.lower = {0.3, 1.0}, .upper = {0.3, 0.0}}},
+    design::DisturbanceLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}}
+);
+static_assert(kQpEvery.success && kQpEveryFar.success && kQpMhe.success);
+
+/** The option @p limit with each end moved in by @p by. */
+template<typename Option>
+Option tightened(Option limit, double by) {
+    using T = std::remove_cvref_t<decltype(limit.upper[0])>;
+    for (size_t i = 0; i < detail::limit_entries<Option>; ++i) {
+        limit.lower[i] += static_cast<T>(by);
+        limit.upper[i] -= static_cast<T>(by);
+    }
+    return limit;
+}
+
+template<typename L>
+concept ReadsRateLimits = requires(const L& law) { law.actuator_rate_limits(); };
+template<typename L>
+concept ReadsOutputLimits = requires(const L& law) { law.output_limits(); };
+template<typename L>
+concept ReadsStateLimits = requires(const L& law) { law.state_limits(); };
+template<typename L>
+concept ReadsCoupledLimits = requires(const L& law) { law.coupled_limits(); };
+
+} // namespace
+
+TEST_SUITE("set_limits on the QP laws") {
+    TEST_CASE_TEMPLATE("An MPC takes each of its design's kinds, near and far from a point", T, float, double) {
+        const auto check = [](const auto& law) {
+            test::check_limits(
+                law, tightened(law.actuator_limits(), 0.25), tightened(law.actuator_rate_limits(), 0.25), tightened(law.output_limits(), 0.25), tightened(law.state_limits(), 0.25),
+                tightened(law.coupled_limits(), 0.25), tightened(law.disturbance_limits(), 0.25)
+            );
+            CHECK(law.sample_time() == static_cast<T>(kQpTs));
+        };
+        check(Law<kQpEvery, T>{});
+        check(typename Law<kQpEvery, T>::Dense{damp::as<T>(kQpEvery)});
+        check(Law<kQpEveryFar, T>{});
+        check(typename Law<kQpEveryFar, T>::Dense{damp::as<T>(kQpEveryFar)});
+        CHECK(typename Law<kQpEvery, T>::Dense{}.sample_time() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("Its limits set back as read leave the command as it was, far from the point too", T, float, double) {
+        Law<kQpEveryFar, T> law;
+        Law<kQpEveryFar, T> read_back;
+        const ColVec<2, T>  y{static_cast<T>(kQpFar + 0.5), static_cast<T>(kQpFar - 0.25)};
+        const ColVec<2, T>  r{static_cast<T>(kQpFar + 1.5), static_cast<T>(kQpFar)};
+        for (int k = 0; k < 10; ++k) {
+            REQUIRE(read_back.set_limits(read_back.actuator_limits(), read_back.output_limits(), read_back.state_limits(), read_back.coupled_limits()));
+            CHECK(law.step(r, y) == read_back.step(r, y));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("Another list, softness, or row than an MPC's design has is refused, and nothing changes", T, float, double) {
+        Law<kQpEvery, T> law;
+        const auto       refused = [&](const auto& other) {
+            const auto before = law.actuator_limits();
+            const bool taken = law.set_limits(other) || law.set_limits(tightened(before, 0.25), other);
+            return !taken && test::same_ends(law.actuator_limits(), before);
+        };
+
+        const auto y = law.output_limits();
+        CHECK((y.outputs[0] == 1 && y.outputs[1] == 0));
+        CHECK((y.softness.lower == ColVec{static_cast<T>(0.3), static_cast<T>(0.7)} && y.softness.upper(1) == T{0}));
+        auto other_list = y;
+        other_list.outputs[0] = 0;
+        other_list.outputs[1] = 1;
+        CHECK(refused(other_list));
+        for (const T soft : {T{0}, T{1}, test::runtime_nan<T>()}) {
+            auto other_softness = y;
+            other_softness.softness.lower(1) = soft;
+            CHECK(refused(other_softness));
+        }
+
+        auto x = law.state_limits();
+        CHECK((x.states[0] == 1 && x.softness.lower(0) == T{1}));
+        x.states[0] = 0;
+        CHECK(refused(x));
+
+        // The rows as the design call spells them: a matrix left out, or a number of the design's scalar.
+        const Matrix Eu{{1.0, 1.0}, {1.0, -1.0}};
+        const Matrix Edu{{0.0, 0.0}, {0.1, 0.3}};
+        CHECK(law.set_limits(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .lower = {-1.7, -1.5}, .upper = {1.5, 1.25}}));
+        CHECK((law.coupled_limits().upper[0] == T{1.5} && law.coupled_limits().upper[1] == T{1.25}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .lower = {-1.7, -1.5}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Matrix{{0.0, 0.0}, {0.0, 0.5}}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Matrix{{0.0, 0.0}, {0.1, 0.301}}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .upper = {1.5, 1.25}, .softness = {}})); // the design's rows are hard
+        auto rows = law.coupled_limits();
+        rows.Eu(1, 0) = test::runtime_nan<T>();
+        CHECK(refused(rows));
+    }
+
+    TEST_CASE_TEMPLATE("An MHE takes its two kinds, and refuses another list or softness", T, float, double) {
+        const auto check = [](const auto& estimator) { test::check_limits(estimator, tightened(estimator.state_limits(), 0.25), tightened(estimator.disturbance_limits(), 0.25)); };
+        check(Law<kQpMhe, T>{});
+        check(typename Law<kQpMhe, T>::Dense{damp::as<T>(kQpMhe)});
+
+        Law<kQpMhe, T> estimator;
+        CHECK(estimator.sample_time() == static_cast<T>(kQpTs));
+        auto x = estimator.state_limits();
+        CHECK((x.states[0] == 1 && x.states[1] == 0 && x.softness.upper(1) == T{0}));
+        x.softness.upper(1) = T{1};
+        CHECK_FALSE(estimator.set_limits(x));
+        x = estimator.state_limits();
+        x.states[0] = 0;
+        x.states[1] = 1;
+        CHECK_FALSE(estimator.set_limits(x));
+        CHECK(test::same_ends(estimator.state_limits(), Law<kQpMhe, T>{}.state_limits()));
+    }
+
+    TEST_CASE("What each spelling of a QP's Law has rows for, set_limits' question at compile time") {
+        static constexpr auto kBare = design::mpc<8, 3>(kQpPlant, kQpTs, design::MPCCost{.Qy = {}, .Rdu = {}, .Ru = diag(0.01, 0.01)}, design::TrackedOutputs{});
+        using Fixed = Law<kBare, float>;
+        using Dense = Fixed::Dense;
+        static_assert(!detail::limits_held<Fixed, design::ActuatorLimits<2>> && detail::limits_held<Dense, design::ActuatorLimits<2>>);
+        static_assert(!detail::limits_held<Dense, design::ActuatorRateLimits<2>> && !detail::limits_held<Dense, design::OutputLimits<1>> && !detail::limits_held<Dense, design::StateLimits<1>>);
+        static_assert(!detail::limits_held<Dense, design::CoupledLimits<1, Matrix<1, 2>>> && !detail::limits_held<Dense, design::DisturbanceLimits<>>);
+        static_assert(!ReadsRateLimits<Dense> && !ReadsOutputLimits<Dense> && !ReadsStateLimits<Dense> && !ReadsCoupledLimits<Dense>);
+        static_assert(ReadsRateLimits<Law<kQpEvery, float>> && ReadsOutputLimits<Law<kQpEvery, float>> && ReadsStateLimits<Law<kQpMhe, float>> && ReadsCoupledLimits<Law<kQpEvery, float>>);
+        static_assert(!ShowsStorage<Dense> && !ShowsStorage<Law<kQpEvery, float>> && !ShowsStorage<Law<kQpMhe, float>>); // the storage is not the user's
+        CHECK(Fixed{}.actuator_limits().upper[1] == damp::numeric_limits<float>::max());
     }
 }
