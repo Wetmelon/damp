@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
+// IWYU pragma: private
 
 /**
  * @file sqrt_covariance.hpp
@@ -20,7 +21,8 @@
  *
  * | Step | Function | Method |
  * | --- | --- | --- |
- * | P₀, Q, R → factor | semidefinite_factor(), process_noise_factor(), reading_noise_factor() | Cholesky that takes a zero pivot; P₀ and Q once at construction |
+ * | P₀, Q, R → factor | factor_covariance(), process_noise_factor(), reading_noise_factor() | Cholesky that takes a zero pivot, and a P that only rounding makes indefinite; once, where each is set |
+ * | R of a tick → factor | tick_noise_factor() | the same Cholesky, on R as it is |
  * | A P Aᵀ + G Q Gᵀ | sqrt_time_update() | Householder triangularization of [A S, G Q½], in S's own storage |
  * | (I − K C) P | sqrt_measurement_update() | Carlson's triangular update, one whitened scalar reading at a time |
  * | (I − K C) P, C S given | sqrt_measurement_update_on_factor() | the same, on a reading already on the factor (the UKF's) |
@@ -41,47 +43,12 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/innovation_gate.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
-
-namespace damp {
-
-/**
- * @brief What an estimator's last update did, its last_status(): taken, refused, or
- *        rejected by a gate, with the estimate (and a filter's covariance) unchanged.
- */
-enum class [[nodiscard]] UpdateStatus : uint8_t {
-    ok,       ///< The reading was taken (or no update has run since the filter was built or reset)
-    refused,  ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
-    rejected, ///< The reading failed its InnovationGate: its NIS passed the threshold, and the estimate and the covariance are unchanged
-};
-
-/**
- * @brief Rejects a reading whose normalized innovation squared, νᵀ S⁻¹ ν with S = C P Cᵀ + R, passes a threshold.
- *
- * Pass it with the reading, `kf.update(y, C, R, {.max_nis = 11.34F})`, on KalmanFilter, ExtendedKalmanFilter, and
- * UnscentedKalmanFilter, and `obs.update(y, {.max_nis = 6.63F})` on a FixedGainObserver of a Kalman design, whose
- * innovation covariance is the design's. The filter forms the NIS before it applies any row of the reading, and a reading past
- * the gate leaves the estimate and the covariance as they were, with `last_status()` `rejected` and `nis()` the
- * NIS that failed. For a reading that fits the model the NIS is χ² with as many degrees of freedom as the
- * reading has entries, so the threshold is a quantile of that distribution: 6.63, 9.21, and 11.34 reject 1 % of
- * good readings of 1, 2, and 3 entries, and 10.83, 13.82, and 16.27 reject 0.1 %. An update without a gate
- * costs nothing for it.
- *
- * @tparam T Scalar type
- */
-template<typename T>
-struct InnovationGate {
-    T max_nis{0}; ///< The largest NIS taken, a χ² quantile for the reading's size, finite and > 0 (a gate that is not is refused)
-};
-
-/** @brief Deduce the gate's scalar from its threshold: `InnovationGate{.max_nis = 9.21F}`. */
-template<typename T>
-InnovationGate(T) -> InnovationGate<T>;
-
-} // namespace damp
 
 namespace damp::detail {
 
@@ -290,6 +257,35 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief @p P with each variance raised by N·256·ε of itself, what is taken where P does not factor as it is
+ *
+ * semidefinite_factor() takes the states in their own order, without pivoting. On a P of rank 2 or more with
+ * dependent states, a pivot that should be 0 can come out as a few eps, and the column divided by it
+ * then leaves a later variance negative by far more than its rounding: about 1 % of the singular
+ * covariances @f$ V V^\top @f$ of three states or more, in float and in double. Raising the variances
+ * lifts every eigenvalue of the correlation matrix by N·256·ε, so a P that rounding made indefinite factors
+ * and one that is indefinite does not. It is relative to each state's own variance, whatever the units,
+ * and a state known exactly keeps its 0. The size is the one the Riccati solvers take for a weight's
+ * rounding (is_psd()), which they measure on the largest variance.
+ */
+template<size_t N, typename T>
+constexpr Matrix<N, N, T> with_raised_variances(Matrix<N, N, T> P) {
+    for (size_t i = 0; i < N; ++i) {
+        P(i, i) += static_cast<T>(N) * T{256} * eps<T>() * P(i, i);
+    }
+    return P;
+}
+
+/**
+ * @brief @p S the factor of @p P: false, with S not to be read, where P is not a covariance (symmetric_finite,
+ *        then semidefinite_factor of P, or where only rounding makes it indefinite, with_raised_variances)
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool factor_covariance(const Matrix<N, N, T>& P, Matrix<N, N, T>& S) {
+    return symmetric_finite(P) && (semidefinite_factor(P, S) || semidefinite_factor(with_raised_variances(P), S));
+}
+
+/**
  * @brief The factor a filter starts from: of @p P when it is a covariance; otherwise refused under
  *        constant evaluation, and the identity at run time
  *
@@ -299,7 +295,7 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    if (symmetric_finite(P) && semidefinite_factor(P, S)) {
+    if (factor_covariance(P, S)) {
         return S;
     }
     if (damp::is_constant_evaluated()) {
@@ -312,11 +308,11 @@ constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P
  * @brief Start a filter's factor from `P0`: @p S its factor and true when P₀ is a covariance;
  *        otherwise S the identity and false at run time, refused under constant evaluation
  *
- * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction and in reset(x0, P0).
+ * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction.
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool start_factor(const Matrix<N, N, T>& P0, Matrix<N, N, T>& S) {
-    if (symmetric_finite(P0) && semidefinite_factor(P0, S)) {
+    if (factor_covariance(P0, S)) {
         return true;
     }
     S = covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
@@ -327,7 +323,7 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool factorable_covariance(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    return symmetric_finite(P) && semidefinite_factor(P, S);
+    return factor_covariance(P, S);
 }
 
 /**
@@ -463,7 +459,7 @@ struct ColumnsInPlace {
 };
 
 /**
- * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what triangularize<FactorShape::lower>() reads
+ * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what `triangularize<FactorShape::lower>()` reads
  *        first at its step i, loaded there, so E is never copied whole
  *
  * A trapezoidal E is read a column at a time: step i reaches columns 0 … i, and column i's rows
@@ -499,13 +495,13 @@ inline constexpr bool noise_factor_is_triangular = (NW >= NX);
 
 /**
  * @brief process_noise_factor() into @p Gamma, for a setter: false, and Gamma unchanged, when G is
- *        not finite or Q is not positive semidefinite and finite. Q is factored once.
+ *        not finite or Q is not symmetric, positive semidefinite, and finite. Q is factored once.
  */
 template<size_t NX, size_t NW, typename T>
 [[nodiscard]] constexpr bool process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q, Matrix<NX, noise_factor_columns<NX, NW>, T>& Gamma) {
     Matrix<NW, NW, T> Lq{};
     const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
-    if (!finite_G || !semidefinite_factor(Q, Lq)) {
+    if (!finite_G || !factor_covariance(Q, Lq)) {
         return false;
     }
     Matrix<NX, NW, T> GL = G * Lq;
@@ -522,7 +518,7 @@ template<size_t NX, size_t NW, typename T>
 /**
  * @brief A factor Γ of the process noise on the state, Γ Γᵀ = G Q Gᵀ, for sqrt_time_update()
  *
- * Q is factored by semidefinite_factor(), so a singular Q is taken as it is: a noise input with no
+ * Q is factored by factor_covariance(), so a singular Q is taken as it is: a noise input with no
  * variance, or a model whose G has zero rows for its delay states. With fewer noise inputs
  * than states Γ is G Q½, NX × NW and dense. Otherwise it is triangularized once to NX × NX lower
  * triangular, which is all the time update reads and costs it a third less.
@@ -674,11 +670,12 @@ constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Ma
 }
 
 /**
- * @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular S and Γ: the time
+ * @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular Γ and any S: the time
  *        update with A = I, [S, Γ] triangularized in place with no product
  *
  * The half of a step's process noise a filter on a continuous model adds before its transition
- * (ExtendedKalmanFilter). Cost: NX³ multiply-adds and NX square roots.
+ * (ExtendedKalmanFilter), and what an MHE's readings say of a state added to the weight of its prior
+ * (first_state_factor). Cost: NX³ multiply-adds and NX square roots.
  */
 template<size_t NX, typename T>
 constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {
@@ -765,15 +762,22 @@ struct [[nodiscard]] ReadingNoiseFactor {
     }
 };
 
-/** @brief The factor of a reading's noise covariance R (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
+/** @brief The factor of a covariance R given on the tick (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
 template<size_t NY, typename T>
-constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
+constexpr ReadingNoiseFactor<NY, T> tick_noise_factor(const Matrix<NY, NY, T>& R) {
     ReadingNoiseFactor<NY, T> out{.L = Matrix<NY, NY, T>(unfilled)};
     out.valid = semidefinite_factor(R, out.L, out.scale.inv_pivot); // the reciprocals the factorization took
     if (out.valid) {                                                // L is written then, and only then
         out.scale.perfect_end = perfect_rows_end(out.L);
     }
     return out;
+}
+
+/** @brief The factor of the covariance R of a model's own reading, taken once where R is set: tick_noise_factor(), and where only rounding makes R indefinite, of with_raised_variances. */
+template<size_t NY, typename T>
+constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
+    const auto out = tick_noise_factor(R);
+    return out.valid ? out : tick_noise_factor(with_raised_variances(R));
 }
 
 /**
@@ -1350,11 +1354,17 @@ template<size_t N, typename T>
 
 } // namespace damp::detail
 
-/** @brief design::kalman refuses an innovation covariance that the observer's whitener does not factor. */
+/** @brief design::kalman refuses what its runtimes do not factor, and forms a covariance on its factor as they do. */
 namespace damp::design::detail {
 
-using ::damp::detail::factorable_covariance; // design::kalman refuses an InitialCovariance that is not a covariance
+using ::damp::detail::covariance_of_factor;
+using ::damp::detail::factor_covariance;
+using ::damp::detail::factorable_covariance; // a noise or an InitialCovariance that is not a covariance
+using ::damp::detail::FactorShape;
 using ::damp::detail::innovation_whitener;
+using ::damp::detail::semidefinite_factor;
+using ::damp::detail::times_factor_in_place;
+using ::damp::detail::triangularize;
 
 } // namespace damp::design::detail
 

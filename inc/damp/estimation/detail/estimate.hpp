@@ -96,7 +96,7 @@ inline void fence_in_register(S& v) {
  * smallest form there (written at constant indices, the fence went out of line: the LQG tick 17
  * instructions longer). A global law stays one Clang splits into its fields. Where the target has
  * no such register for the scalar (a double on a single-precision FPU, soft-float, AArch64 or
- * RISC-V, not yet measured) or the estimate is not a vector of them (SplitReal, InsState), Clang's
+ * RISC-V, not yet measured) or the estimate is not a vector of them (SplitReal, INSState), Clang's
  * fence takes x̂ in memory as g++'s does, on a local copy of x̂, which the update corrects and the
  * guard stores back when it goes out of scope, so that the address of the estimate does not
  * escape: LLVM's GlobalOpt then still splits a law at namespace scope into one global per field
@@ -116,34 +116,36 @@ inline void fence_in_register(S& v) {
  * capture from memory, and its caller stores them first.
  *
  * A runtime that corrects its estimate with an innovation it forms from that estimate fences it
- * here, and nowhere else forms an innovation from x̂: FixedGainObserver::update with this guard, the
- * others through correct_estimate(). Where the update hands x̂ to a shared step
+ * here, and nowhere else forms an innovation from x̂: FixedGainObserver::update and
+ * ErrorStateKalmanFilter::update_innovation with this guard, the others through correct_estimate(). Where the update hands x̂ to a shared step
  * (sqrt_measurement_update()), the call goes inside too. Where the estimate is held in parts, x̂ is
  * the part the innovation reads. The users:
  *
  * | Runtime | x̂ |
  * | ------- | -- |
- * | FixedGainObserver::update (LQG, LQGI, an MPC through a filter) | x̂ |
+ * | FixedGainObserver::update (LQG, LQGI, ADRC, an MPC through a filter) | x̂ |
  * | KalmanFilter, every update (Law<kRes, T>::Recursive) | x̂ |
  * | ExtendedKalmanFilter::update, UnscentedKalmanFilter::update | x̂ |
- * | ESO::update (ADRCController) | ẑ |
+ * | ESO::update | ẑ |
  * | MHE's arrival step with a RecursiveArrival | the arrival prior x̄ |
  * | ErrorStateKalmanFilter::update_innovation | δx |
  * | ESKFOrientationFilter (eskf_apply_field) | the nominal q |
- * | ins_update_position, _velocity, _heading, _orientation (InsNavigator) | the nominal InsState |
+ * | ins_update_position, _velocity, _heading, _orientation (INSNavigator) | the nominal INSState |
  * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
  * | SinglePhasePLL, ThreePhasePLL, DSOGIPLL | θ̂ |
  * | SOGI, MSTOGI (the PLLs' quadrature generators), SOGIFLL | the resonator state x |
  * | EncoderTracker::update, ExactDifferentiator::step | the position estimate, z₀ |
  * | RLS::update (FirstOrderPlantEstimator) | θ |
+ * | SerialArmPoseFilter::update_joint, ::update_position | q̂ |
  *
  * An update that reads x̂ once needs none, since every copy then follows the closed loop: the scalar
  * ComplementaryFilter's blend α (x̂ + ẋ dt) + (1 − α) y, and MHE's steady-state arrival step, whose
  * A (I − M C) x̄ is precomputed. Neither does an InnovationDOB, whose innovation its caller forms.
  *
- * @tparam V The estimate's type: a float or double, a vector of them, or any other (in memory)
+ * @tparam V    The estimate's type: a float or double, a vector of them, or any other (in memory)
+ * @tparam Site The update's own type, correct_estimate()'s callable, which tells one update's fence from another's in the check
  */
-template<typename V>
+template<typename V, typename Site = V>
 class EstimateFence {
 public:
     /** @brief Fence `xhat`: from here to the guard's end the update reads and corrects estimate() alone. */
@@ -164,6 +166,8 @@ public:
             local_ = xhat;
             asm volatile("" : "+m"(local_)); // no instruction: x̂ is stored once here and reloaded after
         }
+#elif defined(DAMP_FENCE_SITE)
+        asm volatile("" : "+m"(xhat) : "i"(DAMP_FENCE_SITE(Site))); // checks/fence/fence.cpp alone: the same fence, with its update's number in g++'s RTL dump
 #else
         asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
 #endif
@@ -219,7 +223,7 @@ private:
  */
 template<typename V, typename Correct>
 constexpr auto correct_estimate(V& xhat, const Correct& correct) {
-    EstimateFence<V> fence{xhat};
+    EstimateFence<V, Correct> fence{xhat};
     return correct(fence.estimate());
 }
 
