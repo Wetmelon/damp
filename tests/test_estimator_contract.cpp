@@ -30,13 +30,21 @@
  * 8. The stores of one design give the same estimates to a few ulps on the same inputs, every input
  *    handed over through a volatile as a sensor's is.
  * 9. Pay for use: a store with an option left out is no larger than with it.
+ * 10. A setter of the state, the covariance, or the start (`set_state`, `reset(x0)`, `reset(x0, P0)`)
+ *    returns false for a NaN, an Inf, or a P₀ that is not a covariance, and the runtime then runs on as a
+ *    twin left alone does, its last_status() included. An MHE that is not valid() refuses them all. Its
+ *    P₀ is tested in tests/test_mhe_arrival.cpp.
+ *
+ * 11. Every store ticks under constant evaluation (AGENTS.md, Tenets), and 8 holds there.
  *
  * Where a family has no such function, its case asserts that (Redesigns, MovesPoint, CopiesOnto),
- * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter, the
- * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
+ * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter takes
+ * no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
  * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
- * An MHE whose window has noise-free directions (an InputDisturbance on a delayed input) does not
- * deploy in float: its stores are checked not valid() there.
+ *
+ * The KalmanFilter runs once more as a time-varying filter, each predict given the period's own Φ on
+ * every state of the filter: the same properties, and a Φ with a NaN refused as a reading is. Its
+ * table has no point, about which that predict is absent.
  *
  * No store's flags are spelled here: every type is deduced from its design (`Law<kRes, T>`,
  * `::Tunable`, `::Dense`, `KalmanFilter kf{res}`).
@@ -59,16 +67,24 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
+#include "damp/encoder/tracker.hpp"
 #include "damp/estimation/ekf.hpp"
+#include "damp/estimation/eskf.hpp"
+#include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/innovation_gate.hpp"
+#include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
+#include "damp/identification/state_variable_filter.hpp"
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -81,6 +97,7 @@
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
@@ -131,6 +148,14 @@ constexpr Axes kCovering[] = {
     {true, true, false, false, true},
     {false, false, true, true, false},
     {true, true, true, true, false},
+};
+// A predict with its own Φ is absent about a point: every pair of the other axes.
+constexpr Axes kPointless[] = {
+    {false, false, false, false, false},
+    {false, true, true, false, true},
+    {false, true, false, true, true},
+    {false, false, true, true, false},
+    {false, true, true, true, false},
 };
 // An LQGI has no disturbance model on a plant with one output: its integrator and d̂ would remove
 // the same offset (design::detail::target_design refuses it). Each other axis on in one row and off
@@ -259,6 +284,28 @@ constexpr auto mhe_design(double s) {
 template<Axes A>
 inline constexpr auto kMhe = mhe_design<A>(0.0);
 
+/** @brief The same estimator from a covariance: a RecursiveArrival, and its InitialCovariance. */
+template<Axes A>
+constexpr auto recursive_mhe_design(double s) {
+    return with_axes<A, 1>(s, [](auto... os) {
+        const design::InitialCovariance start{.P0 = 0.25 * Matrix<kStates<A> + kLoads<A>, kStates<A> + kLoads<A>>::identity()};
+        return design::mhe<3>(kCart, kTs, kNoise, design::RecursiveArrival{}, start, os...);
+    });
+}
+template<Axes A>
+inline constexpr auto kRecursiveMhe = recursive_mhe_design<A>(0.0);
+
+/** @brief The same estimator behind a gate that the case's readings pass. */
+template<Axes A>
+constexpr auto gated_mhe_design(double s) {
+    return with_axes<A, 1>(s, [](auto... os) {
+        const design::InitialCovariance start{.P0 = 0.25 * Matrix<kStates<A> + kLoads<A>, kStates<A> + kLoads<A>>::identity()};
+        return design::mhe<3>(kCart, kTs, kNoise, design::RecursiveArrival{}, design::InnovationGate{.max_nis = 1e9}, start, os...);
+    });
+}
+template<Axes A>
+inline constexpr auto kGatedMhe = gated_mhe_design<A>(0.0);
+
 enum class LawKind { lqg,
                      lqgi,
                      mpc };
@@ -280,9 +327,12 @@ inline constexpr auto kLaw = law_design<A, L>(0.0);
 // The cases: a family's design and its stores, named from the design alone
 // ---------------------------------------------------------------------------------------------
 
-/** @brief @p v as a sensor or an actuator hands it over: read back from memory the compiler cannot see through. */
+/** @brief @p v as a sensor or an actuator hands it over: read back from memory the compiler cannot see through (at run time; a constant evaluation takes @p v). */
 template<typename T>
-T handed_over(T v) {
+constexpr T handed_over(T v) {
+    if (damp::is_constant_evaluated()) {
+        return v;
+    }
     volatile T held = v;
     return held;
 }
@@ -322,7 +372,7 @@ struct Observer {
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
         static_assert(CopiesOnto<typename Deployed<float>::Dense, Deployed<float>> && CopiesOnto<typename Deployed<float>::Dense, typename Deployed<double>::Dense>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kObserver<A, S>)};
@@ -344,7 +394,7 @@ struct Recursive {
         static_assert(MovesPoint<Members<float>> == A.point && !MovesPoint<typename Deployed<float>::Recursive>);
         static_assert(CopiesOnto<Members<float>, Members<double>>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             typename Deployed<T>::Recursive on_constants;
             KalmanFilter                    on_members{damp::as<T>(kKalman<A>)};
             run(on_constants, on_members);
@@ -352,25 +402,92 @@ struct Recursive {
     };
 };
 
-/** @brief The MHE of design::mhe: its Law, which is its ::Tunable, and ::Dense. */
+/** @brief A filter that takes a period's own transition @p Phi. */
+template<typename E, typename Phi>
+concept TakesTransition = requires(E& e, const Phi& phi) { e.predict({}, phi); };
+
+/** @brief The recursive KalmanFilter ticked with a period's own Φ: the cart with a drag that changes every tick. */
+struct TimeVarying {
+    template<Axes A>
+    struct Case : Recursive::Case<A> {
+        using Base = Recursive::Case<A>;
+        static_assert(!A.point);
+        /** @brief Φ of period @p k on every state of the filter: the design's, its speed's row scaled. */
+        template<typename T>
+        static constexpr auto transition(int k) {
+            auto    Phi = damp::as<T>(kKalman<A>.sys.A);
+            const T decay = handed_over(static_cast<T>(1.0 - (0.02 * static_cast<double>(k % 3))));
+            for (size_t j = 0; j < Phi.cols(); ++j) {
+                Phi(1, j) *= decay;
+            }
+            return Phi;
+        }
+        using Phi = decltype(transition<float>(0));
+        static_assert(TakesTransition<typename Base::template Members<float>, Phi> && TakesTransition<typename Base::template Deployed<float>::Recursive, Phi>);
+    };
+};
+static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Members<float>, Matrix<2, 2, float>>);
+static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Deployed<float>::Recursive, Matrix<2, 2, float>>);
+
+/** @brief The MHE of design::mhe: its Law, its ::Tunable, and ::Dense. */
 struct Horizon {
     template<Axes A>
     struct Case : CaseBase<A, kLoads<A>> {
         template<typename T>
         using Deployed = Law<kMhe<A>, T>;
-        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Dense)};
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
         static auto             make(double s) { return mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
-        /** @brief Whether the design deploys in @p T: an MHE whose window has noise-free directions does not in float (detail::mhe_factor_holds). */
         template<typename T>
-        static bool deploys() {
-            return damp::as<T>(kMhe<A>).success;
+        static constexpr void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kMhe<A>)};
+            run(law, tunable, dense);
         }
+    };
+};
+
+/** @brief The MHE of design::mhe with a RecursiveArrival and an InitialCovariance: its Law, its ::Tunable, and ::Dense. */
+struct RecursiveHorizon {
+    template<Axes A>
+    struct Case : CaseBase<A, kLoads<A>> {
         template<typename T>
-        static void with_stores(auto&& run) {
-            Deployed<T>                 law;
-            typename Deployed<T>::Dense dense{damp::as<T>(kMhe<A>)};
-            run(law, dense);
+        using Deployed = Law<kRecursiveMhe<A>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return recursive_mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
+        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        template<typename T>
+        static constexpr void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kRecursiveMhe<A>)};
+            run(law, tunable, dense);
+        }
+    };
+};
+
+/** @brief The MHE of design::mhe behind an InnovationGate: its Law, its ::Tunable, and ::Dense. */
+struct GatedHorizon {
+    template<Axes A>
+    struct Case : CaseBase<A, kLoads<A>> {
+        template<typename T>
+        using Deployed = Law<kGatedMhe<A>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return gated_mhe_design<A>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
+        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        template<typename T>
+        static constexpr void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kGatedMhe<A>)};
+            run(law, tunable, dense);
         }
     };
 };
@@ -385,10 +502,10 @@ struct Loop {
         static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
         static auto             make(double s) { return law_design<A, L>(s); }
         using Redesign = decltype(make(0.0));
-        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> == (L != LawKind::mpc) && Redesigns<typename Deployed<float>::Dense, Redesign> == (L != LawKind::mpc)); // an MPC retunes its filter alone, estimator.set_gains(M)
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
         static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
         template<typename T>
-        static void with_stores(auto&& run) {
+        static constexpr void with_stores(auto&& run) {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kLaw<A, L>)};
@@ -444,7 +561,7 @@ ColVec<kLoads<C::axes>, T> disturbance_start() {
 
 /** @brief The estimate of the model's states, absolute: a law's is its filter's, the delay states after the plant's. */
 template<typename T, typename E>
-auto estimate_of(const E& e) {
+constexpr auto estimate_of(const E& e) {
     if constexpr (IsLaw<E>) {
         return e.estimator.state_estimate();
     } else {
@@ -452,19 +569,19 @@ auto estimate_of(const E& e) {
     }
 }
 
-/** @brief The estimate of the disturbance, with no entries without a disturbance model. */
+/** @brief The estimate of the disturbance as a vector, with no entries without a disturbance model. */
 template<typename T, typename E>
-auto disturbance_of(const E& e) {
+constexpr auto disturbance_of(const E& e) {
     if constexpr (IsLaw<E>) {
-        return e.estimator.disturbance_estimate();
+        return ColVec{e.estimator.disturbance_estimate()};
     } else {
-        return e.disturbance_estimate();
+        return ColVec{e.disturbance_estimate()};
     }
 }
 
 template<typename E>
 auto box_of(const E& e) {
-    return e.limits().disturbance;
+    return detail::Access::limits(e).disturbance;
 }
 
 template<typename B>
@@ -490,7 +607,7 @@ constexpr design::OperatingPoint<2, 1, 1, double> ticked_point() {
  * stores predict on the same input whatever their commands' rounding.
  */
 template<typename C, typename T, typename E>
-void tick(E& e, int k) {
+constexpr void tick(E& e, int k) {
     constexpr auto p = ticked_point<C>();
     const T        u = handed_over(static_cast<T>(p.u(0) + (0.1 * static_cast<double>(k % 5)) - 0.2));
     const T        y = handed_over(static_cast<T>(p.y(0) + (0.05 * static_cast<double>(k % 7)) - 0.1 + (0.002 * static_cast<double>(k))));
@@ -507,7 +624,11 @@ void tick(E& e, int k) {
         e.back_calculate(ColVec{u});
         e.predict();
     } else {
-        e.predict(ColVec{u});
+        if constexpr (requires { C::template transition<T>(k); }) {
+            e.predict(ColVec{u}, C::template transition<T>(k));
+        } else {
+            e.predict(ColVec{u});
+        }
         e.update(ColVec{y});
     }
 }
@@ -537,11 +658,11 @@ void restart_elsewhere(E& e) {
         full(NXE + i) = d0(i) + T{1};
     }
     if constexpr (IsLaw<E>) {
-        e.estimator.reset(x0);
+        CHECK(e.estimator.reset(x0));
     } else if constexpr (requires { e.covariance_factor(); }) {
-        e.reset(full, Matrix<NXE + ND, NXE + ND, T>::identity()); // a KalmanFilter's, with its covariance
+        CHECK(e.reset(full, Matrix<NXE + ND, NXE + ND, T>::identity())); // a KalmanFilter's, with its covariance
     } else if constexpr (requires { e.reset(x0, d0); }) {
-        e.reset(x0, ColVec<ND, T>(d0 + ColVec<ND, T>::constant(T{1}))); // an observer's, d̂ after
+        CHECK(e.reset(x0, ColVec<ND, T>(d0 + ColVec<ND, T>::constant(T{1})))); // an observer's, d̂ after
     } else {
         static_cast<void>(e.reset(full)); // an MHE's, d̂ among its states
     }
@@ -597,6 +718,156 @@ void check_start_and_reset(E& e) {
     CHECK(damp::test::within_ulps(estimate_of<T>(e), x)); // read out again: the point added by a second inlined copy
     CHECK(damp::test::within_ulps(disturbance_of<T>(e), d));
     CHECK(e.valid());
+    // And a Φ with a NaN, where the family is ticked with one.
+    if constexpr (requires { C::template transition<T>(0); }) {
+        e.update(ColVec{T{0}});
+        CHECK(e.last_status() == UpdateStatus::ok);
+        const E before = e;
+        auto    Phi = C::template transition<T>(0);
+        Phi(0, 1) = runtime_nan<T>();
+        e.predict(ColVec{T{1}}, Phi);
+        CHECK(e.last_status() == UpdateStatus::refused);
+        CHECK(e.state() == before.state());
+        CHECK(e.covariance_factor() == before.covariance_factor());
+        CHECK(e.valid());
+    }
+}
+
+/** @brief Matrices that are not covariances: a NaN and an Inf on the diagonal, a NaN above it, a negative variance, and one that is not symmetric. */
+template<size_t N, typename T>
+damp::array<Matrix<N, N, T>, 5> not_covariances() {
+    damp::array<Matrix<N, N, T>, 5> bad{};
+    for (auto& P : bad) {
+        P = Matrix<N, N, T>::identity();
+    }
+    bad[0](N - 1, N - 1) = runtime_nan<T>();
+    bad[1](0, 0) = runtime_inf<T>();
+    bad[2](0, 1) = runtime_nan<T>();
+    bad[3](N - 1, N - 1) = T{-1};
+    bad[4](0, 1) = T{5};
+    return bad;
+}
+
+/** @brief Runs @p check on @p v with each entry in turn a NaN, then an Inf. */
+template<size_t N, typename T, typename F>
+void with_a_bad_entry(const ColVec<N, T>& v, F check) {
+    for (size_t i = 0; i < N; ++i) {
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            ColVec<N, T> spoiled = v;
+            spoiled(i) = bad;
+            check(spoiled);
+        }
+    }
+}
+
+/**
+ * @brief 10 on one runtime: @p refuse tries its setters on @p e, which is then where a twin left alone
+ *        is, @p same, before and after both take one @p tick
+ */
+template<typename E, typename Refuse, typename Tick, typename Same>
+void check_refusals(E& e, Refuse refuse, Tick tick, Same same) {
+    E          twin = e;
+    const auto check_same = [&] {
+        CHECK(e.valid() == twin.valid());
+        CHECK(e.last_status() == twin.last_status());
+        CHECK(same(e, twin));
+    };
+    refuse(e);
+    check_same();
+    for (E* each : {&e, &twin}) {
+        tick(*each);
+    }
+    CHECK(e.last_status() == UpdateStatus::ok);
+    check_same();
+}
+
+/** @brief 10 on a store: a law's is its filter's. */
+template<typename C, typename T, typename E>
+void check_refused_setters(E& e) {
+    ticks<C, T>(e, 5);
+    const auto on_filter = [](auto& f) {
+        const auto   x = f.state();
+        const auto   xe = f.state_estimate();
+        const ColVec d{f.disturbance_estimate()}; // a vector for any number of disturbances
+        const T      u = static_cast<T>(ticked_point<C>().u(0));
+        const T      y = static_cast<T>(ticked_point<C>().y(0));
+        f.update(ColVec{runtime_nan<T>()}); // last_status() refused, which a refused setter leaves
+        const auto refuse = [&](auto& r) {
+            constexpr size_t NX = decltype(x)::rows();
+            with_a_bad_entry(ColVec<NX, T>(x), [&](const ColVec<NX, T>& bad) { CHECK_FALSE(r.set_state(bad)); });
+            if constexpr (requires { r.covariance_factor(); }) {
+                const auto P = Matrix<NX, NX, T>::identity();
+                with_a_bad_entry(ColVec<NX, T>(x), [&](const ColVec<NX, T>& bad) {
+                    CHECK_FALSE(r.reset(bad));
+                    CHECK_FALSE(r.reset(bad, P));
+                });
+                for (const auto& bad : not_covariances<NX, T>()) {
+                    CHECK_FALSE(r.reset(x, bad));
+                }
+            } else if constexpr (!requires { r.reset(xe, d); }) { // an MHE
+                with_a_bad_entry(ColVec<NX, T>(x), [&](const ColVec<NX, T>& bad) { CHECK_FALSE(r.reset(bad)); });
+            } else {
+                with_a_bad_entry(xe, [&](const auto& bad) { CHECK_FALSE(r.reset(bad, d)); });
+                with_a_bad_entry(d, [&](const auto& bad) { CHECK_FALSE(r.reset(xe, bad)); });
+                for (size_t i = 0; i < NX; ++i) {
+                    CHECK_FALSE(r.set_state(i, runtime_nan<T>()));
+                    CHECK_FALSE(r.set_state(i, runtime_inf<T>()));
+                }
+                CHECK_FALSE(r.set_state(NX, T{0})); // past the state
+            }
+        };
+        const auto tick = [&]<typename F>(F& r) {
+            size_t count = 1;
+            if constexpr (requires { F::shape.nh; }) {
+                count += F::shape.nh; // until the refused reading leaves an MHE's window
+            }
+            for (size_t k = 0; k < count; ++k) {
+                r.predict(ColVec{handed_over(u)});
+                r.update(ColVec{handed_over(y)});
+            }
+        };
+        const auto same = [](const auto& a, const auto& b) {
+            bool ok = within_ulps(a.state(), b.state(), T{4}, T{1});
+            if constexpr (requires { a.innovation(); }) {
+                ok = ok && within_ulps(a.innovation(), b.innovation(), T{4}, T{1});
+            }
+            if constexpr (requires { a.covariance_factor(); }) {
+                ok = ok && within_ulps(a.covariance_factor(), b.covariance_factor(), T{4}, T{1});
+            }
+            return ok;
+        };
+        check_refusals(f, refuse, tick, same);
+    };
+    if constexpr (IsLaw<E>) {
+        on_filter(e.estimator);
+    } else {
+        on_filter(e);
+        auto moved = e.state();
+        moved(0) += T{3};
+        const auto status = e.last_status();
+        CHECK(e.set_state(moved)); // a good one is in force, and is no restart
+        CHECK(within_ulps(e.state(), moved, T{4}, T{1}));
+        CHECK(e.last_status() == status);
+    }
+    if constexpr (!IsLaw<E> && requires { e.last_qp_status(); }) {
+        damp::MHE<E::shape, T> none{}; // an MHE with no design
+        CHECK_FALSE(none.valid());
+        CHECK_FALSE(none.set_state(e.state()));
+        CHECK_FALSE(none.reset(e.state()));
+        CHECK(none.state() == damp::MHE<E::shape, T>{}.state());
+    }
+    // A KalmanFilter's reset(x0) takes the start's P₀.
+    if constexpr (requires { e.covariance_factor(); }) {
+        E fresh = e;
+        fresh.reset();
+        auto x0 = fresh.state();
+        x0(1) += T{3};
+        CHECK(e.reset(x0));
+        CHECK(within_ulps(e.state(), x0, T{4}, T{1}));
+        CHECK(e.covariance_factor() == fresh.covariance_factor());
+        CHECK(e.innovation()[0] == T{0});
+        CHECK(e.last_status() == UpdateStatus::ok);
+    }
 }
 
 /** @brief 4: set_operating_point keeps the estimate and the limits absolute; the start stays x̂₀, else is the new point. */
@@ -626,16 +897,18 @@ void check_point_moves(E& e) {
 /** @brief Spoils one entry of a design: its filter's gain, or its point. */
 template<typename R>
 auto& gain_entry(R& res) {
-    if constexpr (requires { res.observer; }) {
-        return res.observer.M(0, 0);
+    if constexpr (requires { res.estimator; }) {
+        return res.estimator.M(0, 0);
+    } else if constexpr (requires { res.Ap_y; }) {
+        return res.Ap_y(0, 0); // an MHE's
     } else {
         return res.M(0, 0);
     }
 }
 template<typename R>
 auto& point_entry(R& res) {
-    if constexpr (requires { res.observer; }) {
-        return res.observer.operating_point.x(0);
+    if constexpr (requires { res.estimator; }) {
+        return res.estimator.operating_point.x(0);
     } else {
         return res.operating_point.x(0);
     }
@@ -704,7 +977,7 @@ void check_conversion(E& e) {
 
 /** @brief The largest entry of @p v, at least @p floor. */
 template<size_t N, typename T>
-T largest(const ColVec<N, T>& v, T floor) {
+constexpr T largest(const ColVec<N, T>& v, T floor) {
     for (size_t i = 0; i < N; ++i) {
         floor = damp::max(floor, damp::abs(v(i)));
     }
@@ -729,10 +1002,27 @@ void check_agree(First& first, Rest&... rest) {
     }
 }
 
+/** @brief 11: every store of the case @p C ticks under constant evaluation, and 8 holds there over the first ticks. */
+template<typename C, typename T>
+constexpr bool ticks_at_compile_time() {
+    bool agree = true;
+    C::template with_stores<T>([&](auto& first, auto&... rest) {
+        for (int k = 0; k < 3; ++k) {
+            tick<C, T>(first, k);
+            (tick<C, T>(rest, k), ...);
+            const T scale = largest(estimate_of<T>(first), largest(disturbance_of<T>(first), T{1}));
+            agree = agree && (within_ulps(estimate_of<T>(rest), estimate_of<T>(first), T{8}, scale) && ...) && (within_ulps(disturbance_of<T>(rest), disturbance_of<T>(first), T{8}, scale) && ...);
+        }
+    });
+    return agree;
+}
+
 /** @brief Every property on every store of the case @p C, in @p T. */
 template<typename C, typename T>
 void check_case() {
+    static_assert(ticks_at_compile_time<C, T>());
     C::template with_stores<T>([](auto&... store) { (check_start_and_reset<C, T>(store), ...); });
+    C::template with_stores<T>([](auto&... store) { (check_refused_setters<C, T>(store), ...); });
     C::template with_stores<T>([](auto&... store) { (check_point_moves<C, T>(store), ...); });
     C::template with_stores<T>([](auto&... store) { (check_redesign<C, T>(store), ...); });
     C::template with_stores<T>([](auto&... store) { check_agree<C, T>(store...); });
@@ -776,18 +1066,8 @@ void check_pays_for_use(std::tuple<Cs...>* /*cases*/) {
 /** @brief Every property on every store of the case @p C, in float and double. */
 template<typename C>
 void check_contract() {
-    const auto in = [](auto scalar) {
-        using T = decltype(scalar);
-        if constexpr (requires { C::template deploys<T>(); }) {
-            if (!C::template deploys<T>()) {
-                C::template with_stores<T>([](auto&... store) { CHECK((!store.valid() && ...)); }); // refused, at run time
-                return;
-            }
-        }
-        check_case<C, T>();
-    };
-    in(0.0f);
-    in(0.0);
+    check_case<C, float>();
+    check_case<C, double>();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -866,9 +1146,9 @@ struct FromModel {
         template<typename T>
         static Filter<T> make(const ColVec<2, T>& x0, const Matrix<2, 2, T>& P0) {
             if constexpr (A.discrete) {
-                return Filter<T>{DiscreteModel{SwingStep<T>{}, static_cast<T>(kTs)}, {.Q = damp::as<T>(kSwingStepNoise)}, x0, P0};
+                return Filter<T>{DiscreteModel{SwingStep<T>{}, static_cast<T>(kTs)}, {.Q = damp::as<T>(kSwingStepNoise)}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
             } else {
-                return Filter<T>{Swing<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kSwingDensity)}, x0, P0};
+                return Filter<T>{Swing<T>{}, static_cast<T>(kTs), {.Q = damp::as<T>(kSwingDensity)}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
             }
         }
 
@@ -877,7 +1157,7 @@ struct FromModel {
         static void update(E& e, T y) {
             const T r = static_cast<T>(1e-3);
             if constexpr (A.gate) {
-                e.update(Reading<T>{}, ColVec{y}, r, InnovationGate<T>{.max_nis = T{25}});
+                e.update(Reading<T>{}, ColVec{y}, r, design::InnovationGate<T>{.max_nis = T{25}});
             } else {
                 e.update(Reading<T>{}, ColVec{y}, r);
             }
@@ -926,7 +1206,7 @@ void check_model_case() {
     e.reset();
     CHECK(at_construction_of(e, fresh));
     // 3. reset(x0, P0) restarts elsewhere; reset() returns to the construction's start, not to x0.
-    e.reset(ColVec{T{1}, T{1}}, Matrix<2, 2, T>::identity());
+    CHECK(e.reset(ColVec{T{1}, T{1}}, Matrix<2, 2, T>::identity()));
     CHECK_FALSE(e.state() == fresh.state());
     ticks_model<C, T>(e, 5);
     e.reset();
@@ -941,17 +1221,37 @@ void check_model_case() {
     CHECK(e.state() == x);
     CHECK(e.covariance_factor() == S);
     CHECK(e.valid());
-    // A P0 that is not a covariance, a NaN above the diagonal: not valid(), nor after reset(); a reset(x0, P0) with one is.
+    // 10. Every setter refuses, and the filter runs on as a twin left alone does.
+    const auto refuse = [&](auto& r) {
+        with_a_bad_entry(x0, [&](const ColVec<2, T>& bad) {
+            CHECK_FALSE(r.set_state(bad));
+            CHECK_FALSE(r.reset(bad));
+            CHECK_FALSE(r.reset(bad, P0));
+        });
+        for (const auto& bad : not_covariances<2, T>()) {
+            CHECK_FALSE(r.reset(x0, bad));
+        }
+    };
+    check_refusals(e, refuse, [](auto& r) { tick_model<C, T>(r, 0); }, [](const auto& a, const auto& b) { return within_ulps(a.state(), b.state(), T{4}, T{1}) && within_ulps(a.covariance_factor(), b.covariance_factor(), T{4}, T{1}); });
+    // reset(x0) takes the construction's P0.
+    CHECK(e.reset(ColVec{T{1}, T{1}}));
+    CHECK(e.state() == ColVec{T{1}, T{1}});
+    CHECK(e.covariance_factor() == fresh.covariance_factor());
+    // A P0 that is not a covariance, a NaN above the diagonal: not valid(), nor after reset() or reset(x0), whose P0 it is; a reset(x0, P0) with one is.
     Matrix<2, 2, T> broken = P0;
     broken(0, 1) = runtime_nan<T>();
     auto unsure = C::template make<T>(x0, broken);
     CHECK_FALSE(unsure.valid());
     unsure.reset();
     CHECK_FALSE(unsure.valid());
-    unsure.reset(x0, P0);
+    CHECK_FALSE(unsure.reset(x0));
+    CHECK_FALSE(unsure.valid());
+    CHECK(unsure.reset(x0, P0));
     CHECK(unsure.valid());
     ticks_model<C, T>(unsure, 5);
     CHECK(unsure.last_status() == UpdateStatus::ok);
+    CHECK_FALSE(unsure.reset(x0)); // no P0 of its start to take: nothing changed
+    CHECK(unsure.valid());
 }
 
 /** @brief A nonlinear filter's case in float and double. */
@@ -965,7 +1265,10 @@ using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
 using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
 using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
 using KalmanFilters = cases_of<Recursive, kPairwise>;
+using TimeVaryingFilters = cases_of<TimeVarying, kPointless>;
 using Horizons = cases_of<Horizon, kPairwise>;
+using RecursiveHorizons = cases_of<RecursiveHorizon, kCovering>;
+using GatedHorizons = cases_of<GatedHorizon, kCovering>;
 using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
 using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
 using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
@@ -986,8 +1289,17 @@ TEST_CASE_TEMPLATE_APPLY(given_observer, GivenObservers);
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: Law<kRes, T>::Recursive and KalmanFilter kf{res}, every pair of options", C, kalman_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(kalman_filter, KalmanFilters);
 
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the KalmanFilter with a transition of its own each period", C, time_varying_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(time_varying_filter, TimeVaryingFilters);
+
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE, every pair of options", C, horizon) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(horizon, Horizons);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE from a covariance, with a RecursiveArrival", C, recursive_horizon) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(recursive_horizon, RecursiveHorizons);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE behind an InnovationGate", C, gated_horizon) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(gated_horizon, GatedHorizons);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an LQG's filter, through the law", C, lqg_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(lqg_filter, LqgFilters);
@@ -1004,12 +1316,136 @@ TEST_CASE_TEMPLATE_APPLY(extended_filter, ExtendedFilters);
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: UnscentedKalmanFilter, on each model and reading", C, unscented_filter) { check_model_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(unscented_filter, UnscentedFilters);
 
+TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on the error-state filters, the ESO, the StateVariableFilter, and the EncoderTracker", T, float, double) {
+    const T    nan = runtime_nan<T>();
+    const T    inf = runtime_inf<T>();
+    const auto close = [](const auto& a, const auto& b) { return within_ulps(a, b, T{4}, T{1}); };
+
+    SUBCASE("ErrorStateKalmanFilter") {
+        ErrorStateKalmanFilter<2, T> eskf{{.Q = Matrix<2, 2, T>::identity()}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity()}};
+        const auto                   tick = [](auto& f) {
+            f.predict(Matrix<2, 2, T>{}, static_cast<T>(0.01));
+            f.update_innovation(ColVec{handed_over(static_cast<T>(0.5))}, Matrix{{T{1}, T{0}}}, Matrix{{T{1}}});
+        };
+        tick(eskf);
+        const auto refuse = [](auto& f) {
+            with_a_bad_entry(ColVec<2, T>{}, [&](const ColVec<2, T>& bad) {
+                CHECK_FALSE(f.set_error_state(bad));
+                CHECK_FALSE(f.reset(bad, Matrix<2, 2, T>::identity()));
+            });
+            for (const auto& bad : not_covariances<2, T>()) {
+                CHECK_FALSE(f.reset(ColVec<2, T>{}, bad));
+            }
+        };
+        check_refusals(eskf, refuse, tick, [&](const auto& a, const auto& b) { return close(a.error_state(), b.error_state()) && close(a.covariance(), b.covariance()); });
+    }
+
+    SUBCASE("INSNavigator") {
+        INSNavigator nav{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}).as<T>(), NavFrame::ENU};
+        const auto   tick = [](auto& n) {
+            n.predict(IMUSample<T>{.gyro = {handed_over(static_cast<T>(0.1)), T{0}, T{0}}, .accel = {T{0}, T{0}, static_cast<T>(9.8)}}, static_cast<T>(0.01));
+            n.update_position(Vec3<T>{handed_over(T{1}), T{0}, T{0}});
+        };
+        tick(nav);
+        const auto refuse = [&](auto& n) {
+            const auto                  P0 = n.filter().covariance();
+            damp::array<INSState<T>, 7> bad{};
+            bad[0].q = Quaternion<T>{nan, T{0}, T{0}, T{0}};
+            bad[1].q = Quaternion<T>{T{0}, T{0}, T{0}, T{0}}; // no orientation
+            bad[2].q = Quaternion<T>{T{1}, T{0}, inf, T{0}};
+            bad[3].v[1] = nan;
+            bad[4].p[2] = inf;
+            bad[5].b_g[0] = nan;
+            bad[6].b_a[2] = nan;
+            for (const INSState<T>& x : bad) {
+                CHECK_FALSE(n.set_state(x));
+                CHECK_FALSE(n.reset(x, P0));
+            }
+            for (const auto& P : not_covariances<kInsErrorDim, T>()) {
+                CHECK_FALSE(n.reset(INSState<T>{}, P));
+            }
+        };
+        check_refusals(nav, refuse, tick, [&](const auto& a, const auto& b) { return close(a.state().p, b.state().p) && close(a.state().v, b.state().v) && close(a.filter().covariance(), b.filter().covariance()); });
+        INSState<T> x0{};
+        x0.p[0] = T{3};
+        CHECK(nav.set_state(x0));
+        CHECK(nav.state().p[0] == T{3});
+        CHECK(nav.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, T>::identity()));
+        CHECK(nav.filter().covariance() == Matrix<kInsErrorDim, kInsErrorDim, T>::identity());
+    }
+
+    SUBCASE("ESKFOrientationFilter") {
+        ESKFOrientationFilter filter{design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3}).as<T>()};
+        const auto            tick = [](auto& f) { f.step(Vec3<T>{handed_over(static_cast<T>(0.2)), T{0}, static_cast<T>(-9.8)}, Vec3<T>{static_cast<T>(0.1), T{0}, T{0}}, static_cast<T>(0.01)); };
+        tick(filter);
+        const auto refuse = [](auto& f) {
+            for (const auto& bad : not_covariances<6, T>()) {
+                CHECK_FALSE(f.set_covariance(bad));
+                CHECK_FALSE(f.reset(Quaternion<T>::identity(), Vec3<T>{}, bad));
+            }
+        };
+        check_refusals(filter, refuse, tick, [&](const auto& a, const auto& b) { return close(ColVec{a.orientation().w(), a.orientation().x()}, ColVec{b.orientation().w(), b.orientation().x()}) && close(a.covariance(), b.covariance()); });
+    }
+
+    SUBCASE("ESO, on every store") {
+        static constexpr auto kEso = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, 1e-3);
+        const auto            check = [&](auto eso) {
+            const auto tick = [](auto& o) { o.step(ColVec{handed_over(T{1})}, ColVec{handed_over(static_cast<T>(0.1))}); };
+            tick(eso);
+            check_refusals(
+                eso, [](auto& o) { with_a_bad_entry(ColVec<3, T>{}, [&](const ColVec<3, T>& bad) { CHECK_FALSE(o.reset(bad)); }); }, tick, [&](const auto& a, const auto& b) { return close(a.state(), b.state()); }
+            );
+            CHECK(eso.reset(ColVec{T{1}, T{0}, T{0}}));
+            CHECK(eso.output() == T{1});
+        };
+        check(Law<kEso, T>{});
+        check(typename Law<kEso, T>::Tunable{});
+        check(typename Law<kEso, T>::Dense{kEso.as<T>()});
+    }
+
+    SUBCASE("StateVariableFilter") {
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.cutoff = 50.0}, 1e-3).as<T>()};
+        const auto                tick = [](auto& f) { f.step(ColVec{handed_over(T{1}), handed_over(T{2})}); };
+        tick(svf);
+        check_refusals(
+            svf, [](auto& f) { with_a_bad_entry(ColVec<2, T>{}, [&](const ColVec<2, T>& bad) { CHECK_FALSE(f.reset(bad)); }); }, tick,
+            [&](const auto& a, const auto& b) { return close(ColVec{a[0].x, a[1].dx}, ColVec{b[0].x, b[1].dx}); }
+        );
+        CHECK(svf.reset(ColVec{T{3}, T{4}}));
+        CHECK(svf[1].x == T{4});
+        svf.reset();
+        CHECK(svf[1].x == T{0});
+    }
+
+    SUBCASE("EncoderTracker, on every store") {
+        static constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, 1e-4);
+        const auto            check = [&](auto tracker) {
+            const auto tick = [](auto& t) {
+                t.predict(static_cast<T>(1e-4));
+                t.update(SplitReal<T>{handed_over(T{7})}, static_cast<T>(1e-4));
+            };
+            tick(tracker);
+            const auto refuse = [&](auto& t) {
+                with_a_bad_entry(ColVec<2, T>{}, [&](const ColVec<2, T>& bad) { CHECK_FALSE(t.reset(bad)); });
+                CHECK_FALSE(t.reset(SplitReal<T>{nan}, T{0}));
+                CHECK_FALSE(t.reset(SplitReal<T>{T{1}}, inf));
+            };
+            check_refusals(tracker, refuse, tick, [&](const auto& a, const auto& b) { return close(ColVec{a.position().value(), a.velocity()}, ColVec{b.position().value(), b.velocity()}); });
+        };
+        check(Law<kTracker, T>{});
+        check(typename Law<kTracker, T>::Tunable{});
+        check(typename Law<kTracker, T>::Dense{kTracker.template as<T>()});
+    }
+}
+
 TEST_CASE("The estimator contract: a store with an option left out is no larger than with it") {
     check_pays_for_use(static_cast<KalmanObservers*>(nullptr));
     check_pays_for_use(static_cast<PlacedObservers*>(nullptr));
     check_pays_for_use(static_cast<GivenObservers*>(nullptr));
     check_pays_for_use(static_cast<KalmanFilters*>(nullptr));
     check_pays_for_use(static_cast<Horizons*>(nullptr));
+    check_pays_for_use(static_cast<RecursiveHorizons*>(nullptr));
+    check_pays_for_use(static_cast<GatedHorizons*>(nullptr));
     check_pays_for_use(static_cast<LqgFilters*>(nullptr));
     check_pays_for_use(static_cast<LqgiFilters*>(nullptr));
     check_pays_for_use(static_cast<MpcFilters*>(nullptr));

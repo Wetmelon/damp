@@ -19,7 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 
@@ -74,7 +74,7 @@ template<size_t NX, typename T>
  *        (dt/2)·Q_c, with no factorization
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> noise_factor_over(const Matrix<NX, NX, T>& Gamma, T dt, T Ts) {
+constexpr Matrix<NX, NX, T> noise_factor_over(const Matrix<NX, NX, T>& Gamma, T dt, T Ts) {
     return Gamma * damp::sqrt(dt / Ts);
 }
 
