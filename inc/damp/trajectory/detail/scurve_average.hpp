@@ -14,6 +14,7 @@
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
+#include "damp/trajectory/detail/axis_limits.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
 namespace damp::design::detail {
