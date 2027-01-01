@@ -13,7 +13,6 @@
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
-#include "damp/motor/detail/weakening.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp::motor {

@@ -18,8 +18,6 @@
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), §2.1, for the two-mass system
  */
 
-#include "damp/backend.hpp"
-#include "damp/matrix/matrix.hpp"
 #include "damp/motor/detail/weakening.hpp"
 #include "damp/systems/state_space.hpp"
 

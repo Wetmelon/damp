@@ -13,6 +13,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <type_traits>
 
 #include "damp/control.hpp"
 #include "damp/motor/dc_motor.hpp"

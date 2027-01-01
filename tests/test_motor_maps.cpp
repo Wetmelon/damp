@@ -11,7 +11,7 @@
 
 #include <array>
 #include <cmath>
-#include <cstddef>
+#include <cstdint>
 #include <random>
 
 #include "damp/control.hpp"

@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 #include "damp/control.hpp"
 #include "damp/motor/cogging.hpp"

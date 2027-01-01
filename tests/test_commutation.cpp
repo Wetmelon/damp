@@ -11,6 +11,9 @@
 
 #include <cmath>
 
+#include "damp/backend.hpp"
+#include "damp/math/math.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/motor/commutation.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
