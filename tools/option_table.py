@@ -73,6 +73,7 @@ RUNTIMES = {  # the runtimes whose constructor takes options, a filter built fro
     "unscented_kalman_filter": "UnscentedKalmanFilter",
     "error_state_kalman_filter": "ErrorStateKalmanFilter",
     "fixed_gain_observer": "FixedGainObserver",
+    "jerk_limited_axis": "JerkLimitedAxis",
 }
 
 

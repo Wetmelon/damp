@@ -10,11 +10,14 @@
 #define DAMP_MATH_BACKEND_FREESTANDING
 
 #include "damp/control.hpp"
+#include "damp/motion_pack.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/modulation.hpp"
 #include "damp/motor/spm.hpp"
 
 using namespace damp;
+using namespace damp::kinematics;
+using namespace damp::trajectory;
 
 namespace {
 
@@ -53,6 +56,90 @@ static constinit LQG                       lqg{kLqg.as<float>()};
 static constinit Law<kLqr, float>          lqr_on_constants; // the same law, its gains constants of the type
 static constinit Law<kLqg, float>::Tunable lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
 
+// A planned profile of each family and its clock.
+constexpr design::StartBoundary     kFrom{0.0};
+constexpr design::EndBoundary       kTo{1.0};
+constexpr design::VelocityLimit     kSpeed{1.0};
+constexpr design::AccelerationLimit kAccel{4.0};
+constexpr design::JerkLimit         kJerk{40.0};
+
+static constinit Trajectory trapezoid{design::trajectory(kFrom, kTo, kSpeed, kAccel).as<float>()};
+static constinit Trajectory scurve{design::trajectory(kFrom, kTo, kSpeed, kAccel, kJerk).as<float>()};
+static constinit Trajectory quintic{design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, design::Times{1.0}).as<float>()};
+static constinit Trajectory spline{
+    design::trajectory(design::StartBoundary{0.0, 0.0}, design::EndBoundary{1.0, 0.0}, design::Waypoints{0.3}, design::Times{0.5, 1.0}).as<float>()
+};
+
+// One of each other generator: a cam, an online axis, a shaper and the two path planners.
+constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(damp::array<double, 4>{0.0, 0.3, 0.7, 1.0}, damp::array<double, 4>{0.0, 1.0, 0.5, 0.0}));
+constexpr auto kShaper = design::input_shaper({.omega_n = 30.0, .damping_ratio = 0.05}, 1e-2, design::ZVD{});
+
+static constinit CamFollower         follower{kCam.as<float>()};
+static constinit Law<kShaper, float> shaper;
+static constinit JerkLimitedAxis     axis{0.01F, {.bandwidth = 5.0F}, kSpeed, kAccel, kJerk};
+
+constexpr auto path = LinearPath<float>{{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}};
+constexpr auto ik = [](const Vec3<float>& p) { return JointSolution<1, float>{.values = {p[0]}, .status = SolutionStatus::ok}; };
+constexpr auto kJoints = design::JointLimits{.velocity = 1.0F, .acceleration = 4.0F};
+
+static constinit Trajectory cartesian{design::cartesian_move<32>(path, ik, path.length(), kSpeed, kAccel, kJerk, kJoints)};
+static constinit Trajectory topp{design::topp<32>(path, ik, path.length(), kJoints)};
+
+/** Whether a path planner's one joint stops on the path's end, 1. */
+bool path_lands(auto& move) {
+    for (int i = 0; i < 40; ++i) {
+        (void)move.step(0.1F);
+    }
+    return move.done() && damp::abs(move.step(0.1F)[0].position - 1.0F) <= 1e-5F;
+}
+
+/** Whether the cam, the online axis and the shaper each give what they are asked for. */
+bool others_run() {
+    static_cast<void>(shaper.reset(1.0F));
+    for (int i = 0; i < 1000; ++i) {
+        (void)axis.step(0.5F);
+    }
+    return damp::abs(follower.follow(1.3F, 1.0F).position - 1.0F) <= 1e-4F && damp::abs(shaper.step(1.0F) - 1.0F) <= 1e-5F && axis.state().velocity == 0.5F;
+}
+
+/** Whether a profile played past its end stops on its target, 1. */
+bool lands(auto& trajectory) {
+    for (int i = 0; i < 20; ++i) {
+        (void)trajectory.step(0.1F);
+    }
+    return trajectory.done() && damp::abs(trajectory.step(0.1F).position - 1.0F) <= 1e-5F;
+}
+
+// The opt-in robotics headers: each runtime ticks once on a constexpr design.
+constexpr auto kArm = design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
+constexpr auto kPose = design::serial_arm_pose(
+    kArm.chain,
+    design::ArmPoseNoise{.angle_walk = 0.02, .length_walk = 0.05, .initial_length_std = 0.1, .angle_std = 0.01, .position_std = 0.005},
+    design::LinkAttitude{.frame = 0, .noise = {.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}}
+);
+constexpr auto kRig = design::stewart_symmetric(SymmetricStewartGeometry{.base_radius = 1.0, .platform_radius = 0.5, .base_half_angle = 0.25, .platform_half_angle = 0.55, .home_height = 1.2, .limits = {.lower = 0.8, .upper = 1.8}});
+static_assert(kPose.success && kRig.success);
+
+static constinit SerialArmPoseFilter arm_pose{kPose.as<float>()};
+
+bool robotics_run() {
+    arm_pose.step({}, 0.01F);
+    arm_pose.update_joint(0, 0.1F);
+    arm_pose.update_position(4, {0.5F, 0.1F, 0.2F});
+    const SerialArm<4, float> arm(kArm.as<float>());
+    const bool                arm_ok = arm_pose.last_status() == UpdateStatus::ok && arm.inverse(arm_pose.tip(), arm_pose.state(), TaskAxes::position_yaw());
+
+    const StewartPlatform<float> rig(kRig.as<float>());
+    const Pose<float>            home{.orientation = {}, .translation = {0.0F, 0.0F, 1.2F}};
+    const bool                   rig_ok = static_cast<bool>(rig.forward(rig.inverse(home).values, home));
+
+    const RotaryDelta<float> rotary(design::rotary_delta(RotaryDeltaGeometry<float>{200.0F, 80.0F, 80.0F, 280.0F}));
+    const LinearDelta<float> linear(design::linear_delta(LinearDeltaGeometry<float>{120.0F, 30.0F, 250.0F}));
+    const FiveBar<float>     five_bar(design::five_bar(FiveBarGeometry<float>{0.2F, 0.15F, 0.2F}));
+    const bool               maps_ok = rotary.forward(rotary.inverse({0.0F, 0.0F, -200.0F}).values) && linear.forward({1.0F, 1.0F, 1.0F}) && five_bar.forward({1.2F, 1.9F});
+    return arm_ok && rig_ok && maps_ok;
+}
+
 bool friction_runs() {
     LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
     const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
@@ -70,5 +157,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && friction_runs()) ? 0 : 1;
+    return (ok && friction_runs() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }
