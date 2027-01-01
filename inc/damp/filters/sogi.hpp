@@ -12,14 +12,17 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
-#include "damp/law.hpp"                        // IWYU pragma: export
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -278,6 +281,19 @@ constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
 
 } // namespace design
 
+/**
+ * @brief Holds a signal's band-passed copy and the same signal 90° behind, as `SOGI` and `MSTOGI` return them.
+ *
+ * `const auto [v, qv] = sogi.step(in, {.frequency = f}, Ts);` reads both.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = float>
+struct [[nodiscard]] QuadraturePair {
+    T in_phase{};   ///< v′, the signal band-passed about the center frequency
+    T quadrature{}; ///< qv′, the same 90° behind
+};
+
 namespace detail {
 
 /** @brief One tick's turn of a resonator: the angle it moves by, with its sine and cosine. */
@@ -319,15 +335,15 @@ struct QuadratureGenerator {
      * @param turn      This tick's turn
      * @param reject_dc Whether the quadrature is returned less its DC offset, where the washout is held
      */
-    [[nodiscard]] constexpr damp::pair<T, T> step(T in, T gain, const ResonatorTurn<T>& turn, [[maybe_unused]] bool reject_dc = true) {
+    constexpr QuadraturePair<T> step(T in, T gain, const ResonatorTurn<T>& turn, [[maybe_unused]] bool reject_dc = true) {
         // The error and the step read one stored x (detail::correct_estimate).
         return correct_estimate(x_, [this, in, gain, turn, reject_dc](ColVec<2, T>& x) {
-            const T                u = (in - x(1)) * gain;
-            const damp::pair<T, T> y{x(1), x(0)};
+            const T                 u = (in - x(1)) * gain;
+            const QuadraturePair<T> y{.in_phase = x(1), .quadrature = x(0)};
             turn.advance(x, u);
             if constexpr (W == Washout::held) {
                 offset_ += (u - offset_) * turn.angle;
-                return reject_dc ? damp::pair<T, T>{y.first, y.second - offset_} : y;
+                return reject_dc ? QuadraturePair<T>{.in_phase = y.in_phase, .quadrature = y.quadrature - offset_} : y;
             } else {
                 static_cast<void>(this);
                 static_cast<void>(reject_dc);
@@ -337,11 +353,11 @@ struct QuadratureGenerator {
     }
 
     /** @brief The pair at the state held: what a refused sample returns. */
-    [[nodiscard]] constexpr damp::pair<T, T> held() const {
+    constexpr QuadraturePair<T> held() const {
         if constexpr (W == Washout::held) {
-            return {x_(1), x_(0) - offset_};
+            return {.in_phase = x_(1), .quadrature = x_(0) - offset_};
         } else {
-            return {x_(1), x_(0)};
+            return {.in_phase = x_(1), .quadrature = x_(0)};
         }
     }
 
@@ -366,7 +382,7 @@ public:
      * @param at Center frequency f₀ [Hz] and damping gain α of this tick: `{.frequency = f, .gain = a}`, α √2 when left out.
      * @param Ts Time since the last sample [s].
      */
-    [[nodiscard]] constexpr damp::pair<T, T> step(T in, const design::SOGISpec<T>& at, T Ts) {
+    constexpr QuadraturePair<T> step(T in, const design::SOGISpec<T>& at, T Ts) {
         const bool taken = damp::isfinite(in) && damp::isfinite(at.frequency) && damp::isfinite(at.gain) && period_usable(Ts);
         last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
         return taken ? generator_.step(in, at.gain, ResonatorTurn<T>::of(at.frequency, Ts)) : generator_.held();
@@ -389,11 +405,11 @@ private:
 } // namespace detail
 
 /**
- * @brief Generates a signal's in-phase and quadrature pair about one frequency, which each tick sets.
+ * @brief Filters a sine, and gives the same sine a quarter period behind, at a frequency you set on each tick.
  *
  * It is a second-order generalized integrator (SOGI): it band-passes its input about the center
  * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per
- * sample. It returns the pair `{v′, qv′}`.
+ * sample. It returns the two as a `QuadraturePair`, `.in_phase` (v′) and `.quadrature` (qv′).
  *
  * Nothing designs it: the frequency, the damping gain, and the period are arguments of its tick, because
  * the PLL or FLL around it moves them. `design::sogi` is its model, for simulation and analysis, not a
@@ -434,7 +450,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, detail::Washout::none> {}
  *
  * It is a `SOGI` with a tracker that takes a DC offset of the input out of the quadrature, a mixed
  * second- and third-order generalized integrator (MSTOGI). Its tick is the same:
- * `step(in, {.frequency, .gain}, Ts)` returns the pair `{v′, qv′}`. Nothing designs it either:
+ * `step(in, {.frequency, .gain}, Ts)` returns a `QuadraturePair`. Nothing designs it either:
  * `design::mstogi` is its model, for simulation and analysis.
  *
  * @code
@@ -478,7 +494,8 @@ namespace design {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto   kFll = design::sogi_fll({.frequency = 50.0, .gain = 1.0, .fll_gain = 50.0}, kTs); // locks in about 0.1 s
+ * // locks in about 0.1 s
+ * constexpr auto   kFll = design::sogi_fll({.frequency = 50.0, .gain = 1.0, .fll_gain = 50.0}, kTs);
  * @endcode
  */
 template<typename T = double>
@@ -501,8 +518,8 @@ struct SOGIFLLSpec {
  * The tracked frequency is clamped into the limits each tick. They bound the frequency itself, not
  * its offset from nominal: `FrequencyLimits{.lower = 45.0, .upper = 65.0}` suits a 50 Hz grid. If
  * you leave out `.lower`, it is 0.5 Hz. If you leave out `.upper`, it is the highest frequency the
- * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's `limits()`
- * and `set_limits()` read and move the limits.
+ * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's
+ * `frequency_limits()` and `set_limits()` read and move the limits.
  *
  * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
  * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
@@ -510,10 +527,16 @@ struct SOGIFLLSpec {
 template<typename T = double>
 struct FrequencyLimits {
     using option_kind = kind::FrequencyLimits; ///< Design option kind
-    T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
-    T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
-    /** @brief The same limits in another scalar: an end left out stays one. */
+    detail::NamedEnds<damp::type_identity_t<T>> named{}; ///< Refuses an end without its name; nothing to set. Its T is not deduced from one
+
+    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
+    T upper{damp::numeric_limits<T>::max()}; ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
+
+    /** @brief Returns whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }
+
+    /** @brief Returns the same limits in another scalar: an end left out stays one. */
     template<typename U>
     [[nodiscard]] constexpr FrequencyLimits<U> as() const {
         const auto b = damp::as<U>(Bounds<1, T>{.lower = ColVec<1, T>{lower}, .upper = ColVec<1, T>{upper}});
@@ -521,7 +544,7 @@ struct FrequencyLimits {
     }
 };
 
-/** @brief Design result for a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
+/** @brief Holds the design of a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
 template<typename T = double>
 struct [[nodiscard]] SOGIFLLResult {
     SOGIFLLSpec<T>     gains{};  ///< Starting frequency and both loops' gains
@@ -552,7 +575,7 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> tracked_band(const design::FrequencyLimits<T>& limits, T frequency, T highest) {
-    if (!damp::finite_positive(limits.lower) || !damp::isfinite(limits.upper) || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
+    if (!limits.valid() || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
         return damp::nullopt;
     }
     const T upper = damp::min(limits.upper, highest);
@@ -678,6 +701,14 @@ constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto sogi_fll(const SOGIFLLSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return sogi_fll(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /**
@@ -700,7 +731,7 @@ constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts
  * vibration mode as temperature or payload moves it, and retune a notch from it. For a frequency you
  * know, a `Goertzel` measures the amplitude and the phase at it.
  *
- * `gains()` and `set_gains(spec)` read and retune the loop. `limits()` and `set_limits(lim)` read and
+ * `gains()` and `set_gains(spec)` read and retune the loop. `frequency_limits()` and `set_limits(opts...)` read and
  * move the band `f̂` is clamped into. Call them between ticks, from the context that runs them
  * (docs/guide.md, "Who owns a law").
  *
@@ -744,16 +775,16 @@ public:
         : SOGIFLL(damp::as<T>(result)) {}
 
     /** @brief Constructs the tracker from its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
-    constexpr SOGIFLL(const design::SOGIFLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status)) {
+    constexpr SOGIFLL(const design::SOGIFLLResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status)) {
         if constexpr (kHeld) {
-            const auto set = detail::sogi_fll_set<Store::Set::checked>(design.gains, design.limits, design.Ts);
-            valid_ = detail::design_runs(design.success, design.status, set.has_value()); // not one whose band is empty in this scalar
+            const auto set = detail::sogi_fll_set<Store::Set::checked>(result.gains, result.limits, result.Ts);
+            valid_ = detail::design_runs(result.success, result.status, set.has_value()); // not one whose band is empty in this scalar
             if (set) {
                 k_.set = *set;
             }
         }
-        reset(design.gains.frequency);
+        static_cast<void>(reset(result.gains.frequency)); // a failed result may have none
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -794,13 +825,21 @@ public:
     }
 
     /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */
-    constexpr void reset() { reset(k_->gains.frequency); }
+    constexpr void reset() { static_cast<void>(reset(k_->gains.frequency)); } // a design's is finite
 
-    /** @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band. */
-    constexpr void reset(T frequency) {
+    /**
+     * @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band.
+     *
+     * @return True when it restarted. False, with nothing changed, for a frequency that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T frequency) {
+        if (!damp::isfinite(frequency)) {
+            return false;
+        }
         x_ = ColVec<2, T>{};
         last_status_ = UpdateStatus::ok;
         frequency_ = valid_ ? into_band(frequency) : frequency;
+        return true;
     }
 
     // ---- gains --------------------------------------------------------------------------
@@ -842,17 +881,21 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the band f̂ is clamped into [Hz], as given: its upper end is also held to the stability bound. */
-    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+    [[nodiscard]] constexpr design::FrequencyLimits<T> frequency_limits() const { return k_->limits; }
 
     /**
      * @brief Moves the band f̂ is clamped into, at once.
+     *
+     * It takes `FrequencyLimits`, as the design does.
+     *
+     * @param opts The new band
      * @return True when it is moved. False, with nothing changed, on a tracker that is not valid(), for a
      *         band that is not one, or for one that leaves the starting frequency above it.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::FrequencyLimits<T>& lim)
-        requires kHeld
-    {
-        return take(k_->gains, lim);
+    template<typename... Opts>
+        requires(kHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::FrequencyLimits>>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -867,7 +910,7 @@ public:
     [[nodiscard]] constexpr T quadrature() const { return x_(0); }
 
     /** @brief Returns the tone's amplitude estimate, √(v′² + qv′²), in the input's units. */
-    [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x_(0), x_(1)); }
+    [[nodiscard]] constexpr T amplitude() const { return detail::plain_hypot(x_(0), x_(1)); }
 
     /** @brief Returns the tone's phase estimate [rad], from −π to π: 0 at the peak of the in-phase output. */
     [[nodiscard]] constexpr T phase() const { return damp::atan2(x_(0), x_(1)); }
@@ -879,6 +922,20 @@ public:
 
 private:
     // ---- installing a design ------------------------------------------------------------
+
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Returns the band as the loop stores it (detail::Access). */
+    [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const design::FrequencyLimits<T>& lim)
+        requires kHeld
+    {
+        return take(k_->gains, lim);
+    }
 
     /** @brief @p f [Hz] clamped into the band in force. */
     [[nodiscard]] constexpr T into_band(T f) const { return damp::clamp(f, k_->band.lower(0), k_->band.upper(0)); }

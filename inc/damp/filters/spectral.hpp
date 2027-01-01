@@ -62,14 +62,14 @@ public:
      * An argument out of its range leaves the detector inert: push() never completes a block, and the
      * amplitude is 0.
      *
-     * @param freq_hz    Frequency to measure [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
+     * @param frequency  Frequency to measure [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
      * @param Ts         Sample period [s], finite and positive
      * @param block_size Samples per block, N ≥ 1
      */
-    constexpr Goertzel(T freq_hz, T Ts, size_t block_size)
+    constexpr Goertzel(T frequency, T Ts, size_t block_size)
         : n_(block_size) {
-        const bool ok = (block_size >= 1) && (Ts > T{0}) && damp::isfinite(Ts) && damp::finite_non_negative(freq_hz)
-                     && (freq_hz * Ts < T{0.5});
+        const bool ok = (block_size >= 1) && (Ts > T{0}) && damp::isfinite(Ts) && damp::finite_non_negative(frequency)
+                     && (frequency * Ts < T{0.5});
         if (!ok) {
             n_ = 0;
             cos_ = T{1};
@@ -78,7 +78,7 @@ public:
             amp_scale_ = T{0};
             return;
         }
-        const T omega = T{2} * damp::numbers::pi_v<T> * freq_hz * Ts;
+        const T omega = T{2} * damp::numbers::pi_v<T> * frequency * Ts;
         const auto [s, c] = damp::sincos(omega);
         cos_ = c;
         sin_ = s;
@@ -90,7 +90,7 @@ public:
         rot_cos_ = rc;
         rot_sin_ = rs;
         // A DC bin carries the full level in |X|/N; any other bin splits it with −ω.
-        amp_scale_ = ((freq_hz > T{0}) ? T{2} : T{1}) / static_cast<T>(block_size);
+        amp_scale_ = ((frequency > T{0}) ? T{2} : T{1}) / static_cast<T>(block_size);
     }
 
     /** @brief Adds one sample, and returns true when it completes a block. */
@@ -132,7 +132,7 @@ public:
     [[nodiscard]] constexpr bool complete() const { return complete_; }
 
     /** @brief Returns the magnitude of the DFT bin, |X(ω)|, over the last complete block. */
-    [[nodiscard]] constexpr T magnitude() const { return damp::hypot(real_, imag_); }
+    [[nodiscard]] constexpr T magnitude() const { return detail::plain_hypot(real_, imag_); }
 
     /** @brief Returns the power of the DFT bin, |X(ω)|². */
     [[nodiscard]] constexpr T power() const { return (real_ * real_) + (imag_ * imag_); }
@@ -226,13 +226,13 @@ public:
      *
      * An argument out of its range leaves the analyzer inert: push() never completes a block.
      *
-     * @param f0_hz      Fundamental frequency [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
-     * @param Ts         Sample period [s], finite and positive
-     * @param block_size Samples per block, N ≥ 1
+     * @param fundamental Fundamental frequency [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
+     * @param Ts          Sample period [s], finite and positive
+     * @param block_size  Samples per block, N ≥ 1
      */
-    constexpr HarmonicAnalyzer(T f0_hz, T Ts, size_t block_size) {
+    constexpr HarmonicAnalyzer(T fundamental, T Ts, size_t block_size) {
         for (size_t h = 0; h < K; ++h) {
-            bins_[h] = Goertzel<T>(f0_hz * static_cast<T>(h + 1), Ts, block_size);
+            bins_[h] = Goertzel<T>(fundamental * static_cast<T>(h + 1), Ts, block_size);
         }
     }
 
@@ -267,7 +267,7 @@ public:
     [[nodiscard]] constexpr T fundamental_rms() const { return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>; }
 
     /** @brief Returns the RMS of the K harmonics together, √(A₁² + … + A_K²)/√2: the signal's, but for its DC level and anything between or above them. */
-    [[nodiscard]] constexpr T rms() const { return damp::hypot(fundamental_rms(), total_harmonic_rms()); }
+    [[nodiscard]] constexpr T rms() const { return detail::plain_hypot(fundamental_rms(), total_harmonic_rms()); }
 
     /** @brief Returns the RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {

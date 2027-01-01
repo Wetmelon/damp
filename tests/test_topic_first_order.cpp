@@ -46,7 +46,8 @@ float ac_part(float raw) {
 constinit FirstOrderSection<float> adjustable{design::lowpass_1st({.cutoff = 50.0f}, static_cast<float>(kTs))};
 
 bool set_cutoff(float fc) {
-    return adjustable.set_gains(design::lowpass_1st({.cutoff = fc}, static_cast<float>(kTs))); // false, nothing changed, at or past Nyquist
+    // false, nothing changed, at or past Nyquist
+    return adjustable.set_gains(design::lowpass_1st({.cutoff = fc}, static_cast<float>(kTs)));
 }
 // [end]
 

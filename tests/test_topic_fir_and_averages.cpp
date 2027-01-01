@@ -23,10 +23,12 @@ constexpr double kTs = 1e-4; // [s]
 // A linear-phase low-pass at 500 Hz, 41 taps: it delays every frequency by (41 − 1)/2 = 20 samples
 constexpr auto kFir = design::fir<64>({.taps = 41, .cutoff = 500.0}, kTs);
 
-constinit MedianFilter<3>    despike;                                    // a glitch of one sample never passes; delays by 1 sample
+// a glitch of one sample never passes; delays by 1 sample
+constinit MedianFilter<3>    despike;
 constinit Law<kFir, float>   lowpass;                                    // the taps are constants of the type
-constinit Delay<32>          align{1 + ((kFir.n_taps - 1) / 2)};         // the reference, delayed as the chain delays the current: 1 + 20 samples
 constinit MovingAverage<128> mean_square{comb_notch_window(100.0, kTs)}; // i² ripples at 100 Hz: 100 samples null it
+// the reference, delayed as the chain delays the current: 1 + 20 samples
+constinit Delay<32> align{1 + ((kFir.taps - 1) / 2)};
 
 struct Filtered {
     float current;   // [A] despiked and low-passed
@@ -44,7 +46,7 @@ Filtered tick(float i, float r) {
 } // namespace
 
 TEST_CASE("Topic example: FIR and averages") {
-    static_assert(kFir.success && kFir.n_taps == 41);
+    static_assert(kFir.success && kFir.taps == 41);
     CHECK(mean_square.window() == 100);
     CHECK(align.delay_samples() == 21);
 

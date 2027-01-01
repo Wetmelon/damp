@@ -97,14 +97,14 @@ struct SinCosSample {
  * // A sin/cos encoder whose zero crossings clock a hardware counter, 4 counts a period, at 10 kHz
  * constexpr double                   kTs = 1e-4; // [s]
  * constexpr SinCosCalibration<float> kTrim{.cos_gain = 0.98f};
- * static constinit EncoderTracker    tracker{design::encoder_tracker({.natural_frequency = 500.0}, kTs).as<float>()};
+ * static constinit EncoderTracker    tracker{design::encoder_tracker({.bandwidth = 500.0}, kTs).as<float>()};
  *
  * float speed(float adc_sin, float adc_cos, int64_t timer_count) { // each tick, in periods a second
  *     const auto s = decode_sincos(adc_sin, adc_cos, kTrim);        // the phase in the period
  *     const auto pos = combine_quadrature(timer_count, s.frac);     // the absolute position, in periods
  *     tracker.predict(static_cast<float>(kTs));
  *     tracker.update(pos, static_cast<float>(kTs));
- *     return tracker.omega();
+ *     return tracker.velocity();
  * }
  * @endcode
  *
@@ -120,7 +120,7 @@ template<typename T>
     const T     s = (sin_raw - cal.sin_offset) * cal.sin_gain;
     const T     c = (cos_raw - cal.cos_offset) * cal.cos_gain;
     // atan2 is in (−π, π]; wrap maps the single +π point onto −0.5.
-    return {.frac = damp::wrap(damp::atan2(s, c) * inv_two_pi, -half, half), .amplitude = damp::hypot(s, c)};
+    return {.frac = damp::wrap(damp::atan2(s, c) * inv_two_pi, -half, half), .amplitude = detail::plain_hypot(s, c)};
 }
 
 /**

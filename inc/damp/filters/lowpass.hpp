@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/filters/biquad.hpp" // IWYU pragma: export
 #include "damp/filters/first_order_section.hpp"
@@ -79,7 +80,7 @@ struct [[nodiscard]] LowPassResult : SecondOrderSectionsResult<(N + 1) / 2, T> {
         return LowPassResult<N, U>{SecondOrderSectionsResult<(N + 1) / 2, T>::template as<U>()};
     }
 
-    /** @brief Its sections, for the design's name in its Law (detail::feed_constants), which binds no member of a base. */
+    /** @brief Its sections, for a name that holds them (feed_constants), which binds no member of a base. */
     [[nodiscard]] constexpr const SecondOrderSectionsResult<(N + 1) / 2, T>& law_values() const { return *this; }
 
     /** @brief Returns the filter as a discrete state-space model of order N: the sections in series, one state for a first-order section. */
@@ -208,9 +209,19 @@ public:
     /** @brief Clears the delay lines and keeps the coefficients. */
     constexpr void reset() { cascade_.reset(); }
 
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) returns @p x, with no transient.
+     *
+     * Use it to start on a sensor's first reading.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) { return cascade_.reset(x); }
+
     /** @brief Returns the last output, what the last step(x) returned. */
     [[nodiscard]] constexpr T last_output() const { return cascade_.last_output(); }
 };
+
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<size_t N, typename T>
 LowPass(const design::LowPassResult<N, T>&) -> LowPass<N, T>;

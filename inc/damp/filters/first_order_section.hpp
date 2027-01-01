@@ -12,6 +12,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
@@ -41,6 +42,12 @@ template<typename T>
 template<typename T>
 [[nodiscard]] constexpr T dc_numerator(T b0, T b1, T b2 = T{0}) {
     return assoc_barrier(assoc_barrier(b0 + b1) + b2);
+}
+
+/** @brief A section's gain at DC from its sums at z = 1, @p b_dc/@p a_dc: exactly 1 where they are equal, and 0 with a pole at z = 1, which has none. */
+template<typename T>
+[[nodiscard]] constexpr T dc_gain(T b_dc, T a_dc) {
+    return (a_dc != T{0}) ? b_dc / a_dc : T{0};
 }
 
 /** @brief Whether the coefficient @p c of a section on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
@@ -251,6 +258,14 @@ template<typename R>
     return Sums{kept_b ? d.b_dc : b, kept_a ? d.a_dc : a};
 }
 
+} // namespace detail
+
+namespace design::detail {
+using ::damp::detail::kept_sums;
+} // namespace design::detail
+
+namespace detail {
+
 /**
  * @brief A first-order section's coefficients as its tick runs them, and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>.
  *
@@ -267,18 +282,18 @@ struct FirstOrderSet {
 };
 
 /**
- * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ * @brief The coefficients of the design @p result in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
  *
  * The sums are the design's, b_dc and a_dc, rounded to T once. Refused, too, where T loses the margin
  * 1 − a1 = 2 − a_dc that the set holds (margin_kept).
  */
 template<typename T, Checked C = Checked::at_run_time, typename U>
-[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const auto                sums = kept_sums(design);
-    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
+[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& result) {
+    const auto                sums = kept_sums(result);
+    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(result.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(result.Ts)};
     const U                   nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
     const bool                finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
-    const bool                runs = damp::as<T>(design).success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
+    const bool                runs = damp::as<T>(result).success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(result.a1, U{0}).nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -369,26 +384,26 @@ public:
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr FirstOrderSection() = default;
 
-    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : FirstOrderSection(damp::as<T>(result)) {}
-
     /**
      * @brief Constructs the filter from its design.
      *
      * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
      * outputs 0 and is not valid().
      */
-    constexpr FirstOrderSection(const design::FirstOrderSectionResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr FirstOrderSection(const design::FirstOrderSectionResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
     {
         if constexpr (kHeld) {
-            static_cast<void>(detail::design_runs(c.success, c.status, set_gains(c))); // a refused design leaves zero coefficients: the output is 0
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves zero coefficients: the output is 0
         } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
+            static_cast<void>(detail::design_runs(result.success, result.status));
         }
     }
+
+    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : FirstOrderSection(damp::as<T>(result)) {}
 
     // ---- the tick -----------------------------------------------------------------------
 
@@ -407,6 +422,24 @@ public:
         x1_ = T{0};
         y1_ = T{0};
         e1_ = T{0};
+    }
+
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
+        x1_ = x;
+        y1_ = x * detail::dc_gain(k_->b_dc, k_->a_dc);
+        e1_ = T{0};
+        return true;
     }
 
     /** @brief Returns the last output, y[n−1] of the delay line. */
@@ -435,14 +468,14 @@ public:
     /**
      * @brief Installs the coefficients of another design, in any scalar, and keeps the delay line.
      *
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for a failed design, one whose pole this
      *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::FirstOrderSectionResult<U>& c) {
-        const auto set = detail::first_order_set<T, Store::Set::checked>(c);
+    [[nodiscard]] constexpr bool set_gains(const design::FirstOrderSectionResult<U>& result) {
+        const auto set = detail::first_order_set<T, Store::Set::checked>(result);
         if (set) {
             k_.set = *set;
             valid_ = true;
@@ -456,8 +489,7 @@ private:
     /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
     [[nodiscard]] constexpr T rise(T x1, T dx) const {
         return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx);
-    }
-};
+    }};
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>

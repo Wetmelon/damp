@@ -9,7 +9,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -18,6 +18,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -432,6 +433,20 @@ TEST_CASE("MSTOGI runtime - simple per-call frequency interface") {
     CHECK(q_amp == doctest::Approx(1.0f).epsilon(0.05f));
 }
 
+TEST_CASE("SOGI and MSTOGI tick in a constant expression") {
+    static constexpr auto track = [](auto generator) {
+        double worst = 0.0;
+        for (int k = 0; k < 500; ++k) {
+            const auto wave = damp::sincos(2.0 * std::numbers::pi * k / 100.0); // 50 Hz at 5 kHz
+            const auto pair = generator.step(wave.cos, {.frequency = 50.0, .gain = 1.414}, 2e-4);
+            worst = (k >= 400) ? damp::max(worst, damp::max(damp::abs(pair.in_phase - wave.cos), damp::abs(pair.quadrature - wave.sin))) : 0.0;
+        }
+        return worst < 0.1; // settled on the tone
+    };
+    static_assert(track(SOGI<double>{}));
+    static_assert(track(MSTOGI<double>{}));
+}
+
 TEST_SUITE("sogi_fll") {
     TEST_CASE("locks onto a tone offset from the initial guess") {
         const double fs = 2000.0, dt = 1.0 / fs;
@@ -518,7 +533,8 @@ TEST_SUITE("sogi_fll") {
         for (int k = 0; k < 3000; ++k) {
             fll.step(std::sin(2.0 * std::numbers::pi * 58.0 * (k / 2000.0)));
         }
-        fll.reset(50.0);
+        REQUIRE(fll.reset(50.0));
+        CHECK_FALSE(fll.reset(damp::test::runtime_nan<double>()));
         CHECK(fll.frequency() == doctest::Approx(50.0));
         CHECK(fll.amplitude() == doctest::Approx(0.0));
     }
@@ -580,7 +596,7 @@ TEST_SUITE("sogi_fll") {
         REQUIRE(static_cast<double>(fll.frequency()) == doctest::Approx(60.0).epsilon(0.02));
         const T bandpass = fll.in_phase();
 
-        auto lim = fll.limits();
+        auto lim = fll.frequency_limits();
         CHECK(lim.lower == T{0.5});
         lim = {.lower = T{45}, .upper = T{55}};
         CHECK(fll.set_limits(lim));
@@ -588,7 +604,7 @@ TEST_SUITE("sogi_fll") {
         CHECK(fll.in_phase() == bandpass);
         lim.lower = T{60}; // above the upper end: not a band
         CHECK_FALSE(fll.set_limits(lim));
-        CHECK(fll.limits().lower == T{45});
+        CHECK(fll.frequency_limits().lower == T{45});
 
         CHECK(fll.set_gains({.frequency = T{48}, .gain = T{1}, .fll_gain = T{5}}));
         CHECK(static_cast<double>(fll.frequency()) == doctest::Approx(55.0)); // the new start is the next reset()'s

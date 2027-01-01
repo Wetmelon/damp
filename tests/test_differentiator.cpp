@@ -99,14 +99,14 @@ TEST_SUITE("differentiator") {
         CHECK(bad.step(1.0) == doctest::Approx(0.0));
 
         ExactDifferentiator red{design::exact_differentiator({.second_derivative = 10.0}, 1e-3)};
-        red.reset(0.5, 2.0);
+        REQUIRE(red.reset(0.5, 2.0));
         CHECK(red.value() == doctest::Approx(0.5));
         CHECK(red.derivative() == doctest::Approx(2.0));
     }
 
     TEST_CASE_TEMPLATE("set_gains retunes the differentiator, its estimates kept, and refuses what the design does", T, float, double) {
         ExactDifferentiator red{design::exact_differentiator({.second_derivative = T{10}}, static_cast<T>(1e-3))};
-        red.reset(T{0.5}, T{2});
+        REQUIRE(red.reset(T{0.5}, T{2}));
         CHECK(red.set_gains({.second_derivative = T{40}, .lambda0 = T{2}}));
         CHECK(red.gains().second_derivative == T{40});
         CHECK(red.value() == T{0.5});

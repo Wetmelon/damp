@@ -45,16 +45,37 @@ concept has_section = requires(C& c) { c.template section<I>(); };
 // Closed-form gains at the band edges, evaluated from the *stored* coefficients
 // the way the difference equation does (z = +1 at DC, z = −1 at Nyquist). These
 // are the exact identities a fast-math reassociation could disturb.
-double dc_gain(const design::BiquadResult<double>& c) {
+constexpr double dc_gain(const design::BiquadResult<double>& c) {
     return (c.b0 + c.b1 + c.b2) / (1.0 + c.a1 + c.a2);
 }
-double nyquist_gain(const design::BiquadResult<double>& c) {
+constexpr double nyquist_gain(const design::BiquadResult<double>& c) {
     return (c.b0 - c.b1 + c.b2) / (1.0 - c.a1 + c.a2);
 }
 
 } // namespace
 
 TEST_SUITE("Biquad Designs") {
+    TEST_CASE("the sections are constexpr: each holds its gains at DC and at Nyquist") {
+        constexpr double kBoost = 1.9952623149688795; // 6 dB, 10^(6/20)
+        constexpr auto   holds = [](const design::BiquadResult<double>& c, double dc, double nyquist) {
+            return c.success && damp::abs(dc_gain(c) - dc) < 1e-9 && damp::abs(nyquist_gain(c) - nyquist) < 1e-9;
+        };
+        static_assert(holds(design::bandpass<double>({.center = 50.0, .Q = 5.0}, Ts), 0.0, 0.0));
+        static_assert(holds(design::allpass<double>({.center = 50.0, .Q = 5.0}, Ts), 1.0, 1.0));
+        static_assert(holds(design::peaking<double>({.frequency = 50.0, .gain_db = 6.0, .Q = 5.0}, Ts), 1.0, 1.0));
+        static_assert(holds(design::lowshelf<double>({.frequency = 100.0, .gain_db = 6.0}, Ts), kBoost, 1.0));
+        static_assert(holds(design::highshelf<double>({.frequency = 100.0, .gain_db = 6.0}, Ts), 1.0, kBoost));
+        static_assert([] { // a first-order section, then a second-order one
+            BiquadCascade cascade{design::highpass<3>({.cutoff = 50.0}, Ts)};
+            double        y = cascade.step(1.0);
+            const double  first = y;
+            for (int k = 0; k < 200; ++k) {
+                y = cascade.step(1.0);
+            }
+            return first > 0.5 && damp::abs(y) < 1e-9; // a step's edge passes, and its level does not
+        }());
+    }
+
     TEST_CASE("notch rejects f0 and passes the rest") {
         const auto c = design::notch<double>({.center = 50.0, .Q = 5.0}, Ts);
         CHECK(biquad_mag(c, 50.0, Ts) == doctest::Approx(0.0).epsilon(1e-6)); // deep null at f0
