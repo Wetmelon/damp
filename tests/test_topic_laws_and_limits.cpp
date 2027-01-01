@@ -18,7 +18,9 @@ namespace {
 // from a bench test, and the current is clamped to ±10 A, an option of the design. Designed constexpr, the
 // law is checked where it is declared: a design that fails does not compile.
 constexpr float kTs = 1e-3f; // [s]
-constexpr auto  kSpeed = design::pid(design::Parallel{.Kp = 0.05f, .Ki = 2.0f}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}});
+constexpr auto  kSpeed = design::pid(
+    design::Parallel{.Kp = 0.05f, .Ki = 2.0f}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}}
+);
 
 // The gains and the limits are constants of the type, in flash: the law's RAM is its integral and its last
 // command.
@@ -30,23 +32,28 @@ constinit Law<kSpeed, float>::Tunable tuned;
 
 // A design made at start-up, from a gain read at boot, runs on the family's runtime on dense members.
 Law<kSpeed, float>::Dense from_boot(float kp) {
-    return design::pid(design::Parallel{.Kp = kp, .Ki = 40.0f * kp}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}});
+    return design::pid(
+        design::Parallel{.Kp = kp, .Ki = 40.0f * kp}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}}
+    );
 }
+
+// The bench's step test fits the speed's response to a step of current: 20 rad/s per A, a time constant of
+// 50 ms, and 1.5 ms of dead time. The loop's margins on it are checked where the law is built, the dead time
+// exact: a retune that erodes them fails the build.
+constexpr auto kMotor = design::FOPDT{.K = 20.0f, .L = 1.5e-3f, .tau = 0.05f};
+constexpr auto kMargins = design::loop_margins(kMotor, kSpeed);
+static_assert(kMargins.phase_margin > 45.0f && kMargins.gain_margin_db > 6.0f);
 
 // Each tick returns a command inside the limits, and the integral holds against the clamp.
 float tick(float speed_ref, float speed_meas) { return speed.step(speed_ref, speed_meas); }
 
-// A limit is a Bounds, one interval per channel. limits() reads a law's limits on every law (a PID's are on its
-// command, the command's rate, and its integral), and set_limits sets them on a law that holds them as
-// members. A box whose ends cross or are not finite is refused: false, and nothing changed.
-bool derate(float i_max) {
-    auto lim = tuned.limits();
-    lim.actuator = {.lower = -i_max, .upper = i_max};
-    return tuned.set_limits(lim);
-}
+// A limit is set at run time as the option that the design took, on a law that holds its limits as members, and the
+// other limits stay. A box whose ends cross or are not finite is refused: false, and nothing changed.
+// tuned.actuator_limits() reads it back.
+bool derate(float i_max) { return tuned.set_limits(design::ActuatorLimits{.lower = -i_max, .upper = i_max}); }
 
 // Every single-loop law meets one contract, which code written once for any law can ask for.
-static_assert(SisoLaw<Law<kSpeed, float>, float> && HoldsLimits<Law<kSpeed, float>::Tunable>);
+static_assert(SISOLaw<Law<kSpeed, float>, float> && HoldsLimits<Law<kSpeed, float>::Tunable>);
 // [end]
 
 } // namespace
@@ -65,13 +72,19 @@ TEST_CASE("Topic example: laws and limits") {
     CHECK(tick(300.0f, 400.0f) < 10.0f);
 
     // A derating inside the design's box is taken; one whose ends cross is refused, and the box stays
-    CHECK(tuned.limits().actuator.upper[0] == 10.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 10.0f);
     CHECK(derate(5.0f));
-    CHECK(tuned.limits().actuator.upper[0] == 5.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 5.0f);
     CHECK(tuned.step(300.0f, 0.0f) == 5.0f);
     CHECK_FALSE(derate(-1.0f));
-    CHECK(tuned.limits().actuator.lower[0] == -5.0f);
-    CHECK(tuned.limits().actuator.upper[0] == 5.0f);
+    CHECK(tuned.actuator_limits().lower[0] == -5.0f);
+    CHECK(tuned.actuator_limits().upper[0] == 5.0f);
+
+    // The margins on the bench's model: a crossover near 28 rad/s with about 65° of phase, and the dead time
+    // and the hold the only lag past it
+    CHECK(kMargins.stable);
+    CHECK(kMargins.gain_crossover == doctest::Approx(28.0f).epsilon(0.1));
+    CHECK(kMargins.phase_margin == doctest::Approx(66.0f).epsilon(0.05));
 
     // The law of a design made at start-up runs the same tick
     auto booted = from_boot(0.1f);

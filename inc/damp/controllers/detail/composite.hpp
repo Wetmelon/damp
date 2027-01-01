@@ -30,10 +30,17 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
+#include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/update_status.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 namespace detail {
@@ -50,6 +57,16 @@ concept composite_result = requires(const R& res) {
 /** @brief The type of the @p I-th part's design in the composite result @p R. */
 template<typename R, size_t I>
 using part_design_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().template part<I>())>;
+
+/** @brief The design @p r as a composite holds it, what a Law runs: without the margins it met, one designed with a Require. */
+template<typename R>
+[[nodiscard]] constexpr const design_type_of<R>::type& design_alone(const R& r) {
+    return r;
+}
+
+/** @brief The type of design_alone's of @p R. */
+template<typename R>
+using design_alone_t = design_type_of<R>::type;
 
 /** @brief A part the design leaves out: its result and its runtime at once, empty, so it takes no RAM and no code. */
 struct NoPart {
@@ -166,42 +183,19 @@ struct composite_family : gain_set_family {
     }
 };
 
-/** @brief A part whose set_gains takes a redesign of type @p D whole (an LQ law, an observer, a filter, a composite), or that has none to take. */
+/** @brief A part whose set_gains takes a redesign of type @p D, as every family's does but a Smith predictor's, or that has none to take, as its redesign has none to give. */
 template<typename P, typename D>
-concept takes_design = damp::is_same_v<P, NoPart> || requires(P& law, const D& design) { law.set_gains(design); };
+concept takes_design = (damp::is_same_v<P, NoPart> && damp::is_empty_v<D>) || requires(P& law, const D& design) { law.set_gains(design); };
 
-/**
- * @brief A part whose set_gains takes the gains of a redesign of type @p D, its coefficients formed
- *        at the period it runs at: it reports that period, to compare with the redesign's, where
- *        the design has one
- */
-template<typename P, typename D, typename T>
-concept takes_design_gains = requires(P& law, const D& design) { law.set_gains(design.template as<T>().gains); }
-                          && (!requires(const D& design) { design.Ts; } || requires(const P& law) { law.sample_time(); });
-
-/** @brief A part a redesign of type @p D retunes. */
-template<typename P, typename D, typename T>
-concept retuned_by = takes_design<P, D> || takes_design_gains<P, D, T>;
-
-/** @brief Install the gains of @p design in the part @p law as its family does: false, nothing changed, for a design that failed, one the law refuses, or one at another period than a law that keeps its own. */
-template<typename T, typename P, typename D>
-    requires retuned_by<P, D, T>
+/** @brief Install the redesign @p design in the part @p law, as its set_gains(res) does: false, nothing changed, for a design that failed or one the law refuses. */
+template<typename P, typename D>
+    requires takes_design<P, D>
 [[nodiscard]] constexpr bool retune_part(P& law, const D& design) {
-    if (!design.success) {
-        return false;
-    }
     if constexpr (damp::is_same_v<P, NoPart>) {
-        return true;
-    } else if constexpr (takes_design<P, D>) {
-        return law.set_gains(design);
+        static_cast<void>(law);
+        return design.success;
     } else {
-        const auto redesign = damp::as<T>(design);
-        if constexpr (requires { redesign.Ts; }) {
-            if (redesign.Ts != law.sample_time()) {
-                return false;
-            }
-        }
-        return law.set_gains(redesign.gains);
+        return law.set_gains(design);
     }
 }
 
@@ -256,11 +250,11 @@ struct PartSlot<Store, I, P> {
  * | `part<I>()` | the I-th part, which keeps its own family's accessors and retuning rules |
  * | `valid()` | the composite's design ran and every part runs |
  * | `reset()` | every part's; an operator with memory resets it too |
- * | `limits()`, `set_limits(lim)` | the output part's, with its move limit, its period and last_command() |
+ * | `actuator_limits()` and a getter per other kind it has, `set_limits(opts...)` | the output part's, with its period and last_command() |
  * | `set_gains(res)` | a redesign of every part and the operator's data, all or nothing |
  *
  * An operator with a clamp of its own (a sum, a filter on the command) has no output part, @p Output
- * = N, and gives limits(), set_limits() and last_command() itself. A tick commands 0 on a composite that is
+ * = N, and gives its limits, set_limits(), and last_command() itself. A tick commands 0 on a composite that is
  * not valid().
  *
  * @tparam T      Scalar type
@@ -334,51 +328,73 @@ public:
     }
 
     /**
-     * @brief Install a redesign of the composite: every part's gains as its family's set_gains takes
-     *        them, and the operator's data, or nothing
+     * @brief Install a redesign of the composite: each part's design, as the part's set_gains(res)
+     *        takes it, and the operator's data, or nothing
      *
-     * A part whose set_gains takes its whole design (an LQ law, an observer, a filter, a composite)
-     * gets it; any other gets its gains, at the period it runs at. The limits (set_limits) and the
-     * memory stay, as on each part's set_gains.
+     * The limits (set_limits) and the memory stay, as on each part's set_gains(res).
      *
      * Refused (false, nothing changed) for a failed design, one that a part refuses (on a
      * `constexpr` design's ::Tunable, one that needs a term or a nonzero its design left out), or
-     * one at another period for a part that keeps its own. Every part is set on a copy first, which
+     * one at another period than a part's own. Every part is set on a copy first, which
      * replaces this one's once all of them took, so the call needs the parts' size in stack. Absent on a
-     * `constexpr` design's Law, and where a part has no set_gains (a repetitive or a Smith
-     * predictor's: retune through the part).
+     * `constexpr` design's Law, and where a part has no set_gains (a Smith predictor:
+     * retune through the part).
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<composite_result R>
-        requires(kHeld && R::parts == N && (retuned_by<Part<I>, part_design_t<R, I>, T> && ...))
+        requires(kHeld && R::parts == N && (takes_design<Part<I>, part_design_t<R, I>> && ...))
     [[nodiscard]] constexpr bool set_gains(const R& result) {
-        if (!result.success) {
-            return false;
-        }
         CompositeCore redesigned{*this};
-        if (!(redesigned.template retune<I>(result) && ...) || !redesigned.install(result)) {
+        if (!redesigned.redesign(result)) {
             return false;
         }
-        redesigned.valid_ = true;
         *this = redesigned;
         return true;
     }
 
-    /** @brief The output part's limits: the composite's command is its. */
-    [[nodiscard]] constexpr auto limits() const
-        requires(kOutput && ReadsLimits<OutputPart>)
+    /** @brief Returns the output part's limits on the command. */
+    [[nodiscard]] constexpr auto actuator_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.actuator_limits(); })
     {
-        return part<Output>().limits();
+        return part<Output>().actuator_limits();
+    }
+
+    /** @brief Returns the output part's limits on the command's rate. */
+    [[nodiscard]] constexpr auto actuator_rate_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.actuator_rate_limits(); })
+    {
+        return part<Output>().actuator_rate_limits();
+    }
+
+    /** @brief Returns the output part's limits on the integral term, on one that has it. */
+    [[nodiscard]] constexpr auto integral_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.integral_limits(); })
+    {
+        return part<Output>().integral_limits();
+    }
+
+    /** @brief Returns the output part's limits on the disturbance estimate, on one that has it: an ADRC, or an LQG with a disturbance model. */
+    [[nodiscard]] constexpr auto disturbance_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.disturbance_limits(); })
+    {
+        return part<Output>().disturbance_limits();
+    }
+
+    /** @brief Returns the output part's limit on what its gain's outer terms ask of one state, on an LQ law. */
+    [[nodiscard]] constexpr auto state_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.state_limits(); })
+    {
+        return part<Output>().state_limits();
     }
 
     /**
-     * @brief Set the output part's limits at run time; refused (false, nothing changed) as it refuses them.
+     * @brief Changes the output part's limits given, and keeps the others; refused (false, nothing changed) as it refuses them.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<typename Limits>
-        requires(kOutput && requires(OutputPart& law, const Limits& lim) { law.set_limits(lim); })
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        return part<Output>().set_limits(lim);
+    template<typename... Opts>
+        requires(kOutput && requires(OutputPart& law, const Opts&... o) { law.set_limits(o...); })
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return part<Output>().set_limits(opts...);
     }
 
     /** @brief The output part's last command, or the input its last track() recorded. */
@@ -386,6 +402,20 @@ public:
         requires(kOutput && requires(const OutputPart& law) { law.last_command(); })
     {
         return part<Output>().last_command();
+    }
+
+    /** @brief Whether the output part's last command is at a limit of its own, on a law that says it. */
+    [[nodiscard]] constexpr bool saturated() const
+        requires(kOutput && requires(const OutputPart& law) { law.saturated(); })
+    {
+        return part<Output>().saturated();
+    }
+
+    /** @brief What the output part's filter did with the last reading, on a law that runs on one. */
+    constexpr UpdateStatus last_status() const
+        requires(kOutput && ReportsUpdateStatus<OutputPart>)
+    {
+        return part<Output>().last_status();
     }
 
     /** @brief [s] The output part's sample period: what its move limit, a rate, moves over. */
@@ -396,11 +426,27 @@ public:
     }
 
 protected:
+    /** @brief set_gains in place, on a copy that the caller installs or drops: false, some of the parts changed, where the design failed or a part refuses. */
+    template<composite_result R>
+    [[nodiscard]] constexpr bool redesign(const R& result) {
+        if (!result.success || !(retune<I>(result) && ...) || !install(result)) {
+            return false;
+        }
+        valid_ = true;
+        return true;
+    }
+
     /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
     [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
+    /** @brief The operator's data, for a setter of its own (an operating point) to change: members alone. */
+    [[nodiscard]] constexpr typename Store::Set& data()
+        requires kHeld
+    {
+        return k_.set;
+    }
 
 private:
-    friend struct Access; // the hooks Cascade and the composites read
+    friend struct Access; // the hooks the composites read
 
     /** @brief The output part's limits on one tick's move, formed where the limit was set. */
     [[nodiscard]] constexpr auto actuator_move() const
@@ -409,17 +455,22 @@ private:
         return Access::actuator_move(part<Output>());
     }
 
-    /** @brief Whether the composite holds a limit on its command: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_actuator_limit_v). */
-    static constexpr bool holds_actuator_limit = !kOutput || detail::holds_actuator_limit_v<OutputPart>;
+    /** @brief Whether the composite holds a limit of the option kind @p Kind: its output part does, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (Access::holds_limit). */
+    template<typename Kind>
+    static constexpr bool holds_limit = !kOutput || Access::holds_limit<OutputPart, Kind>;
 
-    /** @brief Whether the composite holds a limit on its command's move: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_move_limit_v). */
-    static constexpr bool holds_move_limit = !kOutput || detail::holds_move_limit_v<OutputPart>;
+    /** @brief The output part's limits as it stores them. */
+    [[nodiscard]] constexpr auto limits() const
+        requires(kOutput && Access::has_limits<OutputPart>)
+    {
+        return Access::limits(part<Output>());
+    }
 
     /** @brief retune_part of the @p J-th part from @p result's. */
     template<size_t J, typename R>
     [[nodiscard]] constexpr bool retune(const R& result) {
         auto&& law = part<J>();
-        return detail::retune_part<T>(law, result.template part<J>());
+        return detail::retune_part(law, result.template part<J>());
     }
 
     /** @brief Store the operator's data from @p result: false, nothing changed, where they leave their domain in T. */
@@ -445,10 +496,120 @@ private:
     [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
+/** @brief The commands the runtime @p L gives in the scalar @p T: 1 for one whose back_calculate takes a number, as many as its Command holds for another, and 0 for one that has neither. */
+template<typename L, typename T>
+inline constexpr size_t commands_given = [] {
+    if constexpr (requires(L& law, T u) { law.back_calculate(u, u); }) {
+        return size_t{1};
+    } else if constexpr (requires { L::Command::rows(); }) {
+        return L::Command::rows();
+    } else {
+        return size_t{0};
+    }
+}();
+
+/** @brief A cascade's design (design::cascade): its outer law, its inner law, and the ticks between them. */
+template<typename R>
+concept cascade_design = requires(const R& r) { R::parts; r.outer; r.inner; r.inner_ticks; };
+
+/** @brief The law's design @p r that holds the operating point its reference is about: a cascade's outer law's, a Smith predictor's PID, or itself. */
+template<typename R>
+[[nodiscard]] constexpr const auto& point_design(const R& r) {
+    if constexpr (cascade_design<R>) {
+        return point_design(r.outer);
+    } else if constexpr (requires { r.pid; }) {
+        return r.pid;
+    } else {
+        return r;
+    }
+}
+
+/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, 1 for a SISO law's, and 0 for anything else. */
+template<typename R>
+inline constexpr size_t references_of = [] {
+    if constexpr (requires { R::kReferences; }) {
+        return R::kReferences;
+    } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+        return SISOController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
+    } else {
+        return size_t{0};
+    }
+}();
+
+/** @brief A disturbance observer's design: its step(y, u) takes two numbers as a law's does, and is no law's. */
+template<typename R>
+concept observer_design = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
+
+/** @brief The commands the law of the design @p R gives: 1 for one whose back_calculate takes a number, as many as its Command holds for another, and 0 for what is no law, an add-on or a filter, which tells no limit on its command. */
+template<typename R>
+inline constexpr size_t commands_of = [] {
+    if constexpr (observer_design<R> || requires(const R& r) { r.gains.lead_samples; }) {
+        return size_t{0}; // a repetitive controller, an add-on whose buffer needs the design itself
+    } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+        using Runtime = law_dense<design_type<R>, double>::type;
+        return ReadsLimits<Runtime> ? commands_given<Runtime, double> : size_t{0};
+    } else {
+        return size_t{0};
+    }
+}();
+
+/** @brief The map from the plant's y to the references of the law's design @p r: an LQ law's or an MPC's, or 1; no column on a design about no point. */
+template<typename R>
+[[nodiscard]] constexpr auto reference_from_y(const R& r) {
+    if constexpr (requires { r.reference_map(0, 0); r.operating_point.y(0); }) {
+        return r.reference_map;
+    } else if constexpr (siso_about_point<R>) {
+        return Matrix<1, 1, damp::remove_cvref_t<decltype(r.operating_point.y(0))>>::identity();
+    } else {
+        return NoPart{};
+    }
+}
+
+/** @brief Whether the law's design @p R is about an operating point its reference has a value at. */
+template<typename R>
+inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
+
 } // namespace detail
 
 namespace design::detail {
+using ::damp::detail::cascade_design;
+using ::damp::detail::commands_of;
+using ::damp::detail::design_alone;
+using ::damp::detail::design_alone_t;
+using ::damp::detail::design_type;
+using ::damp::detail::law_dense;
+using ::damp::detail::NoPart;
+using ::damp::detail::point_design;
+using ::damp::detail::reference_about_point;
+using ::damp::detail::reference_from_y;
+using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
+using ::damp::detail::siso_about_point;
+
+/** @brief The sample period of the design @p r: an MPC's its QP's, and a filter's its model's. */
+template<typename R>
+[[nodiscard]] constexpr auto law_period(const R& r) {
+    if constexpr (requires { r.Ts; }) {
+        return r.Ts;
+    } else if constexpr (requires { r.mpc.Ts; }) {
+        return r.mpc.Ts;
+    } else {
+        return r.sys.Ts;
+    }
+}
+
+/** @brief The scalar of the design @p R, its sample period's, which its runtime is deduced in. */
+template<typename R>
+using design_scalar_t = damp::remove_cvref_t<decltype(law_period(damp::declval<const R&>()))>;
+
+/** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the scalar with fewer digits: a filter may be designed in float beside a law in double. */
+template<typename A, typename B>
+[[nodiscard]] constexpr bool same_period(A a, B b) {
+    using T = damp::conditional_t<(sizeof(A) < sizeof(B)), A, B>;
+    const T first = static_cast<T>(a);
+    const T second = static_cast<T>(b);
+    return damp::abs(first - second) <= T{8} * eps<T>() * second;
+}
 } // namespace design::detail
 
 } // namespace damp

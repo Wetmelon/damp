@@ -22,15 +22,17 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/margins.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/const_matrix.hpp"
@@ -57,8 +59,9 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
     return s; // G = I, H = I by default
 }
 
-inline constexpr auto kPlant = *discretize(mass_spring(), kTs);
-inline constexpr auto kDelayed = *discretize(mass_spring(), kTs, design::InputDelay{kTs}); // [x; u(k−1)]
+inline constexpr auto       kPlant = *discretize(mass_spring(), kTs);
+inline constexpr StateSpace kLag{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
+inline constexpr auto       kDelayed = *discretize(mass_spring(), kTs, design::InputDelay{kTs}); // [x; u(k−1)]
 
 inline constexpr Matrix kQ2{{1e3, 0.0}, {0.0, 1.0}};
 inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
@@ -78,7 +81,7 @@ inline constexpr design::MeasuredDisturbance kLoad{.Bd = Matrix{{0.0}, {0.0}, {0
 inline constexpr auto                        kFoldLqr = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{});
 inline constexpr auto                        kFoldLoad = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{}, kLoad, design::InputDelay<2>{0.0015});
 inline constexpr auto                        kFoldLqi = design::state_feedback(
-    kServo, kServoTs, kServoCost, design::IntegralAction{.Q = 50.0}, design::InputDelay<2>{0.0015}, design::DemandLimit{.state = 0, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5}
+    kServo, kServoTs, kServoCost, design::IntegralAction{.Q = 50.0}, design::InputDelay<2>{0.0015}, design::StateLimits{.states = {0}, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5}
 );
 
 // Every family, with and without the delay state.
@@ -211,6 +214,10 @@ TEST_SUITE("A design's name in its Law") {
         static constexpr auto kAttitude = design::complementary({.tau = 0.5});
         static constexpr auto kAngle = design::complementary({.tau = 0.5}, design::ScalarEstimate{});
         static_assert(detail::constant_digest<kAttitude> != detail::constant_digest<kAngle>);
+        // The margins of a Require are not in the name: no Law reads them
+        static constexpr auto kPlain = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0});
+        static constexpr auto kChecked = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0}, design::Require{.phase_margin = 30.0});
+        static_assert(std::is_same_v<decltype(detail::law_named<kChecked, float>()), decltype(detail::law_named<kPlain, float>())>);
     }
 
     TEST_CASE("a design made at start-up has no numbers to name it by, and names its ::Dense") {
@@ -296,7 +303,7 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("an LQ law's integrator step and tracking time are constants of its Law's type, members of its ::Tunable") {
-        static constexpr auto kTracked = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {-0.2}, .upper = {0.2}});
+        static constexpr auto kTracked = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {-0.2}, .upper = {0.2}});
         static_assert(kTracked.success);
         //! The Law holds neither: its step is the design's Ts and its tracking time 0.05 s, both in the
         //! type; ::Tunable holds both, for set_gains(res) to replace, and the share min(Ts/T_t, 1) of
@@ -370,9 +377,9 @@ TEST_SUITE("Law of a constexpr design") {
         for (size_t j = 0; j < 3; ++j) {
             CHECK(law.K(0, j) == kLqgDelayed.K(0, j));
             CHECK(law.gains()(0, j) == kLqgDelayed.K(0, j));
-            CHECK(law.estimator.gains()(j, 0) == kLqgDelayed.observer.M(j, 0));
+            CHECK(law.estimator.gains()(j, 0) == kLqgDelayed.estimator.M(j, 0));
         }
-        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.observer.sys.A(0, 1));
+        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.estimator.sys.A(0, 1));
         CHECK(law.estimator.valid());
     }
 
@@ -411,7 +418,7 @@ TEST_SUITE("Law of a constexpr design") {
             int                              bound = 0;
             check(law, dense, [&](auto& l, int k) {
                 const T u = l.step(r(k), state(k));
-                bound += (l.integral.asked(0) != l.applied()) ? 1 : 0; // no limit on u: the demand limit's move
+                bound += (l.integral.asked(0) != l.last_command()) ? 1 : 0; // no limit on u: the demand limit's move
                 return u;
             });
             CHECK(bound > 50);
@@ -474,7 +481,7 @@ TEST_SUITE("Law of a constexpr design") {
             static_cast<void>(held.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
             static_cast<void>(fixed.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
         }
-        CHECK(std::abs(held.disturbance_estimate()[0] - fixed.disturbance_estimate()[0]) < 1e-10);
+        CHECK(std::abs(held.disturbance_estimate() - fixed.disturbance_estimate()) < 1e-10);
         CHECK(std::abs(held.state_estimate()[0] - fixed.state_estimate()[0]) < 1e-10);
     }
 
@@ -520,7 +527,7 @@ TEST_SUITE("Law of a constexpr design") {
             held.update(ColVec<1>{reading(k)});
             fixed.update(ColVec<1>{reading(k)});
             worst = std::max(worst, (held.state() - fixed.state()).norm());
-            worst = std::max(worst, std::abs(held.disturbance_estimate()[0] - fixed.disturbance_estimate()[0]));
+            worst = std::max(worst, std::abs(held.disturbance_estimate() - fixed.disturbance_estimate()));
         }
         CHECK(worst < 1e-10);
         static constinit Law<kKalman, float>::Tunable deployed;
@@ -536,7 +543,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(ReadsInnovation<Law<kPlaced, float>> && ReadsInnovation<Law<kPlaced, float>::Tunable> && ReadsInnovation<Law<kPlaced, float>::Dense>);
 
         //! A law through a filter: an LQG's estimator and an MPC's.
-        static constexpr auto kMpc = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+        static constexpr auto kMpc = design::mpc<12, 3>(kDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         static_assert(ReadsInnovation<decltype(Law<kLqg, float>::estimator)> && ReadsInnovation<decltype(Law<kLqg, float>::Tunable::estimator)>);
         static_assert(ReadsInnovation<decltype(Law<kLqg, float>::Dense::estimator)> && ReadsInnovation<decltype(Law<kMpc, float>::estimator)>);
         static_assert(ReadsInnovation<decltype(Law<kMpc, float>::Tunable::estimator)>);
@@ -563,7 +570,7 @@ TEST_SUITE("Law of a constexpr design") {
         fixed.update(ColVec<1>{damp::test::runtime_inf<double>()});
         CHECK(fixed.last_status() == UpdateStatus::refused);
         CHECK(fixed.innovation()[0] == last);
-        fixed.reset(ColVec<2>{});
+        CHECK(fixed.reset(ColVec<2>{}));
         CHECK(fixed.innovation()[0] == 0.0);
     }
 
@@ -644,8 +651,8 @@ TEST_SUITE("Law of a constexpr design") {
             static_assert(sizeof(on_constants) < sizeof(held));
             compare(on_constants, held, 1e-12);
             CHECK(on_constants.model().A(0, 1) == kKalman.sys.A(0, 1));
-            CHECK(on_constants.process_noise_covariance()(1, 1) == kKalman.Q(1, 1));
-            CHECK(on_constants.measurement_noise_covariance()(0, 0) == kKalman.R(0, 0));
+            CHECK(on_constants.process_noise()(1, 1) == kKalman.Q(1, 1));
+            CHECK(on_constants.measurement_noise()(0, 0) == kKalman.R(0, 0));
 
             // A reading of another C and R runs dense, the same on both.
             const Matrix C2{{0.0, 1.0, 0.0}};
@@ -694,7 +701,7 @@ TEST_SUITE("Law of a constexpr design") {
 
 TEST_SUITE("The other runtimes on a constexpr design") {
     TEST_CASE("ESO: the same estimate, and a chain of integrators' zeros cost nothing (and its ones, on Law)") {
-        static constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 0.001);
+        static constexpr auto kEso = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kEso.success);
         static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Tunable));
         static_assert(sizeof(Law<kEso, float>::Tunable) < sizeof(Law<kEso, float>::Dense));
@@ -716,8 +723,8 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(damp::isfinite(deployed.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
-    TEST_CASE("ADRC: the same commands, its ESO on constants (Law<kRes, T>; Law<kRes, T>::Tunable holds its maps as members)") {
-        static constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 0.001);
+    TEST_CASE("ADRC: the same commands, its observer on constants (Law<kRes, T>; Law<kRes, T>::Tunable holds its maps as members)") {
+        static constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kAdrc.success);
         static_assert(sizeof(Law<kAdrc, float>) < sizeof(Law<kAdrc, float>::Dense));
         Law<kAdrc, double>::Dense held{kAdrc};
@@ -761,7 +768,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("MPC with a disturbance model: the same commands, its filter on the design's nonzeros (members, or constants on Law) and its QP unchanged") {
-        static constexpr auto kMpcDist = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+        static constexpr auto kMpcDist = design::mpc<12, 3>(kDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(kMpcDist.success);
         static_assert(sizeof(Law<kMpcDist, float>) < sizeof(Law<kMpcDist, float>::Tunable));
         static_assert(sizeof(Law<kMpcDist, float>::Tunable) < sizeof(Law<kMpcDist, float>::Dense));
@@ -779,11 +786,11 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("a design initialized at start-up deploys as ::Dense, members that can be replaced, on these too") {
-        static const auto kEsoAtInit = design::eso<1>({.wo = 50.0, .b0 = 2.0}, 0.001);
+        static const auto kEsoAtInit = design::eso<1>({.bandwidth = 50.0, .b0 = 2.0}, 0.001);
         static_assert(!detail::constant_design<kEsoAtInit>);
         Law<kEsoAtInit, float>::Dense law{kEsoAtInit.as<float>()};
         CHECK(law.valid());
-        law = ESO{design::eso<1>({.wo = 80.0, .b0 = 2.0}, 0.001).as<float>()};
+        law = ESO{design::eso<1>({.bandwidth = 80.0, .b0 = 2.0}, 0.001).as<float>()};
         CHECK(law.valid());
     }
 }
