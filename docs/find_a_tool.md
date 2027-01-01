@@ -52,7 +52,6 @@ One table for each topic. The page of each design has its options and its limits
 | Control a loop with a long dead time (deadtime, transport delay, Smith predictor) | `design::smith_predictor` → `SmithPredictor`, on a stable plant | [`test_smith_predictor.cpp`](../tests/test_smith_predictor.cpp) |
 | Run a SISO loop with ADRC (ESO + state feedback) | `design::adrc` → `ADRC` | [`adrc/`](../examples/control/adrc/) |
 | Switch one actuator between a normal law, a test, and a backup without a bump | `SwitchedController` | [`test_composition.cpp`](../tests/test_composition.cpp) |
-| Control a motor's current (FOC) | `motor::current_loop_pi` → `motor::FOController`, in `damp/motor/foc.hpp`, which `control.hpp` leaves out | [`foc/`](../examples/motor/foc/) |
 
 ### State feedback
 
@@ -263,6 +262,24 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Estimate the junction temperature of a MOSFET or an IGBT from its case | `thermal::JunctionEstimator` on a `power::FETLossModel` and a thermal network | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
 | Make a plant from a transient thermal impedance (Foster, Cauer, RC network) | `thermal::foster_network`, `thermal::cauer_network`, or `thermal::cauer_ambient_network` | [`test_thermal_network.cpp`](../tests/test_thermal_network.cpp) |
 | Reduce the current as a part gets hot | `thermal::Derating{thermal::derate_window(start, cutoff), fault}` | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
+
+### Motor models
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Model a motor to design its controller (PMSM, SPM, IPM, BLDC, synchronous reluctance, induction, ACIM, brushed DC, SEPEX, stepper) | `motor::PMSMModel` and its siblings → `design::linearize(model, model.rest_point(speed))` → any design | [`test_topic_motor_models.cpp`](../tests/test_topic_motor_models.cpp) |
+| Turn a datasheet's Kv, torque constant, or holding torque into a flux linkage | `motor::flux_from_Kv`, `motor::flux_from_torque_constant`, or `motor::flux_from_holding_torque` | [`test_motor_maps.cpp`](../tests/test_motor_maps.cpp) |
+| Estimate a shaft's speed and its load torque from an encoder, or the twist of a springy shaft | `motor::RigidLoad` or `motor::TwoMassLoad` → `design::kalman`, with a `design::InputDisturbance` | [`test_motor_models.cpp`](../tests/test_motor_models.cpp) |
+
+### Motor currents
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Control a motor's current (FOC) | `motor::current_loop_pi` → `motor::FOController`, in `damp/motor/foc.hpp` | [`foc/`](../examples/motor/foc/) |
+| Find the current for a torque at any speed (MTPA, field weakening, flux weakening, torque-speed curve, MTPV) | `current_reference(torque, speed, limit)` and `peak_torque(speed, limit)` of the motor's model | [`test_topic_motor_currents.cpp`](../tests/test_topic_motor_currents.cpp) |
+| Keep a battery's current inside its limits, driving and braking | `motor::bus_current_ceiling` | [`test_topic_motor_currents.cpp`](../tests/test_topic_motor_currents.cpp) |
+| Run a brushless motor on Hall sensors (six-step, trapezoidal, block commutation) | `motor::HallDecoder` → `motor::six_step` | [`test_commutation.cpp`](../tests/test_commutation.cpp) |
+| Cancel cogging torque | `motor::CoggingCalibration` → `motor::CoggingTable`, added to the torque | [`test_cogging.cpp`](../tests/test_cogging.cpp) |
 
 ### Analysis and simulation
 

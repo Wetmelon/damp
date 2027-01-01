@@ -27,7 +27,7 @@ extras around the core.
 The public tree is the design-is-deploy **core** and three opt-in packs outside
 `control.hpp`: the motion pack (`damp/motion_pack.hpp`: `damp/trajectory/` and
 `damp/kinematics/`), the power pack (`damp/power/` and `damp/thermal/`), and the
-motor FOC slice (`damp/motor/`). The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
+motor pack (`damp/motor/`). The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
 
 ## Where to look
 
@@ -196,6 +196,11 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
 | A PWM's frequency | `pwm_frequency`, in Hz, on a `power::DeadTime` and a `power::FETLossModel` (#468) | `f_sw` |
+| A motor shaft's speed and angle | `speed`, in turns/s, and `position`, in turns: a `TurnPhase` on one turn, a `MultiTurn` over many. rad/s only inside the motor pack, as an `omega…`. An arm's joints and a trajectory stay in rad and rad/s (#472) | `omega_mech`, `omega_rad` |
+| A motor's electrical angle and frequency | A `TurnPhase`, `shaft.electrical(pole_pairs)`, and a `frequency` in Hz, as `slip_frequency` (#472) | a slip or an electrical speed in rad/s |
+| A motor's nameplate | SI, as datasheets give it: `R`, `L`, `lambda`, `Kt`, `J`, and `B`, whose comments say what a speed-related one is per (#472) | |
+| Where a model rests | `rest_point(…)`, a `design::OperatingPoint` for `design::linearize`: of the speed for a motor | |
+| The voltage and the current that a drive has | `motor::DriveLimit{.v_max, .i_max}`, in a motor's `current_reference` and `peak_torque` (#472) | |
 | A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663) | `wc`, `w0`, `wo`, `natural_frequency` |
 | A pair of poles | `omega_n`, in rad/s, and `damping_ratio`; where every pole is at one place, a `bandwidth` | `omega`, `zeta`, `damping` |
 | A filter's corner | `cutoff`, in Hz; beside a rate in rad/s of the same spec, `highpass_omega` and `lowpass_omega` | `corner`, `hp_omega`, `lp_omega` |
@@ -275,7 +280,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   (`matlab::dlqr`) call through.
 - Results: `FooResult`. Runtime ticks: short `PascalCase` (`LQR`, `PIDController`).
 - A `frequency` is in Hz, always, and has no `_hz`. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`. A natural frequency beside a damping ratio is `omega_n`, in rad/s, and the ratio `damping_ratio`; where every pole is at one place, as on an ESO, an ADRC, or an encoder tracker, it is a `bandwidth`. A filter's corner is its `cutoff`, in Hz. One name has one meaning, and an old name gets no alias. Symbols in formulas and prose stay (ω₀, ω_c).
-- A phase is in degrees, always, and has no `_deg`: a margin, a boost, a Bode point, a tone's start. The conversion to radians is done once, in the design or where the runtime sets it, never on the tick. An angle is in radians: a joint's, an attitude, and the angle a running tone is at, which goes into a sine (`Goertzel::phase()`, `SOGIFLL::phase()`), or it is a `TurnPhase`, as a PLL's.
+- A phase is in degrees, always, and has no `_deg`: a margin, a boost, a Bode point, a tone's start. The conversion to radians is done once, in the design or where the runtime sets it, never on the tick. An angle is in radians: a joint's, an attitude, and the angle a running tone is at, which goes into a sine (`Goertzel::phase()`, `SOGIFLL::phase()`), or it is a `TurnPhase`, as a PLL's. A motor's shaft is the exception: its speed is a `speed` in turns/s and its angle is in turns, at every call of the motor pack, and the conversion to rad/s is inside the model, under an `omega…` name.
 - What a design or a runtime is given is a `FooSpec`, never a `FooConfig`, and never a `FooGains` unless a runtime holds it; a host simulation's settings are `FooOptions`.
 
 ### Code style

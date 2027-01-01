@@ -29,7 +29,7 @@
  *
  * The domain packs are opt-in headers outside `control.hpp`: the motion pack, `damp/motion_pack.hpp`
  * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power/` and `damp/thermal/`, and the
- * motor FOC slice, `damp/motor/`.
+ * motor pack, `damp/motor/`.
  *
  * @section main_did Design Is Deploy
  *
@@ -206,6 +206,11 @@
 /**
  * @dir matrix
  * @brief Fixed-size `Matrix` / `ColVec` / views, decompositions, and solves.
+ */
+
+/**
+ * @dir motor
+ * @brief Motor models, the currents for a torque, FOC, Hall commutation, and cogging (the motor pack, opt-in).
  */
 
 /**

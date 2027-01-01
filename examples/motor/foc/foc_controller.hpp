@@ -23,18 +23,18 @@
 
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
-#include "damp/motor/spm.hpp"
+#include "damp/motor/pmsm.hpp"
 
 namespace damp::examples_foc {
 
 using namespace damp::motor;
 
 // Nameplate (Turnigy D5065 270KV surface PMSM, Ld = Lq)
-inline constexpr double Rs = 0.039;      // [ohm] phase resistance (phase-neutral)
-inline constexpr double Ls = 16e-6;      // [H]   phase inductance (Ld = Lq, phase-neutral)
-inline constexpr double Kt_spec = 0.031; // [Nm/A] torque constant (amplitude / peak per-phase)
-inline constexpr double pole_pairs = 7.0;
-inline constexpr double Vdc = 24.0; // [V]  DC bus
+inline constexpr double   Rs = 0.039;      // [ohm] phase resistance (phase-neutral)
+inline constexpr double   Ls = 16e-6;      // [H]   phase inductance (Ld = Lq, phase-neutral)
+inline constexpr double   Kt_spec = 0.031; // [Nm/A] torque constant (amplitude / peak per-phase)
+inline constexpr uint32_t pole_pairs = 7;
+inline constexpr double   Vdc = 24.0; // [V]  DC bus
 
 // Loop timing
 inline constexpr double fsw = 20000.0;  // [Hz] PWM / current-loop rate
@@ -45,8 +45,11 @@ inline constexpr double Ts = 1.0 / fsw; // [s]  control period
 inline constexpr double bw = 2.0 * numbers::pi_v<double> * fsw / 13.0;
 
 // Plant flux linkage recovered from the datasheet Kt.
-inline constexpr double lambda_pm = damp::motor::spm::flux_from_torque_constant(pole_pairs, Kt_spec);
-inline constexpr double Vmax = damp::motor::voltage_circle_radius(Vdc);
+inline constexpr double lambda_pm = flux_from_torque_constant(Kt_spec, pole_pairs);
+inline constexpr double Vmax = voltage_circle_radius(Vdc);
+
+// The motor as the library's model has it: its torque, its voltage, and the current for a torque
+inline constexpr PMSMModel kMotor{.R = Rs, .Ld = Ls, .Lq = Ls, .lambda = lambda_pm, .pole_pairs = pole_pairs};
 
 // Inductance in DQ frame
 inline constexpr DirectQuadrature<double> Ldq{Ls, Ls};

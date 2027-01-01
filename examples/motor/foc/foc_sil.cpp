@@ -24,7 +24,7 @@
 
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
-#include "damp/motor/spm.hpp"
+#include "damp/motor/pmsm.hpp"
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/simulation/recorder.hpp"
 #include "damp/simulation/simulate.hpp"
@@ -127,8 +127,8 @@ RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<dou
 } // namespace
 
 int main() {
-    const double Kt = damp::motor::spm::torque_constant_from_flux(pole_pairs, lambda_pm);
-    const double Km = damp::motor::spm::motor_constant(Kt, Rs);
+    const double Kt = kMotor.torque_constant();
+    const double Km = Kt / std::sqrt(kMotor.copper_loss({.d = 0.0, .q = 1.0})); // torque over the root of the copper loss
 
     fmt::print("===== PMSM FOC current loop: PI vs I-P =====\n");
     fmt::print("Kt = {:.4f} Nm/A   Km = {:.3f} Nm/sqrt(W)   Vmax = {:.2f} V   f_bw = {:.0f} Hz   fsw = {:.0f} Hz\n\n", Kt, Km, Vmax, bw / (2.0 * numbers::pi_v<double>), fsw);
