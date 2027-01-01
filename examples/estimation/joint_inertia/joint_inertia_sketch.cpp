@@ -27,7 +27,7 @@ using namespace damp::examples_joint_inertia;
 #endif
 
 // The filter in float: the joint's model, its sample time, its process noise, and the start
-static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()};
+static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, design::InitialEstimate{kX0}, design::InitialCovariance{.P0 = kP0}};
 
 // Mock sensors (replace with the drivers' reads)
 static std::uint32_t read_encoder() {

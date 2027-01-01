@@ -9,7 +9,7 @@
  *
  * The vehicle accelerates east, turns left and drives on for a minute. Its IMU reads the motion
  * with a bias on each sensor and white noise at the design's densities; GPS and a dual-antenna
- * heading fix it at 2 Hz, with noise at their 1σ. The sketch's navigator, InsNavigator in float,
+ * heading fix it at 2 Hz, with noise at their 1σ. The sketch's navigator, INSNavigator in float,
  * runs the same calls at kTs; beside it the same IMU is mechanized open loop, with no fixes.
  * The SIL checks the navigator's position and heading against the truth, and animates the paths.
  * Host only. Flashable path: ins_navigator_sketch.cpp + ins_navigator_estimator.hpp.
@@ -52,7 +52,7 @@ void append(Polyline3& path, const Vec3<double>& p) {
 } // namespace
 
 // The same navigator as the sketch: the design's INS in float
-static constinit InsNavigator nav{kIns.as<float>(), kFrame};
+static constinit INSNavigator nav{kIns.as<float>(), kFrame};
 
 int main() {
     constexpr double t_end = 60.0;
@@ -61,7 +61,7 @@ int main() {
     constexpr int    fix_every = 50;   // GPS and heading at 2 Hz
     constexpr int    frame_every = 10; // animate at 10 frames a second
 
-    fmt::print("===== InsNavigator: GPS and heading at 2 Hz on a biased IMU (host SIL) =====\n\n");
+    fmt::print("===== INSNavigator: GPS and heading at 2 Hz on a biased IMU (host SIL) =====\n\n");
     fmt::print("{:.0f} Hz IMU, gyro {:.4f} rad/s/√Hz, accelerometer {:.3f} m/s²/√Hz; GPS {:.1f} m, heading {:.2f} rad (1σ)\n", 1.0 / kTs, kGyroDensity, kAccelDensity, kPositionStd, kHeadingStd);
 
     // The sensors' biases, within the design's priors (0.01 rad/s, 0.1 m/s²). The navigator starts
@@ -78,8 +78,8 @@ int main() {
     const Vec3<double> g_n = gravity_nav(kFrame);
     const float        heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
 
-    InsState<double> truth{};    // the vehicle
-    InsState<double> free_run{}; // the same IMU mechanized open loop, with no fixes
+    INSState<double> truth{};    // the vehicle
+    INSState<double> free_run{}; // the same IMU mechanized open loop, with no fixes
 
     double error_sq = 0.0; // the navigator's squared position errors, every tick of the last 30 s
     int    error_count = 0;
@@ -109,13 +109,13 @@ int main() {
             // What the IMU reads over that period, in the body frame: the rate, and the specific
             // force a_n - g_n (the vehicle stays level and turns about up, so the attitude at the
             // start of the period holds the specific force over it)
-            const ImuSample<double> imu{
+            const IMUSample<double> imu{
                 .gyro = w + gyro_bias + white(gyro_std),
                 .accel = q_start.conjugate().rotate(a_n - g_n) + accel_bias + white(accel_std),
             };
 
             // The flashable tick: the IMU every period, the fixes when they arrive
-            nav.predict(ImuSample<float>{.gyro = imu.gyro.as<float>(), .accel = imu.accel.as<float>()}, static_cast<float>(kTs));
+            nav.predict(IMUSample<float>{.gyro = imu.gyro.as<float>(), .accel = imu.accel.as<float>()}, static_cast<float>(kTs));
             if (k % fix_every == 0) {
                 const Vec3<double> gps = truth.p + white(kPositionStd);
                 const double       psi = heading(truth.q, kFrame) + rng.normal(kHeadingStd);
@@ -193,7 +193,7 @@ int main() {
         {.name = "ground", .color = "#555555", .mode = "lines", .line_width = 2, .dash = "solid", .static_geometry = true},
         {.name = "path (truth)", .color = "#2ca02c", .mode = "lines", .line_width = 5, .dash = "solid", .static_geometry = true},
         {.name = "path (the IMU alone)", .color = "#ff7f0e", .mode = "lines", .line_width = 5, .dash = "dot", .static_geometry = true},
-        {.name = "path (InsNavigator, GPS + heading)", .color = "#17becf", .mode = "lines", .line_width = 5, .dash = "solid", .static_geometry = true},
+        {.name = "path (INSNavigator, GPS + heading)", .color = "#17becf", .mode = "lines", .line_width = 5, .dash = "solid", .static_geometry = true},
         {.name = "body x", .color = "#d62728", .mode = "lines", .line_width = 6, .dash = "solid"},
         {.name = "body y", .color = "#2ca02c", .mode = "lines", .line_width = 6, .dash = "solid"},
         {.name = "body z", .color = "#1f77b4", .mode = "lines", .line_width = 6, .dash = "solid"},
@@ -206,7 +206,7 @@ int main() {
         frames,
         times,
         frame_every * kTs,
-        "InsNavigator — truth (green), the IMU alone (orange), GPS + heading at 2 Hz (cyan)",
+        "INSNavigator — truth (green), the IMU alone (orange), GPS + heading at 2 Hz (cyan)",
         box
     );
     fmt::print("\nAnimation written to plots/estimation/ins_navigator_3d.html\n");

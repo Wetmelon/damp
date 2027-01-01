@@ -1,14 +1,16 @@
 # Known issues
 
-Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-23. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
+Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-27. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
 
 | Issue | Compilers | Damp | Your code |
 | --- | --- | --- | --- |
 | `pow(0, y)` folded to 0 | GCC 15.1 to 16.2 and trunk, `-ffast-math` | Not affected | Affected |
+| A quotient squared as two squares | GCC 17 trunk, `-ffast-math` | Worked around | Affected |
 | AVX stack-alignment fault | MinGW GCC 14 to 16, AVX enabled | Exposed; this repo's build avoids it | Affected with `-march=native` |
 | Vectorizer wrong code | GCC 15.1 and 15.2, `-O3 -ffast-math` | Worked around | Possible |
 | Fused multiply-add and fast-math folds | Any FMA target | Written for it | Exact comparisons break |
 | Internal error on a computed alias argument | GCC 13.2 and 13.3 | Worked around | Possible with a shape in an alias |
+| Internal error on a `constexpr` aggregate in a template | GCC 17 trunk | Worked around in its literals | Affected on a computed member |
 | Two files' constants of one name | GCC 14 | Worked around since 0.7.1 | Affected in a template on `const auto&` |
 
 ## `pow(0, y)` folded to 0
@@ -29,6 +31,30 @@ When the base is a constant zero after inlining, GCC 15.1 and later replace `pow
 int main(int argc, char**) {
     const double y = argc - 1; // 0, unknown to the compiler
     std::printf("pow(0, %g) = %g\n", y, std::pow(0.0, y)); // 1; GCC 15+ with -ffast-math: 0
+}
+```
+
+## A quotient squared as two squares
+
+GCC 17 rewrites `(a / b) * (a / b)` as `(a * a) / (b * b)`. Code that divides by the largest value to keep a square in range, as a scaled norm does, then squares first, and overflows: `hi * sqrt(1 + (lo / hi)²)` at 3e200 and 4e200 gives NaN where it should give 5e200. In float it starts near 1e19. Small values underflow the same way.
+
+- **Compilers:** GCC 17 trunk (`17.0.0 20261212`). GCC 15.3 and 16.2 are unaffected.
+- **Trigger:** `-funsafe-math-optimizations`, `-ffinite-math-only`, and `-fno-math-errno` enabled together (`-ffast-math` turns on all three), from `-O1`. `-ffast-math` permits the rewrite, so it is not a compiler bug.
+- **Damp:** Worked around in `hypot`, the norms, and the QZ, Schur, and Jacobi solvers ([#690](https://github.com/Wetmelon/damp/issues/690)).
+- **Your code:** Call `damp::hypot`, or a vector's `norm()`.
+
+```cpp
+#include <cmath>
+#include <cstdio>
+
+double length(double lo, double hi) {
+    const double r = lo / hi;
+    return hi * std::sqrt(1.0 + (r * r));
+}
+
+int main() {
+    volatile double lo = 3e200, hi = 4e200;
+    std::printf("%g\n", length(lo, hi)); // 5e+200; GCC 17 with -ffast-math: nan
 }
 ```
 
@@ -58,7 +84,7 @@ GCC 15.1 and 15.2 drop a whole product term from a hand-written complex multiply
 
 - **Compilers:** GCC 15.1 and 15.2 on `x86-64` and `x86_64-w64-mingw32`. Fixed in 15.3; 14.x and 16.x are unaffected. Other architectures were not tested.
 - **Correct with GCC 15.2:** `-O2`, `-fno-tree-loop-vectorize`, or `-march=x86-64-v3`.
-- **Damp:** Pole placement (`design/pole_placement.hpp`) hit this while building eigenvector chains. They are `Matrix` products now, which compile correctly.
+- **Damp:** Pole placement (`design/detail/pole_placement_design.hpp`) hit this while building eigenvector chains. They are `Matrix` products now, which compile correctly.
 - **Your code:** Use GCC 15.3 or later, or add `-fno-tree-loop-vectorize` on 15.1 and 15.2.
 
 ## Fused multiply-add and fast-math folds
@@ -88,6 +114,31 @@ template<In S> using Alias = Box<Out{S.b ? S.a : 0u}>; // GCC 13: internal compi
 //                  template<In S> using Alias = Box<out_v<S>>;
 template<typename R> struct Traits { static constexpr In shape{1, 2}; };
 template<typename R> Alias<Traits<R>::shape> f(R);
+int main() {}
+```
+
+## Internal error on a `constexpr` aggregate in a template
+
+GCC 17 stops with `internal compiler error: unexpected expression … of kind implicit_conv_expr` (`cxx_eval_constant_expression`, cp/constexpr.cc) on an aggregate declared `constexpr` with braces in a template, where the constructor or function that makes a member asks whether it is constant-evaluated. libstdc++'s `std::array::operator[]` asks it in its bounds assertion, so a function that indexes one is enough.
+
+- **Compilers:** GCC 17 trunk (`17.0.0 20261130` and `20261212`). GCC 15.3, GCC 16.2, clang 23, and clang 24 are unaffected.
+- **Trigger:** `constexpr S s{.A = make(…)};` inside a template. The same line outside a template, or without `constexpr`, compiles.
+- **Damp:** Worked around for a matrix written out, `Matrix{{…}}`, for `identity()`, and for `diag(…)` ([#693](https://github.com/Wetmelon/damp/issues/693)). A member computed from other matrices, `.A = 2.0 * A` or `.A = A.t()`, still stops GCC 17.
+- **Your code:** Name the type on the right too, `constexpr StateSpace plant = StateSpace{.A = 2.0 * A, …};`, which compiles in every case.
+- **Upstream:** Not reported yet.
+
+```cpp
+struct M {
+    double v[2];
+    constexpr M(const double (&a)[2]) : v{a[0], a[1]} { if (__builtin_is_constant_evaluated()) { v[0] = a[0]; } }
+};
+struct S { M A; };
+template<typename T> constexpr bool f(T) {
+    constexpr S s{.A = M({0.0, 1.0})}; // GCC 17: internal compiler error
+    // Works on GCC 17: constexpr S s = S{.A = M({0.0, 1.0})};
+    return s.A.v[1] == 1.0;
+}
+static_assert(f(1));
 int main() {}
 ```
 

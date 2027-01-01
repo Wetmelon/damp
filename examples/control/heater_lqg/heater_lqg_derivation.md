@@ -13,7 +13,7 @@ constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{
 inline constexpr auto kLaw = design::state_feedback(kPlant, kTs, design::LQRCost{.Q = 1.0, .R = 0.2},
                                                     design::KalmanNoise{.Q = 0.01, .R = 0.01},
                                                     design::InputDisturbance{.walk = 0.05}, design::InputDelay{kDeadTime},
-                                                    design::ActuatorLimits{.lower = {0.0}, .upper = {kPmax}});
+                                                    design::ActuatorLimits{.lower = 0.0, .upper = kPmax});
 static constinit Law<kLaw, float> law;  // the design's LQG: gains, filter, delay state and limit constants of the type
 ```
 

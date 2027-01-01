@@ -2,7 +2,7 @@
 
 Teaching notes for [`encoder_velocity_estimator.hpp`](encoder_velocity_estimator.hpp) /
 [`encoder_velocity_sketch.cpp`](encoder_velocity_sketch.cpp) / [`encoder_velocity_sil.cpp`](encoder_velocity_sil.cpp).
-Design path: `design::encoder_tracker({.natural_frequency = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
+Design path: `design::encoder_tracker({.bandwidth = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
 The SIL compares the deployed tracker with three other velocity estimators on whole encoder counts at an 8 kHz loop rate. The tracker takes and gives counts; the SIL reports turns and turns/s.
 
 ---
@@ -13,9 +13,9 @@ The SIL compares the deployed tracker with three other velocity estimators on wh
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`1/8000`$ s | Sample period (8 kHz current-loop rate), a reading every tick |
 | $`N_c`$ | `kCountsPerTurn` | $`16384`$ | A 14-bit absolute encoder's counts per turn |
-| $`\omega_n`$ | `kNaturalFrequency` | $`1000`$ rad/s | Its tracker's natural frequency |
+| $`\omega_n`$ | `kBandwidth` | $`1000`$ rad/s | Its tracker's bandwidth |
 | $`N_c`$ | `kHallCountsPerTurn` | $`42`$ | Hall sensors: 6 states an electrical turn, 7 pole pairs |
-| $`\omega_n`$ | `kHallNaturalFrequency` | $`100`$ rad/s | Their tracker's natural frequency |
+| $`\omega_n`$ | `kHallBandwidth` | $`100`$ rad/s | Their tracker's bandwidth |
 | $`A`$ | `amplitude` | scenario | Motion amplitude [turns] |
 | $`f`$ | `freq` | scenario | Motion frequency [Hz] |
 | $`\omega`$ | `w` | $`2\pi f`$ | Angular frequency [rad/s] of the sinusoid |
@@ -95,10 +95,10 @@ e &= n - \hat\theta
 \hat\omega \leftarrow \hat\omega + k_i\,e\,\Delta t
 \end{aligned}
 ,\qquad
-k_p = 2\,\omega_n,\quad k_i = \omega_n^2
+k_p = \frac{1 - e^{-2\omega_n \Delta t}}{\Delta t} \approx 2\,\omega_n,\quad k_i = \left(\frac{1 - e^{-\omega_n \Delta t}}{\Delta t}\right)^2 \approx \omega_n^2
 ```
 
-`design::encoder_tracker` computes $`k_p, k_i`$ and certifies the loop at $`\Delta t`$ (stable while $`\omega_n\Delta t < 2\sqrt2 - 2 \approx 0.83`$; here 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
+`design::encoder_tracker` computes $`k_p, k_i`$, which place the loop's double pole at $`-\omega_n`$ with a reading every $`\Delta t`$ (here $`\omega_n\Delta t`$ is 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
 
 ```math
 \frac{\hat\omega(s)}{\dot\theta(s)} = H(s) = \frac{\omega_n^2}{(s + \omega_n)^2}
@@ -154,7 +154,9 @@ Levant's differentiator gets there model-free, with no bandwidth to tune, just a
 | Plot | Scenario |
 | ---- | -------- |
 | `plots/estimation/encoder_velocity_absolute.html` | 14-bit absolute |
+| `plots/estimation/encoder_velocity_absolute_reversal.html` | The same, the 40 ms about a reversal |
 | `plots/estimation/encoder_velocity_hall.html` | 42 counts a turn, hall |
+| `plots/estimation/encoder_velocity_hall_reversal.html` | The same, the 300 ms about a reversal |
 
 ---
 

@@ -98,10 +98,10 @@ The SIL runs the profile 210 °C → 190 °C at 360 s twice with the same delay-
 
 | | ∫\|e\| dt over 300 … 480 s |
 | --- | --- |
-| Setpoint known 60 s ahead | 57 °C·s |
+| Setpoint known 60 s ahead | 58 °C·s |
 | Setpoint held | 154 °C·s |
 
-What is left with preview is the ramp itself: the block cools a few °C per second, and the power is held over 5 s periods. The control horizon matters once the plan looks ahead: with too few moves and a held tail, the optimizer banks heat before a step down so the lowered tail can coast (with two moves it runs 4 °C over 210 °C before the step and does worse than holding). Four moves of 5 s, 20 s of the 60 s plan, give it room. Plot: `plots/control/heater_mpc_preview.html`. The SIL fails if preview does not cut the error by more than half (the held run pays 100 °C·s for the dead time alone), or if the loop does not land on 190 °C within 0.1 °C.
+What is left with preview is the ramp itself: the block cools a few °C per second, and the power is held over 5 s periods. The control horizon matters once the plan looks ahead: with too few moves and a held tail, the optimizer banks heat before a step down so the lowered tail can coast (with two moves it heats past 210 °C before the step and does worse than holding, 278 °C·s against 152). Four moves of 5 s, 20 s of the 60 s plan, give it room. Plot: `plots/control/heater_mpc_preview.html`. The SIL fails if preview does not cut the error by more than half (the held run pays 100 °C·s for the dead time alone), or if the loop does not land on 190 °C within 0.1 °C.
 
 ## What the SIL shows
 

@@ -1,6 +1,6 @@
 # Migrating to 0.6
 
-Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs, and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [migrating_0.5.md](migrating_0.5.md).
+Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs, and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [the 0.5 notes](https://github.com/Wetmelon/damp/blob/v0.7.1/docs/migrating_0.5.md).
 
 Check these first. The code compiles as before and **behaves differently**:
 
@@ -19,7 +19,7 @@ The cost of `design::mpc` is now on each signal in its own units, as the cost of
 | --- | --- |
 | `MPCCost{.Qy = q}` with `OutputLimits` of range `s_y` | `MPCCost{.Qy = q / (s_y * s_y)}`; for a matrix, divide entry `(i, j)` by `s_i · s_j`. Apply the same scaling to `TerminalCost::Qy` |
 | `MPCCost{.Rdu = r, .Ru = p}` with `ActuatorLimits` of range `s_u` (e.g., `40 W`) | `MPCCost{.Rdu = r / (s_u * s_u), .Ru = p / (s_u * s_u)}` (e.g., `.Ru = 320.0` on `[0, 40] W` becomes `.Ru = 0.2`) |
-| `.lower_ecr = {a}, .upper_ecr = {b}` on `OutputLimits`, or on the `StateLimits` of an MPC or an MHE (relative to the range `s`; default `1`) | `.softness = {{a * s}, {b * s}}`, the lower ends then the upper ones, in the signal's units. One end alone is `.softness = {.upper = {b * s}}`. The default is still `1`, now in those units, so give `s` where the range is not about 1 |
+| `.lower_ecr = {a}, .upper_ecr = {b}` on `OutputLimits`, or on the `StateLimits` of an MPC or an MHE (relative to the range `s`; default `1`) | `.softness = {.lower = {a * s}, .upper = {b * s}}`, in the signal's units. One end alone is `.softness = {.upper = {b * s}}`. The default is still `1`, now in those units, so give `s` where the range is not about 1 |
 | `MPCCost{.ecr_weight = w}` | `MPCCost{.slack_weight = w}` |
 | `mpc.last_slack()` and `mhe.last_slack()`, relative to the range of the limits | In the units of the limited signal |
 

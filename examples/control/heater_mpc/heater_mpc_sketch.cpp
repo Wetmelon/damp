@@ -25,8 +25,8 @@ using namespace damp::examples_heater_mpc;
 
 static constexpr int kHeaterPin = 5;
 
-// The design's MPC in float: its QP data and limits in members, its filter, delay state
-// and target on the design's nonzeros
+// The design's MPC in float: its QP, filter, delay state, and target constants of the type, in
+// flash; the limits in force and its memory in RAM
 static constinit Law<kLaw, float> law;
 static constexpr float            kSetpointC = 210.0f;
 

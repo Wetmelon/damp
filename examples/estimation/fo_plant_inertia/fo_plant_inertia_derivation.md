@@ -99,6 +99,6 @@ Mechanics: J = 0.01000 kg·m² (true 0.01000), b = 0.05000 N·m·s/rad (true 0.0
 | [`fo_plant_inertia_estimator.hpp`](fo_plant_inertia_estimator.hpp) | Nameplate, the estimator and PRBS designs, `map_mechanical` |
 | [`fo_plant_inertia_sketch.cpp`](fo_plant_inertia_sketch.cpp) | Flashable sketch: the PRBS torque out, the speed in, J and b at the end |
 | [`fo_plant_inertia_sil.cpp`](fo_plant_inertia_sil.cpp) | The axis under the sketch's identification, checked |
-| `inc/damp/estimation/parameter_estimation.hpp` | `FirstOrderPlantEstimator` |
-| `inc/damp/estimation/rls.hpp` | Underlying RLS |
-| `inc/damp/estimation/excitation/prbs.hpp` | `design::prbs`, `PRBS` |
+| `inc/damp/identification/parameter_estimation.hpp` | `FirstOrderPlantEstimator` |
+| `inc/damp/identification/rls.hpp` | Underlying RLS |
+| `inc/damp/identification/excitation/prbs.hpp` | `design::prbs`, `PRBS` |

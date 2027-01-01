@@ -2,7 +2,7 @@
 
 Teaching notes for [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) /
 [`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp) / [`ins_navigator_sil.cpp`](ins_navigator_sil.cpp).
-Design path: `design::ins_eskf` → `InsNavigator nav{kIns.as<float>(), kFrame}`, its scalar deduced from the design.
+Design path: `design::ins_eskf` → `INSNavigator nav{kIns.as<float>(), kFrame}`, its scalar deduced from the design.
 
 Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation* (2nd ed.).
 
@@ -34,7 +34,7 @@ Default $`P_0`$ 1σ (library defaults, not overridden): attitude $`0.1`$ rad, ve
 
 ## Nominal navigation state
 
-`InsState` integrated by strapdown mechanization (`mechanize_step` inside `predict`):
+`INSState` integrated by strapdown mechanization (`mechanize_step` inside `predict`):
 
 ```math
 x =
@@ -237,7 +237,7 @@ Control period (sketch): `predict(imu, kTs)` every tick; when a GPS fix arrived,
 ## Design → deploy
 
 1. Bake $`Q_c,R,P_0`$ at compile time with `design::ins_eskf({...})`.
-2. `static constinit InsNavigator nav{kIns.as<float>(), kFrame};`: the deduction guide reads the scalar from the design.
+2. `static constinit INSNavigator nav{kIns.as<float>(), kFrame};`: the deduction guide reads the scalar from the design.
 3. ISR / RTOS: `nav.predict` + sparse absolute aids; read `nav.state().p/v/q/b_g/b_a`.
 
 No plant ODE is closed on target — the “plant” is the vehicle + IMU; the navigator is open-loop mechanization corrected by absolute measurements.
@@ -246,7 +246,7 @@ No plant ODE is closed on target — the “plant” is the vehicle + IMU; the n
 
 ## SIL: a vehicle with a biased IMU, fixed at 2 Hz
 
-[`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) runs the sketch's navigator, `InsNavigator` in float, on the same calls at $`\Delta t`$ for 60 s. The vehicle starts at rest at the origin facing east, where the navigator starts:
+[`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) runs the sketch's navigator, `INSNavigator` in float, on the same calls at $`\Delta t`$ for 60 s. The vehicle starts at rest at the origin facing east, where the navigator starts:
 
 ```math
 a_n(t) =
@@ -306,5 +306,5 @@ Host plot: `plots/estimation/ins_navigator_3d.html` (Play): the truth (green), t
 | [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) | Nameplate, the aids' noise, the design |
 | [`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp) | Flashable sketch: the IMU every tick, GPS and heading fixes when they arrive |
 | [`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) | A vehicle with a biased IMU under the sketch's navigator, checked and animated |
-| `inc/damp/estimation/ins_eskf.hpp` | Design + `InsNavigator` |
-| `inc/damp/estimation/ins_mechanization.hpp` | Strapdown step, frames, `InsState` |
+| `inc/damp/estimation/ins_eskf.hpp` | Design + `INSNavigator` |
+| `inc/damp/estimation/ins_mechanization.hpp` | Strapdown step, frames, `INSState` |

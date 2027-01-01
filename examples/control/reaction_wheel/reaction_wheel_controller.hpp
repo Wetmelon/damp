@@ -10,7 +10,7 @@
  * Folder layout:
  *
  *   reaction_wheel_controller.hpp  — this file (nameplate, plant, every design)
- *   reaction_wheel_sketch.cpp      — the cascade PI on the board, a Cascade of two Laws (float deploy)
+ *   reaction_wheel_sketch.cpp      — the cascade PI on the board, one Law of both PIs (float deploy)
  *   reaction_wheel_sil.cpp         — host: every law balances the body through a push and a payload, checked
  *   reaction_wheel_derivation.md   — plant + design map
  *
@@ -40,7 +40,7 @@ inline constexpr double u_max = 12.0;    // [N·m] the wheel motor's torque, eit
 inline constexpr double w_cmd_max = 8.0; // [rad/s] the angle loop's rate command, either way
 
 /// The motor's torque limit, given to every design
-inline constexpr design::ActuatorLimits motor_limits{.lower = {-u_max}, .upper = {u_max}};
+inline constexpr design::ActuatorLimits motor_limits{.lower = -u_max, .upper = u_max};
 
 // The body: θ̇ = ω, ω̇ = ω₀²θ + b_u·u, the roll angle measured (a fused estimate on target)
 inline constexpr StateSpace plant{
@@ -54,13 +54,14 @@ inline constexpr StateSpace plant{
 inline constexpr double w_rate = 25.0; // [rad/s] inner rate-loop bandwidth
 inline constexpr double w_angle = 5.0; // [rad/s] outer angle-loop bandwidth
 
-inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega = w_rate}, motor_limits);
-inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega = w_angle}, design::ActuatorLimits{.lower = {-w_cmd_max}, .upper = {w_cmd_max}});
+inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_rate}, motor_limits);
+inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_angle}, design::ActuatorLimits{.lower = -w_cmd_max, .upper = w_cmd_max});
+inline constexpr auto cascade_pi = design::cascade(angle_pi, rate_pi); // the angle PI's command is the rate PI's reference, both at Ts
 
 // Light-model SISO on θ
-inline constexpr auto adrc = design::adrc<2>({.wc = 8.0, .wo = 40.0, .b0 = b_u}, Ts, motor_limits);                   // ω_c, ω_o, b₀
-inline constexpr auto smc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = b_u, .phi = 0.05}, Ts, motor_limits);        // λ, k, b₀, boundary layer φ
-inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = b_u, .lambda = 10.0}, Ts, motor_limits); // |ḋ| ≤ 4, b₀, surface slope λ
+inline constexpr auto adrc = design::adrc<2>({.bandwidth = 8.0, .observer_bandwidth = 40.0, .b0 = b_u}, Ts, motor_limits); // ω_c, ω_o, b₀
+inline constexpr auto smc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = b_u, .phi = 0.05}, Ts, motor_limits);             // λ, k, b₀, boundary layer φ
+inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = b_u, .lambda = 10.0}, Ts, motor_limits);      // |ḋ| ≤ 4, b₀, surface slope λ
 
 // Full-state linear design: the same call, placed at s-plane poles or weighted (per second), and
 // with an integrator and a Kalman filter as options
