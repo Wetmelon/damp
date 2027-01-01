@@ -137,7 +137,7 @@ step(const StepSpec<T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a single step of a command, held for a set time or until the plant's output settles.
  *
  * Call `step()` once per tick: it returns the level until the step ends, then 0. When the design has a
@@ -166,10 +166,10 @@ public:
         : Step(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr Step(const design::StepResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : spec_(design.spec), Ts_(design.Ts), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr Step(const design::StepResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : spec_(result.spec), Ts_(result.Ts), valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
     }
 

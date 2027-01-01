@@ -205,7 +205,7 @@ prbs(const PRBSSpec<T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern.
  *
  * Call `step()` once per tick: it returns `+amplitude` or `-amplitude` for one whole period of the
@@ -235,10 +235,10 @@ public:
         : PRBS(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : spec_(design.spec), inv_clock_(inverse_clock(design.spec)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr PRBS(const design::PRBSResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : spec_(result.spec), inv_clock_(inverse_clock(result.spec)), Ts_(result.Ts), valid_(result.success && damp::finite_positive(result.Ts)) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
         reset();
     }
@@ -280,7 +280,9 @@ public:
         const T out = output_from_state(state_);
         elapsed_chip_time_ += Ts_;
 
-        while (elapsed_chip_time_ >= spec_.clock_period && !done()) {
+        // a clock_period of whole samples is reached in rounding: a sum just short of it is not one more sample
+        const T due = spec_.clock_period - (Ts_ / T{64});
+        while (elapsed_chip_time_ >= due && !done()) {
             elapsed_chip_time_ -= spec_.clock_period;
             state_ = detail::prbs_advance(state_, spec_.lfsr_order);
             ++chips_generated_;

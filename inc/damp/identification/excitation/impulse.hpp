@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -114,10 +115,17 @@ constexpr ImpulseResult<T> impulse(const ImpulseSpec<T>& spec, T Ts) {
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double>
+constexpr auto impulse(const ImpulseSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return impulse(spec, T{0});
+}
+
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates an impulse, a rectangular pulse of a set height and width, then 0.
  *
  * Call `step()` once per tick: it returns the height for the design's `width_samples` ticks, then 0.
@@ -144,12 +152,12 @@ public:
         : Impulse(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr Impulse(const design::ImpulseResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : amplitude_(design.spec.amplitude),
-          width_(design.width_samples),
-          valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr Impulse(const design::ImpulseResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : amplitude_(result.spec.amplitude),
+          width_(result.width_samples),
+          valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
     }
 
