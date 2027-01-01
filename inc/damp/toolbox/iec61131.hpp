@@ -66,28 +66,47 @@
 
 namespace damp::plc {
 
-typedef bool     BOOL;  ///< Boolean type
-typedef uint8_t  BYTE;  ///< 8-bit unsigned integer
-typedef uint16_t WORD;  ///< 16-bit unsigned integer
-typedef uint32_t DWORD; ///< 32-bit unsigned integer
-typedef uint64_t LWORD; ///< 64-bit unsigned integer
+/** @brief Holds a Boolean, a `bool`. */
+typedef bool BOOL;
+/** @brief Holds 8 bits, a `uint8_t`. */
+typedef uint8_t BYTE;
+/** @brief Holds 16 bits, a `uint16_t`. */
+typedef uint16_t WORD;
+/** @brief Holds 32 bits, a `uint32_t`. */
+typedef uint32_t DWORD;
+/** @brief Holds 64 bits, a `uint64_t`. */
+typedef uint64_t LWORD;
 
-typedef int8_t  SINT; ///< Signed 8-bit integer
-typedef int16_t INT;  ///< Signed 16-bit integer
-typedef int32_t DINT; ///< Signed 32-bit integer
-typedef int64_t LINT; ///< Signed 64-bit integer
+/** @brief Holds a signed 8-bit integer, an `int8_t`. */
+typedef int8_t SINT;
+/** @brief Holds a signed 16-bit integer, an `int16_t`. */
+typedef int16_t INT;
+/** @brief Holds a signed 32-bit integer, an `int32_t`. */
+typedef int32_t DINT;
+/** @brief Holds a signed 64-bit integer, an `int64_t`. */
+typedef int64_t LINT;
 
-typedef uint8_t  USINT; ///< Unsigned 8-bit integer
-typedef uint16_t UINT;  ///< Unsigned 16-bit integer
-typedef uint32_t UDINT; ///< Unsigned 32-bit integer
-typedef uint64_t ULINT; ///< Unsigned 64-bit integer
-typedef float    REAL;  ///< Single-precision floating point
-typedef double   LREAL; ///< Double-precision floating point
+/** @brief Holds an unsigned 8-bit integer, a `uint8_t`. */
+typedef uint8_t USINT;
+/** @brief Holds an unsigned 16-bit integer, a `uint16_t`. */
+typedef uint16_t UINT;
+/** @brief Holds an unsigned 32-bit integer, a `uint32_t`. */
+typedef uint32_t UDINT;
+/** @brief Holds an unsigned 64-bit integer, a `uint64_t`. */
+typedef uint64_t ULINT;
+/** @brief Holds a single-precision floating-point number, a `float`. */
+typedef float REAL;
+/** @brief Holds a double-precision floating-point number, a `double`. */
+typedef double LREAL;
 
-typedef char     CHAR;    ///< Character type
-typedef wchar_t  WCHAR;   ///< Wide character type
-typedef char*    STRING;  ///< String type (pointer to char)
-typedef wchar_t* WSTRING; ///< Wide string type (pointer to wchar_t)
+/** @brief Holds a character, a `char`. */
+typedef char CHAR;
+/** @brief Holds a wide character, a `wchar_t`. */
+typedef wchar_t WCHAR;
+/** @brief Points to a string of characters, a `char*`. */
+typedef char* STRING;
+/** @brief Points to a string of wide characters, a `wchar_t*`. */
+typedef wchar_t* WSTRING;
 
 /**
  * @defgroup iec61131 IEC61131-3 Functions
@@ -342,7 +361,7 @@ public:
 /**
  * @brief Counts rising edges down from a preset and signals when the count reaches 0 (the CTD down-counter).
  *
- * LD loads CV with PV. The output Q is true while CV = 0, and CV stops at 0.
+ * LD loads CV with PV. The output Q is true while CV ≤ 0, and CV stops at 0.
  */
 template<typename T = uint32_t>
 class CTD {
@@ -365,7 +384,7 @@ public:
         } else if (cd_edge && CV > 0) {
             --CV; // floored at 0 (PVmin); no unsigned wrap
         }
-        Q = (CV == 0); // per IEC, Q := (CV <= 0) evaluated every invocation
+        Q = (CV <= 0); // per IEC, evaluated every invocation: a signed CV loaded with a PV below 0 is due too
         return Q;
     }
 
@@ -381,7 +400,7 @@ public:
  * @brief Counts rising edges up and down and signals at the preset and at 0 (the CTUD up-down counter).
  *
  * R sets CV to 0 and LD loads it with PV, R first. Simultaneous edges on CU and CD
- * cancel. QU is true while CV ≥ PV and QD while CV = 0.
+ * cancel. QU is true while CV ≥ PV and QD while CV ≤ 0.
  */
 template<typename T = uint32_t>
 class CTUD {
@@ -419,7 +438,7 @@ public:
         }
 
         QU = (CV >= PV); // per IEC, outputs are evaluated every invocation
-        QD = (CV == 0);
+        QD = (CV <= 0);
     }
 
     /** @brief Sets the count to 0 and clears the remembered inputs. */

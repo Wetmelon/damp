@@ -7,8 +7,8 @@
 
 /**
  * @file series_backend.hpp
- * @brief Freestanding runtime math backend: routes scalar math to the constexpr
- *        series in constexpr_math.hpp, pulling no hosted headers (no \<cmath\>).
+ * @brief Routes scalar math at run time to the constexpr series in constexpr_math.hpp, for a
+ *        freestanding build: it pulls no hosted headers (no \<cmath\>).
  *
  * Selected with DAMP_MATH_BACKEND_FREESTANDING. Runtime accuracy is the same
  * series used at compile time: a few ulp (float ≤ 4, double about 1), with
@@ -17,7 +17,6 @@
  * container backend on targets without libm.
  */
 
-#include "damp/backend.hpp"             // damp::pair (sincos return type)
 #include "damp/math/constexpr_math.hpp" // damp::detail::* (series; freestanding)
 #include "damp/math/math_backend.hpp"   // MathBackend<T> primary
 
@@ -37,20 +36,9 @@ struct SeriesMathBackend {
     static constexpr T atan(T x) { return detail::atan(x); }
     static constexpr T atan2(T y, T x) { return detail::atan2(y, x); }
 
-    static constexpr damp::pair<T, T> sincos(T x) {
-        const auto sc = detail::sincos(x);
-        return {sc.sin, sc.cos};
-    }
-
-    static constexpr damp::pair<T, T> sincos_turns(T t) {
-        const auto sc = detail::sincos_turns(t);
-        return {sc.sin, sc.cos};
-    }
-
-    static constexpr damp::pair<T, T> sincos_phase(uint32_t count) {
-        const auto sc = detail::sincos_phase<T>(count);
-        return {sc.sin, sc.cos};
-    }
+    static constexpr detail::sincos_result<T> sincos(T x) { return detail::sincos(x); }
+    static constexpr detail::sincos_result<T> sincos_turns(T t) { return detail::sincos_turns(t); }
+    static constexpr detail::sincos_result<T> sincos_phase(uint32_t count) { return detail::sincos_phase<T>(count); }
 
     static constexpr T sqrt(T x) { return detail::sqrt(x); }
     static constexpr T abs(T x) { return detail::abs(x); }

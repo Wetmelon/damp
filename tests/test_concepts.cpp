@@ -26,12 +26,12 @@
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eso.hpp"
-#include "damp/estimation/excitation.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
-#include "damp/estimation/parameter_estimation.hpp"
-#include "damp/estimation/relay_autotune.hpp"
+#include "damp/identification/excitation.hpp"
+#include "damp/identification/parameter_estimation.hpp"
+#include "damp/identification/relay_autotune.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -46,39 +46,40 @@ using damp::test::within_ulps;
 // these becomes a compile error here, not a surprise in user code.
 // ============================================================================
 
-// --- SisoController: u = control(r, y) --------------------------------------
-static_assert(SisoController<PIDController<double>, double>);
-static_assert(SisoController<PIController<double>, double>);
-static_assert(SisoController<PDController<double>, double>);
-static_assert(SisoController<PController<float>, float>);
-static_assert(SisoController<ADRCController<2, float>, float>);
-static_assert(SisoController<SMCController<double>, double>);
-static_assert(SisoController<STSMCController<float>, float>);
-static_assert(SisoController<LeadLagController<double>, double>);
-static_assert(SisoController<PRController<double>, double>);
-static_assert(SisoController<PRController<double, 3>, double>);    // a PR bank, design::Harmonics
-static_assert(SisoController<SmithPredictor<16, double>, double>); // default PI primary
-static_assert(SisoController<SmithPredictor<16, float, PIController<float>>, float>);
+// --- SISOController: u = control(r, y) --------------------------------------
+static_assert(SISOController<PIDController<double>, double>);
+static_assert(SISOController<PIController<double>, double>);
+static_assert(SISOController<PDController<double>, double>);
+static_assert(SISOController<PController<float>, float>);
+inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+static_assert(SISOController<Law<kAdrc, float>::Dense, float>); // ADRC, an alias of StateFeedback
+static_assert(SISOController<SMCController<double>, double>);
+static_assert(SISOController<STSMCController<float>, float>);
+static_assert(SISOController<LeadLagController<double>, double>);
+static_assert(SISOController<PRController<double>, double>);
+static_assert(SISOController<PRController<double, 3>, double>);    // a PR bank, design::Harmonics
+static_assert(SISOController<SmithPredictor<16, double>, double>); // default PI primary
+static_assert(SISOController<SmithPredictor<16, float, PIController<float>>, float>);
 
 // Not SISO controllers in this vocabulary (deliberate):
-static_assert(!SisoController<ExtremumSeekingController<double>, double>); // an optimizer: control(J, valid)
-static_assert(!SisoController<RepetitiveController<64, double>, double>);  // a plug-in add-on: control(e)
-static_assert(!SisoController<RelayAutotuner<double>, double>);            // an experiment: step(y) + status
+static_assert(!SISOController<ExtremumSeekingController<double>, double>); // an optimizer: control(J, valid)
+static_assert(!SISOController<RepetitiveController<64, double>, double>);  // a plug-in add-on: control(e)
+static_assert(!SISOController<RelayAutotuner<double>, double>);            // an experiment: step(y) + status
 
 // --- FeedbackRuntime: lifecycle only (update, predict, back_calculate, reset) ---
 // The seven LQ and MPC runtimes on a two-state, one-input, one-output plant.
 using PlantFilter = FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>;          // on [x]
 using LoadFilter = FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>;  // on [x; d], one disturbance state
-using LqrLaw = LQR<LqShape{.nx = 2, .nu = 1}, double>;                                            // design::state_feedback
-using LqrTrackLaw = LQR<LqShape{.nx = 2, .nu = 1, .nz = 1}, double>;                              // design::state_feedback, one tracked output
-using LqiLaw = LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>;                 // design::state_feedback with an IntegralAction, one integrated output
-using LqgLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>;                      // design::state_feedback with a KalmanNoise
-using LqgTrackLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, PlantFilter, double>;        // design::state_feedback with a KalmanNoise, one tracked output
-using LqgiLaw = LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, PlantFilter, double>;  // design::state_feedback with a KalmanNoise and an IntegralAction
-using LqgLoadLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadFilter, double>; // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
+using LqrLaw = LQR<LQShape{.nx = 2, .nu = 1}, double>;                                            // design::state_feedback
+using LqrTrackLaw = LQR<LQShape{.nx = 2, .nu = 1, .nz = 1}, double>;                              // design::state_feedback, one tracked output
+using LqiLaw = LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>;                 // design::state_feedback with an IntegralAction, one integrated output
+using LqgLaw = LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>;                      // design::state_feedback with a KalmanNoise
+using LqgTrackLaw = LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, PlantFilter, double>;        // design::state_feedback with a KalmanNoise, one tracked output
+using LqgiLaw = LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, PlantFilter, double>;  // design::state_feedback with a KalmanNoise and an IntegralAction
+using LqgLoadLaw = LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadFilter, double>; // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
 
-using MpcLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, double>;                          // design::mpc with TrackedOutputs{}: every output held
-using MpcLoadLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nd = 1}, double, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
+using MpcLaw = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, double>;                          // design::mpc with TrackedOutputs{}: every output held
+using MpcLoadLaw = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nd = 1}, double, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);     // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);     // m = x
@@ -111,7 +112,7 @@ concept ControlsWith = requires(C c, const A&... a) { c.control(a...); };
 template<typename C, typename... A>
 concept StepsWith = requires(C c, const A&... a) { c.step(a...); };
 
-using MpcMdLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nm = 1}, double>; // design::mpc with design::MeasuredDisturbance, one channel
+using MpcMdLaw = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nm = 1}, double>; // design::mpc with design::MeasuredDisturbance, one channel
 
 using X2 = ColVec<2, double>; // x, x_ref
 using V1 = ColVec<1, double>; // u_ref, y, r, d
@@ -158,8 +159,8 @@ static_assert(ControlsWith<MpcMdLaw, V1, V1> && StepsWith<MpcMdLaw, V1, V1, X2>)
 static_assert(!ControlsWith<MpcMdLaw, V1> && !StepsWith<MpcMdLaw, V1, X2>);
 
 // An MPC with no TrackedOutputs is a regulator (NZ = 0), as LQR is: no r, and no r form.
-using MpcRegulator = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4}, double>;            // design::mpc
-using MpcMdRegulator = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nm = 1}, double>; // design::mpc with a MeasuredDisturbance
+using MpcRegulator = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4}, double>;            // design::mpc
+using MpcMdRegulator = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nm = 1}, double>; // design::mpc with a MeasuredDisturbance
 static_assert(FeedbackRuntime<MpcRegulator, 1, 2, double> && !FeedbackLaw<MpcRegulator, 1, 1, 2, double>);
 static_assert(ControlsWith<MpcRegulator> && StepsWith<MpcRegulator, X2>);                             // control(), step(x)
 static_assert(ControlsWith<MpcRegulator, X2, V1> && StepsWith<MpcRegulator, X2, V1, X2>);             // control(x_ref, u_ref), step(x_ref, u_ref, x)
@@ -176,9 +177,9 @@ static_assert(requires(const KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 
 });
 static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, 2, 1, 1, double>);          // fixed gain
 static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>, 3, 1, 1, double>); // fixed gain, anchored
-static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>, 1, 1, 1, double>);
-static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>, 1, 1, 1, double>); // a StateLimits on one state
-static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1}, double>, 2, 1, 1, double>);  // offset-free: the estimate [x; d]
+static_assert(StateEstimator<MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>, 1, 1, 1, double>);
+static_assert(StateEstimator<MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>, 1, 1, 1, double>); // a StateLimits on one state
+static_assert(StateEstimator<MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1}, double>, 2, 1, 1, double>);  // offset-free: the estimate [x; d]
 static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                                                      // 1st-order plant, z = [ŷ, f̂]
 static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                                                      // 2nd-order plant, z = [ŷ, ẏ, f̂]
 struct ConstantVelocityModel {                                                                                       // ẋ = [v, 0]
@@ -264,7 +265,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     }
 
     SUBCASE("ESO") {
-        const auto ed = design::eso<2>({.wo = 8.0, .b0 = 1.0}, Ts);
+        const auto ed = design::eso<2>({.bandwidth = 8.0, .b0 = 1.0}, Ts);
         REQUIRE(ed.success);
         ESO<2, double> fused{ed};
         ESO<2, double> manual{ed};
@@ -302,7 +303,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         const auto bounded = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .softness = {.upper = {0.0}}});
         REQUIRE(bounded.success);
         MHE capped{bounded};
-        static_assert(damp::is_same_v<decltype(capped), MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
+        static_assert(damp::is_same_v<decltype(capped), MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
         for (int k = 0; k < 20; ++k) {
             const ColVec<1> y{0.3 + (0.01 * k)};
             const auto      xf = capped.step(y, ColVec{0.1});

@@ -67,8 +67,8 @@ using common_element_t = damp::conditional_t<is_complex_v<damp::remove_cv_t<B>>,
 } // namespace detail
 
 /**
- * @brief Matrix elements of type @p From convert to @p To without rounding: the same type, or a real
- * into the complex of its own precision
+ * @brief Converts matrix elements of type @p From to @p To without rounding: the same type, or a
+ *        real into the complex of its own precision.
  *
  * Implicit matrix conversions, assignments, and matrix–matrix operators require it. A change of
  * precision (double ↔ float) is written `.as<U>()` or with the explicit converting constructor.
@@ -77,8 +77,8 @@ template<typename From, typename To>
 concept ConvertsExactly = detail::converts_exactly_v<From, To>; // change precision with .as<U>()
 
 /**
- * @brief Two matrix element types mix in one operator without rounding: equal, or a real and the
- * complex of its own precision
+ * @brief Mixes two matrix element types in one operator without rounding: equal, or a real and the
+ *        complex of its own precision.
  */
 template<typename A, typename B>
 concept SamePrecision = ConvertsExactly<A, B> || ConvertsExactly<B, A>; // change precision with .as<U>()

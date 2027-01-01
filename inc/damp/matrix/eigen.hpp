@@ -12,7 +12,7 @@
  * Eigenvalues answer the questions of analysis: where a model's poles are, whether a closed loop
  * is stable, how fast its slowest mode decays, whether a covariance or a Gramian is positive
  * definite. Which call for which matrix:
- * - any real square A, such as a model's A or a closed loop's A − BK: `mat::compute_eigenvalues`,
+ * - any real square A, such as a model's A or a closed loop's A − BK: `mat::eigenvalues`,
  *   complex values in conjugate pairs;
  * - a symmetric (Hermitian) A, such as a covariance, a Gramian, or a Hessian:
  *   `mat::symmetric_eigen` for real eigenvalues, ascending, with orthonormal eigenvectors, or
@@ -23,7 +23,7 @@
  * @par Example
  * @code
  * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
- * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: −1 and −2, as complex<double>
+ * constexpr auto   ev = mat::eigenvalues(A); // ev.values: −1 and −2, as complex<double>
  * static_assert(ev.success);
  *
  * constexpr Matrix P{{2.0, 1.0}, {1.0, 2.0}};
@@ -36,14 +36,15 @@
  * the values. The eigenvalue routines iterate, a number of sweeps that depends on the data, under a
  * fixed cap: call them in a design or an analysis, not on a tick. They work in float and in double;
  * for a symmetric matrix in mixed units, `symmetric_eigen` keeps the small eigenvalues that
- * `compute_eigenvalues` loses below ε‖A‖.
+ * `eigenvalues` loses below ε‖A‖.
  *
  * @par Algorithm
- * `compute_eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
+ * `eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
  * diagonal similarity by powers of two), brings it to a safe scale, reduces it to Hessenberg form
  * by Householder reflections, and runs Francis double-shift QR, deflating a subdiagonal entry by
- * the Ahues–Tisseur criterion. `symmetric_eigen` runs cyclic Jacobi rotations, which keep the
- * small eigenvalues of a positive definite matrix accurate relative to their own size.
+ * the Ahues–Tisseur criterion, or, where that stalls, by the roundoff of the reduction.
+ * `symmetric_eigen` runs cyclic Jacobi rotations, which keep the small eigenvalues of a positive
+ * definite matrix accurate relative to their own size.
  *
  * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.4–7.5 (Hessenberg reduction, Francis QR) and §8.5 (Jacobi)
@@ -57,7 +58,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/matrix/decomposition.hpp" // full_qr, is_finite_entry, prescale_exponent
+#include "damp/matrix/decomposition.hpp" // full_qr, is_finite_entry, prescale_exponent, reduction_roundoff
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/matrix/solve.hpp" // lu_solve
 
@@ -67,13 +68,17 @@ namespace mat {
 /**
  * @brief Holds the eigenvalues of a real square matrix and its Schur vectors.
  *
- * Returned by `compute_eigenvalues()`. The eigenvalues are complex values in the order of the
+ * Returned by `eigenvalues()`. The eigenvalues are complex values in the order of the
  * diagonal of the real Schur form; a complex pair occupies two consecutive entries, positive
  * imaginary part first. `schur_vectors` is not a matrix of eigenvectors: it is the real Schur
  * basis D·Z of the balanced matrix mapped back to A, with unit columns. Its leading k columns span
  * an invariant subspace of A whenever k does not split a 2×2 block (a complex pair); it is
  * orthogonal only when A needed no balancing. Column 0 is an eigenvector only when `values[0]` is
  * real, and every column is an eigenvector when A is symmetric (the Schur form is then diagonal).
+ *
+ * The balance serves the eigenvalues. Where A holds entries that are only roundoff, such as 10⁻¹⁶
+ * below the diagonal of a nearly triangular A, it scales them up, and the columns mapped back can
+ * then be far from an invariant subspace of A although the eigenvalues are accurate.
  *
  * @tparam N Number of states
  * @tparam T Numeric type (default: double)
@@ -238,13 +243,61 @@ template<size_t M, typename T>
     return true;
 }
 
+/** @brief What a balanced matrix is reduced for, which decides when balance_block keeps D. */
+enum class BalanceFor : uint8_t {
+    matrix_result,  ///< A result mapped back through D (a matrix function, a basis): D only where it lowers that result's error bound
+    balanced_units, ///< The eigenvalues, which no D moves, or a result certified on D⁻¹AD: D always
+};
+
 /**
- * @brief Balance the block [@p lo, @p hi] of the magnitudes @p mag, keeping D only where it pays.
+ * @brief Move the magnitudes @p mag to the middle of T's range, so that no guard of gebal_step stops the balance short.
+ *
+ * Only where the largest entry is outside [√min/ε, ε/√min] (about [9·10⁻¹³, 1.1·10¹²] in float): the
+ * largest and the smallest nonzero entry then go as far above one as below it. Exact, and D does
+ * not depend on the overall scale.
+ *
+ * @return The power of two @p mag was multiplied by, 0 where it was left alone
+ */
+template<size_t M, typename T>
+[[nodiscard]] constexpr int center_magnitudes(Matrix<M, M, T>& mag) {
+    constexpr T small = damp::sqrt(damp::numeric_limits<T>::min()) / damp::eps<T>();
+    T           top = T{0};
+    for (size_t i = 0; i < M; ++i) {
+        for (size_t j = 0; j < M; ++j) {
+            top = damp::max(top, mag(i, j));
+        }
+    }
+    if (!(top > T{0}) || (top >= small && top <= T{1} / small)) {
+        return 0;
+    }
+    T bottom = top;
+    for (size_t i = 0; i < M; ++i) {
+        for (size_t j = 0; j < M; ++j) {
+            bottom = (mag(i, j) > T{0}) ? damp::min(bottom, mag(i, j)) : bottom;
+        }
+    }
+    const int shift = -(binary_exponent(top) + binary_exponent(bottom)) / 2;
+    scale_entries(mag, shift);
+    return shift;
+}
+
+/**
+ * @brief Balance the block [@p lo, @p hi] of the magnitudes @p mag, keeping D as @p purpose says.
  *
  * The off-diagonal part is balanced to its norm optimum (gebal_log2_scale with the block's
- * diagonal cleared; D⁻¹AD leaves the diagonal as it is), which takes a grading out in full. D is
- * then kept only when it lowers the bound on the backward error of a result mapped back through
- * it. For the balanced matrix that bound is κ(D)·‖D⁻¹AD‖_F/‖A‖_F units of roundoff (James,
+ * diagonal cleared; D⁻¹AD leaves the diagonal as it is), which takes a grading out in full.
+ *
+ * For a result in balanced units D is always kept, the eigenvalues first. A computed eigenvalue is off by about κᵢ·ε·‖D⁻¹AD‖_F, κᵢ its
+ * condition number in the balanced matrix, and nothing is mapped back, so κ(D) is not in the
+ * bound. A slow companion matrix shows the difference: a sixth-order one with its poles near
+ * 10⁻³ rad/s has κ(D) = 2⁴⁹ and a norm that falls by 530, so the test below drops D, and its
+ * eigenvalues came out off by 10⁻⁶ in double where the bound is 10⁻¹⁷ (#670). A caller that maps a result back
+ * through D may ask for it too if it certifies the result on D⁻¹AD, entry by entry or mode by mode: the
+ * Lyapunov solvers, modal_form, and the stable model inverse do (#680), as for them the norm test below
+ * dropped the D that a slow companion matrix needs.
+ *
+ * For a matrix result D is kept only when it lowers the bound on the backward error of a result
+ * mapped back through it. For the balanced matrix that bound is κ(D)·‖D⁻¹AD‖_F/‖A‖_F units of roundoff (James,
  * Langou & Lowery, 2014, §4); for the matrix as it is, measured in the balanced units, it is
  * ‖A‖_F/‖D⁻¹AD‖_F. So D is kept when ρ² > κ(D), with ρ = ‖A‖_F/‖D⁻¹AD‖_F and
  * κ(D) = 2^(max e − min e). A graded matrix, whose norm falls by about κ(D), keeps its grading.
@@ -255,19 +308,21 @@ template<size_t M, typename T>
  * avoids the second case but stops short on the first: a 3×3 graded by 2^±10 kept a spread of
  * 16, and its float logm lost 8×.
  *
- * @p mag is scratch. @p e must start at zero, and stays zero when D does not pay.
+ * @p mag is scratch. @p e must start at zero, and stays zero when D is not kept.
  * @return false, with @p e untouched, if @p mag holds a non-finite entry.
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.2.2 (the condition of an eigenvalue) and §7.5.7 (balancing)
  * @see "On pre-conditioning of matrices" (Osborne, 1960)
  * @see "On matrix balancing and eigenvector computation" (James, Langou & Lowery, 2014), §4
  */
 template<size_t M, typename T>
-[[nodiscard]] constexpr bool balance_block(Matrix<M, M, T>& mag, damp::array<int, M>& e, size_t lo = 0, size_t hi = M - 1) {
+[[nodiscard]] constexpr bool balance_block(Matrix<M, M, T>& mag, damp::array<int, M>& e, BalanceFor purpose, size_t lo = 0, size_t hi = M - 1) {
     if (!mat::all_of(mag, [](T v) { return damp::isfinite(v); })) {
         return false;
     }
     if constexpr (M == 0) {
         return true; // hi = M − 1 wraps: nothing to scale
     }
+    const int    shift = center_magnitudes(mag);
     const size_t width = hi - lo + 1;
     const auto   block_norm = [&] {
         return detail::scaled_norm2<T>(width * width, [&](size_t k) { return mag(lo + (k / width), lo + (k % width)); });
@@ -280,6 +335,18 @@ template<size_t M, typename T>
     }
     damp::array<int, M> trial{};
     (void)gebal_log2_scale(mag, trial, lo, hi); // finite: checked above
+    if (shift != 0) {
+        //! Back at A's own scale, D may push a coupling to the isolated rows past the largest number: no D then.
+        Matrix<M, M, T> at_scale = mag;
+        scale_entries(at_scale, -shift);
+        if (!mat::all_of(at_scale, [](T v) { return damp::isfinite(v); })) {
+            return true;
+        }
+    }
+    if (purpose == BalanceFor::balanced_units) {
+        e = trial;
+        return true;
+    }
     for (size_t i = lo; i <= hi; ++i) {
         mag(i, i) = diag[i];
     }
@@ -307,7 +374,7 @@ template<size_t M, typename T>
  * Off-diagonal row and column 2-norms of the balanced matrix agree to within a factor of
  * two. A similarity transform, so the eigenvalues are unchanged, but the QR iteration then
  * computes them to a relative accuracy that does not depend on the units of each state. D is
- * kept only where it pays: see balance_block, which also says why the norms leave out the
+ * kept as @p purpose says: see balance_block, which also says why the norms leave out the
  * diagonal, unlike xGEBAL's since LAPACK 3.5.0.
  *
  * Scaling only, over the whole matrix: the conditioning step for rank and pencil tests that do
@@ -319,15 +386,15 @@ template<size_t M, typename T>
  * @see LAPACK xGEBAL (JOB = 'S'); MATLAB®'s balance
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr damp::array<int, N> balance_exponents(const Matrix<N, N, T>& A) {
-    Matrix<N, N, T> mag{};
+[[nodiscard]] constexpr damp::array<int, N> balance_exponents(const Matrix<N, N, T>& A, BalanceFor purpose = BalanceFor::matrix_result) {
+    Matrix<N, N, scalar_type_t<T>> mag{}; // a complex A by its magnitudes
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
             mag(i, j) = damp::abs(A(i, j));
         }
     }
     damp::array<int, N> e{};
-    if (!balance_block(mag, e)) {
+    if (!balance_block(mag, e, purpose)) {
         return damp::array<int, N>{}; // a non-finite entry: leave A unscaled
     }
     return e;
@@ -410,7 +477,7 @@ template<size_t N, typename T>
  * @see EISPACK `balanc`; LAPACK xGEBAL (JOB = 'B')
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Balancing<N> permute_and_scale(const Matrix<N, N, T>& A) {
+[[nodiscard]] constexpr Balancing<N> permute_and_scale(const Matrix<N, N, T>& A, BalanceFor purpose = BalanceFor::matrix_result) {
     Balancing<N> out{};
     if constexpr (N == 0) {
         return out;
@@ -454,7 +521,7 @@ template<size_t N, typename T>
     }
     out.lo = lo;
     out.hi = hi;
-    if (lo < hi && !balance_block(mag, out.e, lo, hi)) {
+    if (lo < hi && !balance_block(mag, out.e, purpose, lo, hi)) {
         out.e = damp::array<int, N>{}; // a non-finite entry: leave the block unscaled
     }
     return out;
@@ -486,7 +553,7 @@ constexpr void hessenberg_reduce(Matrix<N, N, T>& H, Matrix<N, N, T>& Z) {
             // Build the Householder vector for column m-1 below the subdiagonal.
             T h = T{0};
             for (size_t i = N; i-- > m;) {
-                ort[i] = H(i, m - 1) / scale;
+                ort[i] = opaque_value(H(i, m - 1) / scale);
                 h += ort[i] * ort[i];
             }
             T g = damp::sqrt(h);
@@ -644,8 +711,8 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
     }
     const T p = static_cast<T>(0.5) * (a - d);
     const T scale = damp::max(damp::abs(p), damp::max(damp::abs(b), damp::abs(c)));
-    const T ps = p / scale;
-    const T disc = (ps * ps) + ((b / scale) * (c / scale)); // (p² + bc) / scale²
+    const T ps = opaque_value(p / scale);
+    const T disc = (ps * ps) + (opaque_value(b / scale) * opaque_value(c / scale)); // (p² + bc) / scale²
     if (disc >= T{0}) {
         const T root = scale * damp::sqrt(disc);
         const T z = p + damp::copysign(root, p);
@@ -727,6 +794,8 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
  * schur_reduce brings into a range where a product of two cannot overflow; under -ffast-math a
  * local scale factor would not help, since the compiler folds (x·k)(y·k) back into x·y·k².
  *
+ * @param floor A subdiagonal entry at most this is also taken as zero: 0, or reduction_roundoff on
+ *              the second pass of schur_reduce
  * @return true if every eigenvalue deflated within the iteration budget.
  * @see EISPACK `hqr2`; Golub & Van Loan, "Matrix Computations" §7.5
  * @see "A New Deflation Criterion for the QR Algorithm" (Ahues & Tisseur, 1997), LAPACK Working Note 122
@@ -746,11 +815,13 @@ constexpr bool francis_qr(
     damp::array<T, N>& wr,
     damp::array<T, N>& wi,
     size_t             lo = 0,
-    size_t             hi = N - 1
+    size_t             hi = N - 1,
+    T                  floor = T{0}
 ) {
     constexpr T  eps = damp::eps<T>();
     constexpr T  smlnum = damp::numeric_limits<T>::min() * (static_cast<T>(N) / eps);
     constexpr T  quotient_guard = T{8} / damp::numeric_limits<T>::max(); // |x|·guard < |y| ⇒ |x/y| < max/8
+    const T      drop = damp::max(smlnum, floor);
     const size_t max_its = (30 * N) + 30;
     const int    first = static_cast<int>(lo);
 
@@ -775,7 +846,7 @@ constexpr bool francis_qr(
     // Ahues–Tisseur: may H(l, l−1) be taken as zero? Diagonal entries carry −t.
     const auto negligible = [&](int l, int last) {
         const T h = damp::abs(H(l, l - 1));
-        if (h <= smlnum) {
+        if (h <= drop) {
             return true;
         }
         const T hll = H(l, l) + t;
@@ -938,9 +1009,9 @@ constexpr bool francis_qr(
                         r = (k != nn - 1) ? H(k + 2, k - 1) : T{0};
                         x = damp::abs(p) + damp::abs(q) + damp::abs(r);
                         if (x != T{0}) {
-                            p /= x;
-                            q /= x;
-                            r /= x;
+                            p = opaque_value(p / x);
+                            q = opaque_value(q / x);
+                            r = opaque_value(r / x);
                         }
                     }
                     T s = damp::copysign(damp::sqrt((p * p) + (q * q) + (r * r)), p);
@@ -1055,7 +1126,11 @@ template<typename T, size_t N>
  * order. Without the prescale a block whose entries pass √max (1.8·10¹⁹ in float) returns an
  * infinite imaginary part, and one below √min a complex pair as a real double eigenvalue.
  *
- * @return true if every eigenvalue deflated within the iteration budget.
+ * An iteration that runs out of sweeps starts again from the Hessenberg form, now taking a
+ * subdiagonal entry within the reduction's own roundoff as the zero it stands for: see
+ * reduction_roundoff, which says which matrices need it.
+ *
+ * @return true if every eigenvalue deflated within the iteration budget of either pass.
  * @see LAPACK xGEEV (scaling A into [SMLNUM, BIGNUM] before xGEBAL and xHSEQR)
  */
 template<typename T, size_t N>
@@ -1071,7 +1146,16 @@ template<typename T, size_t N>
         const int sigma = schur_prescale_exponent(H, lo, hi);
         scale_entries(H, -sigma, lo, hi + 1);
         hessenberg_reduce(H, Z);
-        const bool ok = francis_qr(H, Z, wr, wi, lo, hi);
+        const Matrix<N, N, T> H0 = H;
+        const Matrix<N, N, T> Z0 = Z;
+        bool                  ok = francis_qr(H, Z, wr, wi, lo, hi);
+        if (!ok) {
+            H = H0;
+            Z = Z0;
+            const size_t n = hi - lo + 1;
+            const T      norm = detail::scaled_norm2<T>(n * n, [&](size_t k) { return damp::abs(H0(lo + (k / n), lo + (k % n))); });
+            ok = francis_qr(H, Z, wr, wi, lo, hi, reduction_roundoff(norm, n));
+        }
         scale_entries(H, sigma, lo, hi + 1);
         for (size_t i = lo; sigma != 0 && i <= hi; ++i) {
             wr[i] = scale_by_pow2(wr[i], sigma);
@@ -1097,13 +1181,13 @@ struct RealSchur {
     bool                success{false}; ///< Finite A, every eigenvalue deflated, finite T
 };
 
-/** @brief V = D·Z, D = diag(2^e): a balanced Schur form's coordinates to the matrix's, column j the image of the j-th Schur vector (exact: D is powers of two). */
-template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> balanced_basis(const Matrix<N, N, T>& Z, const damp::array<int, N>& e) {
-    Matrix<N, N, T> out{};
+/** @brief D·M, D = diag(2^e), exact: a balanced Schur form's coordinates M = Z to the matrix's, or with −e the way there. */
+template<size_t N, size_t M, typename T>
+constexpr Matrix<N, M, T> scaled_rows(const Matrix<N, M, T>& X, const damp::array<int, N>& e) {
+    Matrix<N, M, T> out{};
     for (size_t i = 0; i < N; ++i) {
-        for (size_t j = 0; j < N; ++j) {
-            out(i, j) = scale_by_pow2(Z(i, j), e[i]);
+        for (size_t j = 0; j < M; ++j) {
+            out(i, j) = scale_by_pow2(X(i, j), e[i]);
         }
     }
     return out;
@@ -1122,12 +1206,12 @@ template<size_t N, typename T>
  * @see LAPACK xGEEV (balance, scale, reduce, then undo the scaling and the balance)
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr RealSchur<N, T> real_schur(const Matrix<N, N, T>& A) {
+[[nodiscard]] constexpr RealSchur<N, T> real_schur(const Matrix<N, N, T>& A, BalanceFor purpose = BalanceFor::matrix_result) {
     RealSchur<N, T> out{};
     if (!mat::all_of(A, [](T v) { return damp::isfinite(v); })) {
         return out;
     }
-    const Balancing<N> bal = permute_and_scale(A);
+    const Balancing<N> bal = permute_and_scale(A, purpose);
     Matrix<N, N, T>    H{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
@@ -1407,17 +1491,18 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  * eigenvalue of a triangular A, a cascade, or an appended integrator is the diagonal entry itself,
  * exactly. The others are accurate relative to the norm of the balanced A, not to its largest
  * entry, so a state in metres next to one in counts does not cost the small eigenvalues their
- * digits; the overall scale of A, anywhere in the floating-point range, costs nothing either.
+ * digits, nor does a companion matrix of slow poles, whose last entries are tiny; the overall scale of A, anywhere in the floating-point range, costs nothing either.
  * `success` is false for a NaN or ±Inf entry, an eigenvalue past the largest finite number, or a
  * QR iteration that ran out of steps.
  *
  * `schur_vectors` holds nested invariant subspaces of A, the eigenvectors when A is symmetric;
- * it does not hold the eigenvectors of a general A. For a real eigenvalue λ, those span
+ * it does not hold the eigenvectors of a general A, and it is less accurate than the eigenvalues
+ * where A holds entries that are only roundoff (`EigenResult`). For a real eigenvalue λ, those span
  * `mat::null_space(A - lambda * I)`. For a symmetric A, `symmetric_eigen()` is more accurate.
  *
  * @code
  * constexpr Matrix A{{0.0, 1.0}, {-1.0, 0.0}};
- * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: +i and −i, the positive imaginary part first
+ * constexpr auto   ev = mat::eigenvalues(A); // ev.values: +i and −i, the positive imaginary part first
  * @endcode
  *
  * @note Compare with MATLAB®'s eig(A). Its [U, T] = schur(A) returns an orthogonal U and the
@@ -1431,15 +1516,18 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  *
  * @par Algorithm
  * A 1×1 A is its own eigenvalue. A larger A is balanced (a permutation that isolates the
- * eigenvalues it exposes, then a diagonal similarity by powers of two), brought to a safe scale,
+ * eigenvalues it exposes, then a diagonal similarity by powers of two, whatever its condition: an
+ * eigenvalue needs no mapping back), brought to a safe scale,
  * reduced to Hessenberg form, and run through Francis double-shift QR; a 2×2 block deflates at once
  * through the cancellation-free quadratic. A subdiagonal entry deflates by the local Ahues–Tisseur
- * criterion, so no tolerance is taken. The Schur vectors are the real Schur basis Z of the balanced
- * matrix mapped back, x = D·x_b, and normalized to unit columns.
+ * criterion, so no tolerance is taken. Where that runs out of steps, as it can on a matrix with
+ * several Jordan blocks at one eigenvalue, a second pass from the Hessenberg form also deflates an
+ * entry within the roundoff of the reduction, n²·ε‖A‖. The Schur vectors are the real Schur basis Z
+ * of the balanced matrix mapped back, x = D·x_b, and normalized to unit columns.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real Schur form: real A only
-constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
+constexpr EigenResult<N, T> eigenvalues(const Matrix<N, N, T>& A) {
     using Cplx = damp::complex<T>;
     EigenResult<N, T> result;
 
@@ -1456,7 +1544,7 @@ constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
     } else {
         // N == 2 deflates immediately through the stable 2×2 branch of
         // francis_qr (its bulge chase is compiled only for N ≥ 3).
-        const auto rs = detail::real_schur(A);
+        const auto rs = detail::real_schur(A, detail::BalanceFor::balanced_units);
         result.success = rs.success;
 
         for (size_t i = 0; i < N; ++i) {
@@ -1529,10 +1617,10 @@ template<typename T>
     const T twice = T{2} * mag;
     const T zeta_sign = (gap < T{0}) ? T{-1} : T{1};
     if (damp::abs(gap) <= twice) {
-        const T z = damp::abs(gap) / twice;
+        const T z = opaque_value(damp::abs(gap) / twice);
         return zeta_sign / (z + damp::sqrt(T{1} + (z * z)));
     }
-    const T u = twice / gap; // 1/ζ, signed
+    const T u = opaque_value(twice / gap); // 1/ζ, signed
     return u / (T{1} + damp::sqrt(T{1} + (u * u)));
 }
 
@@ -1670,7 +1758,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
  * Real eigenvalues in ascending order and a unitary V with A = V·diag(λ)·Vᴴ: the principal axes of
  * a covariance, the modes of a Gramian. Repeated eigenvalues keep an orthonormal basis. A positive
  * definite matrix in mixed units keeps the digits and the sign of its small eigenvalues, which
- * `compute_eigenvalues()` loses below ε‖A‖.
+ * `eigenvalues()` loses below ε‖A‖.
  *
  * Reads only the lower triangle and assumes the upper mirrors it, as `cholesky()` and `ldlt()` do;
  * `mat::is_symmetric_or_hermitian` tells whether it does.

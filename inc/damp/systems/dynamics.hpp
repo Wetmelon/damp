@@ -7,7 +7,7 @@
 
 /**
  * @file dynamics.hpp
- * @brief Marks a nonlinear model as discrete with `DiscreteModel`, and says how the filters and designs step and differentiate a continuous one.
+ * @brief Marks equations that are discrete already, x⁺ = f(x, u), with `DiscreteModel`, and steps and differentiates continuous ones.
  *
  * A continuous `Dynamics` model is stepped over a sample time by one classical RK4 step with the
  * input held, in the extended and unscented Kalman filters, and differentiated by `design::linearize`
@@ -188,7 +188,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename H>
 
 /** @brief The innovation of a reading, y less ŷ: the Measurement's residual(y, y_hat) when it has one (ResidualMeasurement), else y − ŷ. */
 template<size_t NY, typename T, typename H>
-[[nodiscard]] constexpr ColVec<NY, T> measurement_residual(const H& h, const ColVec<NY, T>& y, const ColVec<NY, T>& y_hat) {
+constexpr ColVec<NY, T> measurement_residual(const H& h, const ColVec<NY, T>& y, const ColVec<NY, T>& y_hat) {
     if constexpr (ResidualMeasurement<H, NY, T>) {
         return h.residual(y, y_hat);
     } else {
@@ -245,7 +245,7 @@ constexpr Matrix<NX, NX, T> rk4_transition(const Matrix<NX, NX, T>& A, T Ts) {
  * constexpr auto f = [](const ColVec<2, float>& x, const ColVec<1, float>& u) {
  *     return ColVec{x[0] + (kTs * x[1]), (0.98F * x[1]) + (0.02F * u[0])};
  * };
- * static constinit ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0};
+ * static constinit ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
  * @endcode
  *
  * @tparam F The step xₖ₊₁ = f(xₖ, uₖ): a struct with a call operator, or a lambda's type.
@@ -261,7 +261,7 @@ struct DiscreteModel {
     T Ts{};    ///< The period of one step [s], > 0
 
     /** @brief Returns the state one step on, f(x, u). */
-    [[nodiscard]] constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const { return model(x, u); }
+    constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const { return model(x, u); }
 
     /** @brief Returns the model's own Jacobians of the step, A = ∂f/∂x and B = ∂f/∂u. */
     [[nodiscard]] constexpr DynamicsJacobian<NX, NU, T> jacobian(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const

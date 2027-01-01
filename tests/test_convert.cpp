@@ -127,11 +127,11 @@ static_assert(design::KalmanNoise<1, 1, double>{.Q = Matrix<1, 1, double>{0.25},
 static_assert([] {
     constexpr Matrix<2, 2> A{{2.0, 0.5}, {0.5, 1.0}};
     const auto             near = [](float a, double b) { return damp::abs(static_cast<double>(a) - b) < 1e-6; };
-    const auto             eig = mat::compute_eigenvalues(A);
+    const auto             eig = mat::eigenvalues(A);
     const auto             svd = mat::svd(A);
     const auto             values = mat::singular_values(A);
     const auto             ldlt = mat::ldlt(A);
-    const auto             qr = mat::qr_decompose(A);
+    const auto             qr = mat::qr(A);
     const auto             full = mat::full_qr(A);
     const auto             kernel = mat::null_space(Matrix<1, 2>{{1.0, 0.0}});
     return eig.as<float>().success && near(eig.as<float>().values[0].real(), eig.values[0].real()) && svd.as<float>().success && near(svd.as<float>().singular_U(0, 0), svd.singular_U(0, 0))
@@ -139,7 +139,7 @@ static_assert([] {
         && near(qr.as<float>().R(0, 1), qr.R(0, 1)) && near(full.as<float>().Q(1, 0), full.Q(1, 0)) && kernel->as<float>().dim == 1;
 }());
 // A const U converts to its unqualified type, as the results a runtime of a const scalar reads.
-static_assert(damp::is_same_v<decltype(design::FirResult<4, double>{}.as<const float>()), design::FirResult<4, float>>);
+static_assert(damp::is_same_v<decltype(design::FIRResult<4, double>{}.as<const float>()), design::FIRResult<4, float>>);
 // A struct whose scalar is not T converts on its own scalar: a repetitive law on a complex signal.
 static_assert(design::RepetitiveGains<damp::complex<double>, 1>{.gain = 0.5, .q_side = {0.25}}.as<damp::complex<float>>().q_side[0] == 0.25f);
 

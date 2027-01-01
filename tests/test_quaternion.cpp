@@ -214,6 +214,7 @@ TEST_SUITE("Quaternion") {
         const Vec3d rv = q->log();
         CHECK(rv[2] == doctest::Approx(1e-9));
         const auto [axis, angle] = q->to_axis_angle();
+        static_assert(Quaternion<double>{1.0, 0.0, 0.0, 0.0}.to_axis_angle().axis[0] == 1.0 && Quaternion<double>{1.0, 0.0, 0.0, 0.0}.to_axis_angle().angle == 0.0);
         CHECK(axis[2] == doctest::Approx(1.0));
         CHECK(angle == doctest::Approx(1e-9));
     }

@@ -19,9 +19,8 @@
  * | `dense<Res, T>` | `Law<kRes, T>::Dense`: the runtime on dense members |
  * | `tunable<Res, T>` | `Law<kRes, T>::Tunable`'s base: the design's structure, its values members |
  * | `constant<Res, T>` | `Law<kRes, T>`'s base: the design's structure, its values constants of the type |
- * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (an ADRC's ESO, a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
+ * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
  * | `extras<Res, T>` | optional: names the Law and its ::Tunable have beside the runtime's (an observer's `Recursive`) |
- * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MPC on the measured state, an MHE) |
  *
  * A family whose gains are scalars in one set (the SISO laws) derives from gain_set_family and gives
  * two members in place of the first three: `runtime<Res, T, Gains>`, the runtime on a gain store, and `gain_set<Res, T>()`, the checked set on the design's structure. Its
@@ -93,6 +92,10 @@ template<const auto& Res, typename T>
     return Res;
 }
 
+/** @brief The result alone of a design with a Require, without the margins it met, which no Law reads. */
+template<const auto& Res>
+inline constexpr design_t<Res> result_alone = Res;
+
 /**
  * @brief A `constexpr` one: by the name that holds its type and its numbers (named), which no other
  *        file's kRes has
@@ -103,12 +106,12 @@ template<const auto& Res, typename T>
 template<const auto& Res, typename T>
     requires(law_design<Res, T> && constant_design<Res>)
 [[nodiscard]] consteval const auto& law_named() {
-    return named<Res>();
+    if constexpr (damp::is_same_v<design_t<Res>, damp::remove_cvref_t<decltype(Res)>>) {
+        return named<Res>();
+    } else {
+        return named<result_alone<Res>>();
+    }
 }
-
-/** @brief A design whose data stay members on every spelling (law_family's `members`): its Law is its ::Tunable. */
-template<const auto& Res>
-concept member_law_design = requires { requires law_family_of<Res>::template members<Res>; };
 
 /** @brief The design of the @p I-th law that @p Res's runtime holds, named: what that law's own family reads. */
 template<const auto& Res, size_t I>
@@ -123,7 +126,7 @@ enum class Storage : uint8_t {
     constants, ///< Constants of the type, in flash and folded into the tick (Law<kRes, T>)
 };
 
-/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type (a member_law_design's members on either). */
+/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type. */
 template<const auto& Res, typename T, Storage Where>
 struct law_runtime {
     using type = law_family_of<Res>::template tunable<Res, T>; ///< `Law<kRes, T>::Tunable`'s base
@@ -131,7 +134,7 @@ struct law_runtime {
 
 /** @brief The same, on constants: `Law<kRes, T>`'s base. */
 template<const auto& Res, typename T>
-    requires(!gain_set_design<Res> && !member_law_design<Res>)
+    requires(!gain_set_design<Res>)
 struct law_runtime<Res, T, Storage::constants> {
     using type = law_family_of<Res>::template constant<Res, T>; ///< `Law<kRes, T>`'s base
 };
@@ -227,8 +230,9 @@ consteval void law_parts_run();
 
 /**
  * @brief Whether the `constexpr` design @p Res a Law is declared with runs: it succeeded, at a
- *        positive T_s where it has one, its gains are in their domain in the runtime's scalar and
- *        its limits are boxes. Anything else does not compile, and the error says which.
+ *        positive T_s where it has one, its gains are in their domain in the runtime's scalar, an
+ *        MPC's QP factors in it, and its limits are boxes. Anything else does not compile, and the
+ *        error says which.
  */
 template<const auto& Res, typename T>
 [[nodiscard]] consteval bool law_runs() {
@@ -237,6 +241,9 @@ template<const auto& Res, typename T>
         static_assert(ConstantGainSet<Res, T>::ok,
                       "Law<kRes, T>: a gain of the design is outside its domain in the runtime's scalar, "
                       "or a coefficient the tick reads overflows at its Ts.");
+    }
+    if constexpr (requires { requires law_family_of<Res>::refused_by_scalar; }) {
+        static_assert(converted_design_runs<Res, T>());
     }
     if constexpr (requires { Res.limits.valid(); }) {
         static_assert(Res.limits.valid(),

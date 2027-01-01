@@ -10,7 +10,6 @@
 #include <numbers>
 #include <type_traits>
 
-#include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqr.hpp"
@@ -24,13 +23,13 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/estimation/eso.hpp"
-#include "damp/estimation/excitation/chirp.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/filters/biquad.hpp"
 #include "damp/filters/first_order_section.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/filters/lowpass.hpp"
+#include "damp/identification/excitation/chirp.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -46,19 +45,18 @@ constexpr double kTs = 1e-3;
 
 // Double designs, deployed in float below with no .as<float>().
 constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs);
-constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs);
-constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 1.0}, kTs);
+constexpr auto kEso = design::eso<2>({.bandwidth = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = 1.0}, kTs);
 constexpr auto kStsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 10.0}, kTs);
 constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.5}, kTs, design::InputDelay<8>{0.005});
-constexpr auto kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 6.0}, kTs);
-constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
+constexpr auto kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .frequency = 50.0, .bandwidth = 6.0}, kTs);
+constexpr auto kLead = design::lead({.phase_boost = 35.0, .crossover = 20.0}, kTs);
 constexpr auto kEsc = design::esc({.dither_amplitude = 0.1, .dither_omega = 2.0 * std::numbers::pi * 50.0, .gain = 20.0}, kTs);
-constexpr auto kRep = design::repetitive({.w0 = 2.0 * std::numbers::pi * 50.0}, kTs);
+constexpr auto kRep = design::repetitive({.frequency = 50.0}, kTs);
 constexpr auto kLowPass = design::lowpass<2>({.cutoff = 50.0}, kTs);
 constexpr auto kNotch = design::notch({.center = 50.0, .Q = 2.0}, kTs);
 constexpr auto kHighPass = design::highpass_1st({.cutoff = 5.0}, kTs);
-constexpr auto kChirp = design::chirp(design::ChirpSpec<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration = 1.0}, kTs);
+constexpr auto kChirp = design::chirp(design::ChirpSpec<double>{.amplitude = 1.0, .start_frequency = 1.0, .end_frequency = 10.0, .duration = 1.0}, kTs);
 constexpr auto kObserver = design::observer(
     StateSpace{
         .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
@@ -70,7 +68,6 @@ constexpr auto kObserver = design::observer(
 );
 
 static constinit PIDController<float>                                               pid = kPid;
-static constinit ADRCController<2, float>                                           adrc = kAdrc;
 static constinit ESO<2, float>                                                      eso = kEso;
 static constinit SMCController<float>                                               smc = kSmc;
 static constinit STSMCController<float>                                             stsmc = kStsmc;
@@ -98,7 +95,6 @@ TEST_SUITE("assign from design") {
         static_assert(std::is_same_v<std::remove_const_t<decltype(chirp_d)>, Chirp<double>>);
         CHECK(static_cast<double>(chirp.step(0.25f)) == doctest::Approx(chirp_d.step(0.25)).epsilon(1e-5));
         CHECK(eso.valid());
-        (void)adrc;
         (void)smc;
         (void)stsmc;
         CHECK(smith.valid());
@@ -110,7 +106,6 @@ TEST_SUITE("assign from design") {
 
     TEST_CASE("the runtime type deduces from the result's scalar") {
         PIDController             pd{kPid};
-        ADRCController            ad{kAdrc};
         ESO                       es{kEso};
         SMCController             sd{kSmc};
         STSMCController           td{kStsmc};
@@ -123,7 +118,6 @@ TEST_SUITE("assign from design") {
         FirstOrderSection         hp{kHighPass};
         FixedGainObserver         ob{kObserver};
         static_assert(std::is_same_v<decltype(pd), PIDController<double>>);
-        static_assert(std::is_same_v<decltype(ad), ADRCController<2, double>>);
         static_assert(std::is_same_v<decltype(es), ESO<2, double>>);
         static_assert(std::is_same_v<decltype(sd), SMCController<double>>);
         static_assert(std::is_same_v<decltype(td), STSMCController<double>>);

@@ -102,6 +102,19 @@ enum class EulerOrder {
     XZY, ///< X, then Z′, then Y″: R = Rx Rz Ry.
 };
 
+/**
+ * @brief Holds a rotation as its unit axis and its angle, as `Quaternion::to_axis_angle` returns it.
+ *
+ * `const auto [axis, angle] = q.to_axis_angle();` reads both. By default it is no rotation.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = float>
+struct [[nodiscard]] AxisAngle {
+    Vec3<T> axis{T{1}, T{0}, T{0}}; ///< Unit axis
+    T       angle{};                ///< Angle about it [rad]
+};
+
 // Forward declarations
 template<typename T>
 struct Quaternion;
@@ -353,7 +366,7 @@ struct Euler {
         constexpr size_t k = axes[2];
         constexpr T      s = ((j == (i + 1) % 3) ? T{1} : T{-1}); // cyclic order
 
-        const T cos2 = damp::hypot(R(j, k), R(k, k));
+        const T cos2 = detail::plain_hypot(R(j, k), R(k, k));
         const T a2 = damp::atan2(s * R(i, k), cos2);
         const T a3 = (cos2 > damp::eps<T>()) ? damp::atan2(-s * R(i, j), R(i, i)) : T{0};
         const auto [s3, c3] = damp::sincos(a3);
@@ -686,7 +699,7 @@ struct Quaternion : public Matrix<4, 1, T> {
      * axis and angle); only an exactly zero vector part defaults the axis to
      * @f$ (1,0,0) @f$ with angle 0.
      */
-    [[nodiscard]] constexpr damp::pair<Vec3<T>, T> to_axis_angle() const {
+    constexpr AxisAngle<T> to_axis_angle() const {
         // q and -q are the same rotation; canonicalize to w ≥ 0 so angle ∈ [0, π].
         T qw = w();
         T qx = x();
@@ -700,7 +713,7 @@ struct Quaternion : public Matrix<4, 1, T> {
         }
         T v2 = (qx * qx) + (qy * qy) + (qz * qz);
         if (v2 <= T{0}) {
-            return {Vec3<T>{T{1}, T{0}, T{0}}, T{0}};
+            return {};
         }
         T vnorm = damp::sqrt(v2);
         T angle = T{2} * damp::atan2(vnorm, qw);

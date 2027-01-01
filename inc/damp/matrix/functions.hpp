@@ -41,7 +41,7 @@
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/eigen.hpp" // sqrt() uses the real Schur form
 #include "damp/matrix/matrix_traits.hpp"
-#include "damp/matrix/solve.hpp" // expm() and log() use mat::solve
+#include "damp/matrix/solve.hpp" // expm() uses lu_solve, log() solve
 #include "damp/matrix/svd.hpp"   // two_norm() and rank() use the SVD
 
 namespace damp {
@@ -143,7 +143,7 @@ namespace detail {
  *
  * On return @p M holds U in its leading block and @p b holds L⁻¹Pb, so U x = b solves M x = b.
  * Returns det = sign(P)·Π uᵢᵢ, or 0 when a pivot column is exactly zero. Unlike
- * lu_decomposition() there is no cancellation floor: an ill-conditioned but nonsingular
+ * lu() there is no cancellation floor: an ill-conditioned but nonsingular
  * matrix keeps its (small) determinant.
  */
 template<typename T, size_t K>
@@ -556,7 +556,7 @@ template<typename T, size_t N>
     }
     const Matrix<N, N, T> U = B * odd;
     const Matrix<N, N, T> V = even;
-    return solve(V - U, V + U);
+    return lu_solve(V - U, V + U);
 }
 
 template<typename T, size_t N>
@@ -584,7 +584,7 @@ template<typename T, size_t N>
     const Matrix<N, N, T> U = B * (U2 + (B6 * b7) + (B4 * b5) + (B2 * b3) + (ident * b1));
     const Matrix<N, N, T> V2 = B6 * ((B6 * b12) + (B4 * b10) + (B2 * b8));
     const Matrix<N, N, T> V = V2 + (B6 * b6) + (B4 * b4) + (B2 * b2) + (ident * b0);
-    return solve(V - U, V + U);
+    return lu_solve(V - U, V + U);
 }
 
 template<typename T, size_t N>
@@ -701,14 +701,16 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
  * @f]
  * For the linear ODE @f$ \dot x = A x @f$, the solution is @f$ x(t) = \exp(A t)\, x(0) @f$, so
  * `expm(A * t)` is the state transition over a time t. To sample a plant, call
- * `discretize(sys, kTs)` instead: it forms the input matrix with the exponential, and checks the
- * model. Returns damp::nullopt for a NaN or ±Inf entry, a column sum past the floating-point range,
+ * `discretize(sys, kTs)` instead: it forms the input matrix with the exponential, checks the
+ * model, and keeps the digits of an entry far below the others, where the error here is relative to
+ * the largest of the balanced matrix. Returns damp::nullopt for a NaN or ±Inf entry, a column sum past the floating-point range,
  * or a failed Padé solve.
  *
  * @note Compare with MATLAB®'s expm(A).
  * @see "A New Scaling and Squaring Algorithm for the Matrix Exponential" (Al-Mohy & Higham, 2009),
  *      SIAM J. Matrix Anal. Appl.
  * @see "Functions of Matrices" (Higham, 2008), §10.3
+ * @see "On matrix balancing and eigenvector computation" (James, Langou & Lowery, 2014), §4
  *
  * @tparam T Element type
  * @tparam N Matrix dimension
@@ -716,12 +718,18 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
  * @return exp(A), or damp::nullopt if the input is non-finite or the Padé solve fails
  *
  * @par Algorithm
- * Al-Mohy and Higham's scaling and squaring: a Padé degree m ∈ {3, 5, 7, 9, 13} and a
- * power-of-two scale s are chosen from the norms @f$ \|A^k\|_1^{1/k} @f$, then
+ * An A that is not triangular is balanced first, an exact diagonal similarity by powers of two,
+ * @f$ \exp(A) = D \exp(D^{-1} A D) D^{-1} @f$, as in `log()`, so entries far apart in size, such as
+ * @f$ \omega^2 @f$ beside 1 in a companion form, cost no digits. D is kept only where it lowers the
+ * error bound, and an exact zero stays one through it.
+ *
+ * Then Al-Mohy and Higham's scaling and squaring: a Padé degree m ∈ {3, 5, 7, 9, 13} and a
+ * power-of-two scale s are chosen from the norms @f$ \|A^k\|_1^{1/k} @f$, and
  * @f$ \exp(A) = \left(r_m(A/2^s)\right)^{2^s} @f$. The Padé step solves
- * @f$ (V-U) R = V+U @f$ with `mat::solve`, with no explicit inverse. A triangular argument
- * rewrites its diagonal from the scalar exponential while squaring, so a huge off-diagonal does
- * not erase a small diagonal.
+ * @f$ (V-U) R = V+U @f$ by LU, with no explicit inverse. `mat::solve` would take Cholesky where
+ * V − U is symmetric to a few ε, as it is for a small A, and Cholesky reads one triangle: the
+ * entries of A of that size would be lost. A triangular argument rewrites its diagonal from the
+ * scalar exponential while squaring, so a huge off-diagonal does not erase a small diagonal.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> expm(const Matrix<N, N, T>& A) {
@@ -735,16 +743,27 @@ template<typename T, size_t N>
         return detail::expm_diagonal(A);
     }
 
-    const detail::ExpmScale               scale = detail::expm_scale(A);
-    const Matrix<N, N, T>                 scaled = detail::expm_div_pow2(A, scale.s);
+    // exp(A) = D·exp(D⁻¹AD)·D⁻¹, exact by powers of two: entries far apart in size, as ω² beside 1, cost
+    // the Padé solve and the squaring digits. A triangular A loses none, and is left as it is.
+    damp::array<int, N> e{};
+    if (tri == detail::ExpmTriangle::none) {
+        e = detail::balance_exponents(A);
+    }
+    const Matrix<N, N, T> Ab = detail::balanced(A, e);
+
+    const detail::ExpmScale               scale = detail::expm_scale(Ab);
+    const Matrix<N, N, T>                 scaled = detail::expm_div_pow2(Ab, scale.s);
     const damp::optional<Matrix<N, N, T>> R = detail::expm_pade(scaled, scale.degree);
     if (!R) {
         return damp::nullopt;
     }
-    if (tri == detail::ExpmTriangle::none) {
-        return detail::expm_square(R.value(), scale.s);
+    if (tri != detail::ExpmTriangle::none) {
+        return detail::expm_square_triangular(R.value(), Ab, scale.s, tri);
     }
-    return detail::expm_square_triangular(R.value(), A, scale.s, tri);
+    for (int& exponent : e) {
+        exponent = -exponent;
+    }
+    return detail::balanced(detail::expm_square(R.value(), scale.s), e);
 }
 
 namespace detail {
@@ -1005,7 +1024,7 @@ template<typename T, size_t N>
  *
  * @par Algorithm
  * A real Schur form @f$ D^{-1} A D = Z T Z^\top @f$ of the balanced matrix (balancing, Hessenberg
- * reduction, and Francis double-shift QR, as in `compute_eigenvalues`, with the permutation folded
+ * reduction, and Francis double-shift QR, as in `eigenvalues`, with the permutation folded
  * into Z) reduces the problem to the quasi-triangular T, and @f$ \sqrt{A} = D \sqrt{D^{-1} A D}\, D^{-1} @f$.
  * Each 1×1 or 2×2 diagonal block of T has a closed-form root, and each off-diagonal block of R
  * solves a Sylvester equation of at most 4 unknowns,
@@ -1080,13 +1099,7 @@ template<typename T, size_t N>
     if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
         return damp::nullopt;
     }
-    Matrix<N, N, scalar_type_t<T>> mag{};
-    for (size_t i = 0; i < N; ++i) {
-        for (size_t j = 0; j < N; ++j) {
-            mag(i, j) = damp::abs(A(i, j));
-        }
-    }
-    auto   e = detail::balance_exponents(mag);
+    auto   e = detail::balance_exponents(A);
     Matrix I = Matrix<N, N, T>::identity();
     Matrix A_scaled = detail::balanced(A, e);
     size_t s = 0;
@@ -1287,12 +1300,16 @@ struct TrigPair {
  * odd(2X) = 2·odd(X)·even(X), even(2X) = 2·even(X)² − I, identities shared by both pairs. A small
  * A takes s = 0 and its series, so sinh(A) ≈ A keeps its relative accuracy; the difference
  * (exp(A) − exp(−A))/2 cancels to eps/‖A‖. The odd part is skipped when @p with_odd is false.
+ * A is balanced first (exact, powers of two), so s, and the digits the doubling loses with it, does
+ * not depend on the units of each state.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr TrigPair<T, N> trig_pair(const Matrix<N, N, T>& A, T sigma, bool with_odd) {
+    damp::array<int, N>   e = balance_exponents(A);
+    const Matrix<N, N, T> Ab = balanced(A, e);
     const Matrix<N, N, T> I = Matrix<N, N, T>::identity();
-    const size_t          s = trig_scale_exponent(A);
-    const Matrix<N, N, T> X = expm_div_pow2(A, s); // halve A itself: a scalar 2⁻ˢ is subnormal past s = 126 (float) and FTZ zeroes it
+    const size_t          s = trig_scale_exponent(Ab);
+    const Matrix<N, N, T> X = expm_div_pow2(Ab, s); // halve A itself: a scalar 2⁻ˢ is subnormal past s = 126 (float) and FTZ zeroes it
     const Matrix<N, N, T> X2 = X * X;
 
     TrigPair<T, N>  out{X, I};
@@ -1319,7 +1336,10 @@ template<typename T, size_t N>
         }
         out.even = (out.even * out.even * T{2}) - I;
     }
-    return out;
+    for (int& exponent : e) {
+        exponent = -exponent;
+    }
+    return {.odd = balanced(out.odd, e), .even = balanced(out.even, e)}; // f(A) = D·f(D⁻¹AD)·D⁻¹
 }
 
 /**

@@ -109,4 +109,13 @@ TEST_SUITE("Actuator") {
         const auto           fservos = servos.as<float>();
         CHECK(static_cast<double>(fservos.axis(0).turns_per_unit) == doctest::Approx(axis.turns_per_unit));
     }
+
+    TEST_CASE("ConstantInertiaFeedforward ticks in a constant expression") {
+        static_assert([] {
+            ConstantInertiaFeedforward<1, double> ff{};
+            ff.inertia = {0.5};
+            ff.gravity = {1.0};
+            return ff(0, TrajectoryState<double>{0.0, 0.0, 4.0, 0.0}) == 3.0;
+        }());
+    }
 }

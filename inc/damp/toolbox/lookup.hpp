@@ -12,13 +12,13 @@
  * A table maps a reading to a value where a straight line (`AffineCal`) does not fit:
  * a sensor's curve, a gain schedule, a fan, efficiency, or torque-speed curve, or a
  * motor's (id, iq) map. Which table for which data:
- * - one input: `Lut1D`, linear between breakpoints by default, `Interpolation::Cubic` for
+ * - one input: `LUT1D`, linear between breakpoints by default, `Interpolation::Cubic` for
  *   a curve with a continuous slope, or `nearest` for a value per band;
- * - two inputs: `Lut2D`, bilinear, or `SplineSurface` for a surface with a continuous
+ * - two inputs: `LUT2D`, bilinear, or `SplineSurface` for a surface with a continuous
  *   slope;
- * - three inputs: `Lut3D`, trilinear;
+ * - three inputs: `LUT3D`, trilinear;
  * - a table that learns its values from measurements as it runs, such as a feedforward
- *   map that a law's error corrects: `AdaptiveLut1D` and `AdaptiveLut2D`.
+ *   map that a law's error corrects: `AdaptiveLUT1D` and `AdaptiveLut2D`.
  *
  * Breakpoints increase strictly. A query past the ends holds the end value by default
  * (`Extrapolation::Clamp`), or continues the end segment's slope
@@ -27,7 +27,7 @@
  * @par Example
  * @code
  * // A gain schedule: a law's gain against speed [rad/s], smooth between the points
- * constexpr Lut1D<4, float> kp_of_speed{{0.0f, 100.0f, 300.0f, 600.0f},
+ * constexpr LUT1D<4, float> kp_of_speed{{0.0f, 100.0f, 300.0f, 600.0f},
  *                                       {2.0f, 1.6f, 1.1f, 0.8f},
  *                                       Extrapolation::Clamp,
  *                                       Interpolation::Cubic};
@@ -43,25 +43,26 @@
  */
 
 
-#include "damp/backend.hpp"         // damp::clamp, damp::min, damp::max
+#include "damp/backend.hpp" // damp::clamp, damp::min, damp::max
+#include "damp/detail/segment.hpp"
 #include "damp/matrix/matrix.hpp"   // Matrix, ColVec
 #include "damp/toolbox/scaling.hpp" // lerp, inverse_lerp
 
 namespace damp {
 
-/** @brief Selects what a @ref Lut1D, @ref Lut2D, or @ref Lut3D query beyond its breakpoints returns. */
+/** @brief Selects what a @ref LUT1D, @ref LUT2D, or @ref LUT3D query beyond its breakpoints returns. */
 enum class Extrapolation {
     Clamp, ///< Hold the nearest endpoint value.
     Linear ///< Continue the slope of the nearest end segment.
 };
 
-/** @brief Selects how @ref Lut1D interpolates between breakpoints (a 2-D table stays bilinear; @ref SplineSurface gives a C¹ grid). */
+/** @brief Selects how @ref LUT1D interpolates between breakpoints (a 2-D table stays bilinear; @ref SplineSurface gives a C¹ grid). */
 enum class Interpolation {
     Linear, ///< Piecewise-linear between breakpoints.
     Cubic,  ///< Non-uniform Catmull-Rom through the nodes (C¹, local; uses @ref catmull_1d).
 };
 
-/** @brief Selects what @ref AdaptiveLut1D and @ref AdaptiveLut2D do with a sample outside the breakpoint span. */
+/** @brief Selects what @ref AdaptiveLUT1D and @ref AdaptiveLut2D do with a sample outside the breakpoint span. */
 enum class AdaptOutOfRange {
     Ignore,      ///< Drop the sample (no cell update).
     NearestCell, ///< Update the nearest endpoint cell.
@@ -79,28 +80,10 @@ enum class AdaptOutOfRange {
 template<size_t N, typename T>
 [[nodiscard]] constexpr size_t lut_segment(const ColVec<N, T>& xs, T x) {
     static_assert(N >= 2, "lut_segment needs at least two breakpoints");
-    if (x <= xs[1]) {
-        return 0;
-    }
-    if (x >= xs[N - 2]) {
-        return N - 2;
-    }
-    size_t lo = 1;
-    size_t hi = N - 2;
-    // lo + 1 < hi: for N == 2, hi = 0 < lo, and the size_t
-    // subtraction would underflow into a phantom in-loop index (GCC -Warray-bounds).
-    while (lo + 1 < hi) {
-        const size_t mid = lo + ((hi - lo) / 2);
-        if (xs[mid] <= x) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo;
+    return detail::segment_at<N - 1>(N - 1, x, [&xs](size_t i) { return xs[i]; });
 }
 
-// catmull_1d is defined below (after Lut2D); Lut1D::Cubic calls it — declare first.
+// catmull_1d is defined below (after LUT2D); LUT1D::Cubic calls it — declare first.
 template<size_t N, typename T, typename Yf>
 [[nodiscard]] constexpr T catmull_1d(const ColVec<N, T>& xs, Yf y, T q);
 
@@ -115,7 +98,7 @@ template<size_t N, typename T, typename Yf>
  * @code
  * // NTC: resistance (kΩ) -> temperature (°C). Breakpoints must increase, so a
  * // falling curve is tabulated from low to high resistance.
- * constexpr Lut1D<3, float> ntc{{3.6f, 10.0f, 32.6f}, {50.0f, 25.0f, 0.0f}};
+ * constexpr LUT1D<3, float> ntc{{3.6f, 10.0f, 32.6f}, {50.0f, 25.0f, 0.0f}};
  * float t = ntc(measured_kohm);
  * @endcode
  *
@@ -125,8 +108,8 @@ template<size_t N, typename T, typename Yf>
  * @tparam T Scalar type (default: float)
  */
 template<size_t N, typename T = float>
-struct Lut1D {
-    static_assert(N >= 1, "Lut1D needs at least one breakpoint");
+struct LUT1D {
+    static_assert(N >= 1, "LUT1D needs at least one breakpoint");
 
     ColVec<N, T>  xs{};                          ///< Strictly increasing breakpoints.
     ColVec<N, T>  ys{};                          ///< Value at each breakpoint.
@@ -201,11 +184,11 @@ struct Lut1D {
  * (length `C`) index a grid of values @ref z (`z(r, c)`), stored as a
  * Matrix. `operator()(r, c)` bilinearly interpolates. Queries outside the
  * grid follow @ref oob per axis (clamp or linear end-segment extrapolation),
- * as @ref Lut1D and @ref Lut3D do.
+ * as @ref LUT1D and @ref LUT3D do.
  *
  * @code
  * // Efficiency map vs (speed, torque):
- * Lut2D<2, 2, float> eff{{0.0f, 1.0f}, {0.0f, 1.0f},
+ * LUT2D<2, 2, float> eff{{0.0f, 1.0f}, {0.0f, 1.0f},
  *                        {{0.80f, 0.85f}, {0.88f, 0.92f}}};
  * float e = eff(speed, torque);
  * @endcode
@@ -216,11 +199,11 @@ struct Lut1D {
  * @tparam C Number of column breakpoints (must be ≥ 1).
  * @tparam T Scalar type (default: float)
  *
- * @see Lut1D, Lut3D for the 1-D and 3-D tables with the same @ref Extrapolation policy
+ * @see LUT1D, LUT3D for the 1-D and 3-D tables with the same @ref Extrapolation policy
  */
 template<size_t R, size_t C, typename T = float>
-struct Lut2D {
-    static_assert(R >= 1 && C >= 1, "Lut2D needs at least one breakpoint per axis");
+struct LUT2D {
+    static_assert(R >= 1 && C >= 1, "LUT2D needs at least one breakpoint per axis");
 
     ColVec<R, T>    rows{};                    ///< Strictly increasing row breakpoints.
     ColVec<C, T>    cols{};                    ///< Strictly increasing column breakpoints.
@@ -255,7 +238,7 @@ struct Lut2D {
  * a dense value tensor @ref v with layout
  * @f$ v(i,j,k) \mapsto \mathrm{index}\, i\cdot(N_Y N_Z) + j\cdot N_Z + k @f$
  * (x slowest, z fastest). `operator()(x, y, z)` trilinearly interpolates using
- * the same @ref inverse_lerp / @ref lerp path as @ref Lut2D. Queries outside the
+ * the same @ref inverse_lerp / @ref lerp path as @ref LUT2D. Queries outside the
  * grid follow @ref oob per axis (clamp or linear end-segment extrapolation).
  *
  * A typical use is a three-parameter map such as the volumetric efficiency of a
@@ -271,7 +254,7 @@ struct Lut2D {
  *
  * @code
  * // η_v vs (V_g ∈ [0,1], ω rad/s, p bar) — hydraulic-shaped axes.
- * constexpr Lut3D<2, 2, 2, float> eta{
+ * constexpr LUT3D<2, 2, 2, float> eta{
  *     {0.0f, 1.0f},       // xs: V_g
  *     {0.0f, 200.0f},     // ys: ω [rad/s]
  *     {0.0f, 300.0f},     // zs: p [bar]
@@ -289,11 +272,11 @@ struct Lut2D {
  * @tparam NZ Number of z-axis breakpoints (must be ≥ 1).
  * @tparam T  Scalar type (default: float)
  *
- * @see Lut2D for the 2-D bilinear table
+ * @see LUT2D for the 2-D bilinear table
  */
 template<size_t NX, size_t NY, size_t NZ, typename T = float>
-struct Lut3D {
-    static_assert(NX >= 1 && NY >= 1 && NZ >= 1, "Lut3D needs at least one breakpoint per axis");
+struct LUT3D {
+    static_assert(NX >= 1 && NY >= 1 && NZ >= 1, "LUT3D needs at least one breakpoint per axis");
 
     ColVec<NX, T>                xs{};                      ///< Strictly increasing x breakpoints.
     ColVec<NY, T>                ys{};                      ///< Strictly increasing y breakpoints.
@@ -350,7 +333,7 @@ struct Lut3D {
  * breakpoints @p xs, at the query @p q (clamped to the breakpoint range). It uses
  * local finite-difference tangents scaled for non-uniform spacing, so the curve
  * passes through every node (C¹) with no linear solve, unlike a natural cubic spline. Two breakpoints degrade to linear; one returns the value.
- * Used by @ref Lut1D with @ref Interpolation::Cubic.
+ * Used by @ref LUT1D with @ref Interpolation::Cubic.
  *
  * @tparam N  Number of breakpoints.
  * @tparam T  Scalar type.
@@ -399,7 +382,7 @@ template<size_t N, typename T, typename Yf>
 /**
  * @brief Interpolates a smooth surface through a grid of values with a Catmull-Rom spline.
  *
- * It has the shape and query interface of @ref Lut2D (strictly increasing @ref rows
+ * It has the shape and query interface of @ref LUT2D (strictly increasing @ref rows
  * and @ref cols breakpoints, a @ref z grid, and `operator()(r, c)`), but interpolates
  * with a separable non-uniform Catmull-Rom spline instead of a bilinear one. The
  * surface is C¹ and passes through every grid point. It can stand wherever a
@@ -434,7 +417,7 @@ struct SplineSurface {
  * @brief Updates the values of a 1-D lookup table online from measurements, with the breakpoints fixed.
  *
  * Each sample `(x, measured)` updates the
- * nearest cell (@ref Lut1D::nearest_index) by one of two laws. With
+ * nearest cell (@ref LUT1D::nearest_index) by one of two laws. With
  * `forgetting == false` the cell keeps a running mean,
  * @f$ y \leftarrow y + (m-y)/n @f$ with the per-cell sample count @ref n. With
  * `forgetting == true` it forgets exponentially,
@@ -445,14 +428,14 @@ struct SplineSurface {
  * counts; a nonzero entry of @ref locked skips that cell. Out-of-range samples follow
  * @ref adapt_oob.
  *
- * A query uses the interpolant and extrapolation of @ref Lut1D through @ref table().
+ * A query uses the interpolant and extrapolation of @ref LUT1D through @ref table().
  *
  * @tparam N Number of breakpoints.
  * @tparam T Scalar type.
  */
 template<size_t N, typename T = float>
-struct AdaptiveLut1D {
-    static_assert(N >= 1, "AdaptiveLut1D needs at least one breakpoint");
+struct AdaptiveLUT1D {
+    static_assert(N >= 1, "AdaptiveLUT1D needs at least one breakpoint");
 
     ColVec<N, T>    xs{};                               ///< Strictly increasing breakpoints (fixed).
     ColVec<N, T>    ys{};                               ///< Adapted value at each breakpoint.
@@ -467,8 +450,8 @@ struct AdaptiveLut1D {
     bool            enabled{true};                      ///< False freezes the adaptation.
 
     /** @brief Builds an adaptive table from a static one, keeping its values for @ref reset. */
-    [[nodiscard]] static constexpr AdaptiveLut1D from_lut(const Lut1D<N, T>& lut) {
-        return AdaptiveLut1D{
+    [[nodiscard]] static constexpr AdaptiveLUT1D from_lut(const LUT1D<N, T>& lut) {
+        return AdaptiveLUT1D{
             .xs = lut.xs,
             .ys = lut.ys,
             .ys_init = lut.ys,
@@ -477,9 +460,9 @@ struct AdaptiveLut1D {
         };
     }
 
-    /** @brief Returns the current table as a Lut1D. */
-    [[nodiscard]] constexpr Lut1D<N, T> table() const {
-        return Lut1D<N, T>{.xs = xs, .ys = ys, .oob = oob, .interp = interp};
+    /** @brief Returns the current table as a LUT1D. */
+    [[nodiscard]] constexpr LUT1D<N, T> table() const {
+        return LUT1D<N, T>{.xs = xs, .ys = ys, .oob = oob, .interp = interp};
     }
 
     /** @brief Returns the value interpolated from the current table at @p x. */
@@ -506,7 +489,7 @@ struct AdaptiveLut1D {
         if ((x < xs[0] || x > xs[N - 1]) && adapt_oob == AdaptOutOfRange::Ignore) {
             return;
         }
-        const size_t i = Lut1D<N, T>{.xs = xs, .ys = ys}.nearest_index(x);
+        const size_t i = LUT1D<N, T>{.xs = xs, .ys = ys}.nearest_index(x);
         if (is_locked(i)) {
             return;
         }
@@ -524,7 +507,7 @@ struct AdaptiveLut1D {
  * @brief Updates the values of a 2-D lookup table online from measurements, with the grid fixed.
  *
  * Each sample updates the nearest grid node, with the adaptation laws and settings of
- * @ref AdaptiveLut1D. A query is bilinear through @ref table().
+ * @ref AdaptiveLUT1D. A query is bilinear through @ref table().
  *
  * @tparam R Number of row breakpoints.
  * @tparam C Number of column breakpoints.
@@ -547,7 +530,7 @@ struct AdaptiveLut2D {
     bool            enabled{true};                      ///< False freezes the adaptation.
 
     /** @brief Builds an adaptive table from a static one, keeping its values for @ref reset. */
-    [[nodiscard]] static constexpr AdaptiveLut2D from_lut(const Lut2D<R, C, T>& lut) {
+    [[nodiscard]] static constexpr AdaptiveLut2D from_lut(const LUT2D<R, C, T>& lut) {
         return AdaptiveLut2D{
             .rows = lut.rows,
             .cols = lut.cols,
@@ -557,9 +540,9 @@ struct AdaptiveLut2D {
         };
     }
 
-    /** @brief Returns the current table as a Lut2D. */
-    [[nodiscard]] constexpr Lut2D<R, C, T> table() const {
-        return Lut2D<R, C, T>{.rows = rows, .cols = cols, .z = z, .oob = oob};
+    /** @brief Returns the current table as a LUT2D. */
+    [[nodiscard]] constexpr LUT2D<R, C, T> table() const {
+        return LUT2D<R, C, T>{.rows = rows, .cols = cols, .z = z, .oob = oob};
     }
 
     /** @brief Returns the value interpolated from the current table at (@p r, @p c). */
@@ -587,8 +570,8 @@ struct AdaptiveLut2D {
             && adapt_oob == AdaptOutOfRange::Ignore) {
             return;
         }
-        const size_t i = Lut1D<R, T>{.xs = rows, .ys = ColVec<R, T>{}}.nearest_index(r);
-        const size_t j = Lut1D<C, T>{.xs = cols, .ys = ColVec<C, T>{}}.nearest_index(c);
+        const size_t i = LUT1D<R, T>{.xs = rows, .ys = ColVec<R, T>{}}.nearest_index(r);
+        const size_t j = LUT1D<C, T>{.xs = cols, .ys = ColVec<C, T>{}}.nearest_index(c);
         if (is_locked(i, j)) {
             return;
         }

@@ -256,7 +256,7 @@ TEST_SUITE("ZPK first-class LTI") {
             .C = Matrix{{1.0, 0.0}},
             .D = Matrix{{0.0}},
         };
-        auto tf = ss2tf(sys);
+        auto tf = to_transfer_function(sys);
         CHECK(tf.den[0] == doctest::Approx(1.0));
         CHECK(tf.den[1] == doctest::Approx(1.0));
         CHECK(tf.den[2] == doctest::Approx(0.0).epsilon(1e-10));

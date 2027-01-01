@@ -152,6 +152,7 @@ TEST_SUITE("cholesky") {
         // x(1) = 5.5/3 ≈ 1.8333 (since U(2,1) = 0)
         // x(0) = 7/2 = 3.5 (since U(1,0) = 0, U(2,0) = 0)
         auto x = backward_substitute_transpose(U, b);
+        static_assert(mat::backward_substitute_transpose(Matrix{{2.0, 0.0}, {1.0, 4.0}}, ColVec{5.0, 8.0}) == ColVec{1.5, 2.0}); // Lᵀx = b: x₁ = 8/4, x₀ = (5 − 2)/2
 
         CHECK(x(0) == doctest::Approx(3.5));
         CHECK(x(1) == doctest::Approx(5.5 / 3.0));
@@ -243,7 +244,7 @@ TEST_SUITE("cholesky") {
     TEST_CASE("LU decomposition - basic 2x2 matrix") {
         Matrix A = {{4.0, 2.0}, {2.0, 3.0}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -275,7 +276,7 @@ TEST_SUITE("cholesky") {
             {2.0, 1.0, 9.0}
         };
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -315,14 +316,14 @@ TEST_SUITE("cholesky") {
         // Singular matrix: [[1, 2], [2, 4]] - second row is 2*first row
         Matrix A = {{1.0, 2.0}, {2.0, 4.0}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         CHECK(!lu_opt.has_value());
     }
 
     TEST_CASE("LU decomposition - float precision") {
         Matrix A = {{4.0f, 2.0f}, {2.0f, 3.0f}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -342,7 +343,7 @@ TEST_SUITE("cholesky") {
             {Cplx{2.0, 0.5}, Cplx{3.0, 2.0}}
         };
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -452,7 +453,7 @@ TEST_SUITE("cholesky") {
     TEST_CASE("LU decomposition - constexpr") {
         constexpr Matrix A = {{4.0, 2.0}, {2.0, 3.0}};
 
-        constexpr auto lu_opt = lu_decomposition(A);
+        constexpr auto lu_opt = mat::lu(A);
         static_assert(lu_opt.has_value(), "LU decomposition should succeed at compile time");
     }
 
@@ -595,6 +596,18 @@ TEST_SUITE("cholesky") {
         // A 1x1 complex matrix with nonzero imaginary part is NOT Hermitian
         Matrix<1, 1, Cplx> A{{Cplx{1.0, 0.5}}};
         CHECK_FALSE(is_symmetric_or_hermitian(A));
+        static_assert(mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {1.0, 3.0}}) && !mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {0.5, 3.0}}));
+    }
+
+    TEST_CASE("solve, lu_solve, inverse, and mat::qr are constexpr, on A = [2 1; 1 3]") {
+        constexpr Matrix A{{2.0, 1.0}, {1.0, 3.0}};
+        constexpr auto   near = [](const auto& a, const auto& b) { return mat::all_of(a - b, [](double e) { return damp::abs(e) < 1e-14; }); };
+        constexpr auto   x = mat::lu_solve(A, Matrix{{3.0}, {5.0}});
+        static_assert(x && near(*x, Matrix{{0.8}, {1.4}}));
+        constexpr auto inv = mat::inverse(A);
+        static_assert(inv && near(*inv, Matrix{{0.6, -0.2}, {-0.2, 0.4}})); // det A = 5
+        constexpr auto qr = mat::qr(A);
+        static_assert(near(qr.Q * qr.R, A) && near(qr.Q.transpose() * qr.Q, Matrix<2, 2>::identity()) && qr.R(1, 0) == 0.0);
     }
 
     TEST_CASE("LU solve - complex non-Hermitian system") {
@@ -781,10 +794,10 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         }
     }
 
-    TEST_CASE("lu_decomposition rejects roundoff-singular input at any scale") {
+    TEST_CASE("mat::lu rejects roundoff-singular input at any scale") {
         for (const double s : {1e-20, 1.0, 1e20}) {
             const Matrix<3, 3> A = Matrix{{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}} * s;
-            CHECK_FALSE(lu_decomposition(A).has_value());
+            CHECK_FALSE(mat::lu(A).has_value());
         }
     }
 
@@ -819,13 +832,13 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK(r.norm() <= 16.0 * eps<double>() * A.norm() * x.value().norm());
     }
 
-    TEST_CASE("lu_decomposition factors a row-graded well-conditioned matrix") {
+    TEST_CASE("mat::lu factors a row-graded well-conditioned matrix") {
         // diag(1, 1e-3, 1e-22)·B with κ₂(B) ≈ 6: the largest entry of column 1 after the first
         // step is cancellation roundoff in row 1, while row 2 holds the genuine pivot.
         const Matrix<3, 3> B{{3.0, 1.1, 0.0}, {1.0, 1.1 / 3.0, 1.0}, {0.0, 1.0, 1.0}};
         const Matrix       D{{1.0, 0.0, 0.0}, {0.0, 1e-3, 0.0}, {0.0, 0.0, 1e-22}};
         const Matrix<3, 3> A = D * B;
-        const auto         lu = lu_decomposition(A);
+        const auto         lu = mat::lu(A);
         REQUIRE(lu.has_value());
         const auto& [L, U, piv] = lu.value();
         for (size_t i = 0; i < 3; ++i) {
@@ -842,7 +855,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK((x.value() - xb.value()).norm() <= 1e-12 * xb.value().norm());
     }
 
-    TEST_CASE("lu_decomposition refuses a row-graded matrix whose digit-carrying entry outranks a clean pivot") {
+    TEST_CASE("mat::lu refuses a row-graded matrix whose digit-carrying entry outranks a clean pivot") {
         // diag(1e30, s, 1)·B with det B ≈ −1. After the first step U(1, 1) ≈ s·100ε is 50ε of
         // its magnitude: above the 32ε roundoff bound, so it is a candidate and beats the clean 1
         // in row 2 by absolute size, but below the N·64·eps floor. Pivot choice by absolute size
@@ -851,17 +864,17 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         const auto   graded = [d](double s) {
             return Matrix<3, 3>{{1e30, 1e30, 1e30}, {s, s * (1.0 + d), 2.0 * s}, {0.0, 1.0, 3.0}};
         };
-        CHECK_FALSE(lu_decomposition(graded(1e15)).has_value());
-        CHECK_FALSE(lu_decomposition(graded(1e20)).has_value());
-        CHECK(lu_decomposition(graded(1e10)).has_value());
+        CHECK_FALSE(mat::lu(graded(1e15)).has_value());
+        CHECK_FALSE(mat::lu(graded(1e20)).has_value());
+        CHECK(mat::lu(graded(1e10)).has_value());
     }
 
-    TEST_CASE_TEMPLATE("lu_decomposition eliminates a lost entry smaller than the pivot instead of dropping it", T, float, double) {
+    TEST_CASE_TEMPLATE("mat::lu eliminates a lost entry smaller than the pivot instead of dropping it", T, float, double) {
         // Symmetric indefinite, κ ≈ 6. After the first step U(1, 1) = δ is exact but below the
         // N·64·eps floor; taking it as zero left ‖PA − LU‖ at 48·eps·‖A‖ and a forward error of 118 eps.
         const T               d = T(128) * eps<T>();
         const Matrix<3, 3, T> A{{T(1), T(1), T(0)}, {T(1), T(1) + d, T(1)}, {T(0), T(1), T(1)}};
-        const auto            lu = lu_decomposition(A);
+        const auto            lu = mat::lu(A);
         REQUIRE(lu.has_value());
         const auto& [L, U, piv] = lu.value();
         Matrix<3, 3, T> PA{};
@@ -898,7 +911,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK_FALSE(mat::inverse(Ac).has_value());
     }
 
-    TEST_CASE("lu_decomposition refuses a column whose skipped entry still carries digits; solve falls back to Cholesky") {
+    TEST_CASE("mat::lu refuses a column whose skipped entry still carries digits; solve falls back to Cholesky") {
         // Near-symmetric SPD (asymmetry 4.9·eps, κ∞ = 1.4·10¹⁴). At step 2 the largest entry, 203 eps
         // of its magnitude, sits below the N·64·eps floor but far above roundoff; zeroing it to pivot
         // on an entry 6 times smaller returned x with a forward error of 4, as a success.
@@ -906,7 +919,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         const Matrix<4, 1> b{{0x1.7990adc263206p+0}, {-0x1.75c8513ad6794p-1}, {-0x1.77b70205d24d0p-2}, {0x1.487948145a374p+1}};
         // The exact solution of this (A, b), by rational elimination.
         const Matrix<4, 1> x_exact{{0x1.3fa332e1260e7p+45}, {0x1.0e53d9ede8353p+45}, {-0x1.93e08520ee188p+44}, {0x1.93bea8c899cb6p+47}};
-        CHECK_FALSE(lu_decomposition(A).has_value());
+        CHECK_FALSE(mat::lu(A).has_value());
         CHECK_FALSE(lu_solve(A, b).has_value());
         // Symmetric to N·64·eps, so solve() takes Cholesky once LU refuses (κ∞·eps = 0.03).
         const auto x = solve(A, b);
@@ -929,7 +942,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
 
 namespace {
 
-/// No diagonal of R was stored as zero, the mark qr_decompose leaves on a column it drops as roundoff.
+/// No diagonal of R was stored as zero, the mark qr leaves on a column it drops as roundoff.
 template<typename T, size_t N, size_t M>
 bool no_column_dropped(const QRDecomposition<T, N, M>& qr) {
     for (size_t j = 0; j < M; ++j) {
@@ -961,7 +974,7 @@ TEST_SUITE("rank, two_norm and QR are scale-invariant") {
         // A plain sum of squares overflows past 1.8e19 in float and flushes below 1e-19.
         for (const T s : {T(1e-20), T(1e20)}) {
             const Matrix<3, 2, T> A = Matrix<3, 2, T>{{T(1), T(2)}, {T(3), T(4)}, {T(5), T(6)}} * s;
-            const auto            q = qr_decompose(A);
+            const auto            q = mat::qr(A);
             CHECK(no_column_dropped(q));
             const Matrix<3, 2, T> QR = q.Q * q.R;
             CHECK(Matrix<3, 2, T>(QR - A).norm() <= T(64) * eps<T>() * A.norm());
@@ -972,20 +985,20 @@ TEST_SUITE("rank, two_norm and QR are scale-invariant") {
             CHECK(Matrix<3, 2, T>((f.Q * f.R) - A).norm() <= T(64) * eps<T>() * A.norm());
         }
         const Matrix<3, 2, T> mixed{{T(1), T(0)}, {T(0), T(1e-20)}, {T(0), T(1e-20)}};
-        const auto            qm = qr_decompose(mixed);
+        const auto            qm = mat::qr(mixed);
         CHECK(no_column_dropped(qm));
         CHECK(Matrix<3, 2, T>((qm.Q * qm.R) - mixed).norm() <= T(64) * eps<T>() * T(1e-20));
     }
 
-    TEST_CASE("qr_decompose drops a column as roundoff relative to its own norm") {
+    TEST_CASE("mat::qr drops a column as roundoff relative to its own norm") {
         const Matrix tiny{{1e-14, 2e-14}, {0.0, 1e-14}, {0.0, 0.0}};
-        CHECK(no_column_dropped(qr_decompose(tiny)));
+        CHECK(no_column_dropped(mat::qr(tiny)));
         const Matrix dep{{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}};
-        CHECK(qr_decompose(dep).R(1, 1) == 0.0);
+        CHECK(mat::qr(dep).R(1, 1) == 0.0);
     }
 }
 
-TEST_SUITE("qr_decompose orthogonality") {
+TEST_SUITE("mat::qr orthogonality") {
     /// max |QᴴQ − I| over the thin Q's columns.
     template<typename T, size_t N, size_t M>
     double orthogonality_loss(const Matrix<N, M, T>& Q) {
@@ -1029,7 +1042,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     TEST_CASE("an ill-conditioned Läuchli matrix gets an orthonormal Q") {
         constexpr double   delta = 1e-7;
         const Matrix<4, 3> L{{1.0, 1.0, 1.0}, {delta, 0.0, 0.0}, {0.0, delta, 0.0}, {0.0, 0.0, delta}};
-        const auto         qr = qr_decompose(L);
+        const auto         qr = mat::qr(L);
         REQUIRE(no_column_dropped(qr));
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(L, qr);
@@ -1044,7 +1057,7 @@ TEST_SUITE("qr_decompose orthogonality") {
             {C(0.0, 0.0), C(delta, 0.0), C(0.0, 0.0)},
             {C(0.0, 0.0), C(0.0, 0.0), C(0.0, -delta)},
         };
-        const auto qr = qr_decompose(L);
+        const auto qr = mat::qr(L);
         REQUIRE(no_column_dropped(qr));
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(L, qr);
@@ -1054,7 +1067,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     // reconstructs A and QᴴQ = I.
     TEST_CASE("rank-deficient input keeps Q orthonormal") {
         const Matrix dep{{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}};
-        const auto   qr = qr_decompose(dep);
+        const auto   qr = mat::qr(dep);
         CHECK(qr.R(1, 1) == 0.0);
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(dep, qr);
@@ -1063,7 +1076,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     // More columns than rows: the trailing R diagonal is zero and its Q column is zero.
     TEST_CASE("a wide matrix factors with zero trailing columns of Q") {
         const Matrix W{{3.0, 1.0, 2.0}, {4.0, -1.0, 5.0}};
-        const auto   qr = qr_decompose(W);
+        const auto   qr = mat::qr(W);
         CHECK(qr.R(0, 0) == doctest::Approx(5.0));
         CHECK(qr.R(2, 2) == 0.0);
         CHECK(qr.Q(0, 2) == 0.0);
@@ -1300,6 +1313,17 @@ template<Reciprocals Recips, size_t N, size_t M, typename T>
     return X_called.has_value() && agree(*X_called, X_stored);
 }
 
+/** @brief A tick's solve: the factor with its pivots' reciprocals, then the sweeps on them, in one constant expression or at run time. */
+template<size_t N, size_t M, typename T>
+constexpr damp::optional<Matrix<N, M, T>> solved_by_reciprocals(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    Matrix<N, N, T>                  L{};
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (!cholesky_lower<Reciprocals::kept>(A, L, inv)) {
+        return damp::nullopt;
+    }
+    return cholesky_swept<Reciprocals::kept>(L, inv, B);
+}
+
 template<size_t N, typename T>
 void check_positive_definite() {
     CAPTURE(N);
@@ -1311,11 +1335,11 @@ void check_positive_definite() {
     // The storage form under constant evaluation, against the operator() form at run time.
     constexpr auto L_constant = cholesky(positive_definite<N, T>());
     constexpr auto X_constant = cholesky_solve(positive_definite<N, T>(), right_side<N, 4, T>());
-    constexpr auto Xr_constant = mat::detail::cholesky_solve_by_reciprocals(positive_definite<N, T>(), right_side<N, 1, T>());
+    constexpr auto Xr_constant = solved_by_reciprocals(positive_definite<N, T>(), right_side<N, 1, T>());
     static_assert(L_constant.has_value() && X_constant.has_value() && Xr_constant.has_value());
     const auto L_run = cholesky(A);
     const auto X_run = cholesky_solve(A, handed_over(right_side<N, 4, T>()));
-    const auto Xr_run = mat::detail::cholesky_solve_by_reciprocals(A, handed_over(right_side<N, 1, T>()));
+    const auto Xr_run = solved_by_reciprocals(A, handed_over(right_side<N, 1, T>()));
     REQUIRE(L_run.has_value());
     REQUIRE(X_run.has_value());
     REQUIRE(Xr_run.has_value());
@@ -1370,6 +1394,36 @@ template<typename T>
 } // namespace
 
 TEST_SUITE("cholesky kernels agree") {
+    TEST_CASE_TEMPLATE("on rows that start with zeros, whose products the storage form skips", T, float, double, complex<float>, complex<double>) {
+        using R = scalar_type_t<T>;
+        // Banded, but for a last row with a zero inside it: a zero after a row's first entry fills in.
+        constexpr T               o{R{0}};
+        constexpr T               m{R{-1}};
+        constexpr Matrix<5, 5, T> banded{
+            {T{R{4}}, m, o, o, T{R{2}}},
+            {m, T{R{5}}, m, o, o},
+            {o, m, T{R{6}}, m, o},
+            {o, o, m, T{R{7}}, m},
+            {T{R{2}}, o, o, m, T{R{8}}}
+        };
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(banded), true));
+        CHECK(factors_agree<Reciprocals::skipped>(handed_over(banded), true));
+        constexpr auto L_constant = cholesky(banded);
+        static_assert(L_constant.has_value() && L_constant.value()(2, 0) == o && L_constant.value()(4, 2) != o);
+        const auto L_run = cholesky(handed_over(banded));
+        REQUIRE(L_run.has_value());
+        CHECK(agree(*L_run, *L_constant));
+        // Indefinite past the zeros, and a NaN after them: refused by both.
+        auto indefinite = handed_over(banded);
+        indefinite(3, 3) = T{static_cast<R>(0.01)};
+        CHECK(factors_agree<Reciprocals::kept>(indefinite, false));
+        for (const size_t c : {size_t{1}, size_t{2}}) {
+            auto bad = handed_over(banded);
+            bad(3, c) = entry_of<T>(runtime_nan<R>(), false);
+            CHECK(factors_agree<Reciprocals::kept>(bad, false));
+        }
+    }
+
     TEST_CASE_TEMPLATE("on positive definite and Hermitian matrices", T, float, double, complex<float>, complex<double>) {
         check_positive_definite<1, T>();
         check_positive_definite<2, T>();
@@ -1781,5 +1835,75 @@ TEST_SUITE("ldlt") {
         CHECK(blocks >= 300);
         CHECK(worst_back <= 1.0); // 0.12 measured
         CHECK(worst_res <= 1.0);  // 0.05 measured
+    }
+}
+
+TEST_SUITE("resolvent") {
+    TEST_CASE_TEMPLATE("resolvent_solved is backward stable on dense, companion, and block triangular matrices", T, float, double) {
+        using Cplx = complex<T>;
+        std::mt19937                     gen{577};
+        std::normal_distribution<double> draw;
+        double                           worst = 0.0; // the residual, in N·eps of its terms
+        for (int k = 0; k < 600; ++k) {
+            Matrix<4, 4, T> A{};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    const bool zero = (k % 3 == 1 && i < 3 && j != i + 1) || (k % 3 == 2 && i < 2 && j > 1);
+                    A(i, j) = zero ? T{0} : static_cast<T>(std::exp(draw(gen)) * draw(gen));
+                }
+            }
+            const Matrix<4, 2, Cplx> B{{Cplx{T{1}}, Cplx{T{0}}}, {Cplx{T{0}}, Cplx{T{2}, T{1}}}, {Cplx{T{0}}, Cplx{T{1}}}, {Cplx{T{-1}}, Cplx{T{0}, T{3}}}};
+            const Cplx               z{static_cast<T>(draw(gen)), static_cast<T>(draw(gen))};
+            const auto               X = mat::detail::resolvent_solved(A, B, z);
+            REQUIRE(X.has_value());
+            for (size_t c = 0; c < 2; ++c) {
+                for (size_t i = 0; i < 4; ++i) {
+                    complex<double> r = (complex<double>{z.real(), z.imag()} * complex<double>{(*X)(i, c).real(), (*X)(i, c).imag()}) - complex<double>{B(i, c).real(), B(i, c).imag()};
+                    double          norm = static_cast<double>(damp::abs(B(i, c)));
+                    double          size = 0.0;
+                    for (size_t j = 0; j < 4; ++j) {
+                        r = r - (complex<double>{(*X)(j, c).real(), (*X)(j, c).imag()} * static_cast<double>(A(i, j)));
+                        size = damp::max(size, static_cast<double>(damp::abs((*X)(j, c))));
+                    }
+                    for (size_t n = 0; n < 16; ++n) {
+                        norm = damp::max(norm, size * static_cast<double>(damp::abs(A(n / 4, n % 4)) + damp::abs(z)));
+                    }
+                    worst = damp::max(worst, damp::abs(r) / (4.0 * static_cast<double>(eps<T>()) * norm));
+                }
+            }
+        }
+        CAPTURE(worst);
+        CHECK(worst < 4.0);
+    }
+
+    TEST_CASE_TEMPLATE("resolvent_solved gives the phase of det(zI − A), its rows swapped or not", T, float, double) {
+        using Cplx = complex<T>;
+        constexpr T              a = static_cast<T>(0.9), b = static_cast<T>(-0.4), c = static_cast<T>(1.3);
+        const Matrix             A = {{T{0}, T{1}, T{0}}, {T{0}, T{0}, T{1}}, {a * b * c, -((a * b) + (b * c) + (c * a)), a + b + c}};
+        const auto               At = A.transpose();
+        const Matrix<3, 1, Cplx> B{{Cplx{T{0}}}, {Cplx{T{0}}}, {Cplx{T{1}}}};
+        for (const Cplx z : {Cplx{T{1}, static_cast<T>(0.1)}, Cplx{static_cast<T>(0.01), static_cast<T>(-0.02)}, Cplx{T{-1}, static_cast<T>(0.3)}, Cplx{T{0}, T{2}}}) {
+            const Cplx exact = (z - Cplx{a}) * (z - Cplx{b}) * (z - Cplx{c});
+            for (const Matrix<3, 3, T>& M : {Matrix<3, 3, T>(A), Matrix<3, 3, T>(At)}) {
+                Cplx det{T{1}, T{0}};
+                REQUIRE(mat::detail::resolvent_solved(M, B, z, &det).has_value());
+                CHECK(damp::abs(damp::arg(det * damp::conj(exact))) < T{64} * eps<T>());
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("resolvent_solved refuses an eigenvalue of A and an entry that is not finite", T, float, double) {
+        using Cplx = complex<T>;
+        const Matrix<2, 1, Cplx> B{{Cplx{T{1}}}, {Cplx{T{1}}}};
+        Matrix<2, 2, T>          A{{T{0}, T{2}}, {T{-2}, T{0}}}; // ±2j
+        CHECK_FALSE(mat::detail::resolvent_solved(A, B, Cplx{T{0}, T{2}}).has_value());
+        CHECK(mat::detail::resolvent_solved(A, B, Cplx{T{0}, static_cast<T>(2.001)}).has_value());
+        for (size_t k = 0; k < 4; ++k) {
+            for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+                auto M = A;
+                M(k / 2, k % 2) = bad;
+                CHECK_FALSE(mat::detail::resolvent_solved(M, B, Cplx{T{0}, T{1}}).has_value());
+            }
+        }
     }
 }

@@ -119,7 +119,7 @@ struct DirectQuadrature {
     [[nodiscard]] constexpr T arg() const { return damp::atan2(q, d); }
 
     /** @brief Returns the magnitude √(d² + q²). */
-    [[nodiscard]] constexpr T abs() const { return damp::hypot(d, q); }
+    [[nodiscard]] constexpr T abs() const { return detail::plain_hypot(d, q); }
 
     /** @brief Adds @p o to each component in place. */
     constexpr DirectQuadrature& operator+=(const DirectQuadrature& o) {
@@ -200,7 +200,7 @@ struct AlphaBeta {
     [[nodiscard]] constexpr T arg() const { return damp::atan2(beta, alpha); }
 
     /** @brief Returns the magnitude √(α² + β²). */
-    [[nodiscard]] constexpr T abs() const { return damp::hypot(alpha, beta); }
+    [[nodiscard]] constexpr T abs() const { return detail::plain_hypot(alpha, beta); }
 
     /** @brief Adds @p o to each component in place. */
     constexpr AlphaBeta& operator+=(const AlphaBeta& o) {
@@ -601,7 +601,7 @@ struct InstantaneousPower {
     T q = {}; ///< [VAr] Instantaneous reactive (Akagi imaginary) power, positive for an inductive load.
 
     /** @brief Returns the apparent power S = √(p² + q²) [VA], the complex power's magnitude. */
-    [[nodiscard]] constexpr T abs() const { return damp::hypot(p, q); }
+    [[nodiscard]] constexpr T abs() const { return detail::plain_hypot(p, q); }
 
     /** @brief Returns the power-factor angle φ = atan2(q, p) [rad]. */
     [[nodiscard]] constexpr T arg() const { return damp::atan2(q, p); }

@@ -133,6 +133,21 @@ TEST_SUITE("Matrix Functions") {
         CHECK(E(1, 1) == doctest::Approx(e2).epsilon(1e-5));
     }
 
+    TEST_CASE_TEMPLATE("Matrix exponential - entries below the roundoff of 1", T, float, double) {
+        // A slow plant over a short period: exp(A) = I + A to rounding. I ± A/2 is symmetric to a few ulps
+        // there, and a Cholesky solve, which reads one triangle, halved b and mixed up the two couplings.
+        const T    a = eps<T>();
+        const auto first = mat::expm(Matrix<2, 2, T>{{-a, a}, {T{0}, T{0}}});
+        REQUIRE(first.has_value());
+        CHECK((*first)(0, 1) / a == doctest::Approx(1.0).epsilon(1e-5));
+
+        const auto coupled = mat::expm(Matrix<3, 3, T>{{T{-2} * a, a, a}, {T{3} * a, T{-3} * a, T{0}}, {T{0}, T{0}, T{0}}});
+        REQUIRE(coupled.has_value());
+        CHECK((*coupled)(0, 1) / a == doctest::Approx(1.0).epsilon(1e-5));
+        CHECK((*coupled)(0, 2) / a == doctest::Approx(1.0).epsilon(1e-5));
+        CHECK((*coupled)(1, 0) / (T{3} * a) == doctest::Approx(1.0).epsilon(1e-5));
+    }
+
     TEST_CASE("Matrix exponential - complex diagonal") {
         using C = damp::complex<double>;
         Matrix<2, 2, C> A{{C{0.0, 1.0}, C{0.0, 0.0}}, {C{0.0, 0.0}, C{0.0, -1.0}}};
@@ -237,6 +252,30 @@ TEST_SUITE("Matrix Functions") {
                 CHECK(doctest::Approx(diff(i, j)).epsilon(1e-3) == I(i, j));
             }
         }
+    }
+
+    TEST_CASE("sin, cos, sincos, sinh, and cosh of a matrix are constexpr: diagonal, each entry's own") {
+        constexpr Matrix A{{0.5, 0.0}, {0.0, -0.25}};
+        constexpr auto   holds = [](const Matrix<2, 2>& M, double m0, double m1) { return damp::abs(M(0, 0) - m0) < 1e-14 && damp::abs(M(1, 1) - m1) < 1e-14 && M(0, 1) == 0.0 && M(1, 0) == 0.0; };
+        static_assert(holds(mat::sinh(A), 0.52109530549374736, -0.25261231680816831));
+        static_assert(holds(mat::cosh(A), 1.1276259652063807, 1.0314130998795732));
+        static_assert(holds(mat::sincos(A).sin, damp::sin(0.5), damp::sin(-0.25)) && holds(mat::sincos(A).cos, damp::cos(0.5), damp::cos(0.25)));
+        static_assert(holds(mat::sin(A), damp::sin(0.5), damp::sin(-0.25)) && holds(mat::cos(A), damp::cos(0.5), damp::cos(0.25)));
+    }
+
+    TEST_CASE("sqrt, log, and pow of a matrix are constexpr") {
+        constexpr Matrix A{{33.0, 24.0}, {48.0, 57.0}}; // [1 4; 8 5]²
+        constexpr auto   near = [](const auto& a, const auto& b, double tol) { return a && mat::all_of(*a - b, [tol](double e) { return damp::abs(e) < tol; }); };
+        static_assert(near(mat::sqrt(A), Matrix{{5.0, 2.0}, {4.0, 7.0}}, 1e-13)); // the principal root: eigenvalues 9 and 3
+        static_assert(near(mat::log(Matrix{{1.0, 0.5}, {0.0, 1.0}}), Matrix{{0.0, 0.5}, {0.0, 0.0}}, 1e-13));
+        static_assert(near(mat::pow(Matrix{{5.0, 2.0}, {4.0, 7.0}}, 2), A, 1e-12) && near(mat::pow(A, 0.5), Matrix{{5.0, 2.0}, {4.0, 7.0}}, 1e-12));
+    }
+
+    TEST_CASE("the norms, det, and rank are constexpr") {
+        constexpr Matrix A{{1.0, -2.0}, {3.0, 4.0}};
+        static_assert(mat::one_norm(A) == 6.0 && mat::infinity_norm(A) == 7.0); // the largest column's sum, and row's
+        static_assert(damp::abs(*mat::two_norm(Matrix{{3.0, 0.0}, {0.0, -4.0}}) - 4.0) < 1e-14);
+        static_assert(mat::det(A) == 10.0 && mat::rank(A) == 2 && mat::rank(Matrix{{1.0, 2.0}, {2.0, 4.0}}) == 1);
     }
 
     TEST_CASE("Matrix norms") {
@@ -469,6 +508,21 @@ TEST_SUITE("Matrix Functions") {
         CHECK((*cube)(1, 1) == doctest::Approx(729.0F));
     }
 
+    TEST_CASE("sin and cos keep their digits on states in unlike units") {
+        //! ‖A‖ is 1e8 in these units and 1 in balanced ones: doubling back from the first lost 8 digits.
+        const Matrix A{{0.3, 1e8}, {-1e-8, 0.4}};
+        const Matrix Ab{{0.3, 1.0}, {-1.0, 0.4}};
+        const auto   got = mat::sincos(A);
+        const auto   want = mat::sincos(Ab);
+        const double unit[2] = {1e8, 1.0};
+        for (std::size_t i = 0; i < 2; ++i) {
+            for (std::size_t j = 0; j < 2; ++j) {
+                CHECK(got.sin(i, j) == doctest::Approx(want.sin(i, j) * unit[i] / unit[j]).epsilon(1e-13));
+                CHECK(got.cos(i, j) == doctest::Approx(want.cos(i, j) * unit[i] / unit[j]).epsilon(1e-13));
+            }
+        }
+    }
+
     TEST_CASE("sincos / sin / cos consistency") {
         Matrix A = {
             {0.3, 0.1, 0.0},
@@ -522,7 +576,7 @@ TEST_SUITE("Matrix Functions") {
     }
 
     TEST_CASE("det of a nearly singular 5×5 and 6×6 keeps its small value") {
-        // lu_decomposition's cancellation floor refused these, and det returned exactly 0.
+        // lu's cancellation floor refused these, and det returned exactly 0.
         Matrix<5, 5> A5 = Matrix<5, 5>::identity();
         A5(0, 1) = 1.0;
         A5(1, 0) = 1.0;

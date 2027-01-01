@@ -26,7 +26,7 @@ using namespace damp::sim;
 
 TEST_SUITE("Cached ZOH") {
 
-    TEST_CASE("CachedZoh step matches Exact for scalar decay") {
+    TEST_CASE("CachedZOH step matches Exact for scalar decay") {
         const double a = 2.0;
         const double h = 0.1;
         StateSpace   sys{
@@ -38,7 +38,7 @@ TEST_SUITE("Cached ZOH") {
         ColVec x0{1.0};
         ColVec u{0.0};
 
-        const auto zoh = CachedZoh<1, 1>::from(sys, h);
+        const auto zoh = CachedZOH<1, 1>::from(sys, h);
         const auto x_cache = zoh.step(x0, u);
         const auto x_exact = exact_lti_step(sys, x0, u, h);
 
@@ -46,7 +46,7 @@ TEST_SUITE("Cached ZOH") {
         CHECK(x_cache(0) == doctest::Approx(std::exp(-a * h)).epsilon(1e-12));
     }
 
-    TEST_CASE("CachedZoh integrator plant ẋ = u matches ramp") {
+    TEST_CASE("CachedZOH integrator plant ẋ = u matches ramp") {
         StateSpace sys{
             .A = Matrix{{0.0}},
             .B = Matrix{{1.0}},
@@ -56,7 +56,7 @@ TEST_SUITE("Cached ZOH") {
         const double h = 0.05;
         ColVec       x{2.0};
         ColVec       u{3.0};
-        const auto   zoh = CachedZoh<1, 1>::from(sys.A, sys.B, h);
+        const auto   zoh = CachedZOH<1, 1>::from(sys.A, sys.B, h);
 
         x = zoh.step(x, u);
         CHECK(x(0) == doctest::Approx(2.0 + 3.0 * h).epsilon(1e-12));
@@ -113,7 +113,7 @@ TEST_SUITE("Cached ZOH") {
             .Ts = 0.0,
         };
         const double h = 0.02;
-        const auto   zoh = CachedZoh<1, 1>::from(cont, h);
+        const auto   zoh = CachedZOH<1, 1>::from(cont, h);
         const auto   dsys = zoh.as_discrete_ss(cont.C, cont.D);
         CHECK(dsys.Ts == doctest::Approx(h));
         ColVec x{1.0};

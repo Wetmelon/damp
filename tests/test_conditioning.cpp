@@ -196,4 +196,19 @@ TEST_SUITE("Signal conditioning") {
         CHECK(soft_sign(0.0, 0.0) == 0.0);
         CHECK(soft_sign(1e-30, 0.0) == doctest::Approx(1.0)); // eps = 0 is the hard sign
     }
+
+    TEST_CASE("SlewLimiter, Hysteresis, and RangeMonitor tick in a constant expression") {
+        static_assert([] {
+            SlewLimiter<double> slew{8.0, 16.0};
+            return slew(0.0, 0.25) == 0.0 && slew(100.0, 0.25) == 2.0 && slew(-100.0, 0.25) == -2.0;
+        }());
+        static_assert([] {
+            Hysteresis<double> trip{1.0, 2.0};
+            return trip(2.5) && trip(1.5) && !trip(0.5);
+        }());
+        static_assert([] {
+            RangeMonitor<double> monitor{{.valid = {.lower = 0.5, .upper = 4.5}, .fault = {.lower = 0.25, .upper = 4.75}}};
+            return monitor(2.5) == SignalStatus::Valid && monitor(0.1) == SignalStatus::FaultLow;
+        }());
+    }
 }

@@ -27,13 +27,13 @@ namespace damp {
  */
 template<typename T>
 struct FastMathBackend : StdMathFallback<T> {
-    static T                sin(T x) { return detail::fast_sin(x); }
-    static T                cos(T x) { return detail::fast_cos(x); }
-    static T                asin(T x) { return detail::fast_asin(x); }
-    static T                acos(T x) { return detail::fast_acos(x); }
-    static T                atan(T x) { return detail::fast_atan(x); }
-    static T                atan2(T y, T x) { return detail::fast_atan2(y, x); }
-    static damp::pair<T, T> sincos(T x) { return detail::fast_sincos(x); }
+    static T                        sin(T x) { return detail::fast_sin(x); }
+    static T                        cos(T x) { return detail::fast_cos(x); }
+    static T                        asin(T x) { return detail::fast_asin(x); }
+    static T                        acos(T x) { return detail::fast_acos(x); }
+    static T                        atan(T x) { return detail::fast_atan(x); }
+    static T                        atan2(T y, T x) { return detail::fast_atan2(y, x); }
+    static detail::sincos_result<T> sincos(T x) { return detail::fast_sincos(x); }
 
     static T sqrt(T x) { return detail::fast_sqrt(x); }
     static T nearbyint(T x) { return detail::fast_nearbyint(x); }

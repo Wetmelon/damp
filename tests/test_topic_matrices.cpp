@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Matrices and matrix operations": tools/gen_site.py shows
+// The example on the site's page of the topic "Matrices": tools/gen_site.py shows
 // the lines between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
@@ -30,7 +30,7 @@ constexpr auto Bi = vcat(B, Matrix<1, 1>{});
 constexpr auto x_ss = mat::solve(A, -B); // empty if A were singular; here [0.25; 0]
 
 // Eigenvalues: the poles, −0.4 ± 1.96j, lightly damped
-constexpr auto poles = mat::compute_eigenvalues(A);
+constexpr auto poles = mat::eigenvalues(A);
 
 // A matrix function: the transition over one period, x[k+1] = Φ x[k] with the force at 0
 constexpr auto Phi = mat::expm(A * kTs);
@@ -45,7 +45,7 @@ ColVec<2, float> free_response(const ColVec<2, float>& x) {
 
 } // namespace
 
-TEST_CASE("Topic example: matrices and matrix operations") {
+TEST_CASE("Topic example: matrices") {
     static_assert(Ai.rows() == 3 && Ai.cols() == 3 && Bi.rows() == 3);
     CHECK(Ai(2, 0) == 1.0);
     CHECK(Ai(1, 1) == -0.8);
