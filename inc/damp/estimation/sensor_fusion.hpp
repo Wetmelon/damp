@@ -43,9 +43,11 @@
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
 #include "damp/estimation/navigation.hpp"      // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
@@ -105,14 +107,14 @@ template<typename T>
     return q.normalized_safe();
 }
 
-/** @brief @p q set to @p q_new at unit norm (unit_attitude): false, @p q unchanged, where it has none. */
+/** @brief @p held set to @p q at unit norm (unit_attitude): false, @p held unchanged, where it has none. */
 template<typename T>
-[[nodiscard]] constexpr bool assign_attitude(Quaternion<T>& q, const Quaternion<T>& q_new) {
-    const auto unit = unit_attitude(q_new);
+[[nodiscard]] constexpr bool assign_attitude(Quaternion<T>& held, const Quaternion<T>& q) {
+    const auto unit = unit_attitude(q);
     if (!unit) {
         return false;
     }
-    q = *unit;
+    held = *unit;
     return true;
 }
 
@@ -145,6 +147,22 @@ struct AttitudeGainSet {
 template<typename T>
 [[nodiscard]] constexpr Vec3<T> tilt_error(const Quaternion<T>& q, const Vec3<T>& a_norm, NavFrame frame) {
     return a_norm.cross(q.conjugate().rotate(nav_up<T>(frame)));
+}
+
+/**
+ * @brief @p q turned the share @p weight of the way to the tilt of @p a_norm, a unit specific force, by the shortest
+ *        rotation, whose axis is horizontal: the heading is not read or changed, at any attitude
+ */
+template<typename T>
+[[nodiscard]] constexpr Quaternion<T> toward_tilt(const Quaternion<T>& q, const Vec3<T>& a_norm, NavFrame frame, T weight) {
+    const Vec3<T> up = q.conjugate().rotate(nav_up<T>(frame));
+    Vec3<T>       axis = a_norm.cross(up);
+    const T       angle = damp::atan2(axis.norm(), a_norm.dot(up));
+    if (!(axis.norm() > T{0})) { // the same tilt, or upside down, where any horizontal axis is as short
+        axis = a_norm.cross((damp::abs(a_norm[0]) < static_cast<T>(0.7)) ? Vec3<T>{T{1}, T{0}, T{0}} : Vec3<T>{T{0}, T{1}, T{0}});
+    }
+    const auto turn = Quaternion<T>::from_axis_angle(axis, weight * angle);
+    return turn ? Quaternion<T>(q * *turn).normalized() : q;
 }
 
 /**
@@ -221,7 +239,7 @@ struct OrientationEstimate {
  * | `NavFrame::NED` (default) | −z | +x | forward, right, down | (0, 0, −g) |
  * | `NavFrame::ENU` | +z | +y | forward, left, up | (0, 0, +g) |
  *
- * Without it a filter is in NED, as InsNavigator and ESKFOrientationFilter are by default, and as
+ * Without it a filter is in NED, as INSNavigator and ESKFOrientationFilter are by default, and as
  * MATLAB®'s ahrsfilter and imufilter are. The runtime's `frame()` says which, and a redesign in the other
  * frame is refused, since the estimate it keeps would be in the wrong one.
  *
@@ -256,7 +274,8 @@ template<typename... Opts>
 
 /**
  * @struct ComplementaryResult
- * @brief Design result for a complementary filter: crossover time constant τ and status.
+ * @brief Holds a complementary filter design: its crossover time constant τ, and whether and why it
+ *        failed.
  *
  * Both `ComplementaryFilter<T>` (orientation) and `ComplementaryFilter<T, T>` (one scalar) are built
  * from it. A filter built from a failed design does not compile when constant-evaluated, and the
@@ -371,7 +390,7 @@ struct MadgwickGains {
 
 /**
  * @struct MadgwickResult
- * @brief Madgwick filter design: its gain β, and whether and why it failed.
+ * @brief Holds a Madgwick filter design: its gain β, and whether and why it failed.
  *
  * A runtime built from a failed design does not compile when constant-evaluated, and the error names
  * `status`. At run time it is not `valid()`.
@@ -506,7 +525,7 @@ struct MahonyGains {
 
 /**
  * @struct MahonyResult
- * @brief Mahony filter design: its gains Kp and Ki, and whether and why it failed.
+ * @brief Holds a Mahony filter design: its gains Kp and Ki, and whether and why it failed.
  *
  * A runtime built from a failed design does not compile when constant-evaluated, and the error names
  * `status`. At run time it is not `valid()`.
@@ -656,14 +675,15 @@ class ComplementaryFilter;
 /**
  * @brief Fuses a gyroscope's rates with an accelerometer's tilt to estimate an orientation.
  *
- * Each step integrates the gyroscope's rates, then turns the estimate toward the accelerometer's tilt by
- * a spherical interpolation of dt/(τ + dt), which is 1 − α, as ComplementaryFilter<T, T> blends. The yaw
- * is the gyroscope's alone.
+ * Each step integrates the gyroscope's rates, then turns the estimate the share dt/(τ + dt) of the way to
+ * the accelerometer's tilt, which is 1 − α, as ComplementaryFilter<T, T> blends. The turn is the shortest
+ * one, about a horizontal axis, so the heading is the gyroscope's alone at every attitude, a vertical pitch
+ * included. The first reading is taken whole, at the yaw the estimate has.
  *
  * Conventions, shared by @ref MadgwickFilter and `MahonyFilter`: `orientation()` is body to navigation
  * frame (`q.rotate(v_body)` is in the navigation frame, NED unless the design's ReferenceFrame says ENU),
- * the same as @ref ESKFOrientationFilter and @ref InsState. `accel` is the specific force in the body
- * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and `ImuSample`: (0, 0, −g) at
+ * the same as @ref ESKFOrientationFilter and @ref INSState. `accel` is the specific force in the body
+ * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and `IMUSample`: (0, 0, −g) at
  * rest and level in NED, (0, 0, +g) in ENU.
  *
  * @tparam T Scalar type (default: float)
@@ -689,11 +709,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity. */
     template<typename U>
-    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::OrientationEstimate>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::OrientationEstimate>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.tau)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -722,22 +742,23 @@ public:
             return q_;
         }
 
-        // Specific force in body for body→nav ZYX attitude (ψ, θ, φ) reads up, so the frame's +z in the
-        // body is z_b = ±a/|a| (+ in ENU, − in NED): Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert
-        // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
-        const Vec3<T> z_b = accel * (detail::nav_up<T>(k_->frame)[2] / a_mag);
-        const T       roll = damp::atan2(z_b[1], z_b[2]);
-        const T       pitch = damp::atan2(-z_b[0], damp::hypot(z_b[1], z_b[2]));
-
-        const T weight = seeded_ ? (T{1} - detail::complementary_alpha(k_->gains.tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
-        seeded_ = true;
         last_status_ = UpdateStatus::ok;
-        detail::correct_estimate(q_, [pitch, roll, weight](Quaternion<T>& qhat) {
-            // Keep the gyro-integrated yaw: the accelerometer carries no heading.
-            const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(qhat).yaw();
-            const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
-            qhat = Quaternion<T>::slerp(qhat, q_accel, weight).normalized();
-        });
+        const Vec3<T> a_norm = accel / a_mag;
+        if (!seeded_) {
+            seeded_ = true;
+            // Specific force in body for body→nav ZYX attitude (ψ, θ, φ) reads up, so the frame's +z in the
+            // body is z_b = ±a/|a| (+ in ENU, − in NED): Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert
+            // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
+            const Vec3<T> z_b = a_norm * detail::nav_up<T>(k_->frame)[2];
+            const T       roll = damp::atan2(z_b[1], z_b[2]);
+            const T       pitch = damp::atan2(-z_b[0], detail::plain_hypot(z_b[1], z_b[2]));
+            const T       yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q_).yaw();
+            q_ = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll)).normalized();
+            return q_;
+        }
+        const T    weight = T{1} - detail::complementary_alpha(k_->gains.tau, dt); // 1 − α; τ = dt = 0: follow the accelerometer
+        const auto frame = k_->frame;
+        detail::correct_estimate(q_, [&a_norm, frame, weight](Quaternion<T>& qhat) { qhat = detail::toward_tilt(qhat, a_norm, frame, weight); });
         return q_;
     }
 
@@ -756,8 +777,8 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) {
-        const auto unit = detail::unit_attitude(q_new);
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) {
+        const auto unit = detail::unit_attitude(q);
         if (!unit) {
             return false;
         }
@@ -848,10 +869,10 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at 0. */
     template<typename U>
-    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::ScalarEstimate>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::ScalarEstimate>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.tau)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
+            k_.set.gains = damp::as<T>(result.gains);
         }
     }
 
@@ -1077,11 +1098,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity. */
     template<typename U>
-    constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.beta)))) {
+    constexpr MadgwickFilter(const design::MadgwickResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, damp::finite_positive(static_cast<T>(result.gains.beta)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -1145,7 +1166,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) { return detail::assign_attitude(q_, q_new); }
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) { return detail::assign_attitude(q_, q); }
 
     /** @brief Returns the gain β in force. */
     [[nodiscard]] constexpr design::MadgwickGains<T> gains() const { return k_->gains; }
@@ -1314,11 +1335,11 @@ public:
 
     /** @brief Constructs the filter from its design, in any scalar, at the identity with no bias. */
     template<typename U>
-    constexpr MahonyFilter(const design::MahonyResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::mahony_gains_usable(damp::as<T>(design.gains)))) {
+    constexpr MahonyFilter(const design::MahonyResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status, detail::mahony_gains_usable(damp::as<T>(result.gains)))) {
         if constexpr (kHeld) {
-            k_.set.gains = damp::as<T>(design.gains);
-            k_.set.frame = design.frame;
+            k_.set.gains = damp::as<T>(result.gains);
+            k_.set.frame = result.frame;
         }
     }
 
@@ -1391,7 +1412,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
      *         of norm 0.
      */
-    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q_new) { return detail::assign_attitude(q_, q_new); }
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) { return detail::assign_attitude(q_, q); }
 
     /**
      * @brief Overwrites the estimate of the gyroscope's bias [rad/s], which the filter takes off its rates.
@@ -1595,17 +1616,22 @@ template<typename T>
  * @brief One field reading's update and its injection, on one stored q (detail::correct_estimate):
  *        the residual of @p meas against the reference @p ref_nav seen in the body, R(q)ᵀ r_n,
  *        with H = [R(q)ᵀ r_n]×. The accelerometer's reference is −g_n, the magnetometer's m_n.
+ *
+ * @param gate An InnovationGate, or NoGate
+ * @param seen The innovation, written when the reading is taken or rejected
  */
-template<typename T>
-constexpr void eskf_apply_field(
+template<typename T, typename Gate>
+constexpr UpdateStatus eskf_apply_field(
     ErrorStateKalmanFilter<6, T>& eskf,
     Quaternion<T>&                q_nom,
     Vec3<T>&                      b_g_nom,
     const Vec3<T>&                meas,
     const Vec3<T>&                ref_nav,
-    const Matrix<3, 3, T>&        R
+    const Matrix<3, 3, T>&        R,
+    const Gate&                   gate,
+    ColVec<3, T>&                 seen
 ) {
-    correct_estimate(q_nom, [&eskf, &b_g_nom, meas, ref_nav, &R](Quaternion<T>& q) {
+    return correct_estimate(q_nom, [&eskf, &b_g_nom, meas, ref_nav, &R, &gate, &seen](Quaternion<T>& q) {
         const Vec3<T> pred = q.conjugate().rotate(ref_nav);
         ColVec<3, T>  innov{};
         innov[0] = meas[0] - pred[0];
@@ -1613,16 +1639,20 @@ constexpr void eskf_apply_field(
         innov[2] = meas[2] - pred[2];
         PatternMatrix<kAttitudeVectorPattern, T> H{};
         mat::set_block<0, 0>(H, skew_sym(pred));
-        eskf.update_innovation(innov, H, R);
-        if (eskf.last_status() == UpdateStatus::ok) {
+        const UpdateStatus taken = update_behind_gate(eskf, innov, H, R, gate);
+        if (taken == UpdateStatus::ok) {
             eskf_attitude_inject(eskf, q, b_g_nom);
         }
+        if (taken != UpdateStatus::refused) {
+            seen = innov;
+        }
+        return taken;
     });
 }
 
-/** @brief Gyro predict + gated specific-force (IMU, NY=3). Used only by ESKFOrientationFilter. */
-template<typename T>
-constexpr void eskf_tick_imu(
+/** @brief Gyro predict + gated specific-force (IMU, NY=3), and what became of the reading (the update before it for one @p accel_gate skips). Used only by ESKFOrientationFilter. */
+template<typename T, typename Gate>
+constexpr UpdateStatus eskf_tick_imu(
     ErrorStateKalmanFilter<6, T>& eskf,
     Quaternion<T>&                q_nom,
     Vec3<T>&                      b_g_nom,
@@ -1631,18 +1661,20 @@ constexpr void eskf_tick_imu(
     T                             dt,
     const Vec3<T>&                g_nav,
     T                             accel_gate,
-    const Matrix<3, 3, T>&        R
+    const Matrix<3, 3, T>&        R,
+    const Gate&                   gate,
+    ColVec<3, T>&                 seen
 ) {
     eskf_attitude_predict(eskf, q_nom, b_g_nom, gyro_meas, dt);
     if (!eskf_accel_gate_ok(accel_meas, g_nav, accel_gate)) {
-        return;
+        return eskf.last_status();
     }
-    eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, R);
+    return eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, R, gate, seen);
 }
 
-/** @brief Gyro predict + gated accel + independent mag (MARG, NY=6). Used only by ESKFOrientationFilter. */
-template<typename T>
-constexpr void eskf_tick_marg(
+/** @brief Gyro predict + gated accel + independent mag (MARG, NY=6), and what became of the two readings: refused if either was, else rejected if either was. Used only by ESKFOrientationFilter. */
+template<typename T, typename Gate>
+constexpr UpdateStatus eskf_tick_marg(
     ErrorStateKalmanFilter<6, T>& eskf,
     Quaternion<T>&                q_nom,
     Vec3<T>&                      b_g_nom,
@@ -1653,14 +1685,18 @@ constexpr void eskf_tick_marg(
     const Vec3<T>&                g_nav,
     const Vec3<T>&                m_nav,
     T                             accel_gate,
-    const Matrix<6, 6, T>&        R
+    const Matrix<6, 6, T>&        R,
+    const Gate&                   gate,
+    ColVec<3, T>&                 seen
 ) {
     eskf_attitude_predict(eskf, q_nom, b_g_nom, gyro_meas, dt);
 
+    UpdateStatus accel = UpdateStatus::ok;
     if (eskf_accel_gate_ok(accel_meas, g_nav, accel_gate)) {
-        eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, Matrix<3, 3, T>(mat::block<3, 3>(R, 0, 0)));
+        accel = eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, Matrix<3, 3, T>(mat::block<3, 3>(R, 0, 0)), gate, seen);
     }
-    eskf_apply_field(eskf, q_nom, b_g_nom, mag_meas, m_nav, Matrix<3, 3, T>(mat::block<3, 3>(R, 3, 3)));
+    const UpdateStatus mag = eskf_apply_field(eskf, q_nom, b_g_nom, mag_meas, m_nav, Matrix<3, 3, T>(mat::block<3, 3>(R, 3, 3)), gate, seen);
+    return (accel == UpdateStatus::ok || mag == UpdateStatus::refused) ? mag : accel;
 }
 
 } // namespace detail
@@ -1694,9 +1730,30 @@ constexpr void eskf_tick_marg(
  * `set_accel_gate` skips the readings whose magnitude is far from gravity. The gate does not apply to the
  * magnetometer, so the heading is still corrected under motion.
  *
+ * @par Two gates
+ * A step also takes an InnovationGate, `step(accel, gyro, mag, dt, gravity, field, {.max_nis = 11.34F})`. The
+ * two gates test different things, and both can be on:
+ *
+ * | Gate | Tests | On | A reading past it |
+ * | --- | --- | --- | --- |
+ * | `set_accel_gate(gate)`, held by the filter | the accelerometer's magnitude against gravity, whatever the estimate | the accelerometer | is skipped before any update, and `last_status()` and `nis()` do not see it |
+ * | `InnovationGate`, given to a step | the whole reading against its prediction, weighed by the covariance: its NIS | each of the two sensors | is `rejected`, and `nis()` gives its NIS |
+ *
+ * The accelerometer gate comes first. It catches a body that accelerates, also while the estimate is still
+ * wrong. The innovation gate catches a reading of the right magnitude in the wrong direction, and a
+ * magnetometer near iron. Its threshold is a χ² quantile for 3 degrees of freedom, since the sensors are
+ * taken one after the other. An estimate that is wrong and sure of it rejects every good reading, so start from
+ * `align_orientation`, or leave the innovation gate out until the covariance has settled.
+ *
+ * `nis()`, `log_likelihood()`, and `innovation()` read the last reading taken or rejected: the magnetometer's
+ * where there is one.
+ *
+ * @par Refusals
+ *
  * A gyroscope reading or a dt that is not finite, or a negative dt, refuses the whole step: the estimate
  * and its covariance are held. An accelerometer or magnetometer reading that is not finite is left out.
- * `last_status()` is refused in each of these cases.
+ * `last_status()` is refused in each of these cases. An innovation gate whose threshold is not finite and
+ * positive refuses each reading.
  *
  * A failed design does not compile when constant-evaluated, and the error names its status. At run time
  * `valid()` is false and a step changes nothing.
@@ -1741,19 +1798,20 @@ public:
      * A failed design does not compile when constant-evaluated, and the error names its status. At run time
      * `valid()` is false and a step changes nothing.
      *
-     * @param design The design, from `design::eskf_imu` or `design::eskf_marg`.
+     * @param result The design, from `design::eskf_imu` or `design::eskf_marg`.
      */
     template<typename U>
-    constexpr ESKFOrientationFilter(const design::ESKFResult<NDX, NY, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : eskf_(design), R_(damp::as<T>(design.R)), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
+    constexpr ESKFOrientationFilter(const design::ESKFResult<NDX, NY, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : eskf_(result), R_(damp::as<T>(result.R)), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
-    /** @brief Constructs the same filter in another scalar, with its state, gate, and last status. */
+    /** @brief Constructs the same filter in another scalar, with its state, accelerometer gate, last status, and innovation. */
     template<typename U>
     constexpr explicit ESKFOrientationFilter(const ESKFOrientationFilter<U, NY>& other)
         : eskf_(other.eskf_),
           R_(damp::as<T>(other.R_)),
           q_nom_(other.q_nom_),
           b_g_nom_(damp::as<T>(other.b_g_nom_)),
+          innovation_(damp::as<T>(other.innovation_)),
           accel_gate_(static_cast<T>(other.accel_gate_)),
           last_status_(other.last_status_) {}
 
@@ -1772,18 +1830,29 @@ public:
     /**
      * @brief Returns what the last step did with its readings.
      *
-     * @return `ok` when the last reading's update was taken. `refused` when that update was refused, when the
-     *         accelerometer's reading was not finite, or when the whole step was refused. A reading that the
-     *         accelerometer gate skips leaves the result of the update before it.
+     * @return `ok` when every reading the step looked at corrected the estimate. `refused` when one of them was
+     *         refused or was not finite, or when the whole step was refused. `rejected` when an InnovationGate
+     *         rejected one of them, and the other still corrected. A reading that the accelerometer gate skips is
+     *         not looked at: without a magnetometer it leaves the result of the update before it.
      */
     constexpr UpdateStatus last_status() const { return last_status_; }
+    /**
+     * @brief Returns the innovation of the last reading taken or rejected, the reading `nis()` is of: 0 before any.
+     *
+     * It is the reading less its prediction in the body frame, the magnetometer's where there is one, in its units.
+     */
+    [[nodiscard]] constexpr const ColVec<3, T>& innovation() const { return innovation_; }
+    /** @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last reading taken or rejected, S = H·P·Hᵀ + R: 0 before any. */
+    [[nodiscard]] constexpr T nis() const { return eskf_.nis(); }
+    /** @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + 3·log 2π): 0 before any. */
+    [[nodiscard]] constexpr T log_likelihood() const { return eskf_.log_likelihood(); }
     /** @brief Returns the covariance of the error state: the orientation's error [rad], then the bias's [rad/s]. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const {
         return eskf_.covariance();
     }
-    /** @brief Returns the process-noise density on the error state's rate, which each step integrates over its dt. */
-    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const {
-        return eskf_.process_noise_density();
+    /** @brief Returns the process noise, a density on the error state's rate, which each step integrates over its dt. */
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise() const {
+        return eskf_.process_noise();
     }
     /** @brief Returns the covariance of the readings: the accelerometer's, then the magnetometer's. */
     [[nodiscard]] constexpr const Matrix<NY, NY, T>& measurement_noise() const {
@@ -1817,7 +1886,8 @@ public:
      * @brief Sets how far the accelerometer's magnitude may be from gravity before its reading is skipped.
      *
      * The reading is skipped when @f$\bigl|\,\|a_{\mathrm{meas}}\|/\|g_n\| - 1\bigr| > \gamma@f$. The gate does
-     * not apply to the magnetometer.
+     * not apply to the magnetometer. It reads the magnitude alone, not the estimate. An InnovationGate given to
+     * `step` tests the whole reading against its prediction, after this one.
      *
      * @param gate γ, a fraction of gravity, finite and ≥ 0. 0, the value at construction, turns the gate off.
      * @return True when it is in force. False, with nothing changed, for a γ that is negative or not finite.
@@ -1831,17 +1901,28 @@ public:
     }
 
     /**
-     * @brief Replaces the covariance of the error state, and forgets the last status.
-     *
-     * With a matrix that is not positive semidefinite and finite, the filter is not valid() until it is given
-     * one that is.
+     * @brief Replaces the covariance of the error state, and forgets the last status and the last reading's innovation and NIS.
      *
      * @param P The covariance of the orientation's error [rad], then of the bias's error [rad/s].
+     * @return True when it is in force. False, with nothing changed, for a matrix that is not symmetric, positive
+     *         semidefinite, and finite.
      */
-    constexpr void set_covariance(const Matrix<NDX, NDX, T>& P) {
-        eskf_.reset(eskf_.error_state(), P);
+    [[nodiscard]] constexpr bool set_covariance(const Matrix<NDX, NDX, T>& P) {
+        if (!eskf_.reset(eskf_.error_state(), P)) {
+            return false;
+        }
+        innovation_ = ColVec<3, T>{};
         last_status_ = UpdateStatus::ok;
+        return true;
     }
+    /**
+     * @brief Replaces the process noise.
+     *
+     * @param Q A density on the error state's rate: the orientation's error [rad²/s], then the bias's [(rad/s)²/s].
+     * @return True when it is in force. False, with nothing changed, for a matrix that is not positive
+     *         semidefinite and finite.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NDX, NDX, T>& Q) { return eskf_.set_process_noise(Q); }
     /**
      * @brief Replaces the covariance of the readings.
      *
@@ -1861,22 +1942,23 @@ public:
     /**
      * @brief Restarts the filter from an orientation, a gyroscope bias, and a covariance.
      *
-     * The noise and the accelerometer gate stay, and the last status is forgotten.
+     * The noise and the accelerometer gate stay. The last status and the last reading's innovation and NIS are
+     * forgotten.
      *
      * @param q0   Orientation, body to navigation frame, normalized here.
      * @param b_g0 Gyroscope bias [rad/s].
      * @param P0   Covariance of the error state, as `set_covariance` takes it.
      * @return True when the filter restarted. False, with nothing changed, for a q0 with an entry that is not
-     *         finite or of norm 0, and for a bias with an entry that is not finite.
+     *         finite or of norm 0, for a bias with an entry that is not finite, and for a P0 `set_covariance` refuses.
      */
     [[nodiscard]] constexpr bool reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<NDX, NDX, T>& P0) {
         const auto unit = detail::unit_attitude(q0);
-        if (!unit || !detail::entries_finite(b_g0)) {
+        if (!unit || !detail::entries_finite(b_g0) || !eskf_.reset(ColVec<NDX, T>{}, P0)) {
             return false;
         }
         q_nom_ = *unit;
         b_g_nom_ = b_g0;
-        eskf_.reset(ColVec<NDX, T>{}, P0);
+        innovation_ = ColVec<3, T>{};
         last_status_ = UpdateStatus::ok;
         return true;
     }
@@ -1901,12 +1983,34 @@ public:
     )
         requires(NY == 3)
     {
-        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
-            last_status_ = UpdateStatus::refused; // no design to run, or nothing to predict with: changes nothing
-            return q_nom_;
-        }
-        detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
-        last_status_ = detail::entries_finite(accel) ? eskf_.last_status() : UpdateStatus::refused; // the gate leaves a bad one out with no update
+        tick_imu(accel, gyro, dt, g_nav, detail::NoGate{});
+        return q_nom_;
+    }
+
+    /**
+     * @brief Runs one step without a magnetometer (NY = 3), with the accelerometer's reading left out when its NIS
+     *        passes the gate's threshold.
+     *
+     * The gyroscope is integrated either way. `last_status()` is `rejected` for a reading past the gate. The
+     * filter's accelerometer gate, `set_accel_gate`, is tested first.
+     *
+     * @param accel Specific force in the body frame [m/s²].
+     * @param gyro  Angular rate in the body frame [rad/s].
+     * @param dt    Time since the previous sample [s].
+     * @param gate  The largest NIS taken, a χ² quantile for 3 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings.
+     * @param g_nav Gravity in the navigation frame [m/s²] (default: (0, 0, +g), NED).
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
+     */
+    constexpr const Quaternion<T>& step(
+        const Vec3<T>&                   accel,
+        const Vec3<T>&                   gyro,
+        T                                dt,
+        const design::InnovationGate<T>& gate,
+        const Vec3<T>&                   g_nav = gravity_nav(NavFrame::NED, kStandardGravity<T>)
+    )
+        requires(NY == 3)
+    {
+        tick_imu(accel, gyro, dt, g_nav, gate);
         return q_nom_;
     }
 
@@ -1936,12 +2040,39 @@ public:
     )
         requires(NY == 6)
     {
-        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
-            last_status_ = UpdateStatus::refused; // no design to run, or nothing to predict with: changes nothing
-            return q_nom_;
-        }
-        detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
-        last_status_ = detail::entries_finite(accel) ? eskf_.last_status() : UpdateStatus::refused; // the gate leaves a bad one out with no update
+        tick_marg(accel, gyro, mag, dt, g_nav, m_nav, detail::NoGate{});
+        return q_nom_;
+    }
+
+    /**
+     * @brief Runs one step with a magnetometer (NY = 6), with each sensor's reading left out when its NIS passes the
+     *        gate's threshold.
+     *
+     * The gyroscope is integrated either way, and a sensor whose reading passes still corrects. `last_status()`
+     * is `rejected` when either was past the gate. The filter's accelerometer gate, `set_accel_gate`, is tested
+     * first.
+     *
+     * @param accel Specific force in the body frame [m/s²].
+     * @param gyro  Angular rate in the body frame [rad/s].
+     * @param mag   Magnetic field in the body frame, in the units of `m_nav`.
+     * @param dt    Time since the previous sample [s].
+     * @param g_nav Gravity in the navigation frame [m/s²].
+     * @param m_nav Local magnetic field in the navigation frame.
+     * @param gate  The largest NIS taken of each sensor's reading, a χ² quantile for 3 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings.
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
+     */
+    constexpr const Quaternion<T>& step(
+        const Vec3<T>&                   accel,
+        const Vec3<T>&                   gyro,
+        const Vec3<T>&                   mag,
+        T                                dt,
+        const Vec3<T>&                   g_nav,
+        const Vec3<T>&                   m_nav,
+        const design::InnovationGate<T>& gate
+    )
+        requires(NY == 6)
+    {
+        tick_marg(accel, gyro, mag, dt, g_nav, m_nav, gate);
         return q_nom_;
     }
 
@@ -1955,13 +2086,41 @@ private:
 
     Quaternion<T> q_nom_{Quaternion<T>::identity()}; ///< The nominal orientation, body to navigation frame
     Vec3<T>       b_g_nom_{};                        ///< The nominal gyroscope bias [rad/s]
+    ColVec<3, T>  innovation_{};                     ///< The innovation of the last reading taken or rejected
     T             accel_gate_{T{0}};                 ///< The accelerometer gate, a fraction of gravity (0: off)
 
     /**
      * @brief What the last step did: refused when not valid() or for a reading or dt that is not finite or a
-     *        negative dt, else the error filter's last update
+     *        negative dt, else what became of the readings the step looked at
      */
     UpdateStatus last_status_{UpdateStatus::ok};
+
+    /** @brief Whether the step can run: with no design to run, or nothing to predict with, it changes nothing and is refused. */
+    [[nodiscard]] constexpr bool startable(const Vec3<T>& gyro, T dt) {
+        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
+            last_status_ = UpdateStatus::refused;
+            return false;
+        }
+        return true;
+    }
+
+    /** @brief One step without a magnetometer, behind @p gate (detail::NoGate or an InnovationGate). */
+    template<typename Gate>
+    constexpr void tick_imu(const Vec3<T>& accel, const Vec3<T>& gyro, T dt, const Vec3<T>& g_nav, const Gate& gate) {
+        if (startable(gyro, dt)) {
+            const UpdateStatus taken = detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_, gate, innovation_);
+            last_status_ = detail::entries_finite(accel) ? taken : UpdateStatus::refused; // the accelerometer gate leaves a bad one out with no update
+        }
+    }
+
+    /** @brief One step with a magnetometer, behind @p gate (detail::NoGate or an InnovationGate). */
+    template<typename Gate>
+    constexpr void tick_marg(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt, const Vec3<T>& g_nav, const Vec3<T>& m_nav, const Gate& gate) {
+        if (startable(gyro, dt)) {
+            const UpdateStatus taken = detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_, gate, innovation_);
+            last_status_ = detail::entries_finite(accel) ? taken : UpdateStatus::refused; // the accelerometer gate leaves a bad one out with no update
+        }
+    }
 };
 
 template<typename T>

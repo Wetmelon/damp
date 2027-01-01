@@ -5,14 +5,16 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
 #include "damp/estimation/navigation.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/law.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
@@ -21,10 +23,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -168,6 +172,26 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK(std::abs(bias[0]) < 0.1f);
         CHECK(std::abs(bias[1]) < 0.1f);
         CHECK(std::abs(bias[2]) < 0.1f);
+    }
+
+    TEST_CASE("the attitude filters tick under constant evaluation: level and turning, they hold the turn") {
+        constexpr auto turned = [](auto filter) {
+            const Vec3<double> accel = -1.0 * kGravityEnu<double>; // level at rest
+            const Vec3<double> gyro{0.0, 0.0, 0.5};
+            for (int k = 0; k < 4; ++k) {
+                if constexpr (requires { filter.step(accel, gyro, 0.01, kGravityEnu<double>); }) {
+                    filter.step(accel, gyro, 0.01, kGravityEnu<double>);
+                } else {
+                    filter.step(accel, gyro, 0.01);
+                }
+            }
+            const auto q = filter.orientation();
+            return filter.last_status() == UpdateStatus::ok && damp::abs((2.0 * q.z()) - 0.02) < 1e-4 && damp::abs(q.norm() - 1.0) < 1e-12;
+        };
+        static_assert(turned(ComplementaryFilter<double>{design::complementary({.tau = 0.49}, kEnu)}));
+        static_assert(turned(MadgwickFilter<double>{kEnuMadgwick}));
+        static_assert(turned(MahonyFilter<double>{design::mahony({.Kp = 0.5}, kEnu)}));
+        static_assert(turned(ESKFOrientationFilter<double, 3>{kImu}));
     }
 
     TEST_CASE("ESKFOrientationFilter IMU (NY=3) levels tilt without mag") {
@@ -410,10 +434,18 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK_FALSE(filter.set_measurement_noise(R));
         CHECK(filter.valid());
 
+        auto Q = filter.process_noise() * 4.0f;
+        CHECK(filter.set_process_noise(Q));
+        CHECK(filter.process_noise() == Q);
+        const auto kept = filter.process_noise();
+        Q(2, 2) = nan;
+        CHECK_FALSE(filter.set_process_noise(Q));
+        CHECK(filter.process_noise() == kept);
+
         auto P = filter.covariance();
         P(0, 0) = nan;
-        filter.set_covariance(P);
-        CHECK_FALSE(filter.valid());
+        CHECK_FALSE(filter.set_covariance(P)); // refused, nothing changed
+        CHECK(filter.valid());
     }
 
     TEST_CASE("ESKFOrientationFilter uses the full accel R block") {
@@ -481,6 +513,33 @@ TEST_SUITE("Sensor Fusion Filters") {
         }
         const double yaw = Euler<double, EulerOrder::ZYX>::from_quaternion(comp.orientation()).yaw();
         CHECK(yaw == doctest::Approx(rate * 200 * dt).epsilon(1e-4));
+    }
+
+    TEST_CASE_TEMPLATE("Complementary filter holds its heading at a vertical pitch, and turns from upside down", T, float, double) {
+        //! Yaw and roll are one angle at ±90° of pitch: a blend that went through them took the reading's noise as heading.
+        const ComplementaryFilter<T> built{damp::as<T>(design::complementary({.tau = 1.0}, kEnu))};
+        for (const double pitch_deg : {0.0, 89.0, 90.0, -90.0}) {
+            CAPTURE(pitch_deg);
+            const auto q_true = Quaternion<double>::from_euler(Euler<double, EulerOrder::ZYX>(0.5, pitch_deg * std::numbers::pi / 180.0, 0.0));
+            const auto f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, 9.81});
+            auto       filt = built;
+            REQUIRE(filt.set_orientation(damp::as<T>(q_true)));
+            double worst = 0.0;
+            for (int k = 0; k < 4000; ++k) {
+                const double       a = 0.1 * std::sin(1.7 * k);
+                const double       b = 0.1 * std::cos(2.3 * k);
+                const auto         q = filt.step(damp::as<T>(Vec3<double>{f[0] + a, f[1] + b, f[2] - a}), Vec3<T>{}, static_cast<T>(0.01));
+                Quaternion<double> qd{static_cast<double>(q.w()), static_cast<double>(q.x()), static_cast<double>(q.y()), static_cast<double>(q.z())};
+                worst = std::max(worst, rotation_angle_between(qd, q_true));
+            }
+            CHECK(worst < 5e-3);
+        }
+        auto filt = built;
+        REQUIRE(filt.set_orientation(Quaternion<T>::identity()));
+        for (int k = 0; k < 2000; ++k) {
+            filt.step(Vec3<T>{T{0}, T{0}, static_cast<T>(-9.81)}, Vec3<T>{}, static_cast<T>(0.01));
+        }
+        CHECK(static_cast<double>(filt.orientation().rotate(Vec3<T>{T{0}, T{0}, T{-1}})[2]) == doctest::Approx(1.0).epsilon(1e-5));
     }
 
     TEST_CASE("Classic attitude filters take specific force, as the ESKF does") {
@@ -826,8 +885,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK_FALSE(eskf.set_gyro_bias(bad_bias));
         CHECK_FALSE(eskf.reset(q0, bad_bias, damp::as<T>(kImu).P0));
         for (const Quaternion<T>& q : {comp.orientation(), madgwick.orientation(), mahony.orientation(), eskf.orientation()}) {
-            CHECK(q.w() == q0.w());
-            CHECK(q.z() == q0.z());
+            CHECK(within_ulps(q.w(), q0.w(), T{4})); // set_orientation normalizes, on a CPU's own estimate of 1/√ under fast-math
+            CHECK(within_ulps(q.z(), q0.z(), T{4}));
         }
         CHECK(mahony.gyro_bias() == b);
         CHECK(eskf.gyro_bias() == b);
@@ -882,8 +941,8 @@ TEST_SUITE("Sensor Fusion Filters") {
     TEST_CASE("the IMU noise densities are required: one given as 0 designs, and its covariance is 0 (#550)") {
         const auto d = design::eskf_imu({.gyro_density = 0.0, .accel_std = 0.3});
         CHECK(d.success);
-        CHECK(d.Qc(0, 0) == 0.0);
+        CHECK(d.Q(0, 0) == 0.0);
         const auto n = design::eskf_imu({.gyro_density = 0.004, .accel_std = 0.3});
-        CHECK(n.Qc(0, 0) == doctest::Approx(0.004 * 0.004 / 2.0)); // a one-sided density N: intensity N²/2
+        CHECK(n.Q(0, 0) == doctest::Approx(0.004 * 0.004 / 2.0)); // a one-sided density N: intensity N²/2
     }
 } // TEST_SUITE
