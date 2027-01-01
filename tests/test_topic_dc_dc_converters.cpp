@@ -63,7 +63,7 @@ TEST_CASE("Topic example: DC-DC converters") {
     double high = 48.0;
     for (int k = 0; k < 12000; ++k) { // 60 ms
         plant.R = (k < 4000 || k >= 8000) ? 230.0 : 23.0;
-        const double d = voltage_tick(48.0f, static_cast<float>(x[0]), static_cast<float>(x[1]));
+        const auto d = static_cast<double>(voltage_tick(48.0f, static_cast<float>(x[0]), static_cast<float>(x[1])));
         x = test::switched_period<1>(test::boost_circuit(plant), x, ColVec{d}, kTs).x;
         if (k == 3999 || k == 7999 || k == 11999) {
             CHECK(x[1] == doctest::Approx(48.0).epsilon(1e-3));
@@ -81,7 +81,7 @@ TEST_CASE("Topic example: DC-DC converters") {
         current_law.reset();
         x = ColVec{2.0, 48.0};
         for (int k = 0; k < 80; ++k) { // 400 µs
-            const double d = current_tick(4.0f, {.i = static_cast<float>(x[0]), .v_in = static_cast<float>(v_in), .v_out = static_cast<float>(x[1])});
+            const auto d = static_cast<double>(current_tick(4.0f, {.i = static_cast<float>(x[0]), .v_in = static_cast<float>(v_in), .v_out = static_cast<float>(x[1])}));
             x = test::switched_period<1>(test::boost_circuit(plant), x, ColVec{d}, kTs).x;
             if (k == 9) {
                 CHECK(x[0] == doctest::Approx(4.0).epsilon(0.1)); // there in 50 µs
