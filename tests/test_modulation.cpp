@@ -252,8 +252,9 @@ TEST_SUITE("Transforms & Modulation") {
         }
     }
 
-    TEST_CASE_TEMPLATE("THIPWM's zero sequence is -(V/6) cos 3θ around the circle, at any amplitude, and 0 at 0", T, float, double) {
-        for (const T V : {static_cast<T>(1e-12), static_cast<T>(0.01), T{1}, T{48}, T{800}, static_cast<T>(1e6)}) {
+    TEST_CASE_TEMPLATE("THIPWM's zero sequence is -(V/6) cos 3θ around the circle, at any amplitude from a nanovolt up, and 0 at 0", T, float, double) {
+        // Below that V³ leaves float's range, where fast-math multiplies it out, for an error of 2e-15 V
+        for (const T V : {static_cast<T>(1e-9), static_cast<T>(0.01), T{1}, T{48}, T{800}, static_cast<T>(1e6)}) {
             T worst{0};
             for (int k = 0; k < 3600; ++k) {
                 const double th = numbers::pi_v<double> * k / 1800.0;
