@@ -11,6 +11,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
@@ -465,16 +466,18 @@ TEST_SUITE("Cascade") {
         CHECK(with_load.step(0.1, 0.4, 0.2, 0.05) == doctest::Approx(0.1).epsilon(0.02)); // an LQI integrates its error over the period first
     }
 
-    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, an MPC, and a law with a term") {
+    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, an MPC, a table, and a law with a term") {
         static constexpr auto kAdrc = design::adrc(kWinding, kTs, design::ADRCSpec{.bandwidth = 200.0, .observer_bandwidth = 400.0}, kVolts);
         static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.01}, kTs, design::InputDelay<4>{2.0 * kTs});
         static constexpr auto kOnline = design::mpc<10, 1>(kWinding, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 1e-3}, kVolts, design::TrackedOutputs{});
+        static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::state_feedback(windings(0.0), kTs, design::LQRCost{.Q = diag(1.0 + p, 1.0), .R = diag(1.0, 1.0)}, design::IntegralAction{.integral_max = ColVec{0.01, 0.01}}, kTwoVolts); });
         static constexpr auto kFed = design::feedforward(kCurrent, 0.5);
         static constexpr auto kOnAdrc = design::cascade(kSpeed, kAdrc, design::InnerTicks{5});
         static constexpr auto kOnSmith = design::cascade(kSpeed, kSmith, design::InnerTicks{5});
         static constexpr auto kOnMpc = design::cascade(kSpeed, kOnline, design::InnerTicks{5});
+        static constexpr auto kOnTable = design::cascade(design::pid(design::Parallel{.Kp = 0.5, .Ki = 1.0}, kTs), kTable, design::DrivenReferences{0});
         static constexpr auto kOnSum = design::cascade(kSpeed, kFed, design::InnerTicks{5});
-        static_assert(kOnAdrc && kOnSmith && kOnMpc && kOnSum);
+        static_assert(kOnAdrc && kOnSmith && kOnMpc && kOnTable && kOnSum);
         const auto settles = [](size_t which, auto law) {
             CAPTURE(which);
             const auto held = *discretize(kAxis, kTs);
@@ -489,6 +492,9 @@ TEST_SUITE("Cascade") {
         settles(2, Law<kOnMpc, double>{});
         settles(3, Law<kOnSum, double>{});
         settles(4, Law<kDrive, double>{});
+        Law<kOnTable, double> on_table;
+        CHECK(on_table.inner().set_schedule(0.5));
+        CHECK(damp::isfinite(on_table.step(1.0, 0.25, 0.0, ColVec{0.0, 0.0})(0)));
     }
 
     // ---- the contract -------------------------------------------------------------------
@@ -862,12 +868,19 @@ TEST_SUITE("design::cascade") {
         CHECK(design::cascade(kPosition, kSpeedLoop.as<float>(), design::Separation{.min_ratio = 1}).separation == doctest::Approx(outermost.separation).epsilon(1e-2));
     }
 
-    TEST_CASE("it refuses an inner output that the measured state does not give") {
+    TEST_CASE("it refuses an inner output that the measured state does not give, and a table whose state maps differ") {
         const StateSpace through{.A = Matrix{{-100.0}}, .B = Matrix{{100.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.1}}};
         const auto       outer = design::pid(design::Parallel{.Kp = 1.0}, kTs);
         const auto       cost = design::LQRCost{.Q = 1.0, .R = 1.0};
         CHECK(design::cascade(outer, design::state_feedback(through, kTs, cost, design::TrackedOutputs{})).status == DesignStatus::invalid_parameter);
         CHECK(design::cascade(outer, design::state_feedback(through, kTs, cost, design::TrackedOutputs{}, design::KalmanNoise{.Q = 1.0, .R = 1.0})).success); // it reads the output itself
+
+        const auto table = [&](double slope) {
+            return design::schedule({0.0, 1.0}, [&](double p) { return design::state_feedback(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0 + (slope * p)}}}, kTs, cost, design::TrackedOutputs{}); });
+        };
+        REQUIRE(table(0.5).success);
+        CHECK(design::cascade(outer, table(0.0)).success);
+        CHECK(design::cascade(outer, table(0.5)).status == DesignStatus::not_schedulable);
     }
 
     TEST_CASE("it takes the inner law, the driven references, and the ticks from the closed loop, and a scalar from the inner law") {

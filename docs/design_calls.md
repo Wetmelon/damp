@@ -174,6 +174,17 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
+### Schedules
+
+<!-- option-matrix: schedule -->
+| Option | `schedule` |
+| --- | --- |
+| `SwitchHysteresis` | ✓ |
+<!-- /option-matrix -->
+
+- The form is `schedule(points, design_fn, opts...)`: no plant and no `Ts`, which each point's design takes. The option is for a table of `design::mpc` designs, whose law switches from one to the next: with a table whose gains are interpolated it does not compile.
+- `adaptive(plant, design_at)` takes no option: a design's are in `design_at`, which returns it.
+
 ### Closed inner loops and cascades
 
 <!-- option-matrix: close_loop cascade -->
@@ -219,38 +230,40 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob innovation_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `innovation_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` | ✓ | ✓ | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `InitialCovariance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InnovationGate` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `OrientationEstimate` or `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
-| `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
-| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `ThreePhase`, `SinglePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_estimator parameter_drift_monitor dob innovation_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_estimator` | `parameter_drift_monitor` | `dob` | `innovation_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` | ✓ | ✓ | ✓ |  |  |  | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `ParameterWalk` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InitialCovariance` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `InnovationGate` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `OrientationEstimate` or `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
+| `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
+| `FrequencyLimits` |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
+| `ThreePhase`, `SinglePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 
-- On `observer`, `kalman`, and `mhe`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
+- On `observer`, `kalman`, `mhe`, and `parameter_estimator`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
 - On `mhe`, `InitialCovariance` needs `RecursiveArrival`.
 - `InnovationGate` needs `RecursiveArrival`.
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
+- `parameter_estimator` takes the function from the parameters to the plant in the plant's place, then the nominal parameters, `Ts`, and the noise. Its `InitialEstimate` is the plant's state alone or with d̂₀, and its `InitialCovariance` is on the state, the disturbances, and then the parameters. It reads where a disturbance enters from that function, so it takes every disturbance model but a `CustomDisturbance`: a `PlantDisturbance` on the G and H of the function's model is that.
 
 A filter built from its model takes options too, in its constructor, after the model and its noise (a `FixedGainObserver`'s gain, and an `ErrorStateKalmanFilter`'s noise alone). A start left out is 0 and the identity:
 

@@ -15,6 +15,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
@@ -352,5 +353,15 @@ TEST_SUITE("Prefilter") {
         CHECK(idle.set_gains(kPiMoved));
         CHECK(idle.filter().last_output() == T{0});
         CHECK(idle.step(T{2048}, T{2048}) == T{256});
+    }
+
+    TEST_CASE("a table's law takes one, resting at its first point") {
+        static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, kTs); });
+        static constexpr auto kSmoothTable = design::prefilter(kTable, kSmooth);
+        static_assert(kSmoothTable);
+        Law<kSmoothTable, float> law;
+        CHECK(law.law().set_schedule(0.5F));
+        CHECK(law.valid());
+        CHECK(law.step(1.0F, 0.0F) > 0.0F);
     }
 }

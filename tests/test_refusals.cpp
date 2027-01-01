@@ -25,6 +25,7 @@
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
@@ -491,6 +492,17 @@ TEST_SUITE("Refusals") {
         CHECK(detail::coupled_limits_read<CoupledLimits<1, Unset, double>>);
         CHECK(!detail::coupled_limits_read<Limits, CoupledLimits<>>);
         CHECK(detail::coupled_limits_read<Limits>);
+    }
+
+    TEST_CASE("a table takes a SwitchHysteresis where its law switches designs") {
+        using Mpc = decltype(mpc<4, 2>(kCart, kTs, MPCCost{}));
+        using Pid = PIDResult<double>;
+        CHECK(detail::schedulable_design<Mpc>);
+        CHECK(detail::schedulable_design<Pid>);
+        CHECK(detail::schedule_switches<Mpc, SwitchHysteresis>);
+        CHECK(detail::schedule_switches<Pid>);
+        CHECK(detail::schedule_switches<Mpc>);
+        CHECK(!detail::schedule_switches<Pid, SwitchHysteresis>);
     }
 
     TEST_CASE("a HoldSteps gives a hold for each of the NC moves") {

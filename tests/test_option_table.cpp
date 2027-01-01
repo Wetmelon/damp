@@ -37,6 +37,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
@@ -65,6 +66,7 @@
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/identification/parameter_estimation.hpp"
+#include "damp/identification/parameter_estimator.hpp"
 #include "damp/identification/relay_autotune.hpp"
 #include "damp/identification/rls.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -290,6 +292,12 @@ static_assert(takes_exactly<
               kind::Require>);
 
 // ---------------------------------------------------------------------------------------------
+// Schedules
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::schedule_options, kind::SwitchHysteresis>); // on a table whose law switches designs, an MPC's (schedule_switches)
+
+// ---------------------------------------------------------------------------------------------
 // Closed inner loops
 // ---------------------------------------------------------------------------------------------
 
@@ -349,6 +357,9 @@ static_assert(takes_exactly<detail::madgwick_options, kind::ReferenceFrame>);
 static_assert(takes_exactly<detail::mahony_options, kind::ReferenceFrame>);
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
+static_assert(takes_exactly<
+              detail::parameter_estimator_options, kind::ParameterWalk, kind::ParameterLimits, kind::Disturbance, kind::DisturbanceLimits,
+              kind::InitialEstimate, kind::InitialCovariance>);
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 
 // ---------------------------------------------------------------------------------------------
@@ -454,6 +465,7 @@ static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimi
 static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec, kind::BrysonWeights>>); // LQRCost, Poles, Gain, or BrysonWeights
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
+static_assert(std::is_same_v<detail::parameter_estimator_spec, detail::kalman_spec>);
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost, kind::BrysonWeights>>);
 static_assert(std::is_same_v<detail::dob_spec, detail::spec_set<kind::DOBSpec>>);
 static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>> && std::is_same_v<detail::lag_spec, detail::spec_set<kind::LagSpec>> && std::is_same_v<detail::lead_lag_spec, detail::spec_set<kind::LeadLagSpec>>);

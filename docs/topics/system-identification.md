@@ -1,4 +1,4 @@
-This topic fits a model to a plant, from a test you run or while the loop runs. A test is offline: you excite the plant on purpose, and the model it gives goes to a design once. Online estimation runs beside the loop on the data the loop already makes, and its estimate is only as good as that data's excitation.
+This topic fits a model to a plant, from a test you run or while the loop runs. A test is offline: you excite the plant on purpose, and the model it gives goes to a design once. Online estimation runs beside the loop on the data the loop already makes, and its estimate is only as good as that data's excitation. The estimators that an adaptive law follows are under [Adaptive control](topic.adaptive-control.html).
 
 Which method to use depends on what you want from the model:
 
@@ -9,7 +9,6 @@ Which method to use depends on what you want from the model:
 | A resonance | A [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html), then [`design::extract_modes`](design.extract_modes.html) | `design::notch` |
 | A loop's margins, measured | A `FrequencyResponseEstimator` | [`design::margins_from_frf`](design.margins_from_frf.html) |
 | Friction | The steady forces of a speed sweep, in [`design::fit_friction`](design.fit_friction.html) | `stribeck_force`, as feedforward |
-| An axis's inertia and friction, or a first-order plant's time constant, while the loop runs | A [`FirstOrderPlantEstimator`](runtime.FirstOrderPlantEstimator.html), with an [`AdaptationGate`](runtime.AdaptationGate.html) that says when an estimate is good enough to use | A design again, such as `design::pid` on its `model()` |
 | Other parameters that drift in service | [`RLS`](runtime.RLS.html) on your own regression, with derivatives from a [`StateVariableFilter`](runtime.StateVariableFilter.html) | Your own redesign |
 
 A `StateVariableFilter` ([`design::state_variable_filter`](design.state_variable_filter.html)) filters the input and the output alike, so the regression's terms stay consistent. Pass the command apart from the readings, `f.step({y}, {u})`, because it is held over the period and they are not.

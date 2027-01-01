@@ -13,6 +13,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
@@ -588,6 +589,7 @@ constexpr auto mapped = [](const auto& law) { return design::actuator_map(law, d
 constexpr auto observed = [](const auto& law) { return design::augment(law, kReqDob); };
 constexpr auto fed = [](const auto& law) { return design::feedforward(law, 1.0); };
 constexpr auto beside_a_pi = [](const auto& term) { return design::augment(pi_of(), term); };
+constexpr auto tabled = [](const auto& law) { return design::schedule({0.0, 1.0}, [&](double) { return law; }); };
 
 // Whether the operator gives one type for the family's design with a Require and without.
 template<typename Op, typename Family>
@@ -645,8 +647,15 @@ TEST_SUITE("Composites of a design with a Require") {
         check_same_law<fed, pi_of>();
     }
 
+    TEST_CASE("design::schedule: every family's table it takes, and its commands") {
+        static_assert(one_type(tabled, lqg_of) && one_type(tabled, mpc_of) && one_type(tabled, adrc_of));
+        check_same_law<tabled, pi_of>();
+    }
+
     TEST_CASE("a Require the loop misses fails the composite with its status") {
         static constexpr auto kMissed = design::prefilter(pi_of(design::Require{.phase_margin = 170.0}), kReqSmooth);
         static_assert(!kMissed.success && kMissed.status == design::DesignStatus::margins_not_met);
+        static constexpr auto kTable = tabled(pi_of(design::Require{.phase_margin = 170.0}));
+        static_assert(!kTable.success && kTable.status == design::DesignStatus::margins_not_met);
     }
 }

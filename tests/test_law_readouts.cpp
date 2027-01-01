@@ -129,6 +129,7 @@ constexpr bool box_law_holds() {
 
 constexpr auto kEsc = esc({.dither_amplitude = 0.05, .dither_omega = 100.0, .gain = 1e-9, .lowpass_omega = 0.0}, 1e-3, ActuatorLimits{.lower = -0.05, .upper = 0.04});
 constexpr auto kLoops = cascade(pid(Parallel{.Kp = 1.0, .Ki = 1.0}, kTs), kPid);
+constexpr auto kTable = schedule({0.0, 1.0}, [](double p) { return pid(Parallel{.Kp = 1.0 + p, .Ki = 2.0}, kTs, kBox); });
 constexpr auto kTwo = state_feedback(
     StateSpace{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}}, kTs, LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0, 0.0}, {0.0, 1.0}}},
     IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}}, IntegralLimits{.lower = {-0.5, -0.25}, .upper = {0.5, 0.25}}
@@ -232,7 +233,7 @@ TEST_SUITE("Law readouts") {
         on_stores<kLqrRate, T>(regulator);
     }
 
-    TEST_CASE_TEMPLATE("saturated(): an MPC's box, a switch, an extremum seeker, and a cascade", T, float, double) {
+    TEST_CASE_TEMPLATE("saturated(): an MPC's box, a switch, an extremum seeker, a cascade, and a table", T, float, double) {
         CHECK(box_law_holds<kMpc>());
         CHECK(box_law_holds<kPrefilter>());
 
@@ -260,6 +261,11 @@ TEST_SUITE("Law readouts") {
         CHECK(loops.step(T{1000}, T{0}, T{0}) == T{1}); // the inner law's box
         CHECK(loops.saturated());
         CHECK(loops.inner().saturated());
+
+        Law<kTable, T> table{};
+        CHECK_FALSE(table.saturated());
+        CHECK(table.step(T{1000}, T{0}) == T{1});
+        CHECK(table.saturated());
     }
 
     TEST_CASE_TEMPLATE("saturated() after a back_calculate: the command's on a SISO law and an ADRC, the input reported on an LQ law", T, float, double) {
@@ -437,5 +443,21 @@ TEST_SUITE("Law readouts") {
 
         static_assert(sizeof(Law<kLqg, float>::Tunable) < sizeof(Law<kLqgGated, float>::Tunable)); // the whitener and the threshold, where they are members
         static_assert(sizeof(Law<kLqg, float>::Dense) < sizeof(Law<kLqgGated, float>::Dense));
+    }
+
+    TEST_CASE("A table of gated laws blends the whitener, and refuses points of two thresholds") {
+        constexpr auto kGates = schedule({0.0, 1.0}, [](double p) {
+            return state_feedback(kPlant, kTs, kCost, KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = 1e-3 * (1.0 + p)}, TrackedOutputs{}, InnovationGate{.max_nis = 6.63});
+        });
+        static_assert(kGates.success);
+        Scheduled law{kGates.as<float>()};
+        CHECK(law.set_schedule(0.5F));
+        static_cast<void>(law.step(0.05F, 0.0F));
+        CHECK(law.last_status() == UpdateStatus::ok);
+        static_cast<void>(law.step(0.05F, 2.0F));
+        CHECK(law.last_status() == UpdateStatus::rejected);
+
+        constexpr auto two = schedule({0.0, 1.0}, [](double p) { return state_feedback(kPlant, kTs, kCost, kNoise, TrackedOutputs{}, InnovationGate{.max_nis = 6.63 + p}); });
+        static_assert(!two.success);
     }
 }
