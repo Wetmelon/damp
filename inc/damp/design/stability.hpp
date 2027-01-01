@@ -35,30 +35,26 @@
  * - `controllability_matrix` and `observability_matrix`: the Kalman matrices, for teaching and
  *   for small models. The tests above decide the rank without forming them.
  *
- * The eigenvalues come from `mat::compute_eigenvalues`: closed form to N = 2, Francis QR above.
+ * The eigenvalues come from `mat::eigenvalues`: closed form to N = 2, Francis QR above.
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/lyapunov_design.hpp"
 #include "damp/design/lyapunov.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp::detail {
 
-/** @brief The time domain of a model or an equation, which sets its stability boundary: the imaginary axis, or the unit circle. */
-enum class TimeDomain : uint8_t {
-    continuous, ///< ẋ = A x: stable where every Re λ < 0
-    discrete,   ///< xₖ₊₁ = A xₖ: stable where every |λ| < 1
-};
-
 /** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr T balanced_norm(const Matrix<NX, NX, T>& Acl) {
-    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl)).norm();
+    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl, mat::detail::BalanceFor::balanced_units)).norm();
 }
 
 /**
@@ -77,6 +73,7 @@ template<TimeDomain D, size_t NX, typename T>
 namespace damp::design::detail {
 
 using ::damp::detail::balanced_norm;
+using ::damp::detail::domain_of;
 using ::damp::detail::on_boundary_band;
 using ::damp::detail::TimeDomain;
 
@@ -155,6 +152,7 @@ observability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noe
 
 namespace detail {
 
+using ::damp::detail::domain_of;
 using ::damp::detail::TimeDomain; // the stability tests take the time domain the designs do
 
 /**
@@ -164,8 +162,9 @@ using ::damp::detail::TimeDomain; // the stability tests take the time domain th
  */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
-gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool discrete) {
-    const auto eig = mat::compute_eigenvalues(A);
+gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, TimeDomain domain) {
+    const bool discrete = domain == TimeDomain::discrete;
+    const auto eig = mat::eigenvalues(A);
     if (!eig.success) {
         return damp::nullopt;
     }
@@ -178,6 +177,138 @@ gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool di
     return discrete ? dlyap(A, Q) : lyap(A, Q);
 }
 
+/**
+ * @brief Whether the powers of @p M, squared in place, fall to 0: every eigenvalue of @p M lies inside
+ *        the unit circle
+ *
+ * By squaring: @f$ M_k = M^{2^k} @f$ falls to 0 where every eigenvalue is inside, so
+ * @f$ \|M_k\|_\infty < 1 @f$ proves it, and grows where one is outside, so
+ * @f$ |\operatorname{tr} M_k| > N @f$ disproves it. Each is tested a factor of 2 past any rounding,
+ * at 1/2 and at 2N: the powers of a turn on the circle, a pole at j, come back to I, whose norm
+ * rounds to either side of 1. A step k doubles the distance to the circle, so about log₂(1/δ) of
+ * them decide a pole δ from it, and one still undecided after 43, where a double's own rounding
+ * decides, is on the circle: false. The products lose κ²·10⁻¹⁶, κ the conditioning of M's
+ * eigenvectors, where an eigenvalue computed in float is off by κ·10⁻⁷: closer to a float matrix's
+ * own for any κ under 10⁸, past which its eigenvalues hold no digit. A diagonal scaling of the states
+ * scales every term of a product alike, so a matrix out of balance costs a few steps and no accuracy.
+ *
+ * It is a few hundred bytes where the eigenvalue solver is several kilobytes per size, which is
+ * what a design made on a device links.
+ *
+ * @see "Normierte Ringe" (Gelfand, 1941): the spectral radius as @f$ \lim \|A^k\|^{1/k} @f$
+ */
+template<size_t N>
+[[nodiscard]] constexpr bool powers_vanish(Matrix<N, N, double>& M) {
+    constexpr int kSquarings = damp::numeric_limits<double>::digits - 10;
+    for (int k = 0; k <= kSquarings; ++k) {
+        const double norm = mat::infinity_norm(M);
+        if (!damp::isfinite(norm)) {
+            return false; // an entry that is not finite, or powers that overflowed
+        }
+        if (norm < 0.5) {
+            return true;
+        }
+        if (damp::abs(M.trace()) > 2.0 * static_cast<double>(N)) {
+            return false;
+        }
+        M = Matrix<N, N, double>(M * M);
+    }
+    return false;
+}
+
+/**
+ * @brief Whether every eigenvalue of @p A lies strictly inside the circle of radius @p radius about 0
+ *
+ * Up to two states, by the signs of the characteristic polynomial at r and at −r and the size of the
+ * determinant (Jury's test). Past two, in float, by squaring A/r in double (powers_vanish), and in
+ * double by the eigenvalues; a computation that does not converge is a false. A double has no wider
+ * scalar to square in, and with poles clustered in companion form κ² costs it more than its
+ * eigenvalues do, so it keeps them.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool poles_within(const Matrix<N, N, T>& A, T radius) {
+    if constexpr (N == 2) {
+        const auto   S = damp::as<double>(A);
+        const double r = static_cast<double>(radius);
+        const double bc = S(0, 1) * S(1, 0);
+        const double below = ((r - S(0, 0)) * (r - S(1, 1))) - bc; // (r − λ₁)(r − λ₂)
+        const double above = ((r + S(0, 0)) * (r + S(1, 1))) - bc; // (r + λ₁)(r + λ₂)
+        const double det = (S(0, 0) * S(1, 1)) - bc;
+        return damp::isfinite(below + above) && below > 0.0 && above > 0.0 && det < r * r;
+    } else if constexpr (N < 2) {
+        return mat::all_of(A, [radius](T a) { return damp::isfinite(a) && damp::abs(a) < radius; });
+    } else if constexpr (damp::is_same_v<T, float>) {
+        Matrix<N, N, double> M = damp::as<double>(A) * (1.0 / static_cast<double>(radius));
+        return powers_vanish(M);
+    } else {
+        const auto eigen = mat::eigenvalues(A);
+        if (!eigen.success) {
+            return false;
+        }
+        for (const auto& v : eigen.values) {
+            if (!(damp::abs(v) < radius)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+/**
+ * @brief Whether every eigenvalue of @p A has a real part strictly below @p bound
+ *
+ * Up to two states, by the signs of the trace and the determinant. Past two, in double, by the
+ * eigenvalues, as poles_within, and in float by the bilinear map in double, which takes the left
+ * half-plane onto the unit disk for any h > 0, so that one LU solve leaves the rest to powers_vanish:
+ * @f[
+ *   M = (I - hS)^{-1}(I + hS),\qquad S = A - \text{bound}\cdot I,\qquad \mu = \frac{1 + h\lambda}{1 - h\lambda}.
+ * @f]
+ * h is @f$ \|S^{16}\|_\infty^{-1/16} @f$ down to a power of two, at most 1/|λ| of the fastest pole and
+ * near it whatever the units of the states. The norm of S itself is that of a companion form's
+ * largest coefficient, the cutoff to the power N, which would put each μ of a fast filter on the
+ * circle. A pole λ is then about 2h·|Re λ| from the circle, and one nearer the axis than about 10⁻¹²
+ * of the fastest is on it: false.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §9.3: the Cayley transform
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool poles_left_of(const Matrix<N, N, T>& A, T bound) {
+    if constexpr (N == 2) {
+        const auto   S = damp::as<double>(A);
+        const double a = S(0, 0) - static_cast<double>(bound);
+        const double d = S(1, 1) - static_cast<double>(bound);
+        const double det = (a * d) - (S(0, 1) * S(1, 0));
+        return damp::isfinite(det) && damp::isfinite(a + d) && a + d < 0.0 && det > 0.0;
+    } else if constexpr (N < 2) {
+        return mat::all_of(A, [bound](T a) { return damp::isfinite(a) && a < bound; });
+    } else if constexpr (damp::is_same_v<T, float>) {
+        const auto                 I = Matrix<N, N, double>::identity();
+        const Matrix<N, N, double> S = damp::as<double>(A) - (static_cast<double>(bound) * I);
+        Matrix<N, N, double>       power = S;
+        for (int k = 0; k < 4; ++k) {
+            power = Matrix<N, N, double>(power * power);
+        }
+        const double norm = mat::infinity_norm(power);
+        if (!damp::finite_positive(norm)) {
+            return false; // an entry of A that is not finite, or every pole at the bound
+        }
+        const Matrix<N, N, double> hS = S * mat::detail::scale_by_pow2(1.0, -(mat::detail::binary_exponent(norm) >> 4) - 1);
+        auto                       M = mat::lu_solve(Matrix<N, N, double>(I - hS), Matrix<N, N, double>(I + hS));
+        return M && powers_vanish(*M); // no M: a pole at 1/h
+    } else {
+        const auto eigen = mat::eigenvalues(A);
+        if (!eigen.success) {
+            return false;
+        }
+        for (const auto& v : eigen.values) {
+            if (!(v.real() < bound)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 /** @brief Orthonormal basis of the controllable subspace of (A, B) and its dimension. */
 template<size_t NX, typename T>
 struct ControllableSubspace {
@@ -186,6 +317,29 @@ struct ControllableSubspace {
     damp::array<size_t, NX> stairs{};        ///< the directions each stair adds, 0 past the last: the conjugate partition of the controllability indices
     bool                    converged{true}; ///< every SVD converged
 };
+
+/** @brief The SVD of @p W as the staircase reads it: of one column, its norm and its direction, which need no solver. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr auto left_singular(const Matrix<NX, NU, T>& W) {
+    if constexpr (NU == 1) {
+        struct Column {
+            Matrix<NX, 1, T>  singular_U{};      ///< The unit column, 0 where W is
+            damp::array<T, 1> singular_values{}; ///< Its norm
+            bool              success{false};    ///< The norm is finite
+        } out;
+        const T norm = mat::detail::scaled_norm2<T>(NX, [&](size_t i) { return damp::abs(W(i, 0)); });
+        out.success = damp::isfinite(norm);
+        if (out.success && norm > T{0}) {
+            out.singular_values[0] = norm;
+            for (size_t i = 0; i < NX; ++i) {
+                out.singular_U(i, 0) = W(i, 0) / norm;
+            }
+        }
+        return out;
+    } else {
+        return mat::svd(W);
+    }
+}
 
 /**
  * @brief Controllable subspace by the block-Arnoldi staircase (the ctrbf construction).
@@ -228,7 +382,7 @@ controllable_subspace(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T 
                 }
             }
         }
-        const auto s = mat::svd(W);
+        const auto s = left_singular(W);
         if (!s.success) {
             out.converged = false;
             return out;
@@ -291,10 +445,11 @@ template<size_t NX, size_t NU, typename T>
  * @brief PBH test at one eigenvalue of a balanced pair: true when rank([λI − A, B]) < n
  *        (λ is uncontrollable).
  *
- * @p lambda must come from mat::compute_eigenvalues (which balances the same way, except
- * that an eigenvalue a permutation isolates is exact): a diagonal similarity does not move an
- * eigenvalue, but it does rescale the roundoff in a computed one, and that roundoff is what
- * the rank tolerance has to absorb.
+ * @p lambda must come from mat::eigenvalues, which balances A too: a diagonal similarity
+ * does not move an eigenvalue, but it does rescale the roundoff in a computed one, and that roundoff
+ * is what the rank tolerance has to absorb. It balances for the eigenvalues
+ * (mat::detail::BalanceFor). The pair keeps a scaling only where it pays, so that an entry of A that
+ * is only roundoff is not scaled up into a coupling, and a mode called controllable for it.
  *
  * The rank tolerance is relative to the largest singular value, so the test matrix is
  * conditioned first, by operations that do not change its rank. Balancing (a delay state
@@ -359,14 +514,19 @@ template<size_t NX, size_t NU, typename T>
     return mat::rank(test_mat, damp::sqrt(eps<T>())) < NX;
 }
 
+/** @brief The modes uncontrollable_mode looks for, by where they are from the stability boundary. */
+enum class Modes : uint8_t {
+    unstable,    ///< On it or past it, which a stabilizable pair has none of
+    on_boundary, ///< On it
+};
 
 /**
  * @brief True when (A, B) has an uncontrollable eigenvalue at or beyond the stability boundary,
- *        or, with @p boundary_only, one on the boundary.
+ *        or, with Modes::on_boundary, one on the boundary.
  *
  * The boundary bands are relative, so the verdict does not depend on the states' units or the
  * time unit: |λ| ≥ 1 − √ε (@p D discrete), Re λ ≥ −√ε·‖A‖ (continuous, A balanced); with
- * @p boundary_only also |λ| ≤ 1 + √ε, or Re λ ≤ √ε·‖A‖. An eigenvalue on the boundary (an
+ * Modes::on_boundary also |λ| ≤ 1 + √ε, or Re λ ≤ √ε·‖A‖. An eigenvalue on the boundary (an
  * integrator, a random-walk disturbance) is computed only to roundoff on either side, and a
  * defective one to O(√ε) (a 2×2 Jordan block), so it is tested whichever side it lands on. A
  * row with no coupling and no input, eᵣᵀA = aᵣᵣ·eᵣᵀ and eᵣᵀB = 0, makes aᵣᵣ an uncontrollable
@@ -378,9 +538,9 @@ template<size_t NX, size_t NU, typename T>
  * @see "Controllability and observability conditions of linear autonomous systems" (Hautus, 1969)
  */
 template<TimeDomain D, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool uncontrollable_unstable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, bool boundary_only) {
+[[nodiscard]] constexpr bool uncontrollable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, Modes modes) {
     constexpr bool kDiscrete = D == TimeDomain::discrete;
-    const auto     eigen = mat::compute_eigenvalues(A); // balanced internally
+    const auto     eigen = mat::eigenvalues(A); // balanced internally
     if (!eigen.success) {
         return true;
     }
@@ -388,9 +548,9 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
     const T    slack = damp::sqrt(eps<T>());
     const T    band = kDiscrete ? slack : slack * bal.A.norm();
     //! The band is closed: a continuous A = 0 has band = 0 and its eigenvalue exactly on the axis.
-    const auto skipped = [band, boundary_only](const damp::complex<T>& lambda) {
+    const auto skipped = [band, modes](const damp::complex<T>& lambda) {
         const T dist = kDiscrete ? (lambda.abs() - T{1}) : lambda.real(); // signed distance past the boundary
-        return dist < -band || (boundary_only && dist > band);
+        return dist < -band || (modes == Modes::on_boundary && dist > band);
     };
     for (size_t r = 0; r < NX; ++r) {
         bool isolated = true;
@@ -443,12 +603,14 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
  * @return W_c (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
  *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> controllability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> controllability_gramian(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
-    return detail::gramian_lyapunov(sys.A, Matrix<NX, NX, T>{sys.B * sys.B.transpose()}, sys.is_discrete());
+    return detail::gramian_lyapunov(sys.A, Matrix<NX, NX, T>{sys.B * sys.B.transpose()}, detail::domain_of(sys.Ts));
 }
 
 /**
@@ -469,12 +631,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return W_o (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
  *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> observability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> observability_gramian(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
-    return detail::gramian_lyapunov(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NX, T>{sys.C.transpose() * sys.C}, sys.is_discrete());
+    return detail::gramian_lyapunov(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NX, T>{sys.C.transpose() * sys.C}, detail::domain_of(sys.Ts));
 }
 
 /**
@@ -531,8 +695,8 @@ template<size_t NX, size_t NY, typename T = double>
  * @param sys State-space model; only A and B are used
  * @return true if (A, B) is controllable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_controllable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_controllable(const Sys& sys) {
     return is_controllable(sys.A, sys.B);
 }
 
@@ -544,8 +708,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A and C are used
  * @return true if (A, C) is observable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_observable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_observable(const Sys& sys) {
     return is_observable(sys.A, sys.C);
 }
 
@@ -567,13 +731,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A, B and Ts are used
  * @return true if (A, B) is stabilizable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_stabilizable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_stabilizable(const Sys& sys) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
-    return sys.is_discrete() ? !detail::uncontrollable_unstable_mode<detail::TimeDomain::discrete>(sys.A, sys.B, false)
-                             : !detail::uncontrollable_unstable_mode<detail::TimeDomain::continuous>(sys.A, sys.B, false);
+    return sys.is_discrete() ? !detail::uncontrollable_mode<detail::TimeDomain::discrete>(sys.A, sys.B, detail::Modes::unstable)
+                             : !detail::uncontrollable_mode<detail::TimeDomain::continuous>(sys.A, sys.B, detail::Modes::unstable);
 }
 
 /**
@@ -581,28 +745,21 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * Continuous (sys.Ts = 0): every eigenvalue of A has Re(λ) < 0. Discrete (sys.Ts > 0):
  * every eigenvalue has |λ| < 1. An eigenvalue computation that does not converge
- * reports unstable.
+ * reports unstable. A model in float is judged in double, by squaring A, or its bilinear map where it
+ * is continuous, which is closer to A's own poles than eigenvalues computed in float.
  *
  * @param sys State-space model; only A and Ts are used
  * @return true if every pole is inside the domain's stability region
  *
  * @note Compare with MATLAB®'s isstable(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_stable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_stable(const Sys& sys) {
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
-    const auto eigen = mat::compute_eigenvalues(sys.A);
-    if (!eigen.success) {
-        return false;
-    }
-    for (size_t i = 0; i < NX; ++i) {
-        if (sys.is_discrete() ? !(damp::abs(eigen.values[i]) < T{1}) : !(eigen.values[i].real() < T{0})) {
-            return false;
-        }
-    }
-    return true;
+    return sys.is_discrete() ? detail::poles_within(sys.A, T{1}) : detail::poles_left_of(sys.A, T{0});
 }
 
 /**
@@ -616,9 +773,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A and Ts are used
  * @return Stability margin (positive = stable, negative = unstable)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr T stability_margin(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    const auto eigen = mat::compute_eigenvalues(sys.A);
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr typename Sys::scalar stability_margin(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    const auto eigen = mat::eigenvalues(sys.A);
     if (!eigen.success || (!sys.is_discrete() && !sys.is_continuous())) {
         return T{-1}; // negative margin signals "not provably stable"; also no time domain
     }
@@ -652,7 +811,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& B,
     const Matrix<NU, NX, T>& K
 ) {
-    const auto eigen = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
+    const auto eigen = mat::eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
     if (!eigen.success) {
         return damp::nullopt;
     }

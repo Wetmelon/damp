@@ -7,8 +7,9 @@
 
 /**
  * @file plant_model.hpp
- * @brief PlantModel: what a design on a linear model takes as its plant, a StateSpace or a model
- *        linearized about a point (design::linearize's result), and the one place a design reads it
+ * @brief Defines what a design on a linear model takes as its plant: a PlantModel, a StateSpace or
+ *        a model linearized about a point (design::linearize's result), and the one place a design
+ *        reads it.
  *
  * A design on a model has two forms, fn(sys, …, opts...) and fn(plant, Ts, …, opts...), and the
  * plant in either is a PlantModel: a StateSpace, or a model that carries its own operating point
@@ -37,15 +38,14 @@ namespace damp::design {
 
 namespace detail {
 
-using ::damp::detail::is_state_space_v; // a StateSpace: the plant as it is
-using ::damp::detail::point_finite;     // a point's: every entry finite, a design refuses one that is not with invalid_parameter
+using ::damp::detail::point_finite; // a point's: every entry finite, a design refuses one that is not with invalid_parameter
 
 } // namespace detail
 
 /**
- * @brief A model linearized about a point: its StateSpace from to_state_space(), the point as
- *        operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as
- *        at_rest(), and success and status, as design::linearize's LinearizationResult has them
+ * @brief Carries a model linearized about a point: its StateSpace from to_state_space(), the point
+ *        as operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as
+ *        at_rest(), and success and status, as design::linearize's LinearizationResult has them.
  */
 template<typename P>
 concept LinearizedModel = requires(const P& p) {
@@ -54,14 +54,14 @@ concept LinearizedModel = requires(const P& p) {
     { p.at_rest() } -> damp::convertible_to<bool>;
     p.success;
     p.status;
-} && detail::is_state_space_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
+} && StateSpaceModel<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
 
 /**
- * @brief The plant of a design on a linear model: a StateSpace, whose point is given as an
- *        OperatingPoint option (zero without one), or a LinearizedModel, which carries its own
+ * @brief Gives a design its linear plant: a StateSpace, whose point is given as an OperatingPoint
+ *        option (zero without one), or a LinearizedModel, which carries its own.
  */
 template<typename P>
-concept PlantModel = detail::is_state_space_v<P> || LinearizedModel<P>;
+concept PlantModel = StateSpaceModel<P> || LinearizedModel<P>;
 
 namespace detail {
 
@@ -105,36 +105,21 @@ template<PlantModel P>
 template<PlantModel P>
 using plant_t = damp::remove_cvref_t<decltype(plant_of(damp::declval<const P&>()))>;
 
-/** @brief A StateSpace's sizes and scalar, read at compile time. */
-template<typename S>
-struct plant_shape {};
-
-/** @brief A StateSpace's. */
-template<size_t NX_, size_t NU_, size_t NY_, typename T_, size_t NW_, size_t NV_>
-struct plant_shape<StateSpace<NX_, NU_, NY_, T_, NW_, NV_>> {
-    static constexpr size_t NX = NX_; ///< States
-    static constexpr size_t NU = NU_; ///< Inputs
-    static constexpr size_t NY = NY_; ///< Outputs
-    static constexpr size_t NW = NW_; ///< Process noise inputs
-    static constexpr size_t NV = NV_; ///< Measurement noise inputs
-    using T = T_;                     ///< Scalar
-};
-
 /** @brief The states of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_states = plant_shape<plant_t<P>>::NX;
+inline constexpr size_t plant_states = plant_t<P>::states;
 
 /** @brief The inputs of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_inputs = plant_shape<plant_t<P>>::NU;
+inline constexpr size_t plant_inputs = plant_t<P>::inputs;
 
 /** @brief The outputs of a plant @p P. */
 template<PlantModel P>
-inline constexpr size_t plant_outputs = plant_shape<plant_t<P>>::NY;
+inline constexpr size_t plant_outputs = plant_t<P>::outputs;
 
 /** @brief The scalar of a plant @p P. */
 template<PlantModel P>
-using plant_scalar_t = plant_shape<plant_t<P>>::T;
+using plant_scalar_t = plant_t<P>::scalar;
 
 /**
  * @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace; for

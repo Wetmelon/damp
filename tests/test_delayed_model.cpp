@@ -272,7 +272,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         constexpr auto model = *discretize(heater_block(), kTs, design::InputDelay{kFrac});
         constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.Q = 0.02, .R = 0.01});
         static_assert(res.success);
-        CHECK(damp::abs(res.observer.M(1, 0)) <= 1e-12 * damp::abs(res.observer.M(0, 0)));
+        CHECK(damp::abs(res.estimator.M(1, 0)) <= 1e-12 * damp::abs(res.estimator.M(0, 0)));
 
         for (const bool record : {true, false}) {
             CAPTURE(record);
@@ -296,7 +296,7 @@ TEST_SUITE("Input delay: a model of the plant") {
     }
 
     TEST_CASE("offset-free LQG and MPC on the model hold the true delayed plant at r under a load; the delay-blind designs overshoot") {
-        constexpr design::MPCCost           w{.Rdu = 10.0}; // per step: Qy = 1
+        constexpr design::MPCCost           w{.Qy = {}, .Rdu = 10.0}; // per step: Qy = 1
         constexpr design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {40.0}};
         constexpr design::InputDisturbance  load{.walk = 0.1}; // the heat loss's walk, per step
         const auto                          lqg_blind = design::state_feedback(*kPlain, kLq, kNoise, load);
@@ -349,17 +349,17 @@ TEST_SUITE("Input delay: a model of the plant") {
         const double g = b / a;
         const double xx = (q * e2 / (2.0 * a)) + (qd * g * g * ((e2 / (2.0 * a)) - (2.0 * e1 / a) + kTs));
         const double xd = qd * g * ((e1 / a) - kTs);
-        CHECK(res.observer.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
-        CHECK(res.observer.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.observer.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.observer.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
-        CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
+        CHECK(res.estimator.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
+        CHECK(res.estimator.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.estimator.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.estimator.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
+        CHECK(res.estimator.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
         const auto mpc_dist = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
         REQUIRE(mpc_dist.success);
-        CHECK(within_ulps(mpc_dist.observer.Q, res.observer.Q, 64.0));
-        CHECK(mpc_dist.observer.R(0, 0) == 0.01);
+        CHECK(within_ulps(mpc_dist.estimator.Q, res.estimator.Q, 64.0));
+        CHECK(mpc_dist.estimator.R(0, 0) == 0.01);
     }
 }
 
@@ -402,7 +402,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
     TEST_CASE("LQGI with a clamp; without back_calculate the step predicts with the last command") {
         constexpr double clamped[] = {35.087944686802075, 30.618034134039732, 21.026471466543541, -42.312315656483776, -15.2055205481076, 80.032550642265903, 46.349801903305604}; // since #362: the integrators take the part of a step the clamp leaves
         constexpr double unclamped[] = {65.106839026183209, 6.5445551085095417, 2.4076864909603728, -15.855437674242751, -1.7288642913350714, -58.284596307229833, 1.4312379783334563};
-        const auto       res = design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, kNoiseSpring, design::IntegralAction{.Q = kQint, .reference_weight = 0.0}); // recorded before #391: y_ref through the integrators alone
+        const auto       res = design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, kNoiseSpring, design::IntegralAction{.Q = kQint}, design::SetpointWeights{.b = 0.0}); // recorded before #391: y_ref through the integrators alone
         for (const bool clamp : {true, false}) {
             LQGI      law{res};
             ColVec<2> x{};

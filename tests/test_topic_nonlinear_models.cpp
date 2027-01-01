@@ -24,7 +24,7 @@ constexpr double kSpring = 2e4;    // [N/m] the spring's rate at rest
 constexpr double kHardening = 5e7; // [N/m³] its force is k·x + k₃·x³
 
 // The packing: 40 N while it slides, 60 N to break it away, and its bristles' stiffness and damping
-constexpr FrictionParams kPacking{.Fc = 40.0, .Fs = 60.0, .vs = 1e-3, .Fv = 500.0, .sigma0 = 1e6, .sigma1 = 1000.0};
+constexpr FrictionSpec kPacking{.Fc = 40.0, .Fs = 60.0, .vs = 1e-3, .Fv = 500.0, .sigma0 = 1e6, .sigma1 = 1000.0};
 
 // The stem as a struct, ẋ = f(x, u), with its Jacobians, which every design and filter then uses in
 // place of finite differences. The model holds the packing's viscous part, the part that is linear.
@@ -41,12 +41,14 @@ struct Stem {
 
 // Trim: the force that holds the stem still at 12 mm. FixedStates{0} holds the position at the
 // point's value; the trim finds the speed and the force, from a guess of 0 N.
-constexpr auto held = design::trim(Stem{}, design::OperatingPoint{.x = {0.012, 0.0}, .u = {0.0}}, design::FixedStates{0});
+constexpr auto held = design::trim(
+    Stem{}, design::OperatingPoint{.x = {0.012, 0.0}, .u = {0.0}}, design::FixedStates{0}
+);
 
 // Linearize there. The spring is twice as stiff at 12 mm as at rest, so the linear stem's natural
 // frequency, √(stiffness/m), is 144 rad/s there and 100 rad/s at rest: a linear model holds near its point.
 constexpr auto lin = design::linearize(Stem{}, held.operating_point);
-constexpr auto modes = mat::compute_eigenvalues(lin.A);
+constexpr auto modes = mat::eigenvalues(lin.A);
 
 // The whole packing, breakaway included, which no linear model holds: LuGre, in float on the target
 static constinit LuGre packing{kPacking.as<float>()};
