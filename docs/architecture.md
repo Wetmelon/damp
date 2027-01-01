@@ -377,7 +377,7 @@ No design can check the kind of a number given to it.
 - `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit is part of its shape (`LQShape::ndu`): its `::Dense` holds one only where the design took an `ActuatorRateLimits`.
 - A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
   - The concepts are `ReadsLimits`, a law with `actuator_limits()`, and `HoldsLimits`, one whose `set_limits` takes it back.
-  - An MPC's `Law` keeps the limits in force in members, and so has a `set_limits`: its QP's data are constants of the type, with the limits too where an `InvariantSet` was built for them.
+  - An MPC's `Law` keeps the limits in force in members, and so has a `set_limits`: its QP's data are constants of the type, with the limits too where an `InvariantSet` or an explicit law's regions were built for them.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
   - `detail::redesign_on` is the one rule of every `set_gains(res)`: a runtime that is not `valid()` starts on the design as one built from it, its limits included, and a running one refuses a design for another `sample_time()`.
   - `design::adaptive(plant, design_at)` is that on a plant in place of a design: its law's `set_plant(plant)` is `set_gains(design_at(plant))`, on every family with a `set_gains(res)` (#458). The function holds nothing, so it is in the type, and the law is the design's `::Dense` on every spelling, as another plant's design has any structure.

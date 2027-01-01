@@ -20,6 +20,7 @@
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
@@ -261,12 +262,14 @@ TEST_SUITE("Refusals") {
         CHECK(detail::offset_shares_fit<2, 2, 0>); // nothing held
     }
 
-    TEST_CASE("an MPC with integer inputs runs on its own solver") {
+    TEST_CASE("an MPC with integer inputs runs on its own solver, online") {
         using Whole = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}, IntegerInputs{0}));
         using Real = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}));
         CHECK(damp::detail::solves_integer_inputs<Whole::shape, damp::WarmStartActiveSetSolver>);
         CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::ADMMSolver<>>);
         CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::ADMMSolver<>>);
+        CHECK(!detail::explicit_without_integer_inputs<Whole>);
+        CHECK(detail::explicit_without_integer_inputs<Real>);
     }
 
     TEST_CASE("a prefilter takes a filter of one signal, or one for each reference, and a law with a reference") {
@@ -494,11 +497,13 @@ TEST_SUITE("Refusals") {
         CHECK(detail::coupled_limits_read<Limits>);
     }
 
-    TEST_CASE("a table takes a SwitchHysteresis where its law switches designs") {
+    TEST_CASE("a table takes a SwitchHysteresis where its law switches designs, and no table is of explicit MPCs") {
         using Mpc = decltype(mpc<4, 2>(kCart, kTs, MPCCost{}));
+        using Explicit = decltype(explicit_mpc<4, 8>(Mpc{}, ExplicitRange<2, 1, 0, 0>{}));
         using Pid = PIDResult<double>;
         CHECK(detail::schedulable_design<Mpc>);
         CHECK(detail::schedulable_design<Pid>);
+        CHECK(!detail::schedulable_design<Explicit>);
         CHECK(detail::schedule_switches<Mpc, SwitchHysteresis>);
         CHECK(detail::schedule_switches<Pid>);
         CHECK(detail::schedule_switches<Mpc>);
@@ -523,6 +528,14 @@ TEST_SUITE("Refusals") {
         using Held = decltype(mpc<5, 2>(kCart, kTs, MPCCost{}, load));
         CHECK(damp::detail::takes_disturbance_preview<Ahead::shape>);
         CHECK(!damp::detail::takes_disturbance_preview<Held::shape>);
+    }
+
+    TEST_CASE("an explicit MPC's range is sized on its design") {
+        using Res = decltype(mpc<5, 1>(kCart, kTs, MPCCost{})); // a regulator: θ = [x; u_prev]
+        CHECK(detail::explicit_range_sized<ExplicitRange<2, 1>, Res>);
+        CHECK(!detail::explicit_range_sized<ExplicitRange<3, 1>, Res>);
+        CHECK(!detail::explicit_range_sized<ExplicitRange<2, 1, 0, 1>, Res>); // a regulator takes no reference
+        CHECK(!detail::explicit_range_sized<MPCCost<>, Res>);
     }
 
     TEST_CASE("a Law is declared on a constexpr design that succeeded at a sample time, or on one made at start-up") {

@@ -16,6 +16,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"

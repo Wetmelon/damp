@@ -78,6 +78,7 @@ static_assert(!design::detail::design_function_holds_nothing<decltype([k = 2.0](
 static_assert(!design::detail::design_function_holds_nothing<decltype(&model<double>)>);
 static_assert(design::detail::redesigned_law<decltype(design::adrc<1>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, kTs))>);
 static_assert(!design::detail::redesigned_law<decltype(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, kTs, design::InputDelay<8>{0.05}))>);
+static_assert(!design::detail::redesigned_law<decltype(design::explicit_mpc<4, 4>(mpc_at(model(kLight)), design::ExplicitRange<2, 1, 0, 1>{}))>);
 
 /** @brief The cart over a tick under the force @p u. */
 template<typename T>
