@@ -449,7 +449,7 @@ A deployed value is written with as many digits as read back to the same `float`
 
 ```cpp
 static constexpr uint32_t law_checksum = law_crc<float>(lqg); // log it at boot
-static_assert(law_checksum == 0xB981F119U);                   // or pin the reviewed value: a changed gain fails the build
+static_assert(law_checksum == 0x9E1CE819U);                   // or pin the value in the report: a changed gain fails the build
 ```
 
 Either way, the binary on the bench names the design a review signed off. The checksum is computed from the design, not read back from flash, so it doesn't check the memory the constants sit in. `law_crc`'s reference page lists the bytes it covers.
