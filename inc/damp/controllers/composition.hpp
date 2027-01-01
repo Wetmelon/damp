@@ -12,8 +12,8 @@
  * `SwitchedController` is a SISO controller and a SISOLaw, so it nests in another switch and in
  * `simulate_sampled`. An experiment that is not a SISO controller, such as a relay test or a
  * frequency-response driver, runs outside it: switch to `SwitchMode::Experiment` and record each of
- * its commands with `inject(u)`. Two laws composed at design time
- * deploy as one `Law`: `design::cascade`.
+ * its commands with `inject(u)`. Laws composed at design time deploy as one `Law`: `design::cascade`,
+ * `design::prefilter`, `design::series`, `design::augment`, and `design::actuator_map`.
  *
  * @see concepts.hpp SISOController, SISOLaw
  */

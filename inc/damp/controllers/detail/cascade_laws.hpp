@@ -37,10 +37,26 @@ struct TickArguments {
 template<typename R>
 concept matrix_law_design = requires { R::kReferences; R::kEstimated; R::shape; };
 
-/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a cascade's outer law's, or itself. */
+/** @brief The design of a law with terms beside it (design::augment, design::feedforward) that takes the plant's y ahead of its law's own reading. */
+template<typename R>
+concept reads_output_first = requires(const R& r) { R::parts; r.law; r.terms; } && [] {
+    using Inner = damp::remove_cvref_t<decltype(point_design(damp::declval<const R&>().law))>;
+    if constexpr (matrix_law_design<Inner>) {
+        using Reading = ColVec<(Inner::kEstimated ? Inner::shape.ny : Inner::shape.nx), double>;
+        return !requires(typename law_dense<design_type<R>, double>::type & law, double r, const Reading & m) { law.step(r, m); };
+    } else {
+        return false;
+    }
+}();
+
+/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a composite's law's, a cascade's outer law's, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& reference_design(const R& r) {
-    if constexpr (cascade_design<R>) {
+    if constexpr (reads_output_first<R>) {
+        return r; // it compares r with the y it takes first
+    } else if constexpr (requires { R::parts; r.law; }) {
+        return reference_design(r.law);
+    } else if constexpr (cascade_design<R>) {
         return reference_design(r.outer);
     } else {
         return r;
@@ -75,7 +91,11 @@ inline constexpr size_t reading_size = [] {
 /** @brief The arguments the tick of the design @p R's law takes after its reference. */
 template<typename R>
 inline constexpr TickArguments tick_arguments = [] {
-    if constexpr (cascade_design<R>) {
+    if constexpr (reads_output_first<R>) {
+        return TickArguments{.count = 1 + tick_arguments<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>.count, .measurement = 0};
+    } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
+        return tick_arguments<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>;
+    } else if constexpr (cascade_design<R>) {
         constexpr TickArguments outer = tick_arguments<part_design_t<R, 0>>;
         constexpr size_t        given = (references_of<part_design_t<R, 1>> > R::kDriven) ? 1 : 0; // the references it does not drive
         return TickArguments{.count = given + outer.count + tick_arguments<part_design_t<R, 1>>.count, .measurement = given + outer.measurement};
@@ -123,19 +143,21 @@ template<typename R, size_t ND>
     return feeds;
 }
 
-/** @brief The design of the outer law @p r that holds the operating point its command is about: a cascade's inner law's, or itself. */
+/** @brief The design of the outer law @p r that holds the operating point its command is about: a composite's law's, a cascade's inner law's, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& command_design(const R& r) {
-    if constexpr (cascade_design<R>) {
+    if constexpr (requires { R::parts; r.law; }) {
+        return command_design(r.law);
+    } else if constexpr (cascade_design<R>) {
         return command_design(r.inner);
     } else {
         return point_design(r);
     }
 }
 
-/** @brief Whether the law of the design @p R says where its command rests, `operating_point().u`. */
+/** @brief Whether the law of the design @p R says where its command rests, `operating_point().u`, in the units of that command: behind its actuator's map it does not. */
 template<typename R>
-inline constexpr bool command_about_point = requires(const law_dense<design_type<R>, double>::type& law) { law.operating_point().u(0); };
+inline constexpr bool command_about_point = !has_actuator_map<R> && requires(const law_dense<design_type<R>, double>::type& law) { law.operating_point().u(0); };
 
 /**
  * @brief Whether the command of @p outer rests where the references @p references of @p inner do, at the operating

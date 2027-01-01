@@ -19,6 +19,7 @@
  * | Member | Who reads it |
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
+ * | `shift_inputs(...)` | Sum and Prefilter, moving the point a disturbance observer's or a filter's inputs are taken about (DOB, the filters) |
  * | `limit_disturbance(...)` | an LQ law and an MPC clamping their filter's d̂ into the law's box (FixedGainObserver) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `regime(...)` | an MPC's Law, on what the runtime takes of the design |
@@ -27,6 +28,7 @@
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
  * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
  * | `actuator_move()` | the composites, on a law's move limit |
+ * | `added_command()` | a sum's to_state_space(), on the design of a law with a filter or a model in it: what its block's states take of the terms' command |
  * | `reference_cut()` | Cascade, on an inner law that a limit inside it kept from its reference: an LQ law with integrators, an MPC, or a cascade |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
@@ -41,6 +43,12 @@ struct Access {
     template<typename F>
     [[nodiscard]] static constexpr decltype(auto) at_command(const F& filter) {
         return filter.at_command();
+    }
+
+    /** @brief Takes a runtime's inputs from the next tick on as though they had always been higher by the arguments, with no transient (DOB, Biquad, BiquadCascade, LowPass, FirstOrderSection, FIRFilter). */
+    template<typename F, typename... A>
+    static constexpr decltype(auto) shift_inputs(F& runtime, const A&... args) {
+        return runtime.shift_inputs(args...);
     }
 
     /** @brief Anchors a filter's disturbance on its move from the point (FixedGainObserver::anchor_from_point). */
@@ -65,6 +73,16 @@ struct Access {
     template<typename S>
     static constexpr void take_prepared(S& solver, const S& other) {
         solver.take_prepared(other);
+    }
+
+    /** @brief Whether the design @p R says what its block's states take of a command added to its own, added_command(): one without a filter or a model takes nothing. */
+    template<typename R>
+    static constexpr bool takes_added_command = requires(const R& r) { r.added_command(); };
+
+    /** @brief What the states of a design's to_state_space() take per unit of a command added to its own ahead of the plant (takes_added_command). */
+    template<typename R>
+    [[nodiscard]] static constexpr auto added_command(const R& r) {
+        return r.added_command();
     }
 
     /** @brief Whether the solver @p S says which rows its last solve had active, active_row(first, last). */

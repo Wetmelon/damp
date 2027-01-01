@@ -40,7 +40,7 @@ namespace design {
  * @brief Holds the designs of an outer law and of the inner one it commands, checked together.
  *
  * It deploys as a `Law`, as each of its parts does, and it is a law's design itself: the inner one of
- * another cascade.
+ * another cascade, or the law of `design::prefilter`, `design::series`, or `design::actuator_map`.
  *
  * @tparam T     The inner law's scalar
  * @tparam Outer The outer law's design

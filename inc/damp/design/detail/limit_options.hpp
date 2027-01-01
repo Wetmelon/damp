@@ -45,7 +45,8 @@ namespace damp::detail {
  * @brief The limits of a law on its command and on the command's move, as it holds them.
  *
  * The laws with these two limits and no other: SMCController, STSMCController, LeadLagController,
- * and SwitchedController. A law with a limit on its memory too has a storage of its own: PIDLimits, PRLimits, and ESCLimits.
+ * SwitchedController, and the operators' own clamp (Series, Sum, ActuatorMap, Feedforward), on each of their
+ * law's commands. A law with a limit on its memory too has a storage of its own: PIDLimits, PRLimits, and ESCLimits.
  *
  * @tparam T  Scalar type
  * @tparam NU The commands
