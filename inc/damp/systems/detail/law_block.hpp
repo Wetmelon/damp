@@ -124,6 +124,38 @@ template<size_t NY, size_t NX, size_t NU, size_t NR, size_t NP, typename T>
     return out;
 }
 
+/** @brief A part of a sum of commands (design::augment, design::feedforward) as a block on the sum's inputs, the part's own command the plant's input. */
+template<StateSpaceModel Sys>
+struct SummedPart {
+    Sys                                          law{};    ///< From the sum's inputs to the part's command
+    Matrix<Sys::states, 1, typename Sys::scalar> others{}; ///< What its states take per unit of the command the other parts add: a filter in it predicts with the plant's input, the sum
+};
+
+/** @brief Two parts of a sum as one: their commands added, and what each one adds given to the other's states. */
+template<StateSpaceModel A, StateSpaceModel B>
+    requires(A::inputs == B::inputs && A::outputs == 1 && B::outputs == 1)
+[[nodiscard]] constexpr auto summed(const SummedPart<A>& a, const SummedPart<B>& b) {
+    constexpr size_t NA = A::states;
+    constexpr size_t NB = B::states;
+    constexpr size_t NI = A::inputs;
+    using T = A::scalar;
+
+    SummedPart<StateSpace<NA + NB, NI, 1, T>> out{};
+    out.law.Ts = a.law.Ts;
+    mat::block<NA, NA>(out.law.A, 0, 0) = a.law.A;
+    mat::block<NA, NB>(out.law.A, 0, NA) = Matrix<NA, NB, T>(a.others * b.law.C);
+    mat::block<NB, NA>(out.law.A, NA, 0) = Matrix<NB, NA, T>(b.others * a.law.C);
+    mat::block<NB, NB>(out.law.A, NA, NA) = b.law.A;
+    mat::block<NA, NI>(out.law.B, 0, 0) = Matrix<NA, NI, T>(a.law.B + (a.others * b.law.D));
+    mat::block<NB, NI>(out.law.B, NA, 0) = Matrix<NB, NI, T>(b.law.B + (b.others * a.law.D));
+    mat::block<1, NA>(out.law.C, 0, 0) = a.law.C;
+    mat::block<1, NB>(out.law.C, 0, NA) = b.law.C;
+    out.law.D = a.law.D + b.law.D;
+    mat::block<NA, 1>(out.others, 0, 0) = a.others;
+    mat::block<NB, 1>(out.others, NA, 0) = b.others;
+    return out;
+}
+
 /**
  * @brief The law block @p law closed on the plant x⁺ = A x + B u, which it reads as z = S x: from its
  *        references r to x, the states [x; the law's]
@@ -165,5 +197,7 @@ using ::damp::detail::commanded_model;
 using ::damp::detail::current_estimator;
 using ::damp::detail::error_law;
 using ::damp::detail::estimator_law;
+using ::damp::detail::summed;
+using ::damp::detail::SummedPart;
 
 } // namespace damp::design::detail
