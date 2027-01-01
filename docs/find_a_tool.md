@@ -117,6 +117,8 @@ One table for each topic. The page of each design has its options and its limits
 | --- | --- | --- |
 | Check a law's gain, phase, and delay margins and its peak sensitivity on its plant | `design::loop_margins` | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
 | Fail the build when a design loses its margins | `design::Require` on the design | [`test_loop_margins.cpp`](../tests/test_loop_margins.cpp) |
+| Review a product's gains: a record of each deployed law's gains, limits, poles, and margins | `analysis::write_report`, with `analysis::matches_golden` against the committed copy: [guide](guide.md#a-design-report-for-review) | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
+| Log a checksum of the deployed gains at boot | `law_crc<float>(kRes)` | [`cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) |
 
 ### Nonlinear control
 
