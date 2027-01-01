@@ -348,8 +348,8 @@ struct [[nodiscard]] InputShaperResult {
  * constexpr auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
  * static constinit Law<kShaper, float> shaper;
  *
- * shaper.reset(position);                   // once: a shaper of an absolute position starts there
- * const float command = shaper.step(target); // each tick
+ * const bool started = shaper.reset(position); // once: a shaper of an absolute position starts there
+ * const float command = shaper.step(target);   // each tick
  * @endcode
  *
  * The shaped command reaches a constant target exactly. Each impulse falls on the nearest sample.

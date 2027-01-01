@@ -108,21 +108,21 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  *     design::StartBoundary{0.0}, design::EndBoundary{0.2}, design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::JerkLimit{40.0}
  * );
  *
- * static constinit Law<kMove, float> move; // a move that failed to plan does not compile
+ * static constinit Law<kMove, float> player; // a move that failed to plan does not compile
  *
- * const auto ref = move.step(static_cast<float>(kTs)); // each tick
+ * const auto ref = player.step(static_cast<float>(kTs)); // each tick
  * @endcode
  *
  * The Law of a `constexpr` plan reads it from flash, and only its clock is in RAM. A move planned at start-up,
- * or one that another replaces, is in RAM: `Trajectory move{plan};`. As a struct's member, its type is
+ * or one that another replaces, is in RAM: `Trajectory player{plan};`. As a struct's member, its type is
  * `runtime_t<decltype(kMove), float>`, the same as `Law<kMove, float>::Dense`.
  *
  * To go somewhere else mid-move, plan from the state it commanded last and hand the result to `set_profile`:
  *
  * @code
- * static constinit trajectory::Trajectory move{kMove.as<float>()}; // in RAM, so another plan can replace it
+ * static constinit trajectory::Trajectory player{kMove.as<float>()}; // in RAM, so another plan can replace it
  *
- * const bool taken = move.set_profile(design::trajectory(design::StartBoundary{ref}, design::EndBoundary{goal}, kSpeed, kAccel, kJerk)); // false: the old move plays on
+ * const bool taken = player.set_profile(design::trajectory(design::StartBoundary{ref}, design::EndBoundary{goal}, kSpeed, kAccel, kJerk)); // false: the old move plays on
  * @endcode
  *
  * The new move is of the same type as the old one, whose limits were of the same kinds. Under a JerkLimit nothing steps, on
