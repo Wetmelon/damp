@@ -13,6 +13,7 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/invariant_set.hpp"
@@ -56,7 +57,15 @@ constexpr auto kFiltered = design::mpc<10, 4>(
 constexpr auto kStepped = design::mpc<8, 3>(kCart, design::MPCCost{.Qy = 1.0, .Rdu = 0.001}, design::TrackedOutputs{}, design::IntegerInputs{0}, design::ActuatorLimits{.lower = -2.0, .upper = 2.0});
 constexpr auto kFree = design::mpc<10, 4>(kCart, kCost, design::TrackedOutputs{});
 constexpr auto kInvariant = design::mpc<4, 4>(kCart, kCost, kForce, design::InvariantSet<64>{}, design::TrackedOutputs{});
-static_assert(kLimited.success && kPoint.success && kFiltered.success && kStepped.success && kFree.success && kInvariant.success);
+constexpr auto kOnline = design::mpc<5, 1>(kCart, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::ActuatorLimits{.lower = -0.5, .upper = 0.5});
+constexpr auto kExplicit = design::explicit_mpc<8, 8>(
+    kOnline,
+    design::ExplicitRange{
+        .state = Bounds{.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
+        .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+    }
+);
+static_assert(kLimited.success && kPoint.success && kFiltered.success && kStepped.success && kFree.success && kInvariant.success && kExplicit.success);
 
 /// The three laws of one design in float, on the same readings.
 template<const auto& Res>
@@ -198,6 +207,21 @@ TEST_CASE("MPC constants: with integer inputs, without a limit, and with an inva
     CHECK(invariant.constant.actuator_limits().upper[0] == 1.0F);
 }
 
+TEST_CASE("MPC constants: an explicit law's limits are its regions', constants with the rest") {
+    Laws<kExplicit>  laws;
+    ColVec<2, float> x{1.5F, 0.5F};
+    size_t           at_force = 0;
+    for (size_t k = 0; k < 80; ++k) {
+        const float u = laws.step(x);
+        at_force += (damp::abs(u) > 0.499F) ? 1U : 0U;
+        x = pushed(x, u);
+    }
+    CHECK(at_force > 3);
+    CHECK(damp::abs(x(0)) < 0.1F);
+    CHECK(laws.all([](auto& l) { return l.set_limits(design::ActuatorLimits{.lower = -0.5F, .upper = 0.5F}); }));
+    CHECK_FALSE(laws.all([](auto& l) { return l.set_limits(design::ActuatorLimits{.lower = -0.4F, .upper = 0.4F}); }));
+}
+
 namespace {
 
 /// The RAM of the QP's matrices of @p Res in float: what only ::Tunable and ::Dense hold.
@@ -221,4 +245,5 @@ TEST_CASE("MPC constants: the RAM is the memory and the limits in force") {
 
     //! Where no set_limits moves a limit, the bounds and the limits are the type's too: less RAM than the bounds alone take
     static_assert(sizeof(Law<kInvariant, float>) < kInForce<kInvariant>);
+    static_assert(sizeof(Law<kExplicit, float>) + sizeof(decltype(kExplicit.as<float>().mpc.mpc)) <= sizeof(Law<kExplicit, float>::Tunable));
 }

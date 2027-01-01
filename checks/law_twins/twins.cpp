@@ -100,6 +100,10 @@ static constexpr auto kRes = design::mpc<10, 2>(kSpring, kTs, design::MPCCost{.Q
 namespace mpc {
 static constexpr auto kRes = design::mpc<10, 2>(kSpring, kTs, design::MPCCost{.Qy = 1.0, .Rdu = pick(1e-3, 1e-1)}, kNoise, design::InputDisturbance{.walk = 1e-2}, kCommand);
 }
+namespace explicit_mpc {
+static constexpr auto kOnline = design::mpc<10, 1>(StateSpace{.A = {{-2.0}}, .B = {{2.0}}, .C = {{1.0}}}, kTs, design::MPCCost{.Qy = 1.0, .Rdu = pick(1e-3, 1e-1)}, kCommand, design::TrackedOutputs{});
+static constexpr auto kRes = design::explicit_mpc<8, 8>(kOnline, design::ExplicitRange{.state = Bounds{.lower = ColVec{-5.0}, .upper = ColVec{5.0}}, .input = Bounds{.lower = ColVec{-4.0}, .upper = ColVec{4.0}}, .reference = Bounds{.lower = ColVec{-5.0}, .upper = ColVec{5.0}}});
+} // namespace explicit_mpc
 namespace schedule {
 static constexpr auto kRes = design::schedule({0.0, 1.0, 3.0}, [](double p) { return design::pid(design::Parallel{.Kp = pick(1.0, 5.0) + p, .Ki = 4.0 + (2.0 * p)}, kTs, design::ActuatorLimits{.lower = -10.0, .upper = 10.0}); });
 } // namespace schedule
@@ -299,6 +303,7 @@ TwinRun run_all() {
     TWIN_CASE(inverse, ([](auto& inv, int k) { return inv.step(damp::array{ColVec{wave(k)}, ColVec{wave(k + 1)}, ColVec{wave(k + 2)}}).u[0]; }));
     TWIN_CASE(mpc_state, state);
     TWIN_CASE(mpc, loop);
+    TWIN_CASE(explicit_mpc, loop);
     TWIN_CASE(schedule, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.04F * static_cast<float>(k))); return table.step(wave(k), wave(k + 3)); }));
     TWIN_CASE(schedule_lqg, ([](auto& table, int k) { static_cast<void>(table.set_schedule(0.02F * static_cast<float>(k))); return table.step(wave(k)); }));
     TWIN_CASE(adaptive, ([](auto& running, int k) { static_cast<void>(k == 0 && running.set_plant(2.0)); return running.step(wave(k), 0.5F * wave(k + 3)); }));

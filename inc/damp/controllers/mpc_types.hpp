@@ -433,7 +433,7 @@ struct CoupledLimits {
  * poles, a `Require`, `unconstrained_law()`) are those of the law without the integer condition.
  *
  * An `InvariantSet` beside it does not compile, since its argument needs a terminal move that is not an
- * integer, and neither does a solver other than the law's own.
+ * integer, and neither does a solver other than the law's own, or `design::explicit_mpc` on the design.
  * An index out of range or listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * @note Compare with MATLAB®'s `mpc` `ManipulatedVariables` `Type`, `'integer'` and `'binary'`.
@@ -502,6 +502,8 @@ IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
  * - A `Preview` of `y_ref` has one value for each of the `NP` periods, as without it.
  *
  * An `InvariantSet` needs a free move at every period, `NC = NP`, where the only holds are 1 each.
+ * `design::explicit_mpc` takes the design, and gains the most: its regions grow in number with the moves,
+ * and the horizon adds rows but no moves.
  *
  * @note Compare with MATLAB®'s `mpc` control horizon given as a vector of block sizes, `m = [1 1 2 6]`.
  * @see "Move blocking strategies in receding horizon control" (Cagienard, Grieder, Kerrigan & Morari,

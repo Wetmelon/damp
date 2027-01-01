@@ -114,6 +114,64 @@ struct FreeMove {
     ColVec<NMOVES, T>          f{};    ///< The last gradient
 };
 
+/**
+ * @brief Where an explicit MPC's solver @p Solver holds its table: a member (HeldValue) for a
+ *        piecewise-affine law named as the solver (PiecewiseAffineLaw), or a constant of the type
+ *        for a `constexpr` design's Law, which names it TypeConstant<kTable>
+ */
+template<typename Solver>
+struct explicit_table_slot {
+    using type = HeldValue<Solver>; ///< A member
+    using Table = Solver;           ///< The table
+};
+
+/** @brief A `constexpr` design's table, a constant of the type. */
+template<const auto& V>
+struct explicit_table_slot<TypeConstant<V>> {
+    using type = TypeConstant<V>;                    ///< The type's
+    using Table = damp::remove_cvref_t<decltype(V)>; ///< The table
+};
+
+/**
+ * @brief Whether @p Solver is a piecewise-affine law of NTH parameters (PiecewiseAffineLaw, design::explicit_mpc's),
+ *        held or a constant of the type, which an MPC evaluates at θ in place of solving its QP
+ */
+template<typename Solver, size_t NTH, typename T>
+concept piecewise_affine_solver = requires(const typename explicit_table_slot<Solver>::Table& s, const ColVec<NTH, T>& theta) {
+    requires explicit_table_slot<Solver>::Table::parameters == NTH;
+    s.evaluate(theta);
+};
+
+/** @brief An explicit MPC's QP: its piecewise-affine law, a member or a constant of the type, which nothing prepares. */
+template<typename Solver>
+struct ExplicitMove {
+    using Slot = explicit_table_slot<Solver>::type; ///< Where the table is held
+
+    [[no_unique_address]] Slot table{}; ///< The regions and their maps
+
+    constexpr ExplicitMove() = default;
+
+    /** @brief Holds @p law, or nothing where the table is the type's. */
+    constexpr explicit ExplicitMove(const Solver& law) {
+        if constexpr (Slot::constant) {
+            static_cast<void>(law);
+        } else {
+            table.set(law);
+        }
+    }
+};
+
+/** @brief The solver @p Solver of an explicit MPC's law from the design's table @p regions: in its room (PiecewiseAffineLaw::fitted), or none where the table is the type's. */
+template<typename Solver, typename Regions>
+[[nodiscard]] constexpr Solver explicit_policy(const Regions& regions) {
+    if constexpr (explicit_table_slot<Solver>::type::constant) {
+        static_cast<void>(regions);
+        return Solver{};
+    } else {
+        return Solver::fitted(regions);
+    }
+}
+
 /** @brief y_ref at an MPC's operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
 template<size_t NY, size_t NREF, typename T>
 struct MpcPointReference {
@@ -131,7 +189,7 @@ struct MpcPoint {
     [[no_unique_address]] Reference ref{}; ///< y_ref at the point (a target with y_ref)
 };
 
-/** @brief Whether a value an MPC takes of its design can change at run time: a limit unless an InvariantSet was built for it, or the operating point of a law whose filter has none in its type. */
+/** @brief Whether a value an MPC takes of its design can change at run time: a limit unless an InvariantSet or an explicit law was built for it, or the operating point of a law whose filter has none in its type. */
 enum class Changes : uint8_t {
     never,       ///< The design's: a `constexpr` design's Law holds it as a constant of the type
     at_run_time, ///< A set_limits or a set_operating_point writes it: a member on every law
@@ -174,7 +232,7 @@ struct QpOf {
     using type = Q; ///< The type
 };
 
-/** @brief The type of the QP an MPC's tick solves, from its store @p Slots: a gain without rows, the branch and bound with integer inputs, or the solver policy, sized. */
+/** @brief The type of the QP an MPC's tick solves, from its store @p Slots: a gain without rows, an explicit MPC's piecewise-affine law, the branch and bound with integer inputs, or the solver policy, sized. */
 template<MPCShape S, typename T, typename Solver, typename Slots>
 consteval auto mpc_qp() {
     using Artifacts = design::MPCArtifacts<S, T>;
@@ -182,6 +240,8 @@ consteval auto mpc_qp() {
     constexpr size_t NI = Artifacts::NI1;
     if constexpr (NI == 0 && S.nui == 0) {
         return QpOf<FreeMove<typename Slots::template Gain<S.nu, NV>, NV, T>>{};
+    } else if constexpr (piecewise_affine_solver<Solver, S.nxl() + S.nu + S.ndm() + S.nz, T>) {
+        return QpOf<ExplicitMove<Solver>>{};
     } else if constexpr (S.nui > 0) {
         return QpOf<typename Slots::template Integer<IntegerSolver<NV, NI, S.nc * S.nui, T>>>{};
     } else {
@@ -510,8 +570,11 @@ public:
     static constexpr bool   kInteger = NUI > 0;            ///< Some moves are integers: a branch and bound solves the QP
     static constexpr bool   kFree = NI1 == 0 && !kInteger; ///< The QP has no rows (a `constexpr` design without a limit, on its Law): its first move is a gain on the gradient, and nothing solves
 
-    /** @brief The limits stay the design's: an InvariantSet was built for them. */
-    static constexpr bool kLimitsFixed = NT_max > 0;
+    /** @brief The solver is an explicit MPC's piecewise-affine law (design::explicit_mpc): a lookup in θ = [x; u_prev; d; y_ref] in place of the QP. */
+    static constexpr bool kExplicit = detail::piecewise_affine_solver<Solver, NXL + NU + NDM + NREF, T>;
+
+    /** @brief The limits stay the design's: an InvariantSet was built for them, and an explicit law's regions were solved for them. */
+    static constexpr bool kLimitsFixed = kExplicit || NT_max > 0;
 
     static_assert(
         detail::solves_integer_inputs<S, Solver>,
@@ -594,7 +657,7 @@ private:
 
     static constexpr detail::Changes kLimits = kLimitsFixed ? detail::Changes::never : detail::Changes::at_run_time; ///< Whether set_limits writes the limits
 
-    using QP = decltype(detail::mpc_qp<S, T, Solver, Slots>())::type; ///< The tick's QP: on the solver policy, sized, the branch and bound with integer inputs, or the gain
+    using QP = decltype(detail::mpc_qp<S, T, Solver, Slots>())::type; ///< The tick's QP: on the solver policy, sized, the branch and bound with integer inputs, the piecewise-affine law, or the gain
     using QpData = Slots::template QpData<Artifacts, kLimits>;        ///< The QP's data, and the bounds and limits in force
 
     using TargetD = Slots::template TargetD<NXE + NU, NDM>;
@@ -809,6 +872,10 @@ public:
      */
     template<typename Ref, size_t NXR, typename D>
     constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const D& d_ahead) {
+        static_assert(
+            !(kExplicit && sizeof(Ref) > 0),
+            "An explicit MPC's regions are solved about the target of a held reference: its law takes no planned trajectory (x_ref, u_ref). Run the online MPC for one."
+        );
         const ColVec<NXL, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         const auto           du_ref = planned_move(x_ref, u_ref);
@@ -953,6 +1020,10 @@ public:
      * Refused (false, the target in force kept) for an entry that is not finite.
      */
     [[nodiscard]] constexpr bool set_input_target(const InputTarget& u_target) {
+        if constexpr (kExplicit) {
+            static_cast<void>(u_target);
+            return false; // the regions are solved with Ru toward the target's input
+        }
         for (const auto& u : u_target.u) {
             if (!mat::all_of(u, [](T v) { return damp::isfinite(v); })) {
                 return false;
@@ -1207,15 +1278,21 @@ public:
 
     /** @brief The solver policy on this law's QP, sized (WarmStartActiveSetSolver::On by default), with its warm start and factor. A law without a limit solves no QP and has none, and one with integer inputs keeps no warm start. */
     [[nodiscard]] constexpr auto& qp_solver()
-        requires(!kFree && !kInteger)
+        requires(!kFree && !kExplicit && !kInteger)
     {
         return qp_.solver;
     }
     /** @brief The same, read only. */
     [[nodiscard]] constexpr const auto& qp_solver() const
-        requires(!kFree && !kInteger)
+        requires(!kFree && !kExplicit && !kInteger)
     {
         return qp_.solver;
+    }
+    /** @brief An explicit MPC's piecewise-affine law, read only: its regions, their maps, and its range, a constant of the type on a `constexpr` design's Law. */
+    [[nodiscard]] constexpr const auto& qp_solver() const
+        requires(kExplicit)
+    {
+        return qp_.table.value();
     }
 
     // ---- operating point ----------------------------------------------------------------
@@ -1358,7 +1435,7 @@ public:
 
     /** @brief The law takes a redesign whose QP is a @p QP (set_gains): its data are members, and the QP is of its shape, with u rows or without them where it holds none. */
     template<typename QP>
-    static constexpr bool takes_redesign = !Slots::constant && detail::with_bounded_inputs(QP::shape, NUC) == S;
+    static constexpr bool takes_redesign = !Slots::constant && !kExplicit && detail::with_bounded_inputs(QP::shape, NUC) == S;
 
     /**
      * @brief Put the design @p result in force on a law that runs, its memory and its limits kept
@@ -1368,7 +1445,7 @@ public:
      * (refit_filter), as there the model jumps and the plant does not. The solver keeps its last active set.
      */
     template<typename Observer>
-        requires(!Slots::constant)
+        requires(!Slots::constant && !kExplicit)
     [[nodiscard]] constexpr bool take_redesign(const ResultWith<Observer>& result) {
         const auto& next = result.mpc;
         const auto& held = art();
@@ -1622,7 +1699,7 @@ private:
                 solver.prepare(art().H, whole);
                 qp_ = QP{solver};
             }
-        } else {
+        } else if constexpr (!kExplicit) {
             if (valid()) {
                 qp_.prepare(art().H, art().A_con);
             }
@@ -1736,100 +1813,105 @@ private:
             last_qp_status_ = QPStatus::Refused;
             return ColVec<NU, T>(applied_.applied - applied_.feedforward);
         }
-        // x̃0 = [x; u'_prev; d] for the bounds, and its deviation from the target for the gradient.
-        ColVec<NXA, T> xa{detail::unfilled};
-        ColVec<NXA, T> xa_dev{detail::unfilled};
-        for (size_t i = 0; i < NXL; ++i) {
-            xa(i) = x(i);
-            xa_dev(i) = x_dev(i);
-        }
-        const auto& u_from = held_input();
-        const auto& u_held = less_point_u(u_from); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
-        const auto& u_prev = plus_move(u_held, du_ref);
-        for (size_t j = 0; j < NU; ++j) {
-            xa(NXL + j) = u_prev(j) * inv_scale_u_.value()(j);
-            xa_dev(NXL + j) = (u_prev(j) - u_t(j)) * inv_scale_u_.value()(j);
-        }
-        for (size_t j = 0; j < NDM; ++j) {
-            xa(NXL + NU + j) = dq(j);
-            xa_dev(NXL + NU + j) = dq_dev(j);
-        }
-
-        const auto              d_moves = disturbance_moves(d_ahead);
-        const ColVec<NMOVES, T> f_z = gradient(y_ref, xa_dev, u_t, d_moves);
-        if constexpr (kFree) {
-            return ColVec<NU, T>((applied_.applied + free_move(f_z, du_ref)) - applied_.feedforward);
+        if constexpr (kExplicit && !kFree) {
+            return explicit_move(y_ref, x, dq, u_t);
         } else {
-            // the target's output (its deviation from y_op about a point), with any estimated output bias: the terminal set's rows alone read it
-            ColVec<NY, T> y_t{detail::unfilled};
-            if constexpr (NT_max > 0) {
-                y_t = art().C * x_t;
-                if constexpr (NDM > 0) {
-                    y_t = y_t + (art().Cd * dq);
-                }
+
+            // x̃0 = [x; u'_prev; d] for the bounds, and its deviation from the target for the gradient.
+            ColVec<NXA, T> xa{detail::unfilled};
+            ColVec<NXA, T> xa_dev{detail::unfilled};
+            for (size_t i = 0; i < NXL; ++i) {
+                xa(i) = x(i);
+                xa_dev(i) = x_dev(i);
+            }
+            const auto& u_from = held_input();
+            const auto& u_held = less_point_u(u_from); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
+            const auto& u_prev = plus_move(u_held, du_ref);
+            for (size_t j = 0; j < NU; ++j) {
+                xa(NXL + j) = u_prev(j) * inv_scale_u_.value()(j);
+                xa_dev(NXL + j) = (u_prev(j) - u_t(j)) * inv_scale_u_.value()(j);
+            }
+            for (size_t j = 0; j < NDM; ++j) {
+                xa(NXL + NU + j) = dq(j);
+                xa_dev(NXL + NU + j) = dq_dev(j);
+            }
+
+            const auto              d_moves = disturbance_moves(d_ahead);
+            const ColVec<NMOVES, T> f_z = gradient(y_ref, xa_dev, u_t, d_moves);
+            if constexpr (kFree) {
+                return ColVec<NU, T>((applied_.applied + free_move(f_z, du_ref)) - applied_.feedforward);
             } else {
-                static_cast<void>(x_t);
-            }
-            ColVec<NZ1, T> f{};
-            for (size_t i = 0; i < NMOVES; ++i) {
-                f(i) = f_z(i);
-            }
-            Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
-            if constexpr (d_moves.rows() > 0 && Artifacts::NIX > 0) {
-                move_bounds(b, d_moves);
-            }
-            if constexpr (NT_max > 0 && NREF > 0 && damp::is_same_v<Ref, Preview>) {
-                move_terminal_set(b, ColVec<NREF, T>(y_ref[NP - 1] - y_ref[0]));
-            }
-            if constexpr (NPM > 0 && NDU > 0) {
-                for (size_t j = 0; j < NU; ++j) {
-                    shift_bounds(b, j, -du_ref(j) * inv_scale_u_.value()(j)); // Δu₀ within its limit, the planned move in it
-                }
-            }
-            if constexpr (NPM > 0 && NCL > 0) {
-                const ColVec<NCL, T> planned = art().coupling.Edu * du_ref; // Δu₀'s share of the coupled limits now, the planned move in it
-                for (size_t g = 0; g < NCL; ++g) {
-                    b.lower(MpcRows<S>::coupled + g) -= planned(g) / art().coupling.scale(g);
-                    b.upper(MpcRows<S>::coupled + g) -= planned(g) / art().coupling.scale(g);
-                }
-            }
-
-            // The default WarmStartActiveSetSolver caches chol(H) across ticks and
-            // seeds each solve with the previous active set; the artifacts' QP
-            // matrices are constant by construction, so its cache contract holds.
-            const auto qp = [&] {
-                if constexpr (kInteger) {
-                    return qp_.value().solve(search_, art().H, f, art().A_con, b, art().max_iterations);
+                // the target's output (its deviation from y_op about a point), with any estimated output bias: the terminal set's rows alone read it
+                ColVec<NY, T> y_t{detail::unfilled};
+                if constexpr (NT_max > 0) {
+                    y_t = art().C * x_t;
+                    if constexpr (NDM > 0) {
+                        y_t = y_t + (art().Cd * dq);
+                    }
                 } else {
-                    return qp_.solve(art().H, f, art().A_con, b, art().max_iterations);
+                    static_cast<void>(x_t);
                 }
-            }();
-            last_qp_status_ = qp.status;
-            last_iterations_ = qp.iterations;
-            if constexpr (Artifacts::NS > 0) {
-                last_slack_ = qp.x(NMOVES) * art().scale_slack; // back to the limits' own units
-            }
-            last_cost_ = qp.objective;
+                ColVec<NZ1, T> f{};
+                for (size_t i = 0; i < NMOVES; ++i) {
+                    f(i) = f_z(i);
+                }
+                Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
+                if constexpr (d_moves.rows() > 0 && Artifacts::NIX > 0) {
+                    move_bounds(b, d_moves);
+                }
+                if constexpr (NT_max > 0 && NREF > 0 && damp::is_same_v<Ref, Preview>) {
+                    move_terminal_set(b, ColVec<NREF, T>(y_ref[NP - 1] - y_ref[0]));
+                }
+                if constexpr (NPM > 0 && NDU > 0) {
+                    for (size_t j = 0; j < NU; ++j) {
+                        shift_bounds(b, j, -du_ref(j) * inv_scale_u_.value()(j)); // Δu₀ within its limit, the planned move in it
+                    }
+                }
+                if constexpr (NPM > 0 && NCL > 0) {
+                    const ColVec<NCL, T> planned = art().coupling.Edu * du_ref; // Δu₀'s share of the coupled limits now, the planned move in it
+                    for (size_t g = 0; g < NCL; ++g) {
+                        b.lower(MpcRows<S>::coupled + g) -= planned(g) / art().coupling.scale(g);
+                        b.upper(MpcRows<S>::coupled + g) -= planned(g) / art().coupling.scale(g);
+                    }
+                }
 
-            bool take = qp.status == QPStatus::Success || (kInteger && qp.success); // an integer plan of a search that stopped early meets every row
-            if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
-                take = !hard_row() || qp_primal_feasible(qp.x, b);
-            }
-            ColVec<NU, T> du{};
-            if (take) {
-                for (size_t j = 0; j < NU; ++j) {
-                    du(j) = qp.x(j) * art().scale_u(j); // back to physical units
+                // The default WarmStartActiveSetSolver caches chol(H) across ticks and
+                // seeds each solve with the previous active set; the artifacts' QP
+                // matrices are constant by construction, so its cache contract holds.
+                const auto qp = [&] {
+                    if constexpr (kInteger) {
+                        return qp_.value().solve(search_, art().H, f, art().A_con, b, art().max_iterations);
+                    } else {
+                        return qp_.solve(art().H, f, art().A_con, b, art().max_iterations);
+                    }
+                }();
+                last_qp_status_ = qp.status;
+                last_iterations_ = qp.iterations;
+                if constexpr (Artifacts::NS > 0) {
+                    last_slack_ = qp.x(NMOVES) * art().scale_slack; // back to the limits' own units
                 }
-                if constexpr (NPM > 0) {
-                    du += du_ref;
+                last_cost_ = qp.objective;
+
+                bool take = qp.status == QPStatus::Success || (kInteger && qp.success); // an integer plan of a search that stopped early meets every row
+                if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
+                    take = !hard_row() || qp_primal_feasible(qp.x, b);
                 }
-            }
-            if constexpr (NCL > 0) {
-                if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) { // finite data
-                    du = onto_coupled_limits(b, du_ref);
+                ColVec<NU, T> du{};
+                if (take) {
+                    for (size_t j = 0; j < NU; ++j) {
+                        du(j) = qp.x(j) * art().scale_u(j); // back to physical units
+                    }
+                    if constexpr (NPM > 0) {
+                        du += du_ref;
+                    }
                 }
+                if constexpr (NCL > 0) {
+                    if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) { // finite data
+                        du = onto_coupled_limits(b, du_ref);
+                    }
+                }
+                return clamped(du);
             }
-            return clamped(du);
         }
     }
 
@@ -1934,6 +2016,55 @@ private:
         } else {
             return ColVec<NU, T>((held_input() + du) - applied_.feedforward);
         }
+    }
+
+    /**
+     * @brief An explicit MPC's move: its piecewise-affine law at θ = [@p x; u_prev; @p dq; y_ref]
+     *        (each about the operating point, as the QP's), then the clamp, as control_impl's QP and
+     *        clamp. The regions are solved for a held reference and Ru toward the target's input
+     *        @p u_t, which input_target() then reports.
+     *
+     * The command is the region's map wherever θ lies: inside a region (Success), past the range
+     * (OutsideRange) or in a gap between regions (BetweenRegions), the nearest region's.
+     */
+    template<typename Ref>
+    constexpr ColVec<NU, T> explicit_move(const Ref& y_ref, const ColVec<NXL, T>& x, const ColVec<NDM, T>& dq, const ColVec<NU, T>& u_t)
+        requires(kExplicit)
+    {
+        static_assert(
+            !damp::is_same_v<Ref, Preview>, "An explicit MPC's regions are solved for a reference held over the horizon: its law takes no Preview. Run the online MPC for one."
+        );
+        for (size_t jm = 0; jm < NC; ++jm) {
+            u_target_[jm] = input_target_of(u_t);
+        }
+        ColVec<NXL + NU + NDM + NREF, T> theta{detail::unfilled};
+        const auto&                      u_prev = less_point_u(applied_.applied);
+        for (size_t i = 0; i < NXL; ++i) {
+            theta(i) = x(i);
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            theta(NXL + j) = u_prev(j);
+        }
+        for (size_t k = 0; k < NDM; ++k) {
+            theta(NXL + NU + k) = dq(k);
+        }
+        const ColVec<NREF, T>& r = first_of(y_ref);
+        for (size_t k = 0; k < NREF; ++k) {
+            theta(NXL + NU + NDM + k) = r(k);
+        }
+        const auto lookup = qp_.table.value().evaluate(theta);
+        last_qp_status_ = lookup.status;
+        last_iterations_ = 0;
+        last_cost_ = T{0};
+        if constexpr (Artifacts::NS > 0) {
+            last_slack_ = lookup.value(NU) * art().scale_slack;
+        }
+        const bool    take = lookup.status == QPStatus::Success || lookup.status == QPStatus::OutsideRange || lookup.status == QPStatus::BetweenRegions;
+        ColVec<NU, T> du{};
+        for (size_t j = 0; j < NU; ++j) {
+            du(j) = take ? lookup.value(j) * art().scale_u(j) : T{0};
+        }
+        return clamped(du);
     }
 
     /** @brief The QP about the anchor the target just set under [d̂; d], d the one of @p d_ahead now, the plan's own move @p du_ref: the estimated channels at d̂'s anchor, the measured at d (ND > 0, NM > 0). */
@@ -2084,7 +2215,10 @@ private:
     [[nodiscard]] static constexpr const ColVec<NM, T>& disturbance_now(const D& d) {
         if constexpr (kDisturbanceAhead<D>) {
             static_assert(
-                detail::takes_disturbance_preview<S>,
+                !(kExplicit && sizeof(D) > 0), "An explicit MPC's regions are solved for a d held over the horizon: its law takes no MeasuredPreview. Run the online MPC for one."
+            );
+            static_assert(
+                kExplicit || detail::takes_disturbance_preview<S>,
                 "This law holds the measured disturbance d over the horizon: to give it a value for each period, add design::DisturbancePreview{} to the design's options."
             );
             return d[0];
@@ -2588,7 +2722,7 @@ private:
             return true;
         }
         if constexpr (kLimitsFixed) {
-            return false; // the set's
+            return false; // the set's, or the explicit law's regions
         } else {
             detail::mpc_box_bounds(held.bounds(), a, about_point(lim, a, p));
             auto& in_force = held.limits();
