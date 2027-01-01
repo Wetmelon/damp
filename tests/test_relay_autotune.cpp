@@ -10,7 +10,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/relay_autotune.hpp"
+#include "damp/identification/relay_autotune.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -99,16 +99,16 @@ TEST_SUITE("Relay Autotune Design") {
         static_assert(res_f.timeout == 20.0f);
     }
 
-    TEST_CASE("limits() and set_limits() move the command's box, refusing one that clips a level") {
+    TEST_CASE("actuator_limits() and set_limits() move the command's box, refusing one that clips a level") {
         RelayAutotuner<double> tuner{design::relay_test({.amplitude = 1.0}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}})};
-        CHECK(tuner.limits().actuator.upper(0) == 2.0);
-        auto lim = tuner.limits();
-        lim.actuator.upper(0) = 1.5;
+        CHECK(tuner.actuator_limits().upper[0] == 2.0);
+        auto lim = tuner.actuator_limits();
+        lim.upper = 1.5;
         REQUIRE(tuner.set_limits(lim));
-        CHECK(tuner.limits().actuator.upper(0) == 1.5);
-        lim.actuator.upper(0) = 0.5; // clips +d
+        CHECK(tuner.actuator_limits().upper[0] == 1.5);
+        lim.upper = 0.5; // clips +d
         CHECK_FALSE(tuner.set_limits(lim));
-        CHECK(tuner.limits().actuator.upper(0) == 1.5);
+        CHECK(tuner.actuator_limits().upper[0] == 1.5);
     }
 } // TEST_SUITE
 
@@ -208,7 +208,7 @@ TEST_SUITE("Relay Autotune Runtime") {
         CHECK(pid.gains.Kp > 0.0);
         CHECK(pid.gains.Ki > 0.0);
         CHECK(pid.gains.Kd > 0.0);
-        CHECK(design::detail::closed_loop_stable(ss2tf(plant), pid.gains));
+        CHECK(design::detail::closed_loop_stable(to_transfer_function(plant), pid.gains));
     }
 
     TEST_CASE("reset returns a finished tuner to Idle") {
@@ -246,5 +246,23 @@ TEST_SUITE("Relay Autotune Runtime") {
         }
         REQUIRE(out.status == RelayAutotuneStatus::Done);
         CHECK(out.Ks == doctest::Approx(K).epsilon(0.15));
+    }
+
+    TEST_CASE("RelayAutotuner ticks in a constant expression") {
+        static_assert([] {
+            constexpr double Ts = 0.05;
+            RelayAutotuner   tuner{design::relay_test({.amplitude = 1.0, .hysteresis = 0.02}, Ts, design::LimitCycle<double>{.warmup = 1, .measure = 2, .period_tolerance = 0.2})};
+            double           lag = 0.0; // an integrator behind a lag of 0.5 s
+            double           y = 0.0;
+            for (int k = 0; k < 600; ++k) {
+                const auto out = tuner.step(y);
+                if (out.status == RelayAutotuneStatus::Done || out.status == RelayAutotuneStatus::Failed) {
+                    return out.status == RelayAutotuneStatus::Done;
+                }
+                y += Ts * lag;
+                lag += (Ts / 0.5) * (out.u - lag);
+            }
+            return false;
+        }());
     }
 } // TEST_SUITE

@@ -10,7 +10,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/friction_identification.hpp"
+#include "damp/identification/friction.hpp"
 #include "damp/systems/friction.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -21,7 +21,7 @@ using namespace damp;
 namespace {
 
 // A linear-guide carriage: 0.5 N sliding, 0.8 N breakaway below ~10 mm/s, 2 N·s/m viscous.
-constexpr FrictionParams<double> guide{.Fc = 0.5, .Fs = 0.8, .vs = 0.01, .Fv = 2.0};
+constexpr FrictionSpec<double> guide{.Fc = 0.5, .Fs = 0.8, .vs = 0.01, .Fv = 2.0};
 
 // Deterministic pseudo-noise, uniform in [-amp, amp].
 struct Noise {
@@ -41,7 +41,7 @@ struct Experiment {
     damp::array<double, N> F{};
 
     Experiment(
-        const FrictionParams<double>& p, double v_lo, double v_hi, double noise_amp, double offset = 0.0,
+        const FrictionSpec<double>& p, double v_lo, double v_hi, double noise_amp, double offset = 0.0,
         std::uint32_t seed = 12345
     ) {
         Noise noise{seed};
@@ -154,9 +154,9 @@ TEST_SUITE("Friction identification") {
     // statistical: checked over many seeds, not on one. Such a draw reports a dip, or fails when its
     // vs lands above half the fastest speed (a dip there would leave Fc and Fv unidentified).
     TEST_CASE("no Stribeck dip in the data: Fs stays at Fc") {
-        constexpr FrictionParams<double> plain{.Fc = 0.5, .Fs = 0.5, .vs = 0.01, .Fv = 2.0};
-        Scatter                          Fc, Fv;
-        int                              dips = 0;
+        constexpr FrictionSpec<double> plain{.Fc = 0.5, .Fs = 0.5, .vs = 0.01, .Fv = 2.0};
+        Scatter                        Fc, Fv;
+        int                            dips = 0;
         for (int i = 0; i < seeds; ++i) {
             const Experiment e{plain, 1e-3, 0.2, 0.01, 0.0, seed_of(i)};
             const auto       fit = design::fit_friction(e.v, e.F);
@@ -275,10 +275,10 @@ TEST_SUITE("Friction identification") {
     TEST_CASE_TEMPLATE("noise-free data without a dip: rounding is not a dip, in float either", T, float, double) {
         for (const double offset : {0.0, 30.0}) {
             CAPTURE(offset);
-            constexpr FrictionParams<double> plain{.Fc = 0.5, .Fs = 0.5, .vs = 0.01, .Fv = 2.0};
-            const Experiment                 e{plain, 1e-3, 0.2, 0.0, offset};
-            damp::array<T, N>                v{};
-            damp::array<T, N>                F{};
+            constexpr FrictionSpec<double> plain{.Fc = 0.5, .Fs = 0.5, .vs = 0.01, .Fv = 2.0};
+            const Experiment               e{plain, 1e-3, 0.2, 0.0, offset};
+            damp::array<T, N>              v{};
+            damp::array<T, N>              F{};
             for (size_t i = 0; i < N; ++i) {
                 v[i] = static_cast<T>(e.v[i]);
                 F[i] = static_cast<T>(e.F[i]);

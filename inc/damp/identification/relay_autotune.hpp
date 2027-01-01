@@ -34,16 +34,18 @@
  * Example: a relay test on a plant, then the phase-margin PID at the point it found.
  * @code
  * #include "damp/backend.hpp"
- * #include "damp/estimation/relay_autotune.hpp"
+ * #include "damp/identification/relay_autotune.hpp"
  * #include "damp/design/pid_design.hpp"
  *
  * using namespace damp;
  *
  * constexpr float Ts = 0.02f;
  *
- * constexpr auto test = design::relay_test({.amplitude = 1.0f, .hysteresis = 0.05f}, Ts,
- *                                          design::LimitCycle<float>{.warmup = 2, .measure = 6, .period_tolerance = 0.05f},
- *                                          design::Timeout<float>{.seconds = 30.0f});
+ * constexpr auto test = design::relay_test(
+ *     {.amplitude = 1.0f, .hysteresis = 0.05f},
+ *     Ts,
+ *     design::LimitCycle<float>{.warmup = 2, .measure = 6, .period_tolerance = 0.05f},
+ *     design::Timeout<float>{.seconds = 30.0f});
  * static constinit RelayAutotuner<float> tuner{test}; // a failed design does not compile
  *
  * // In the control loop, replace the controller with the tuner:
@@ -52,7 +54,9 @@
  *
  * if (out.status == RelayAutotuneStatus::Done) {
  *     // The ultimate point moved onto the unit circle at −180° + 45°: a PID, Ti = 4 Td.
- *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
+ *     const auto res = design::pid(
+ *         design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
+ *
  *     if (pid.set_gains(res)) { } // pid: the loop's PIDController<float>, which resumes normal control on the new gains
  *     // With a biased relay's static gain: design::Ultimate{.Ku = out.Ku, .Tu = out.Tu, .K = out.Ks}, design::AMIGO{}
  * }
@@ -78,14 +82,16 @@
  *
  * @note The relay autotuner is a closed-loop *experiment driver*, not a
  *       tracking controller, and intentionally does not satisfy
- *       SisoController. Its `step(T y)` returns a struct
+ *       SISOController. Its `step(T y)` returns a struct
  *       `{u, status, Ku, Tu}` and runs a lifecycle state machine, so it
- *       cannot drop into `Cascade<Outer, Inner>` -- it temporarily
+ *       cannot be a law of `design::cascade` -- it temporarily
  *       *replaces* the controller for the duration of the experiment.
  */
 
 
 #include "damp/backend.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -97,7 +103,31 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief The limits of a relay test as its runtime holds them: the box its command is clamped into, which holds both relay levels. Unbounded by default. */
+template<typename T = double>
+struct RelayLimits {
+    Bounds<1, T> actuator{}; ///< The command's box (ActuatorLimits; unbounded by default), which holds both relay levels
+
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid(); }
+
+    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr RelayLimits<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+} // namespace detail
+
 namespace design {
+namespace detail {
+
+using ::damp::detail::RelayLimits;
+
+} // namespace detail
 
 /**
  * @struct RelayTestSpec
@@ -173,23 +203,6 @@ struct Timeout {
 };
 
 /**
- * @brief Holds the limits a relay test takes at run time: the box its command is clamped into.
- *
- * `auto l = tuner.limits(); l.actuator = …; tuner.set_limits(l);`. A design's result holds the box its
- * runtime starts with in the same struct (RelayTestResult::limits).
- */
-template<typename T = double>
-struct RelayLimits {
-    Bounds<1, T> actuator{}; ///< The command's box (ActuatorLimits; unbounded by default), which holds both relay levels
-
-    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr RelayLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @brief Holds a relay test's design: the relay, the experiment around it, and whether and why it failed.
  */
 template<typename T = double>
@@ -198,7 +211,7 @@ struct [[nodiscard]] RelayTestResult {
     OperatingPoint<0, 1, 1, T> operating_point{};                       ///< Loop operating point: bias u_bias in .u and setpoint r in .y
     LimitCycle<T>              cycle{};                                 ///< Warm-up count, measurement count, and period-spread tolerance
     T                          timeout{T{30}};                          ///< Maximum experiment duration before failure [s]
-    RelayLimits<T>             limits{};                                ///< Command clamp box (from ActuatorLimits; unbounded if omitted)
+    detail::RelayLimits<T>     limits{};                                ///< Command clamp box (from ActuatorLimits; unbounded if omitted)
     T                          Ts{0};                                   ///< Experiment tick sample period [s]
     bool                       success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
@@ -290,12 +303,18 @@ template<typename T, typename... Opts>
  * constexpr double kTs = 0.02;
  * // The loop rests at y = 1.0 on a command of 0.25: the relay steps 0.2 above and below that
  * constexpr design::OperatingPoint kPoint{.x = {}, .u = {0.25}, .y = {1.0}};
- * constexpr auto kTest = design::relay_test({.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto kTest = design::relay_test(
+ *     {.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
+ *
  * static constinit RelayAutotuner tuner{kTest.as<float>()}; // RelayAutotuner<float>
  *
  * // At Done: a PID on the ultimate point, about the same point
  * auto tuned(const RelayAutotuneOutput<float>& out) {
- *     return design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0f}, kPoint.as<float>());
+ *     return design::pid(
+ *         design::Ultimate{.Ku = out.Ku, .Tu = out.Tu},
+ *         static_cast<float>(kTs),
+ *         design::LoopShape{.phase_margin = 45.0f},
+ *         kPoint.as<float>());
  * }
  * @endcode
  *
@@ -309,8 +328,7 @@ template<typename T, typename... Opts>
  * @par Options
  * - `ActuatorLimits`: the relay's command is clamped into them. Both relay levels, `u_bias + d⁺` and
  *   `u_bias − d⁻`, must lie inside the box or on its ends, because a clipped level is not the `d`
- *   that `Kᵤ = 4d/(πa)` uses. The autotuner's `set_limits()` moves the box at run time
- *   (`RelayLimits::actuator`).
+ *   that `Kᵤ = 4d/(πa)` uses. The autotuner's `set_limits()` moves the box at run time.
  * - `OperatingPoint`: the loop's point. Give the bias `u_bias` in `.u`, the setpoint `r` in `.y`
  *   (each 0 if left out), and no state, `.x = {}`. The relay switches to `u_bias + d⁺` when
  *   `y < r − ε` and to `u_bias − d⁻` when `y > r + ε`. A point with an `.x`, or with more than one
@@ -368,6 +386,14 @@ constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, cons
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto relay_test(const RelayTestSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return relay_test(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /** @brief Names the state of a relay test. */
@@ -417,7 +443,10 @@ struct RelayAutotuneOutput {
  *     }
  *     const auto out = tuner.step(y);
  *     if (out.status == RelayAutotuneStatus::Done) {
- *         const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0f});
+ *         const auto res = design::pid(
+ *             design::Ultimate{.Ku = out.Ku, .Tu = out.Tu},
+ *             static_cast<float>(kTs),
+ *             design::LoopShape{.phase_margin = 45.0f});
  *         if (!pid.set_gains(res)) {
  *             tuner.reset(); // refused: test again
  *         }
@@ -435,8 +464,8 @@ struct RelayAutotuneOutput {
  * failed design does not compile when constant-evaluated. At run time its status is `Failed` from the
  * start.
  *
- * It drives a test and has no reference, so it is not a `SisoController` and does not go inside a
- * `Cascade`.
+ * It drives a test and has no reference, so it is not a `SISOController`, and `design::cascade` does
+ * not take it.
  *
  * @tparam T Scalar type (float for embedded deployment)
  *
@@ -453,7 +482,7 @@ class RelayAutotuner {
     T                        bias_{T{0}};          ///< u_bias
     design::LimitCycle<T>    cycle_{};             ///< Half-periods discarded and measured, and the spread
     T                        timeout_{T{30}};      ///< [s] The experiment fails past this
-    design::RelayLimits<T>   limits_{};            ///< The command's box
+    detail::RelayLimits<T>   limits_{};            ///< The command's box
     T                        Ts_{T{0}};            ///< [s] The tick's period
     bool                     valid_design_{false}; ///< Built from a successful design
 
@@ -502,18 +531,18 @@ public:
         : RelayAutotuner(damp::as<T>(result)) {}
 
     /** @brief Constructs the tuner from its design: a failed one does not compile when constant-evaluated, and at run time status() is Failed. */
-    constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : relay_(design.relay),
-          setpoint_(design.operating_point.y[0]),
-          bias_(design.operating_point.u[0]),
-          cycle_(design.cycle),
-          timeout_(design.timeout),
-          limits_(design.limits),
-          Ts_(design.Ts),
-          valid_design_(design.success && damp::finite_positive(design.Ts)),
+    constexpr RelayAutotuner(const design::RelayTestResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : relay_(result.relay),
+          setpoint_(result.operating_point.y[0]),
+          bias_(result.operating_point.u[0]),
+          cycle_(result.cycle),
+          timeout_(result.timeout),
+          limits_(result.limits),
+          Ts_(result.Ts),
+          valid_design_(result.success && damp::finite_positive(result.Ts)),
           status_(valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
         }
     }
 
@@ -617,21 +646,23 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the box the command is clamped into. */
-    [[nodiscard]] constexpr design::RelayLimits<T> limits() const { return limits_; }
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
 
     /**
-     * @brief Moves the box the command is clamped into, from the next step.
-     * @return false, nothing changed, for a box that is not one or that clips a relay level, which would no
-     *         longer be the d that Kᵤ is computed from.
+     * @brief Changes the limits on the command, from the next step.
+     *
+     * It takes `ActuatorLimits`, as the design does. An end left out is unbounded. Refused (false, nothing
+     * changed) for limits that are not a box, or that clip a relay level, which would no longer be the d that
+     * Kᵤ is computed from.
+     *
+     * @param opts The new limits
      * @note One context owns the test: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
-        if (!detail::relay_levels_fit(relay_, bias_, lim.actuator)) {
-            return false;
-        }
-        limits_ = lim;
-        return true;
+    template<typename... Opts>
+        requires(sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::option_set<design::kind::ActuatorLimits>>(*this, opts...);
     }
 
     // ---- status and results -------------------------------------------------------------
@@ -646,6 +677,22 @@ public:
     [[nodiscard]] constexpr T Ks() const { return Ks_; }
 
 private:
+    // ---- the limits it holds ------------------------------------------------------------
+
+    friend struct detail::Access; // set_limits, on the limits as stored
+
+    /** @brief Returns the limits as the test stores them (detail::Access). */
+    [[nodiscard]] constexpr detail::RelayLimits<T> limits() const { return limits_; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::RelayLimits<T>& lim) {
+        if (!detail::relay_levels_fit(relay_, bias_, lim.actuator)) {
+            return false;
+        }
+        limits_ = lim;
+        return true;
+    }
+
     // ---- the tick helpers ---------------------------------------------------------------
 
     /** @brief @p u clamped into the command's box. */

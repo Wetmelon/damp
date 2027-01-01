@@ -31,7 +31,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct [[nodiscard]] FrictionFitResult {
-    FrictionParams<T> params{}; ///< Fc, Fs, vs, and Fv fitted; σ₀, σ₁, and vd are 0, since steady speed does not show them
+    FrictionSpec<T> params{}; ///< Fc, Fs, vs, and Fv fitted; σ₀, σ₁, and vd are 0, since steady speed does not show them
     /**
      * @brief Force in the data that does not depend on the direction, such as gravity on a vertical axis or
      *        a sensor's offset. It is the same as a Coulomb level that differs between the directions,
@@ -246,7 +246,7 @@ template<typename T, size_t N>
  *
  * Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds. Run
  * the axis at constant speeds in both directions, under a velocity loop, and record the steady force or
- * torque at each. The result's `.params` is a `FrictionParams`: the Coulomb level @f$F_c@f$, the
+ * torque at each. The result's `.params` is a `FrictionSpec`: the Coulomb level @f$F_c@f$, the
  * breakaway level @f$F_s@f$, the Stribeck speed @f$v_s@f$, and the viscous coefficient @f$F_v@f$. Use
  * it with `stribeck_force`, for friction feedforward for example.
  *
