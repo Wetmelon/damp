@@ -91,6 +91,7 @@
 #include "damp/identification/relay_autotune.hpp"
 #include "damp/identification/rls.hpp"
 #include "damp/identification/state_variable_filter.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/math/split_real.hpp"
@@ -486,6 +487,12 @@ static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>
 static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float, Vec3<float>, Vec3<float>>);
 static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<kinematics::SerialArmPoseFilter<2, float>, const damp::array<float, 2>&, damp::array<IMUSample<float>, 3>, float>);
+static_assert(ReportsValidity<kinematics::SerialArmPoseFilter<2, float>> && ReportsUpdateStatus<kinematics::SerialArmPoseFilter<2, float>> && CarriesStatus<design::SerialArmPoseResult<2, double>>);
+static_assert(requires(kinematics::SerialArmPoseFilter<2, float> a, const damp::array<IMUSample<float>, 3>& imus, const Vec3<float>& p) {
+    requires damp::is_same_v<decltype(a.set_state(a.state())), bool> && damp::is_same_v<decltype(a.reset(a.state())), bool> && damp::is_same_v<decltype(a.reset(a.state(), a.covariance())), bool>;
+    requires std::is_void_v<decltype(a.predict(imus, 0.01F))> && std::is_void_v<decltype(a.update_joint(0, 0.1F))> && std::is_void_v<decltype(a.update_position(2, p))>;
+});
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
 static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float, float>); // θ̂ of its sample, in turns
 static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);

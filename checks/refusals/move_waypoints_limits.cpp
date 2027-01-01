@@ -1,0 +1,14 @@
+// expect-error: Waypoints go with Times
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Waypoints under limits, which have no design (design/options.hpp, refuse_unmet).
+#include "damp/motion_pack.hpp"
+
+using namespace damp;
+using namespace damp::design;
+
+#ifdef FIXED
+constexpr auto kMove = design::trajectory(StartBoundary{0.0, kZero}, EndBoundary{0.2, kZero}, Waypoints{0.1}, Times{0.4, 0.8});
+#else
+constexpr auto kMove = design::trajectory(StartBoundary{0.0}, EndBoundary{0.2}, Waypoints{0.1}, VelocityLimit{0.5}, AccelerationLimit{2.0});
+#endif

@@ -13,6 +13,7 @@
 // whose numbers are members, read from this file's kRes.
 
 #include "damp/control.hpp"
+#include "damp/motion_pack.hpp"
 
 using namespace damp;
 
@@ -234,6 +235,18 @@ namespace fir {
 static constexpr auto kRes = design::fir<16>({.taps = (TWIN == 0) ? 3U : 15U, .cutoff = 2.0}, kTs);
 }
 
+// ---- the motion pack ------------------------------------------------------------------------
+
+namespace shaper {
+static constexpr auto kRes = design::input_shaper({.omega_n = 40.0, .damping_ratio = pick(0.05, 0.5)}, kTs, design::ZV{});
+}
+namespace move {
+static constexpr auto kRes = design::trajectory(design::StartBoundary{0.0}, design::EndBoundary{pick(1.0, 3.0)}, design::VelocityLimit{1.0}, design::AccelerationLimit{2.0}, design::JerkLimit{10.0});
+}
+namespace cam {
+static constexpr auto kRes = design::cam_profile(design::periodic_spline<3>(damp::array{0.0, 0.25, 0.5, 0.75, 1.0}, damp::array{0.0, 0.5, pick(1.0, 3.0), 0.5, 0.0}));
+}
+
 // ---- a constant of a user's own tick --------------------------------------------------------
 
 namespace own {
@@ -348,6 +361,9 @@ TwinRun run_all() {
     TWIN_CASE(sections, error);
     TWIN_CASE(fir, error);
 
+    TWIN_CASE(shaper, error);
+    TWIN_CASE(move, ([](auto& move, int /*k*/) { return move.step(0.05F).position; }));
+    TWIN_CASE(cam, ([](auto& cam, int k) { return cam.follow(0.02F * static_cast<float>(k), 0.0F, 0.0F).position; }));
 
     // A Kalman design's KalmanFilter, which has no ::Tunable
     add(run, "recursive", Law<kalman::kRes, float>::Recursive{}, Law<kalman::kRes, float>::Recursive{}, KalmanFilter{kalman::kRes.as<float>()}, estimate);

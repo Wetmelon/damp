@@ -70,9 +70,14 @@
 #include "damp/identification/parameter_estimator.hpp"
 #include "damp/identification/relay_autotune.hpp"
 #include "damp/identification/rls.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/trajectory/cartesian_move.hpp"
+#include "damp/trajectory/jerk_limited_axis.hpp"
+#include "damp/trajectory/topp.hpp"
+#include "damp/trajectory/trajectory_design.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
 
@@ -362,6 +367,13 @@ static_assert(takes_exactly<
               detail::parameter_estimator_options, kind::ParameterWalk, kind::ParameterLimits, kind::Disturbance, kind::DisturbanceLimits,
               kind::InitialEstimate, kind::InitialCovariance>);
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
+static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::IMUMounts>);
+static_assert(takes_exactly<
+              detail::trajectory_options, kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
+              kind::JerkLimit, kind::SnapLimit>);
+static_assert(takes_exactly<detail::cartesian_move_options, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::JointLimits>);
+static_assert(takes_exactly<detail::topp_options, kind::JointLimits, kind::PathSpeeds>);
+static_assert(takes_exactly<damp::detail::jerk_limited_axis_options, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit>);
 
 // ---------------------------------------------------------------------------------------------
 // Nonlinear models
@@ -411,8 +423,16 @@ static_assert(needs_exactly<detail::observer_options, detail::needs<kind::Distur
 static_assert(needs_exactly<
               detail::mhe_options,
               detail::needs<kind::DisturbanceLimits, kind::Disturbance>,
-              detail::needs<kind::InitialCovariance, kind::ArrivalCost>,                  // its arrival's covariance, which the steady-state one does not propagate
-              detail::needs<kind::InnovationGate, kind::ArrivalCost>>);                   // the same covariance, which grows past the steady-state one while readings are missing
+              detail::needs<kind::InitialCovariance, kind::ArrivalCost>, // its arrival's covariance, which the steady-state one does not propagate
+              detail::needs<kind::InnovationGate, kind::ArrivalCost>>);  // the same covariance, which grows past the steady-state one while readings are missing
+static_assert(needs_exactly<
+              detail::trajectory_options,
+              detail::needs<kind::Waypoints, kind::Times>,
+              detail::needs<kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::AccelerationLimit, kind::VelocityLimit>,
+              detail::needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>,
+              detail::needs<kind::SnapLimit, kind::JerkLimit>>);
 static_assert(needs_exactly<detail::adrc_options> && needs_exactly<detail::dob_options>); // a DisturbanceLimits on an observer that always estimates one
 static_assert(needs_exactly<detail::steady_state_target_kinds>);                          // a law's pack fits its target, whose list says nothing of what the law needs
 
@@ -445,6 +465,14 @@ static_assert(!detail::mhe_options::met<LoadLimits> && detail::mhe_options::met<
 static_assert(!detail::mhe_options::met<InnovationGate<double>> && detail::mhe_options::met<InnovationGate<double>, RecursiveArrival>);
 static_assert(!detail::mhe_options::met<InitialCovariance<2>> && detail::mhe_options::met<InitialCovariance<2>, RecursiveArrival>);
 static_assert(detail::kalman_options::met<InitialCovariance<2>>); // a recursive filter itself
+static_assert(detail::trajectory_options::excludes<kind::Times, kind::VelocityLimit> && !detail::trajectory_options::excludes<kind::VelocityLimit, kind::AccelerationLimit>);
+static_assert(!detail::trajectory_options::apart<VelocityLimit<>, Times<1>> && !detail::trajectory_options::apart<VelocityLimit<>, AccelerationLimit<>, Times<1>>);
+static_assert(detail::trajectory_options::apart<AccelerationLimit<>, Times<1>> && !detail::trajectory_options::met<AccelerationLimit<>, Times<1>>); // every limit needs the VelocityLimit, so none goes with Times
+static_assert(!detail::trajectory_options::unique<VelocityLimit<>, VelocityLimit<>> && !detail::trajectory_options::unique<Times<1>, Times<2>>);
+static_assert(!detail::trajectory_options::met<VelocityLimit<>> && !detail::trajectory_options::met<AccelerationLimit<>, JerkLimit<>>);
+static_assert(detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, DecelerationLimit<>>);
+static_assert(!detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, SnapLimit<>> && detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, JerkLimit<>, SnapLimit<>>);
+static_assert(!detail::trajectory_options::met<Waypoints<1, double>, VelocityLimit<>, AccelerationLimit<>> && detail::trajectory_options::met<Waypoints<1, double>, Times<2>>);
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
@@ -479,6 +507,9 @@ static_assert(std::is_same_v<detail::adrc_spec, detail::spec_set<kind::ADRCSpec>
 static_assert(detail::adrc_spec::takes<ADRCSpec<>> && detail::eso_spec::takes<ESOSpec<>> && !detail::adrc_spec::takes<ESOSpec<>> && !detail::eso_spec::takes<detail::Unspelled>);
 static_assert(!detail::adrc_options::takes<kind::ADRCSpec> && !detail::eso_options::takes<kind::ESOSpec>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<BrysonWeights<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
+static_assert(std::is_same_v<detail::serial_arm_pose_spec, detail::spec_set<kind::ArmPoseNoise>>); // after the chain
+static_assert(detail::serial_arm_pose_spec::takes<ArmPoseNoise<>> && !detail::serial_arm_pose_spec::takes<detail::Unspelled> && !detail::serial_arm_pose_spec::takes<LinkAttitude<>>);
+static_assert(!detail::serial_arm_pose_options::takes<kind::ArmPoseNoise>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
 static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::mpc_spec::takes<BrysonWeights<0, 1, double, 2>> && detail::dob_spec::takes<DOBSpec<>>);
 static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);
@@ -512,11 +543,12 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr DOBSpec             q_filter{.bandwidth = T{200}};
     constexpr PLLSpec             loop{.frequency = T{50}, .omega_n = 60.0, .damping_ratio = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
+    constexpr ArmPoseNoise        arm{.angle_walk = T{1}, .angle_std = 0.5};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
         && std::is_same_v<decltype(chained), const JordanPoles<2, T>> && std::is_same_v<decltype(filter_chain), const ObserverJordanPoles<1, T>>
         && std::is_same_v<decltype(gain), const Gain<1, 1>> && std::is_same_v<decltype(noise), const KalmanNoise<1, 1>> && std::is_same_v<decltype(filter_poles), const ObserverPoles<1, T>>
         && std::is_same_v<decltype(filter_gain), const ObserverGain<1, 1>> && std::is_same_v<decltype(q_filter), const DOBSpec<T>> && std::is_same_v<decltype(loop), const PLLSpec<T>>
-        && std::is_same_v<decltype(terminal), const TerminalCost<double>>;
+        && std::is_same_v<decltype(terminal), const TerminalCost<double>> && std::is_same_v<decltype(arm), const ArmPoseNoise<T>>;
 }
 static_assert(specs_deduce_in_a_template<float>() && specs_deduce_in_a_template<double>());
 
