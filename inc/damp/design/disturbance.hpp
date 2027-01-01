@@ -12,7 +12,7 @@
  *        one it is given.
  *
  * A disturbance model is the disturbance option of design::observer (and design::kalman),
- * design::mhe, and design::state_feedback and design::mpc with a filter: ND
+ * design::mhe, design::parameter_estimator, and design::state_feedback and design::mpc with a filter: ND
  * unmeasured inputs or offsets, constant between kicks, estimated as random-walk states
  * d_{k+1} = d_k + w_d that enter the filter's model through B_d and the readings through C_d. The
  * walk's covariance is the model's own .walk, which a Kalman filter reads.
@@ -104,7 +104,8 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
  * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
  * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
- * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`, and
+ * `design::parameter_estimator` beside its parameters.
  *
  * Beside a `TrackedOutputs`, `outputs` lists which of its outputs `d̂` corrects: every one when it
  * is left out. Beside an `IntegralAction`, each option must list its own outputs, or the call does
@@ -209,7 +210,8 @@ InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<
  * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
  * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
  * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
- * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`, and
+ * `design::parameter_estimator` beside its parameters.
  *
  * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
  * `IntegralAction`: list the outputs as `OutputDisturbance{0, 2}` (or
@@ -290,7 +292,8 @@ OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shap
  * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
  * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
  * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
- * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`, and
+ * `design::parameter_estimator` beside its parameters.
  *
  * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
  * @tparam NDW Disturbance count for `walk` (one per column of G; 0 if omitted)
@@ -358,7 +361,8 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
  * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
  * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
- * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`. `design::parameter_estimator`
+ * takes the other three.
  *
  * The sizes come from the fields:
  * `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}, .walk = q}`. With `Cd` left out, `d` does
