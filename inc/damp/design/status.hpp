@@ -7,7 +7,7 @@
 
 /**
  * @file status.hpp
- * @brief Why a design failed: the status every design result carries
+ * @brief Says why a design failed: the status every design result carries.
  *
  * A design result keeps `bool success` (so `static_assert(res.success)` reads plainly) and
  * adds `DesignStatus status`, which says what to change when it is false. Both are set in
@@ -58,7 +58,7 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        integral action, a weight or noise entry that is not finite.
      */
     bad_weights,
-    /** @brief Pole placement cannot assign the requested spectrum. */
+    /** @brief Pole placement cannot assign the requested spectrum, or rounding moves the loop's poles away from it. */
     not_placeable,
     /**
      * @brief Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this
@@ -68,7 +68,8 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     invalid_sample_time,
     /**
      * @brief A scalar design input outside its domain: a cutoff outside (0, Nyquist), a
-     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box.
+     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box, or one no
+     *        command can meet.
      */
     invalid_parameter,
     /**
@@ -101,6 +102,18 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        disturbance's B_d, or a nonlinear model's f, h, or Jacobian at the point.
      */
     non_finite_model,
+    /**
+     * @brief The loop misses a margin its design::Require asks for: the gain, phase, or delay margin,
+     *        the peak sensitivity Ms, or the disk margin, at the plant's inputs (the result's margins
+     *        say which). Or the inner loop of a cascade is not as many times faster than the outer one as its
+     *        design::Separation asks for (the result's separation says how many).
+     */
+    margins_not_met,
+    /**
+     * @brief A design::MeasurementFilter does not fit its loop: it is not stable, or it blocks DC or leads, which no
+     *        dead time stands for on an FOPDT.
+     */
+    bad_filter,
 };
 
 } // namespace design
@@ -162,8 +175,9 @@ namespace detail {
  *
  * None is constexpr: reached under constant evaluation (`static constinit LQR law{res};` on a
  * failed design), the call is the compile error, and the compiler's "call to non-constexpr
- * function" line carries the function's name, e.g. design_refused::not_stabilizable(). At run
- * time each does nothing, as refuse_failed_design() does: Damp never faults.
+ * function" line carries the function's name, e.g. design_refused::not_stabilizable(). Its note
+ * quotes the line that declares it, so a comment there prints too. At run time each does nothing,
+ * as refuse_failed_design() does: Damp never faults.
  */
 namespace design_refused {
 
@@ -207,7 +221,7 @@ inline void not_placeable() noexcept {
  * form with Ts = 0, whichever plant it is given. A discrete plant's design takes no Ts,
  * fn(plant, spec, options…); a continuous plant's takes one above 0, fn(plant, Ts, spec, options…).
  */
-inline void invalid_sample_time() noexcept {
+inline void invalid_sample_time() noexcept { // a continuous plant takes a Ts above 0, fn(plant, kTs, spec, opts...), and a discrete one takes none
     refuse_failed_design();
 }
 
@@ -261,6 +275,22 @@ inline void non_finite_model() noexcept {
     refuse_failed_design();
 }
 
+/**
+ * @brief Refused: the loop misses a margin its Require asks for, or a cascade the ratio of its Separation.
+ *
+ * The design's result carries the margins it found (its `margins`): retune for more margin, or
+ * relax the Require, then check the margins again on the plant the law runs on. A cascade's carries the ratio of
+ * its loops' bandwidths (its `separation`): slow the outer loop, or speed up the inner one.
+ */
+inline void margins_not_met() noexcept {
+    refuse_failed_design();
+}
+
+/** @brief Refused: a MeasurementFilter is not stable, or it blocks DC or leads. */
+inline void bad_filter() noexcept {
+    refuse_failed_design();
+}
+
 } // namespace design_refused
 
 /**
@@ -306,6 +336,12 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::non_finite_model:
             design_refused::non_finite_model();
+            return;
+        case design::DesignStatus::margins_not_met:
+            design_refused::margins_not_met();
+            return;
+        case design::DesignStatus::bad_filter:
+            design_refused::bad_filter();
             return;
         case design::DesignStatus::ok:
         default:

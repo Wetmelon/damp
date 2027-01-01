@@ -13,8 +13,8 @@
  *        and each box in the design's scalar
  *
  * Every SISO law's design (design::pid, pr, the lead-lag designs, smc, stsmc, adrc and esc) takes
- * `ActuatorLimits{.lower = {lo}, .upper = {hi}}` among its trailing options, and all but esc
- * `ActuatorRateLimits{.lower = {lo}, .upper = {hi}}`, with the options of its own its option_set
+ * `ActuatorLimits{.lower = lo, .upper = hi}` among its trailing options, and all but esc
+ * `ActuatorRateLimits{.lower = lo, .upper = hi}`, with the options of its own its option_set
  * lists (pid_options, pr_options, …), and check_siso_options checks a call against that list:
  * the same message for a limit on more than one input in each.
  */
@@ -30,36 +30,40 @@ namespace damp::design::detail {
  *        `Options`: of its kinds, one of each, and an ActuatorLimits or an ActuatorRateLimits with one
  *        entry at each end
  *
- * An option of another kind, a second one of a kind or a limit on two inputs does not compile,
+ * An option of another kind, a second one of a kind, or a limit on two inputs does not compile,
  * each with its message. On a law that takes an AntiWindup (pid, pr) an IntegralAction, the LQ
- * designs' integrators, is refused with a message that names the AntiWindup in its place.
+ * designs' integrators, is refused with a message that names the AntiWindup in its place, and on one
+ * that takes an OptimumLimits (esc) an OperatingPoint, with one that says the law finds its own.
  */
 template<typename Options, typename... Opts>
 consteval void check_siso_options() {
     constexpr bool kIntegral = Options::template takes<kind::AntiWindup> && (option_count<kind::IntegralAction, Opts...> > 0);
     static_assert(
         !kIntegral,
-        "This law's memory is a term of its command, in u's units (a PID's I term, a PR's resonators): "
-        "AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
+        "This law's integral is a term of its own (a PID's I term, a PR's resonators), so it takes no IntegralAction, which adds integrators to an LQ law. "
+        "IntegralLimits{.lower = lo, .upper = hi} bounds the term, and AntiWindup{.tracking_time = ...} sets how it meets a clamp, on both."
     );
-    constexpr bool kPoint = !Options::template takes<kind::OperatingPoint> && (option_count<kind::OperatingPoint, Opts...> > 0);
+    constexpr bool kPoint = Options::template takes<kind::OptimumLimits> && (option_count<kind::OperatingPoint, Opts...> > 0);
     static_assert(
         !kPoint,
-        "This law is designed from its gains or a spec, not on a plant, so it has no plant's operating point to work about: "
-        "design::pid on the plant's StateSpace with the OperatingPoint, or on its linearization, takes one."
+        "An extremum-seeking law finds its operating point itself, so it takes none to work about: "
+        "ESCSpec's u_init is where it starts, and OptimumLimits{.lower = lo, .upper = hi} its range."
     );
     if constexpr (!kIntegral && !kPoint) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();
     }
     if constexpr (option_count<kind::ActuatorLimits, Opts...> > 0) {
         static_assert(
-            option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+            option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
     }
     if constexpr (Options::template takes<kind::ActuatorRateLimits> && option_count<kind::ActuatorRateLimits, Opts...> > 0) {
         static_assert(
-            option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+            option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
+    }
+    if constexpr (Options::template takes<kind::IntegralLimits> && option_count<kind::IntegralLimits, Opts...> > 0) {
+        static_assert(option_t<kind::IntegralLimits, void, Opts...>::inputs == 1, "This law has one input: IntegralLimits{.lower = lo, .upper = hi}, one entry at each end.");
     }
 }
 
@@ -69,7 +73,7 @@ template<typename Kind, typename T, typename... Opts>
     if constexpr (option_count<Kind, Opts...> > 0) {
         if constexpr (option_t<Kind, void, Opts...>::inputs == 1) { // more is refused by check_siso_options
             const auto o = the<Kind>(opts...);
-            return box_of<T>(o.lower, o.upper);
+            return limit_box<1, T>(o.lower, o.upper);
         }
     }
     (static_cast<void>(opts), ...);
@@ -86,6 +90,12 @@ template<typename T, typename... Opts>
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<1, T> siso_actuator_rate_limits_of(const Opts&... opts) {
     return siso_box_of<kind::ActuatorRateLimits, T>(opts...);
+}
+
+/** @brief The IntegralLimits among @p opts on the law's integral term, in its scalar @p T (none: unbounded). */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr Bounds<1, T> siso_integral_limits_of(const Opts&... opts) {
+    return siso_box_of<kind::IntegralLimits, T>(opts...);
 }
 
 } // namespace damp::design::detail
