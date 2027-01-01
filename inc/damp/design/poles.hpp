@@ -62,6 +62,11 @@ template<typename T, size_t N, typename U>
  * exact, and returns the gain in the plant's units. So a design in float places a plant whose
  * states or inputs differ in scale by 10⁶ or more, as one in double does.
  *
+ * The scales come from the plant and the poles, so the states' units do not decide whether the poles
+ * can be placed. In units that differ by powers of two the gain is the same one. In others (degrees for
+ * radians) a gain with one input is still the same to rounding, and one with several inputs, which
+ * the poles do not fix, comes out near it: the same poles, with their eigenvectors about as far apart.
+ *
  * @tparam N Number of listed poles
  * @tparam T Scalar type (converted to the plant's scalar if needed)
  */
@@ -170,14 +175,14 @@ struct JordanPoles {
     JordanBlock<T> blocks[NB]{}; ///< Jordan blocks whose sizes sum to the placed pole count
 
     /**
-     * @brief What the free eigenvectors of several inputs are spent on: Separated (default, as
+     * @brief Says what the free eigenvectors of several inputs are spent on: Separated (default, as
      *        Poles), or a search for the lowest ConditionNumber or DepartureFromNormality.
      */
     JordanObjective objective{JordanObjective::Separated};
 
     /**
-     * @brief Weight w of the searched objective against (1 − w)·‖K‖², in [0, 1]: at 1 (default) the
-     *        gain's size is not penalized, at 0 only the gain's size counts.
+     * @brief Weights the searched objective by w against (1 − w)·‖K‖², w in [0, 1]: at 1 (default)
+     *        the gain's size is not penalized, at 0 only the gain's size counts.
      */
     T objective_weight{1};
 };
