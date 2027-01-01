@@ -237,7 +237,8 @@ constexpr TOPPResult<NJoints, NGrid, T> least_time_on_path(
 
     TOPPResult<NJoints, NGrid, T> move{};
     move.joints = detail::joint_path<NJoints, NGrid>(path, ik, length);
-    if (!move.joints.reachable || !joint_limits.valid() || !damp::finite_non_negative(speeds.start) || !damp::finite_non_negative(speeds.end)) {
+    if (!move.joints.reachable || !joint_limits.valid() || !detail::joints_go_on(move.joints, joint_limits)
+        || !damp::finite_non_negative(speeds.start) || !damp::finite_non_negative(speeds.end)) {
         detail::set_status(move, DesignStatus::invalid_parameter);
         return move;
     }
@@ -352,8 +353,10 @@ using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
  *
  * @par Errors
  * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, a
- *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), or an
- *   end speed that is negative, above what the limits allow there, or out of reach of the other end.
+ *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), an
+ *   end speed that is negative, above what the limits allow there, or out of reach of the other end, or a
+ *   path on which a joint jumps: an angle that wraps at ±π, an inverse that changes branch, or a joint too fast for NGrid points
+ *   (`joints.position_error` is then large). Keep an angle near the one before it, by whole turns, and it goes on through ±π.
  *   The move holds the path's start.
  * - `not_converged`: the schedule does not keep the limits to the rounding of T.
  *
