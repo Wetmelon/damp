@@ -306,7 +306,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   headers. New names go in both branches of `backend.hpp`. No structured bindings
   on `damp::tuple`; use `damp::get`.
 - No virtuals, heap, exceptions, or global mutable state in core.
-- Before 1.0, no backwards-compat burden: clarity over API stability. From 1.0, [docs/stability.md](docs/stability.md) says what may change in which release: the core keeps its API within a major version, and the packs and the host tools are not covered yet.
+- Before 1.0, no backwards-compat burden: clarity over API stability. From 1.0, [docs/stability.md](docs/stability.md) says what may change in which release: the core, the motion pack, and the host tools keep their API within a major version, and motor control is not covered yet.
 - **`detail` namespaces:** an internal lives in the `detail` of the namespace whose code calls it: `damp::detail` for the runtimes and systems, `design::detail` for the designs, `mat::detail`, `sim::detail` and so on. No one-off `foo_detail` namespaces.
   - A helper both sides call stays in `damp::detail`, and the other side's `detail` names it with one using-declaration in the header that defines it, as `status.hpp` does `refused`. So does a helper of `systems/`, `math/`, or `toolbox/` that only designs call.
   - A check a runtime's `set_gains` or `set_limits` shares with its design is one both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`).

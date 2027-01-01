@@ -95,7 +95,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
 - `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
 - `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
-- [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on: what is covered, how a name is deprecated, and what a minor release may still change.
+- [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on, for everything but motor control: what is covered, how a name is deprecated, and what a minor release may still change.
 
 ### Changed
 
@@ -570,7 +570,7 @@ API names and headers, with the designs' math unchanged. Three changes break: `m
 
 ## [0.5.0] — 2026-12-09
 
-The API shape in one breaking release: designs and laws about an operating point, absolute at every boundary; the spec after the plant names its type; options that exclude each other refused together; one tick shape and return type for every law and estimator; and the old names and namespaces gone. Each break is marked, and [docs/migrating_0.5.md](docs/migrating_0.5.md) lists them.
+The API shape in one breaking release: designs and laws about an operating point, absolute at every boundary; the spec after the plant names its type; options that exclude each other refused together; one tick shape and return type for every law and estimator; and the old names and namespaces gone. Each break is marked, and [docs/migrating_0.5.md](https://github.com/Wetmelon/damp/blob/v0.7.1/docs/migrating_0.5.md) lists them.
 
 ### Added
 
@@ -596,7 +596,7 @@ The API shape in one breaking release: designs and laws about an operating point
 - The pendulum's law carries its trimmed point, so its tick is `law.step(x)` and its `InputLimits` are the motor's own; the cart-pole and end-to-end examples pass their linearization as the plant, with no `to_state_space()`.
 - The heater MPC example's law carries the ambient as its operating point, so its tick is `law.step(setpoint, temperature)` in °C.
 - Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles`, or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles`, or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob`, and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec`, and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
-- Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
+- Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](https://github.com/Wetmelon/damp/blob/v0.7.1/docs/migrating_0.5.md) lists each old spelling and its replacement.
 - Breaking: `OFLQG` and `OFMPC` are gone: an LQG or an MPC with a disturbance model deploys as `LQG law{res}` or `MPC law{res}` (or `Law<kRes, T>`), and `LQG` takes a design with a disturbance model ([#271](https://github.com/Wetmelon/damp/issues/271)).
 - Breaking: `design::steady_state_target` is the designs' detail: a law's target is its design's `res.target`, which `SteadyStateTarget target{res.target}` runs, beside a filter of your own if you compose one ([#272](https://github.com/Wetmelon/damp/issues/272)).
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
@@ -623,7 +623,7 @@ The API shape in one breaking release: designs and laws about an operating point
 
 ## [0.4.1] — 2026-12-04
 
-0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and [docs/migrating_0.4.md](docs/migrating_0.4.md) lists them.
+0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and [docs/migrating_0.4.md](https://github.com/Wetmelon/damp/blob/v0.7.1/docs/migrating_0.4.md) lists them.
 
 ### Added
 

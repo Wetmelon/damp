@@ -7,7 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/):
 | Release | May hold |
 | --- | --- |
 | Major, 2.0 | Anything. A migration page gives the old spelling and the new one |
-| Minor, 1.1 | In the core, new designs, options, fields, and functions, deprecations, and a design's numbers computed better. In a part not covered yet, breaking changes too |
+| Minor, 1.1 | In a covered part, new designs, options, fields, and functions, deprecations, and a design's numbers computed better. In a part not covered yet, breaking changes too |
 | Patch, 1.0.1 | Fixes |
 
 ## What is covered
@@ -15,11 +15,11 @@ Versions follow [Semantic Versioning](https://semver.org/):
 | Part | Headers | From 1.0 |
 | --- | --- | --- |
 | Core | What `damp/control.hpp` includes | Covered |
-| Motion pack | `damp/motion_pack.hpp`, `trajectory/`, `kinematics/` | Not covered yet |
-| FOC slice | `motor/` | Not covered yet |
-| Host tools | `damp/workbench.hpp`, `matlab.hpp`, `analysis/`, `simulation/` | Not covered yet |
+| Motion pack | `damp/motion_pack.hpp`, `trajectory/`, `kinematics/` | Covered |
+| Host tools | `damp/workbench.hpp`, `matlab.hpp`, `analysis/`, `simulation/` | Covered |
+| Motor control (FOC) | `motor/` | Not covered yet |
 
-A part that is not covered yet may rename or change its API in a minor release, with no deprecation cycle. The CHANGELOG marks each such entry `Breaking:` and names the part. A patch release holds only fixes there too. A part becomes covered in a minor release, and this table says so.
+Motor and power control come after 1.0. A part that is not covered yet may rename or change its API in a minor release, with no deprecation cycle. The CHANGELOG marks each such entry `Breaking:` and names the part. A patch release holds only fixes there too. A part becomes covered in a minor release, and this table says so.
 
 In a covered part, these change only in a major release:
 

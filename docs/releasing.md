@@ -6,7 +6,7 @@ Everything that has to be updated for a release, in order. `make release-status`
 
 1. **The version**, in `CMakeLists.txt`, `Doxyfile`, `README.md` (the line under the title), `library.json`, and `docs/getting_started.md` (CMake's `URL` and PlatformIO's `lib_deps`). The site, `llms.txt`, and the download links take it from the README.
 2. **The CHANGELOG**: rename `[Unreleased]` to the version and the date, and start a new `[Unreleased]`. One line per entry.
-3. **The migration notes**, when the API breaks: a new `docs/migrating_X.Y.md`, and its links in `README.md`, `docs/getting_started.md`, and `DOCS` in `tools/gen_site.py`.
+3. **The migration notes**, when the API breaks: a new `docs/migrating_X.Y.md`, and its links in `README.md`, `docs/getting_started.md`, and `DOCS` in `tools/gen_site.py`. Keep the newest three: remove the oldest, redirect its page to the CHANGELOG in `REDIRECTS`, and point the CHANGELOG's links to it at the last tag that has it.
 4. **What users read first**, when the way to call Damp changes: the README's sample, `docs/getting_started.md`, `docs/find_a_tool.md`, and the rules and the sample in `docs/site/llms.md`, with its copy in `checks/llms_sample.cpp`.
 5. **The generated files**: `make refs` and `make option-table`.
 6. **The checks**: `make release-check`. It fails on a check that would be skipped, and on a file that shows another version.

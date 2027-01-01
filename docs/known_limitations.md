@@ -4,7 +4,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle. [A
 
 | Topic | Status |
 | ----- | ------ |
-| API stability | 0.x: breaking renames allowed. From 1.0 [the policy](stability.md) covers the core, not the motion pack, the FOC slice, or the host tools |
+| API stability | 0.x: breaking renames allowed. From 1.0 [the policy](stability.md) covers everything but motor control (FOC) |
 | Example coverage | The demos teach the main paths. There is not one example per `REFERENCE.md` entry |
 | H∞ synthesis / `mixsyn`, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins are included |
 | Motor and power packs | Not in this public tree, except the opt-in FOC slice (`foc.hpp`, `modulation.hpp`, `spm.hpp`) |
