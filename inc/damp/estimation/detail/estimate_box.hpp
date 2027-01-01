@@ -23,13 +23,15 @@ namespace detail {
 
 /** @brief Which of a scalar estimator's optional members an Off stands in for (Off, maybe). */
 enum class EstimateSlot : uint8_t {
-    estimate_limit, ///< A scalar estimator's box on its estimate (InnovationDOBGainSet, DOBGainSet, RLSGainSet: a design without one)
+    estimate_limit,    ///< A scalar estimator's box on its estimate (InnovationDOBGainSet, DOBGainSet, RLSGainSet: a design without one)
+    disturbance_limit, ///< A parameter estimator's box on its disturbance model's d̂, beside the one on its parameters (PlantParameterEstimator)
 };
 
 /** @brief What a scalar estimator's gain set holds beyond its gains (InnovationDOBGainSet, DOBGainSet, RLSGainSet). */
 enum class EstimateParts : uint8_t {
-    none = 0,     ///< Its gains alone
-    box = 1U << 0 ///< The box its estimate is clamped into: none where a `constexpr` design bounds nothing
+    none = 0,                 ///< Its gains alone
+    box = 1U << 0,            ///< The box its estimate is clamped into: none where a `constexpr` design bounds nothing
+    disturbance_box = 1U << 1 ///< The box a parameter estimator clamps its disturbance model's d̂ into (PlantParameterEstimator)
 };
 
 /** @brief EstimateParts is a set of parts. */

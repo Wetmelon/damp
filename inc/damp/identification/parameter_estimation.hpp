@@ -868,7 +868,7 @@ AdaptationGateSpec(ColVec<NP, T>, const S (&)[NP], Rest...) -> AdaptationGateSpe
 /**
  * @brief Decides whether a new set of parameter estimates goes to what uses it, from its confidence, its change, and whether it has settled.
  *
- * Put it between an estimator and what uses the estimates, such as a law's `set_gains`. Call
+ * Put it between an estimator and what uses the estimates, such as a `design::adaptive` law's `set_plant`. Call
  * `evaluate()` once a period, and apply the set where it allows it. The set allowed is then the one in force, which the
  * next one is compared with. It allows a set when the estimator is valid and every rule given holds:
  *
@@ -896,7 +896,7 @@ AdaptationGateSpec(ColVec<NP, T>, const S (&)[NP], Rest...) -> AdaptationGateSpe
  * static constinit AdaptationGate<2, float> gate{kWhen, kNominal}; // the law starts on the nominal set
  * // each period:
  * if (gate.evaluate(fit.valid(), fit.confidence(), fit.parameters()).allow_update) {
- *     if (!law.set_gains(design_at(gate.accepted_parameters()))) { } // refused: the last design runs on
+ *     if (!law.set_plant(gate.accepted_parameters())) { } // refused: the last design runs on
  * }
  * @endcode
  *
