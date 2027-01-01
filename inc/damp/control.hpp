@@ -101,6 +101,7 @@
 #include "damp/controllers/cascade.hpp"                // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export
 #include "damp/controllers/esc.hpp"                    // IWYU pragma: export
+#include "damp/controllers/feedforward.hpp"            // IWYU pragma: export
 #include "damp/controllers/lead_lag.hpp"               // IWYU pragma: export
 #include "damp/controllers/lq_shape.hpp"               // IWYU pragma: export
 #include "damp/controllers/lqg.hpp"                    // IWYU pragma: export
@@ -120,6 +121,7 @@
 #include "damp/controllers/state_feedback.hpp"         // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/stsmc.hpp"                  // IWYU pragma: export
+#include "damp/controllers/sum.hpp"                    // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 #include "damp/law.hpp"                                // IWYU pragma: export
 

@@ -1102,7 +1102,7 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    friend struct detail::Access; // set_limits, on the limits as stored
+    friend struct detail::Access; // set_limits, on the limits as stored, and the point a composite moves its reading and input about
 
     /** @brief Whether the box is held: the runtime holds it; a `constexpr` design's Law and its ::Tunable only where the design gives it (set_limits). */
     template<typename Kind>
@@ -1120,6 +1120,32 @@ private:
         }
         d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
         return true;
+    }
+
+    // ---- the library's internals --------------------------------------------------------
+
+    /**
+     * @brief Take the reading and the input, from the next tick on, as though they had always been @p dy and
+     *        @p du higher: Pₙ⁻¹'s states and the last input move, and the estimate stays where it is
+     *
+     * A composite moves the point the reading and the input are taken about so. Pₙ⁻¹ is linear, so a reading
+     * higher by dy since ever leaves each of its direct form's states higher by dy/Bₙ(1), Bₙ its denominator.
+     * Q's states and the estimate stay: a move that is at rest on the nominal plant, dy = Pₙ(1)·du, leaves
+     * every later estimate as it would have been, and another one moves it through Q, with no step. A Bₙ(1)
+     * that has no reciprocal, which a design that succeeded does not give, leaves Pₙ⁻¹'s states as they are.
+     */
+    constexpr void shift_inputs(T dy, T du) {
+        T at_dc = T{0}; // Bₙ(1)
+        for (size_t i = 0; i < NBn; ++i) {
+            at_dc += k_->inverse.den[i];
+        }
+        if (detail::invertible(at_dc)) {
+            const T shift = dy / at_dc;
+            for (T& w : inverse_.w) {
+                w += shift;
+            }
+        }
+        u_prev_ += du;
     }
 };
 

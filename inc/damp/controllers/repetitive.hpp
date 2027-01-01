@@ -305,9 +305,9 @@ inline constexpr size_t repetitive_taps = [] {
  * Its result has no `to_state_space()`, as its model would have a state for each sample of the period, so
  * `design::loop_margins` takes no loop with it. The condition on its loop is under Algorithm.
  *
- * It takes no limits, `OperatingPoint`, or `Handover`, as it adds a correction to a law and never drives the plant alone:
- * `u = law.step(r, y) + rep.step(r - y)`. Give the point and the `Handover` to that law's design, and the `ActuatorLimits` and
- * `ActuatorRateLimits` too. Clamp the sum, and report that clamp to both with `back_calculate()`.
+ * It takes no limits, `OperatingPoint`, or `Handover`, as it adds a correction to a law and never drives the plant alone.
+ * Give the point and the `Handover` to that law's design, and the `ActuatorLimits` and `ActuatorRateLimits` to
+ * `design::augment(law, rep, opts...)`, which clamps the sum and holds both against it.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

@@ -203,6 +203,19 @@ struct [[nodiscard]] SmithPredictorResult {
         return out;
     }
 
+private:
+    friend struct detail::Access; // added_command()
+
+    /** @brief What the block's states (to_state_space) take per unit of a command added to the law's own: the models' step, and the newest of the last commands. */
+    constexpr Matrix<N + 4, 1, T> added_command() const {
+        Matrix<N + 4, 1, T> out{};
+        out(2, 0) = b;
+        out(3, 0) = (delay_samples == 0) ? b_fresh : T{0};
+        out(4, 0) = T{1};
+        return out;
+    }
+
+public:
     /** @brief Delay-free FO model Ĝ(s) = K / (τ s + 1). */
     [[nodiscard]] constexpr TransferFunction<1, 2, T> plant_tf() const {
         return TransferFunction<1, 2, T>{
