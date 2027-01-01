@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 
 #include "damp/backend.hpp"
 #include "damp/kinematics/pose.hpp"
@@ -491,7 +492,7 @@ TEST_SUITE("serial_arm") {
         for (const auto& arm : {SerialArm<4, T>(design), SerialArm<4, T>{}}) {
             CHECK_FALSE(arm.valid());
             CHECK(arm.forward(q).translation.norm() == T(0));
-            CHECK(arm.inverse({}, q).status == SolutionStatus::invalid);
+            CHECK(arm.inverse(Pose<T>{}, q).status == SolutionStatus::invalid);
             CHECK(arm.near_singular(q));
         }
         // A length left out is refused, not taken as 0.
@@ -509,6 +510,90 @@ TEST_SUITE("serial_arm") {
         const T left = arm.forward(sol.values).translation.distance(far.translation);
         CHECK(sol.residual == doctest::Approx(left).epsilon(1e-3));
         CHECK(left < arm.forward(seed).translation.distance(far.translation));
+    }
+
+    TEST_CASE_TEMPLATE("inverse of a ToolAim: the tool's end and its direction are met, on an arm with its tool on the last axis and on one without", T, float, double) {
+        const T    close = T{2000} * eps<T>();
+        const auto check = [&](const SerialArm<6, T>& arm, bool on_axis) {
+            std::mt19937                     gen{11};
+            std::uniform_real_distribution<> about{-0.35, 0.35};
+            for (int i = 0; i < 200; ++i) {
+                CAPTURE(i);
+                const damp::array<double, 6> middle{0.4, 2.2, 0.3, -0.5, 1.1, 0.7};
+                damp::array<T, 6>            there{};
+                damp::array<T, 6>            seed{};
+                for (size_t j = 0; j < 6; ++j) {
+                    there[j] = static_cast<T>(middle[j] + about(gen));
+                    seed[j] = static_cast<T>(middle[j] + about(gen));
+                }
+                const Pose<T>    tool = arm.forward(there);
+                const Vec3<T>    points = tool.orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}});
+                const ToolAim<T> target{.point = tool.translation, .direction = points * T(3)}; // of any length
+                const auto       q = arm.inverse(target, seed);
+                REQUIRE(q);
+                const Pose<T> got = arm.forward(q.values);
+                CHECK((got.translation - target.point).norm() < close);
+                CHECK(got.orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}}).cross(points).norm() < close);
+                CHECK(got.orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}}).dot(points) > T{0});
+                if (on_axis) { // the last joint turns the tool about itself, which nobody asked for
+                    CHECK(damp::abs(q.values[5] - seed[5]) < close);
+                }
+            }
+        };
+        check(SerialArm<6, T>{wrist_arm<T>()}, true);
+        check(SerialArm<6, T>{design::serial_arm(generic_chain()).as<T>()}, false);
+    }
+
+    TEST_CASE_TEMPLATE("inverse of a ToolAim: a tool that points the other way turns round, no damping solves it, and what cannot be read is refused", T, float, double) {
+        const SerialArm<6, T>   arm{wrist_arm<T>()};
+        const damp::array<T, 6> seed{T(0.1), T(2.2), T(0.3), T(0.2), T(1.2), T(0.4)};
+        const Pose<T>           now = arm.forward(seed);
+        const Vec3<T>           points = now.orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}});
+
+        // From straight down to straight up, which no axis is the shortest way for
+        const auto round = arm.inverse(ToolAim<T>{.point = {T(0.45), T(0.1), T(0.5)}, .direction = {T{0}, T{0}, T{1}}}, arm.inverse(ToolAim<T>{.point = {T(0.45), T(0.1), T(0.5)}, .direction = {T{0}, T{0}, T{-1}}}, seed).values);
+        CHECK(round);
+
+        const ToolAim<T> beside{.point = now.translation + Vec3<T>{T(0.02), T(-0.01), T(0.03)}, .direction = points + Vec3<T>{T(0.05), T(0.02), T{0}}};
+        CHECK(arm.inverse(beside, seed, {.damping = T{0}}));
+
+        const T nan = damp::test::runtime_nan<T>();
+        for (const auto& bad : {ToolAim<T>{.point = now.translation}, ToolAim<T>{.point = now.translation, .direction = {nan, T{0}, T{1}}}, ToolAim<T>{.point = {nan, T{0}, T{0}}, .direction = points}}) {
+            const auto q = arm.inverse(bad, seed);
+            CHECK(q.status == SolutionStatus::invalid);
+            CHECK(q.values == seed);
+        }
+        CHECK(SerialArm<6, T>{}.inverse(beside, seed).status == SolutionStatus::invalid);
+
+        // At compile time
+        constexpr SerialArm<6, double>   at_compile_time{wrist_arm<double>()};
+        constexpr damp::array<double, 6> start{0.0, 2.2, 0.3, 0.0, 1.2, 0.0};
+        static_assert(at_compile_time.inverse(ToolAim<double>{.point = {0.45, 0.0, 0.3}, .direction = {0.0, 0.0, -1.0}}, start));
+    }
+
+    TEST_CASE_TEMPLATE("follow: each solve starts from the last, and a joint goes on through a half turn", T, float, double) {
+        const SerialArm<6, T>   arm{wrist_arm<T>()};
+        const damp::array<T, 6> start{T(2.8), T(2.4), T(0.3), T{0}, T(1.1), T{0}};
+        const auto              ik = arm.follow(start);
+        CHECK(ik.last() == start);
+
+        // Once round the base and a half, with the tool straight down
+        T last = T(2.8);
+        for (int i = 0; i <= 300; ++i) {
+            const auto [s, c] = damp::sincos(T(2.8) + (T(0.0314) * static_cast<T>(i)));
+            const Vec3<T> point{T(0.45) * c, T(0.45) * s, T(0.3)};
+            const auto    q = (i % 2 == 0) ? ik(ToolAim<T>{.point = point, .direction = {T{0}, T{0}, T{-1}}}) : ik(Pose<T>{.orientation = arm.forward(ik.last()).orientation, .translation = Translation3<T>(point)});
+            REQUIRE(q);
+            CHECK(damp::abs(q.values[0] - last) < T(0.1));
+            CHECK((arm.forward(q.values).translation - point).norm() < T{2000} * eps<T>());
+            last = q.values[0];
+        }
+        CHECK(last > T(11));
+
+        // A point out of reach leaves it where it was
+        const auto before = ik.last();
+        CHECK_FALSE(ik(ToolAim<T>{.point = {T{9}, T{0}, T{0}}, .direction = {T{0}, T{0}, T{-1}}}));
+        CHECK(ik.last() == before);
     }
 }
 
