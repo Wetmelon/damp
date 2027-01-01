@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "MPC": tools/gen_site.py shows the lines between the
+// The example on the site's page of the topic "Model predictive control": tools/gen_site.py shows the lines between the
 // markers, and the checks after them hold what its comments say.
 
 #include "damp/control.hpp"
@@ -46,7 +46,7 @@ float tick(float theta_ref, float theta, float omega) {
 
 } // namespace
 
-TEST_CASE("Topic example: MPC") {
+TEST_CASE("Topic example: model predictive control") {
     static_assert(kH.success && kH.prediction_horizon == 30 && kH.control_horizon == 6);
     static_assert(kRes.success);
 

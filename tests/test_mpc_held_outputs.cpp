@@ -115,12 +115,12 @@ TEST_SUITE("MPC held outputs") {
             x = lags_step(x, law.step(r, kLags->C * x), w);
         }
         const ColVec<3> t = target_point(art.target, r, w);
-        CHECK(x(1) == doctest::Approx(r).epsilon(1e-6));                          // held at r, offset-free
-        CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                       // the other where the target puts it
-        CHECK(std::abs(x(0) - r) > 0.3);                                          // which is not r
-        CHECK(law.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-6)); // the load found
-        CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));              // and the input the target's
-        CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));         // Ru's anchor, followed
+        CHECK(x(1) == doctest::Approx(r).epsilon(1e-6));                       // held at r, offset-free
+        CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                    // the other where the target puts it
+        CHECK(std::abs(x(0) - r) > 0.3);                                       // which is not r
+        CHECK(law.disturbance_estimate() == doctest::Approx(w).epsilon(1e-6)); // the load found
+        CHECK(law.last_command() == doctest::Approx(t(2)).epsilon(1e-6));      // and the input the target's
+        CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));      // Ru's anchor, followed
         CHECK(law.last_qp_status() == QPStatus::Success);
     }
 
@@ -196,7 +196,7 @@ TEST_SUITE("MPC held outputs") {
             const ColVec<3> t = target_point(md.target, 0.7, w);
             CHECK(z(1) == doctest::Approx(0.7).epsilon(1e-9));
             CHECK(z(0) == doctest::Approx(t(0)).epsilon(1e-9));
-            CHECK(ml.applied() == doctest::Approx(t(2)).epsilon(1e-9));
+            CHECK(ml.last_command() == doctest::Approx(t(2)).epsilon(1e-9));
         }
     }
 
@@ -327,7 +327,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}}, d).target), detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         //! A regulator with no measured d has no target: every output read, nothing held.
-        static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<LQShape{.nx = 2, .nu = 1}, double>>);
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(*kLags, both_weighed()).target), detail::SteadyStateTargetResult<2, 1, 0, 0, double>>);
     }
 
@@ -358,7 +358,8 @@ TEST_SUITE("MPC held outputs") {
 
     TEST_CASE("at r = 0 the list does not move an MPC: the commands it gave holding both outputs") {
         //! Regulated to 0 the target is 0 whichever outputs it holds, so listing one gives the
-        //! commands of the design that held both, recorded on the base before it was refused.
+        //! commands of the design that held both, recorded before it was refused, and again where Ru
+        //! came to weigh the last move over its whole hold (#726).
         const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}}, design::TerminalCost{}); // the plain cost they were recorded on
         const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::TerminalCost{});
         REQUIRE(first.success);
@@ -370,16 +371,16 @@ TEST_SUITE("MPC held outputs") {
             const double u = a.step(0.0, x);
             CHECK(b.step(0.0, x) == doctest::Approx(u).epsilon(1e-12)); // the same QP: r = 0 holds every output at 0
             if (k == 0) {
-                CHECK(u == doctest::Approx(-0.52604853604519486).epsilon(1e-12));
+                CHECK(u == doctest::Approx(-0.64810531866456267).epsilon(1e-12));
             } else if (k == 5) {
-                CHECK(u == doctest::Approx(-0.4879430919665545).epsilon(1e-12));
+                CHECK(u == doctest::Approx(-0.48795981069116717).epsilon(1e-12));
             } else if (k == 20) {
-                CHECK(u == doctest::Approx(-0.0084323571676990922).epsilon(1e-10));
+                CHECK(u == doctest::Approx(-0.0063202488950461757).epsilon(1e-10));
             }
             x = lags_step(x, u);
         }
-        CHECK(x(0) == doctest::Approx(-0.0040284944597127779).epsilon(1e-9));
-        CHECK(x(1) == doctest::Approx(0.00074001389230396908).epsilon(1e-9));
+        CHECK(x(0) == doctest::Approx(-0.0030876758650775788).epsilon(1e-9));
+        CHECK(x(1) == doctest::Approx(0.00089324064767268003).epsilon(1e-9));
     }
 
     TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance model's is") {
@@ -504,7 +505,7 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every.success);
         static_assert(std::is_same_v<decltype(reg.target), detail::SteadyStateTargetResult<2, 2, 0, 0, double>>);
         CHECK(same_map(reg.mpc.H, every.mpc.H));
-        CHECK(same_map(reg.observer.M, every.observer.M));
+        CHECK(same_map(reg.estimator.M, every.estimator.M));
         const design::MeasuredDisturbance load{kLoadOnX2};
         const auto                        reg_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, load);
         const auto                        every_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{}, load);
@@ -543,11 +544,11 @@ TEST_SUITE("MPC regulator") {
                 same[j] = r;
                 step[j] = (j < 4) ? r : ColVec<2, T>(r * static_cast<T>(1.5));
             }
-            const ColVec<2, T> u_prev = held.applied();
+            const ColVec<2, T> u_prev = held.last_command();
             const ColVec<2, T> u = held.step(r, y);
-            const ColVec<1, T> d = held.disturbance_estimate();
+            const T            d = held.disturbance_estimate();
             const ColVec<2, T> xh = held.state_estimate();
-            const ColVec<2, T> u_block = (block.C * u_prev) + (block.D * ColVec<5, T>{r(0), r(1), d(0), xh(0), xh(1)});
+            const ColVec<2, T> u_block = (block.C * u_prev) + (block.D * ColVec<5, T>{r(0), r(1), d, xh(0), xh(1)});
             CHECK((u - u_block).norm() < tol);
             CHECK((u - equal.step(same, y)).norm() < tol);
 

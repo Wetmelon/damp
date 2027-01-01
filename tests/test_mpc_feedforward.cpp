@@ -195,7 +195,7 @@ TEST_SUITE("MPC feedforward") {
                 const double    u = fed ? law.step(0.0, ColVec<2>{p_ref, v_ref}, ColVec<1>{u_ff}, y) : law.step(p_ref, y);
                 x = (truth.A * x) + (truth.B * ColVec<1>{u});
             }
-            out.d_hat = law.disturbance_estimate()(0);
+            out.d_hat = law.disturbance_estimate();
             return out;
         };
         const double u_hold = c * v_ref / b;
@@ -271,7 +271,7 @@ TEST_SUITE("MPC feedforward") {
         for (size_t i = 0; i < 7; ++i) {
             x(i) = a; // at rest at the point: each lag, the input on its way and every reading at a
         }
-        fed.estimator.reset(x);
+        CHECK(fed.estimator.reset(x));
         fed.back_calculate(u_ref);
         double u_prev = a;
         Gap    gap;
@@ -287,7 +287,7 @@ TEST_SUITE("MPC feedforward") {
             u_prev = u;
         }
         CHECK(gap.worst < 1e-9);
-        CHECK(fed.disturbance_estimate()(0) == doctest::Approx(hand.disturbance_estimate()(0)).epsilon(1e-9));
+        CHECK(fed.disturbance_estimate() == doctest::Approx(hand.disturbance_estimate()).epsilon(1e-9));
     }
 
     TEST_CASE("with a measured disturbance: control(r, x_ref, u_ref, d) and step(r, x_ref, u_ref, d, x), the reference and its feedforward, then what was read") {
