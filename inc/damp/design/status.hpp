@@ -110,6 +110,12 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      */
     margins_not_met,
     /**
+     * @brief The designs of a schedule (design::schedule) differ in more than their gains: their
+     *        sample period, their limits, the outputs y_ref holds or their integrators read, or an MPC's bounded
+     *        outputs and states or its integer inputs. ScheduleResult::failed_point names the first that differs from point 0.
+     */
+    not_schedulable,
+    /**
      * @brief A filter does not fit its place in the loop: it is not stable, or its gain at DC is not 1
      *        ahead of a law (design::prefilter), where it would scale the setpoint, or not above 0 after
      *        one (design::series), where a constant command would not reach the plant, or it is a
@@ -288,6 +294,11 @@ inline void margins_not_met() noexcept {
     refuse_failed_design();
 }
 
+/** @brief Refused: the designs of a schedule differ in more than their gains (sample period, limits, the outputs held or integrated, or what an MPC's options list). */
+inline void not_schedulable() noexcept {
+    refuse_failed_design();
+}
+
 /** @brief Refused: a filter is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint, or not above 0 after one, or a MeasurementFilter blocks DC or leads. */
 inline void bad_filter() noexcept {
     refuse_failed_design();
@@ -341,6 +352,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::margins_not_met:
             design_refused::margins_not_met();
+            return;
+        case design::DesignStatus::not_schedulable:
+            design_refused::not_schedulable();
             return;
         case design::DesignStatus::bad_filter:
             design_refused::bad_filter();

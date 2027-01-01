@@ -59,7 +59,7 @@ concept composite_result = requires(const R& res) {
 template<typename R, size_t I>
 using part_design_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().template part<I>())>;
 
-/** @brief The design @p r as a composite holds it, what a Law runs: without the margins it met, one designed with a Require. */
+/** @brief The design @p r as a composite or a table holds it, what a Law runs: without the margins it met, one designed with a Require. */
 template<typename R>
 [[nodiscard]] constexpr const design_type_of<R>::type& design_alone(const R& r) {
     return r;
@@ -933,13 +933,15 @@ private:
 template<typename R>
 concept cascade_design = requires(const R& r) { R::parts; r.outer; r.inner; r.inner_ticks; };
 
-/** @brief The law's design @p r that holds the operating point its reference is about: a composite's law's, a cascade's outer law's, a Smith predictor's PID, or itself. */
+/** @brief The law's design @p r that holds the operating point its reference is about: a composite's law's, a cascade's outer law's, a table's first, a Smith predictor's PID, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& point_design(const R& r) {
     if constexpr (requires { R::parts; r.law; }) {
         return point_design(r.law);
     } else if constexpr (cascade_design<R>) {
         return point_design(r.outer);
+    } else if constexpr (requires { r.designs[0]; }) {
+        return point_design(r.designs[0]);
     } else if constexpr (requires { r.pid; }) {
         return r.pid;
     } else {
@@ -947,11 +949,13 @@ template<typename R>
     }
 }
 
-/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, 1 for a SISO law's, and 0 for anything else. */
+/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, a table's its designs', 1 for a SISO law's, and 0 for anything else. */
 template<typename R>
 inline constexpr size_t references_of = [] {
     if constexpr (requires { R::kReferences; }) {
         return R::kReferences;
+    } else if constexpr (requires(const R& r) { r.designs[0]; }) {
+        return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().designs[0])>>;
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
         return SISOController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
     } else {
@@ -1097,15 +1101,17 @@ using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
 using ::damp::detail::siso_about_point;
 
-/** @brief The sample period of the design @p r: an MPC's its QP's, and a filter's its model's. */
+/** @brief The sample period of the design @p r: an MPC's its QP's, a filter's its model's, and a table's its designs'. */
 template<typename R>
 [[nodiscard]] constexpr auto law_period(const R& r) {
     if constexpr (requires { r.Ts; }) {
         return r.Ts;
     } else if constexpr (requires { r.mpc.Ts; }) {
         return r.mpc.Ts;
-    } else {
+    } else if constexpr (requires { r.sys.Ts; }) {
         return r.sys.Ts;
+    } else {
+        return law_period(r.designs[0]);
     }
 }
 

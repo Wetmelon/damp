@@ -22,7 +22,9 @@
  * | `shift_inputs(...)` | Sum and Prefilter, moving the point a disturbance observer's or a filter's inputs are taken about (DOB, the filters) |
  * | `limit_disturbance(...)` | an LQ law and an MPC clamping their filter's d̂ into the law's box (FixedGainObserver) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
- * | `regime(...)` | an MPC's Law, on what the runtime takes of the design |
+ * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
+ * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
+ * | `refit(...)`, `refit_filter(...)` | Scheduled, moving the estimate of an MPC's filter onto another design's model, through the MPC |
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
  * | `active_row(first, last)` | an MPC, on the rows its warm-started solver had active in the last solve |
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
@@ -63,10 +65,40 @@ struct Access {
         filter.limit_disturbance(lim);
     }
 
-    /** @brief Returns what an MPC takes of its design, which a `constexpr` design's Law holds as constants (MPCCore::regime). */
+    /** @brief Whether a FixedGainObserver's stores have a place for a scheduled blend's model, gain, and whitener (FixedGainObserver::schedule_admits). */
+    template<typename F, typename... A>
+    [[nodiscard]] static constexpr bool schedule_admits(const F& filter, const A&... args) {
+        return filter.schedule_admits(args...);
+    }
+
+    /** @brief Installs a scheduled blend's model, gain, and whitener on a FixedGainObserver, its estimate kept (FixedGainObserver::take_schedule). */
+    template<typename F, typename... A>
+    [[nodiscard]] static constexpr bool take_schedule(F& filter, const A&... args) {
+        return filter.take_schedule(args...);
+    }
+
+    /** @brief Moves a FixedGainObserver's estimate onto the model it switches to next (FixedGainObserver::refit). */
+    template<typename F, typename... A>
+    static constexpr void refit(F& filter, const A&... args) {
+        filter.refit(args...);
+    }
+
+    /** @brief The same through the MPC that runs the filter, which knows the input applied (MPCCore::refit_filter). */
+    template<typename L, typename... A>
+    static constexpr void refit_filter(L& law, const A&... args) {
+        law.refit_filter(args...);
+    }
+
+    /** @brief Returns what an MPC takes of its design, for another MPC of its type to put in force (MPCCore::regime). */
     template<typename L>
     [[nodiscard]] static constexpr auto regime(const L& law) {
         return law.regime();
+    }
+
+    /** @brief Puts another design's regime in force on an MPC, its memory and its limits kept (MPCCore::take_regime). */
+    template<typename L, typename Regime>
+    static constexpr void take_regime(L& law, const Regime& next) {
+        law.take_regime(next);
     }
 
     /** @brief Gives a warm-started solver what another has prepared, its last active set kept (WarmStartActiveSetSolver::On::take_prepared). */

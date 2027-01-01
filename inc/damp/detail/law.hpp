@@ -370,6 +370,11 @@ template<const auto& Res>
                       "Law<kRes, T>: kRes failed, DesignStatus::margins_not_met: the loop misses a margin its design::Require asks for, on the plant "
                       "it was designed on. kRes.margins holds the margins found: retune for more margin, or relax the Require. On a cascade, the inner loop is not as many "
                       "times faster than the outer one as its design::Separation asks for: kRes.separation holds the ratio found.");
+    } else if constexpr (Res.status == not_schedulable) {
+        static_assert(Res.success,
+                      "Law<kRes, T>: kRes failed, DesignStatus::not_schedulable: the designs of the schedule differ in more than their gains (their Ts, "
+                      "their limits, the outputs y_ref holds or their integrators read, or the outputs, states, and integer inputs an MPC's options list); failed_point names the "
+                      "first that differs from point 0.");
     } else if constexpr (Res.status == bad_filter) {
         static_assert(Res.success,
                       "Law<kRes, T>: kRes failed, DesignStatus::bad_filter: a filter is not stable, or its gain at DC is not 1 ahead of a law "

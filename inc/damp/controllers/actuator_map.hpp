@@ -397,7 +397,8 @@ consteval bool check_actuators() {
  *
  * The design of the law does not see the actuator. Where the curve and the edges are exact there is nothing
  * to see. Where they are off, the loop gain is off by the ratio of the slopes, the real curve's over the given
- * one's, at the point the actuator works at: leave that much gain margin.
+ * one's, at the point the actuator works at: leave that much gain margin. A plant whose own gain
+ * varies over its range takes `design::schedule`.
  *
  * @code
  * constexpr double kTs = 1e-2;

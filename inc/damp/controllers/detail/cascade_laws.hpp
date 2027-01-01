@@ -49,7 +49,7 @@ concept reads_output_first = requires(const R& r) { R::parts; r.law; r.terms; } 
     }
 }();
 
-/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a composite's law's, a cascade's outer law's, or itself. */
+/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a composite's law's, a cascade's outer law's, a table's first, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& reference_design(const R& r) {
     if constexpr (reads_output_first<R>) {
@@ -58,6 +58,8 @@ template<typename R>
         return reference_design(r.law);
     } else if constexpr (cascade_design<R>) {
         return reference_design(r.outer);
+    } else if constexpr (requires { r.designs[0]; }) {
+        return reference_design(r.designs[0]);
     } else {
         return r;
     }
@@ -143,7 +145,25 @@ template<typename R, size_t ND>
     return feeds;
 }
 
-/** @brief The design of the outer law @p r that holds the operating point its command is about: a composite's law's, a cascade's inner law's, or itself. */
+/** @brief Whether every point of the table @p r holds its references on the same map of a measured state: true for a design that is no table. */
+template<typename R>
+[[nodiscard]] constexpr bool one_tracked_map(const R& r) {
+    if constexpr (requires { r.designs[0]; }) {
+        if constexpr (reads_state<R>) {
+            for (const auto& design : r.designs) {
+                if (!(design.tracked_map == r.designs[0].tracked_map)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    } else {
+        static_cast<void>(r);
+        return true;
+    }
+}
+
+/** @brief The design of the outer law @p r that holds the operating point its command is about: a composite's law's, a cascade's inner law's, a table's first, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& command_design(const R& r) {
     if constexpr (requires { R::parts; r.law; }) {
@@ -259,6 +279,7 @@ template<size_t I, typename First, typename... Rest>
 
 namespace design::detail {
 using ::damp::detail::command_about_point;
+using ::damp::detail::one_tracked_map;
 using ::damp::detail::points_agree;
 using ::damp::detail::reads_state;
 using ::damp::detail::tracked_feeds_through;
