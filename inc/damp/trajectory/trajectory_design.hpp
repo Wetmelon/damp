@@ -36,7 +36,7 @@ inline constexpr Zero kZero{};
  * `StartBoundary{p}` gives a position, `StartBoundary{p, v}` a velocity too, and `StartBoundary{p, v, a}` an
  * acceleration. Each is a number for one axis, a ColVec for several, or kZero, which is 0 on every axis.
  *
- * `StartBoundary{ref}` starts from the state that the player commanded last, `ref = move.step(dt)`: a new target then
+ * `StartBoundary{ref}` starts from the state that the player commanded last, `ref = player.step(dt)`: a new target then
  * takes over with no step in position, velocity, or acceleration. It takes as much of the state as the move can
  * hold, and never the jerk.
  *
@@ -128,8 +128,8 @@ Times(damp::array<T, N>) -> Times<N, T>;
  *     design::StartBoundary{0.0}, design::EndBoundary{0.2}, design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::JerkLimit{40.0}
  * );
  *
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * const auto ref = move.step(dt); // each tick: the position, velocity, acceleration, and jerk to command
+ * static constinit trajectory::Trajectory player{kMove.as<float>()};
+ * const auto ref = player.step(dt); // each tick: the position, velocity, acceleration, and jerk to command
  * @endcode
  *
  * The highest limit picks the profile:
@@ -153,7 +153,7 @@ Times(damp::array<T, N>) -> Times<N, T>;
  * Plan from the state that the player commanded last, and hand the move to it:
  *
  * @code
- * if (!move.set_profile(design::trajectory(design::StartBoundary{ref}, design::EndBoundary{target}, kSpeed, kAccel, kJerk))) {
+ * if (!player.set_profile(design::trajectory(design::StartBoundary{ref}, design::EndBoundary{target}, kSpeed, kAccel, kJerk))) {
  *     // refused: the old move plays on
  * }
  * @endcode
@@ -166,7 +166,7 @@ Times(damp::array<T, N>) -> Times<N, T>;
  *
  * In float on a Cortex-M4F an S-curve takes about 6,000 cycles to plan for one axis, and 9,200 at most in tests, 35 and 55 µs at
  * 168 MHz: an estimate, from the instructions that it runs. The tick that plans pays for it. Where that is too long, plan in a slower
- * task from the state that the axis will be commanded to some ticks from now, `move.eval(move.time() + (kAhead * dt))`,
+ * task from the state that the axis will be commanded to some ticks from now, `player.eval(player.time() + (kAhead * dt))`,
  * and hand the move over once those ticks have run.
  *
  * @param start Where the move starts, and how fast: a position, under limits the velocity too, and with a JerkLimit the acceleration, that
