@@ -54,8 +54,8 @@ constexpr design::DerivativeFilter kFilter{.Tf = 0.02};
 
 constexpr auto kSimcFar = design::pid(kStep, kTs, design::SIMC{.tau_c = 0.5, .mode = PIDMode::PID}, kFilter, kWeights, kLimits, kFar);
 constexpr auto kSimcHand = design::pid(kStep, kTs, design::SIMC{.tau_c = 0.5, .mode = PIDMode::PID}, kFilter, kWeights, kLimitsHand);
-constexpr auto kTfFar = design::pid(kTf, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kFar);
-constexpr auto kTfHand = design::pid(kTf, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand);
+constexpr auto kTfFar = design::pid(kTf, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kFar);
+constexpr auto kTfHand = design::pid(kTf, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand);
 constexpr auto kRelayFar = design::pid(kRelay, kTs, design::AMIGO{}, kLimits, kFar);
 constexpr auto kRelayHand = design::pid(kRelay, kTs, design::AMIGO{}, kLimitsHand);
 static_assert(kSimcFar.success && kSimcHand.success && kTfFar.success && kTfHand.success && kRelayFar.success && kRelayHand.success);
@@ -140,7 +140,7 @@ TEST_SUITE("PID about a step test's operating point") {
         CHECK(law.step(30.0f, 30.0f) == 0.0f); // at the point: u_op, its integral at 0
         const double nan = runtime_nan<double>();
         CHECK(design::pid(kStep, kTs, design::SIMC{.tau_c = 0.5}, design::OperatingPoint{.x = {}, .u = {nan}, .y = {1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pid(kTf, kTs, design::LoopShape{.wc = 4.0}, design::OperatingPoint{.x = {}, .u = {1.0}, .y = {nan}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pid(kTf, kTs, design::LoopShape{.crossover = 4.0}, design::OperatingPoint{.x = {}, .u = {1.0}, .y = {nan}}).status == design::DesignStatus::invalid_parameter);
         CHECK(law.set_operating_point(design::OperatingPoint{.x = {}, .u = {4096.0}, .y = {4096.0}}));
         CHECK_FALSE(law.set_operating_point(design::OperatingPoint<0, 1, 1, float>{.u = {runtime_nan<float>()}, .y = {1.0f}}));
         CHECK(law.operating_point().u(0) == 4096.0f); // nothing changed
@@ -164,7 +164,7 @@ static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSmithFar)>, design::S
 static_assert(std::is_same_v<decltype(SmithPredictor{kSmithHand.as<float>()}), SmithPredictor<20, float>>);
 static_assert(!SmithPredictor<20, float>::kPoint && SmithPredictor<20, float, PIController<float, Holds::point>>::kPoint);
 static_assert(sizeof(Law<kSmithFar, float>) == sizeof(Law<kSmithHand, float>));
-static_assert(SisoLaw<decltype(SmithPredictor{kSmithFar.as<float>()}), float>);
+static_assert(SISOLaw<decltype(SmithPredictor{kSmithFar.as<float>()}), float>);
 
 /** @brief Whether @p L can move its point at run time. */
 template<typename L>
@@ -199,17 +199,19 @@ TEST_SUITE("Smith predictor about an operating point") {
 
     TEST_CASE("At the point the command is u_op, and the accessors are absolute") {
         SmithPredictor law{kSmithFar.as<float>()};
+        CHECK(law.last_command() == 4096.0f);
         CHECK(law.model_output() == 4096.0f);
         CHECK(law.delayed_model_output() == 4096.0f);
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
         CHECK(law.model_output() == doctest::Approx(4096.0f)); // the models at rest at the point
-        CHECK(law.limits().actuator.upper(0) == static_cast<float>(kHigh));
+        CHECK(law.actuator_limits().upper[0] == static_cast<float>(kHigh));
         CHECK(law.operating_point().u(0) == 4096.0f);
         law.track(4090.0f, 4096.0f, 4096.0f);
         CHECK(law.last_command() == 4090.0f);
         CHECK(law.model_output() < 4096.0f); // the model follows the input applied, below u_op
         law.back_calculate(4092.0f);
         law.reset();
+        CHECK(law.last_command() == 4096.0f);
         CHECK(law.model_output() == 4096.0f);
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
     }
