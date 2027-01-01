@@ -40,9 +40,11 @@ namespace damp::power {
  * It is the nonlinear model that `design::linearize` takes, with the point that `rest_point(v_out)` gives.
  * Every design takes the result as its plant. `BuckModel` shows the calls.
  *
- * As on a boost, a longer duty first takes current away from the output, so a loop on the output voltage alone
- * has a right-half-plane zero to stay below. C₁ also resonates with the inductors, and only the load damps it.
- * Feed back every state, or estimate them, to damp it with the duty.
+ * As on a boost, a longer duty first takes current away from the output, so the linearized model has a real
+ * zero in the right half-plane from the duty to the output voltage. It has a pair of zeros besides, which a
+ * long duty can move there too: `transmission_zeros` finds them at your point. A loop that regulates the voltage
+ * with the duty alone must cross over well below the slowest of those. C₁ also resonates with the inductors,
+ * and only the load damps it. Feed back every state, or estimate them, to damp it with the duty.
  *
  * It leaves out the switching ripple and the losses, and holds in continuous conduction, as the buck's
  * (@ref BuckModel).

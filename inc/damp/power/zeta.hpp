@@ -40,8 +40,14 @@ namespace damp::power {
  * It is the nonlinear model that `design::linearize` takes, with the point that `rest_point(v_out)` gives.
  * Every design takes the result as its plant. `BuckModel` shows the calls.
  *
- * C₁ resonates with the inductors, and only the load damps it. Feed back every state, or estimate them, to damp it with
- * the duty.
+ * From the duty to the output voltage the linearized model has two zeros, always in the right half-plane, the
+ * roots of
+ * @f[
+ *   L_1 C_1\,s^2 - \frac{d^2 L_1}{(1-d) R}\,s + (1-d) = 0 ,
+ * @f]
+ * so a loop that regulates the voltage with the duty alone must cross over well below the slower one. C₁ also
+ * resonates with the inductors, and only the load damps it. Feed back every state, or estimate them, to damp
+ * it with the duty.
  *
  * It leaves out the switching ripple and the losses, and holds in continuous conduction, as the buck's
  * (@ref BuckModel).

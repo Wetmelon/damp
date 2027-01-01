@@ -69,10 +69,16 @@ struct FourSwitchBuckBoostMap {
     Bounds<1, T> duty_limits{.lower = T{0}, .upper = static_cast<T>(0.98)}; ///< Limits of the switching leg's high-side duty, in [0, 1]: give both ends
     T            transition_band{static_cast<T>(0.1)};                      ///< b, in (0, 1): both legs switch for vₒ/V_in in [1 − b, 1 + b]
 
-    /** @brief Returns whether the settings can be run: duty limits in [0, 1], a band in (0, 1), and an upper limit past 1/(1 + b), so that each leg alone reaches the band. */
+    /**
+     * @brief Returns whether the settings can be run: duty limits in [0, 1], a band b in (0, 1), and an upper
+     *        limit of at least (1 + b)/(1 + 2b).
+     *
+     * With that upper limit the legs hold any output through the band: 0.917 for a band of 0.1. Below it, the
+     * limit would cut the duty that a leg needs just inside an end of the band, where the other hardly switches.
+     */
     [[nodiscard]] constexpr bool valid() const {
         return detail::duty_limits_valid(duty_limits) && damp::finite_positive(transition_band) && (transition_band < T{1})
-            && (duty_limits.upper[0] * (T{1} + transition_band) > T{1});
+            && (duty_limits.upper[0] * (T{1} + (T{2} * transition_band)) >= T{1} + transition_band);
     }
 
     /** @brief Returns how far the map is from buck to boost at these voltages: 0 where only the buck leg switches, 1 where only the boost leg does, and between them where both do. */
