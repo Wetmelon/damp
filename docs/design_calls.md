@@ -1,6 +1,6 @@
 # Design calls
 
-This page holds what no single header does: the shape every `design::` call shares, the option matrices, and one line per design. Each design's inputs, refusals, result, and runtime are in its header's Doxygen, which [REFERENCE.md](../REFERENCE.md) indexes.
+This page holds what no single header does: the shape every `design::` call shares, and the option matrices. [API at a glance](https://wetmelon.github.io/damp/at-a-glance.html) has each design's call, its specs, and its runtime, and each design's inputs, refusals, and result are in its header's Doxygen, which [REFERENCE.md](../REFERENCE.md) indexes.
 
 - [Design calls](#design-calls)
   - [The shape](#the-shape)
@@ -16,7 +16,6 @@ This page holds what no single header does: the shape every `design::` call shar
     - [Estimators](#estimators)
     - [Robotics](#robotics)
     - [Nonlinear models](#nonlinear-models)
-  - [The designs](#the-designs)
 
 ## The shape
 
@@ -38,7 +37,7 @@ u = law.step(r, y);                                            // the tick
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
-- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other `fn(spec, kTs, opts...)` rows below.
+- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other designs called as `fn(spec, kTs, opts...)`.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
 - The spec is never an option. Among `state_feedback`'s options it is a spec given twice and does not compile; `pid` says the same of a rule, and the other calls refuse it with a message that names the call that takes it.
@@ -290,48 +289,3 @@ A filter built from its model takes options too, in its constructor, after the m
 <!-- /option-matrix -->
 
 - `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate`, and `simulate_two_rate_lti`, in `damp::sim`, take the same options, after the time span. The `InputDelay` is the plant's: what the law's design models is its own. The `OperatingPoint`'s `.u` is the input the plant holds until the first command arrives, 0 left out: pass the point the law's design took.
-
-## The designs
-
-Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its header's Doxygen documents the call, the result, and the runtime.
-
-| Design | Call | Runtime | Header |
-| --- | --- | --- | --- |
-| [`design::pid`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `pid(model, kTs, rule, opts...)`, `pid(discrete_plant, rule, opts...)`, `pid(gains, kTs, opts...)` | `PIDController` (`PController`, `PIController`, `PDController`) | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp), [controllers/pid.hpp](../inc/damp/controllers/pid.hpp) |
-| [`design::pr`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `pr(spec, kTs, opts...)` | `PRController` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) |
-| [`design::lead`, `lag`, `lead_lag`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `lead(plant, kTs, LeadSpec{…}, opts...)`, `lead(discrete_plant, LeadSpec{…}, opts...)`, `lead(spec, kTs, opts...)`, `lead_lag(gains, kTs, opts...)` | `LeadLagController` | [controllers/lead_lag.hpp](../inc/damp/controllers/lead_lag.hpp) |
-| [`design::repetitive`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `repetitive<MaxPeriod>(spec, kTs, opts...)` | `RepetitiveController` | [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp) |
-| [`design::smc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smc(gains, kTs, opts...)` | `SMCController` | [controllers/smc.hpp](../inc/damp/controllers/smc.hpp) |
-| [`design::stsmc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `stsmc(spec, kTs, opts...)`, `stsmc(gains, kTs, opts...)` | `STSMCController` | [controllers/stsmc.hpp](../inc/damp/controllers/stsmc.hpp) |
-| [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc(plant, kTs, ADRCSpec{…}, opts...)`, `adrc<NX>(spec, kTs, opts...)` | `ADRC` (`StateFeedback`) | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
-| [`design::esc`, `esc_mppt`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `esc(spec, kTs, opts...)` | `ExtremumSeekingController` | [controllers/esc.hpp](../inc/damp/controllers/esc.hpp) |
-| [`design::smith_predictor`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smith_predictor(model, kTs, InputDelay<N>{θ}, primary, opts...)` | `SmithPredictor` | [controllers/smith_predictor.hpp](../inc/damp/controllers/smith_predictor.hpp) |
-| [`design::cascade`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `cascade(outer, inner, opts...)` | `Cascade` | [controllers/cascade.hpp](../inc/damp/controllers/cascade.hpp) |
-| [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
-| [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
-| [`design::close_loop`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `close_loop(plant, inner, opts...)` | none: a `ClosedLoopModel`, the plant of an outer design | [design/close_loop.hpp](../inc/damp/design/close_loop.hpp) |
-| [`design::loop_margins`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `loop_margins(plant, res, opts...)` | none: a `LoopMarginsResult`, the margins at each plant input | [design/margins.hpp](../inc/damp/design/margins.hpp) |
-| [`design::state_feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedforward(plant, kTs, opts...)` | `StateFeedforward` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
-| [`design::output_inverse`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `output_inverse<NP>(plant, kTs, opts...)` | `OutputInverse` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
-| [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |
-| [`design::kalman`](../REFERENCE.md#observers--estimators) | `kalman(plant, kTs, noise, opts...)` | `FixedGainObserver`, `KalmanFilter` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) |
-| [`design::mhe`](../REFERENCE.md#observers--estimators) | `mhe<NH>(plant, kTs, noise, opts...)` | `MHE` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) |
-| [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOSpec{…})`, `eso<NX>(spec, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
-| [`design::rls`](../REFERENCE.md#observers--estimators) | `rls<NP>(gains, kTs, opts...)` | `RLS` | [identification/rls.hpp](../inc/damp/identification/rls.hpp) |
-| [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(spec, kTs, opts...)` | `FirstOrderPlantEstimator` | [identification/parameter_estimation.hpp](../inc/damp/identification/parameter_estimation.hpp) |
-| [`design::dob`](../REFERENCE.md#observers--estimators) | `dob<NQ>(plant, kTs, spec, opts...)` | `DOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
-| [`design::innovation_dob`](../REFERENCE.md#observers--estimators) | `innovation_dob(spec, kTs, opts...)` | `InnovationDOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
-| [`design::pll`](../REFERENCE.md#filters--signal-conditioning) | `pll(spec, kTs, opts...)` | `SinglePhasePLL`, `ThreePhasePLL`, `DSOGIPLL` | [filters/pll.hpp](../inc/damp/filters/pll.hpp) |
-| [`design::sogi_fll`](../REFERENCE.md#filters--signal-conditioning) | `sogi_fll(spec, kTs, opts...)` | `SOGIFLL` | [filters/sogi.hpp](../inc/damp/filters/sogi.hpp) |
-| [`design::exact_differentiator`](../REFERENCE.md#filters--signal-conditioning) | `exact_differentiator(spec, kTs)` | `ExactDifferentiator` | [filters/differentiator.hpp](../inc/damp/filters/differentiator.hpp) |
-| [`design::encoder_tracker`](../REFERENCE.md#embedded-helpers-controls-adjacent-utilities) | `encoder_tracker(spec, kTs, opts...)` | `EncoderTracker` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) |
-| [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [identification/relay_autotune.hpp](../inc/damp/identification/relay_autotune.hpp) |
-| [`design::frequency_response_estimator`](../REFERENCE.md#observers--estimators) | `frequency_response_estimator(stepped_sine_spec, kTs)`, `frequency_response_estimator(multi_sine_spec, kTs)` | `FrequencyResponseEstimator` | [identification/frequency_response.hpp](../inc/damp/identification/frequency_response.hpp) |
-| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
-| [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
-| [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
-| [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `INSNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
-| [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec, opts...)`, `mahony(gains, opts...)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
-
-- The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter{model, kTs, {.Q = Qc}, opts...}` and `UnscentedKalmanFilter{model, kTs, {.Q = Qc}, opts...}`, with [their options](#estimators) ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
-- [matlab.hpp](../inc/damp/matlab.hpp) lists the `matlab::` aliases, host only, and the design each one calls.

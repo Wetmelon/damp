@@ -209,6 +209,7 @@ td>p{margin:0}td>p+p{margin-top:8px}
 .stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}.stack.errs th:nth-child(2){width:30%}.stack.choose th:first-child{width:46%}.stack.choose.three th:first-child{width:38%}
 .stack td:first-child code,.stack td:is([data-l=Type],[data-l="Taken by"]) code{background:none;padding:0}  /* a column of code needs no chips: they mark code in prose */
 .stack td:first-child code{font-weight:600;font-size:14.5px;color:var(--ink)}
+.stack.calls th:first-child{width:42%}.stack.calls th:last-child{width:26%}.stack.calls td:first-child code{font-weight:400;overflow-wrap:anywhere}.stack.calls td:first-child a{font-weight:600}.stack.calls td:first-child p+p{margin-top:2px}.stack.calls td:not(:first-child) a code{background:none;padding:0}  /* a call: its name stands out, its arguments don't */
 .full td:first-child code{background:none;padding:0;font-weight:600;font-size:14px;color:var(--ink);white-space:nowrap}  /* the full lists: a name is never broken */
 .scroll{overflow-x:auto}
 mjx-container[display]{overflow-x:auto;overflow-y:hidden;padding-block:2px 10px}  /* a wide equation scrolls on its own */
