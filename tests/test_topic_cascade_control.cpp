@@ -34,9 +34,11 @@ constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::InnerOutput
 // The outer law commands a current, inside ±5 A
 constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI}, design::ActuatorLimits{.lower = -5.0, .upper = 5.0});
 
-// The two as one law, refused where the current loop is not 5 times faster than the speed loop
+// The two as one law, refused where the current loop is not 5 times faster than the speed loop. A filter on
+// its reference takes the overshoot out of a step, and leaves the answer to a load as it is.
 constexpr auto                      kLoops = design::cascade(kSpeed, kInner, design::Separation{.min_ratio = 5.0});
-static constinit Law<kLoops, float> drive;
+constexpr auto                      kDrive = design::prefilter(kLoops, design::lowpass_1st({.cutoff = 10.0}, kTs));
+static constinit Law<kDrive, float> drive;
 
 // Each tick of the current loop. The speed loop runs on one in 10, and holds while the voltage or the current is at a limit.
 float tick(float speed_ref, float speed, float current) { return drive.step(speed_ref, speed, current); }
@@ -67,10 +69,17 @@ Run run(double speed_ref, const Tick& law) {
 } // namespace
 
 TEST_CASE("Topic example: cascade control") {
-    static_assert(kCurrent.success && kInner.success && kSpeed.success && kLoops.success);
+    static_assert(kCurrent.success && kInner.success && kSpeed.success && kLoops.success && kDrive.success);
     static_assert(kLoops.separation >= 5.0);
 
-    const Run step = run(100.0, tick);
-    CHECK(step.end == doctest::Approx(100.0).epsilon(1e-3));
-    CHECK(step.amps < 5.5); // the speed law's clamp, and the current loop's own overshoot
+    const Run smooth = run(100.0, tick);
+    CHECK(smooth.end == doctest::Approx(100.0).epsilon(1e-3));
+    CHECK(smooth.amps < 5.2); // the speed law's clamp, and the current loop's own overshoot
+
+    // Without the filter, the same step overshoots further
+    static Law<kLoops, float> bare;
+    const Run                 sharp = run(100.0, [](float r, float w, float i) { return bare.step(r, w, i); });
+    CHECK(sharp.end == doctest::Approx(100.0).epsilon(1e-3));
+    CHECK(smooth.top < 101.0);
+    CHECK(sharp.top > smooth.top);
 }

@@ -29,6 +29,7 @@
 
 #include <type_traits>
 
+#include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/esc.hpp"
@@ -36,10 +37,12 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/close_loop.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -170,7 +173,11 @@ static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind
 static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                                                                                       // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
+static_assert(takes_exactly<detail::series_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::augment_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::cascade_options, kind::DrivenReferences, kind::InnerTicks, kind::Separation>); // the first two with the inner law's own design, the last with its closed loop
+static_assert(takes_exactly<detail::feedforward_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::actuator_map_options, kind::ActuatorCurve, kind::DeadZone, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<
               detail::adrc_options,
               kind::InputDelay,

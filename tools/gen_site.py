@@ -84,7 +84,7 @@ FAMILIES = {
     "lag": "lead_lag",
     "esc_mppt": "esc",
 }
-LISTS_PARTS: set[str] = set()  # design functions whose pack is what they list, not options: shown as an argument
+LISTS_PARTS = {"per_channel"}  # design functions whose pack is what they list, not options: shown as an argument
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
@@ -151,6 +151,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "ArrivalCost"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
+    "Actuator": ["ActuatorCurve", "DeadZone"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks", "Separation"],
     "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "DisturbancePreview", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
@@ -232,7 +233,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Single-loop control", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback", ["state_feedback", "state_feedforward", "output_inverse"]),
         ("Model predictive control", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
-        ("Cascade control", ["cascade", "close_loop"]),
+        ("Cascade control", ["cascade", "close_loop", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
         ("Stability margins", ["loop_margins"]),
         ("Nonlinear control", ["smc", "stsmc", "esc", "esc_mppt"]),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator"]),
@@ -254,7 +255,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Single-loop control", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
         ("State feedback", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("Model predictive control", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
-        ("Cascade control", ["Cascade"]),
+        ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
         ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "INSNavigator"]),
@@ -278,6 +279,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "FrequencyLimits"]),
+        ("Actuators", ["ActuatorCurve", "DeadZone"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance", "DisturbancePreview"]),
         ("Delays and filters in the loop", ["InputDelay", "OutputDelay", "MeasurementFilter"]),
@@ -296,6 +298,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Single-loop control", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
         ("State feedback", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
         ("Model predictive control", ["MPCCost", "ADMMSpec"]),
+        ("Cascade control", ["Through"]),
         ("Nonlinear control", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOSpec", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "INSNoise"]),
@@ -351,12 +354,14 @@ TOPIC_HINTS = {
     "Scalar math and rotations": "backends",
     "Single-loop control": "PID, lead-lag",
     "State feedback": "LQR, LQI, LQG",
+    "Cascade control": "feedforward",
     "Nonlinear control": "sliding mode",
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
+    ("per_channel", "parts"): ["Through"],
 }
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
@@ -467,7 +472,7 @@ CATEGORY_NOTES = {
     "Single-loop control": "Controllers with one input and one reading: PID, PR for a sine, lead-lag, ADRC, the Smith predictor for a long dead time, and repetitive control.",
     "State feedback": "LQR, LQI, LQG, and pole placement, for a plant with several states, inputs, or readings. Integral action, a Kalman filter, delays, and limits are options.",
     "Model predictive control": "MPC plans the command ahead, inside limits on inputs, outputs, and states. It solves a small optimization problem, a QP, on each tick.",
-    "Cascade control": "Run one loop inside another, such as a current loop inside a speed loop, as one controller.",
+    "Cascade control": "Run one loop inside another, such as a current loop inside a speed loop, as one controller. Add a feedforward, a setpoint filter, a notch, or a disturbance observer to a controller.",
     "Stability margins": "The gain, phase, and delay margins of a controller on its plant, and a design that fails when it misses them.",
     "Nonlinear control": "Sliding mode for a plant you model poorly, extremum seeking to find the best operating point, and safety filters that keep a command inside its constraints.",
     "Kalman filters and observers": "Estimate a plant's states and the load on it from noisy readings: Kalman filters for linear and nonlinear plants, observers, moving-horizon estimation, disturbance observers, and speed from an encoder.",
@@ -485,6 +490,7 @@ CATEGORY_NOTES = {
 TYPE_NOTES: dict[str, dict[str, str]] = {
     "option": {
         "Limits": "Limits on the command, on how fast it moves, and on the integral, on a plant's outputs and states, and on what an estimator or a PLL may estimate.",
+        "Actuators": "The gain curve and the dead zone of an actuator, which the controller then compensates.",
         "Reference and handover": "How a controller follows its reference: integral action, the outputs that follow it, and a PID's setpoint weights, and how it takes over without a bump.",
         "Disturbances": "A disturbance you do not measure, which the controller estimates and cancels, and one you do measure, which it feeds forward.",
         "Delays and filters in the loop": "The delay from a reading to the command at the plant, a reading that arrives late, and a filter on the reading, all taken into account by the design.",
@@ -509,6 +515,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",
         "Model predictive control": "An MPC's cost, and the penalty, tolerances, and iteration cap of the ADMM solver.",
+        "Cascade control": "A channel without a filter, a curve, or a dead zone, on a controller with several channels.",
         "Nonlinear control": "Gains and tuning specs of sliding-mode and extremum-seeking controllers.",
         "Kalman filters and observers": "Tuning specs for extended-state and disturbance observers, encoder tracking, and the exact differentiator. A Kalman filter's or an observer's spec, a KalmanNoise, ObserverPoles, or an ObserverGain, is an option too.",
     },
