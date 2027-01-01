@@ -20,12 +20,7 @@
 #include "damp/motor/mechanical_load.hpp"
 #include "damp/motor/pmsm.hpp"
 #include "damp/motor/stepper.hpp"
-#include "damp/power/fet_loss.hpp"
-#include "damp/power/modulation.hpp"
-#include "damp/power/pwm_compare.hpp"
-#include "damp/thermal/derating.hpp"
-#include "damp/thermal/junction.hpp"
-#include "damp/thermal/network.hpp"
+#include "damp/power_pack.hpp"
 
 using namespace damp;
 using namespace damp::kinematics;
@@ -152,7 +147,7 @@ bool robotics_run() {
     return arm_ok && rig_ok && maps_ok;
 }
 
-// The opt-in power headers: an inverter's duties at the timer, and the derating on its junction temperature.
+// The power pack: an inverter's duties at the timer, the voltage it applies past the hexagon (V_dc·2/3 on an axis), and the derating on its junction temperature.
 constexpr auto kModule = *discretize(*thermal::foster_network(damp::array<double, 2>{0.4, 0.2}, damp::array<double, 2>{0.01, 0.1}), 1e-3, DiscretizationMethod::ZOH);
 
 static constinit thermal::JunctionEstimator junction{power::FETLossModel<float>{.rds_on = 5e-3F}, kModule.as<float>()};
@@ -162,7 +157,33 @@ bool power_runs() {
     const auto                        pwm = vsi.modulate({10.0F, 0.0F}, {.i_abc = {5.0F, -2.5F, -2.5F}, .v_dc = 48.0F});
     const auto                        ccrs = power::pwm_center_aligned_ccrs(pwm.duties, uint16_t{4000});
     const thermal::Derating<2, float> limits{thermal::derate_window(100.0F, 120.0F), 125.0F};
-    return !pwm.clipped && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
+    return !pwm.clipped && damp::abs(vsi.modulate({60.0F, 0.0F}, {.i_abc = {}, .v_dc = 48.0F}).v_sat.alpha - 32.0F) < 1e-3F && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
+}
+
+// The DC-DC converters: each model at rest, and each map at the model's duty.
+template<typename Map, typename Model>
+bool converter_rests(const Map& map, const Model& model, float v_out) {
+    const auto op = model.rest_point(v_out);
+    const auto pwm = map.modulate({.v = 0.0F}, {.i = op.x[0], .v_in = model.v_in, .v_out = v_out});
+    return design::linearize(model, op).at_rest() && !pwm.clipped && damp::abs(pwm.duties[0] - op.u[0]) < 1e-5F;
+}
+
+bool converters_run() {
+    return converter_rests(power::BuckMap<float>{}, power::BuckModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BoostMap<float>{}, power::BoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 48.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::BuckBoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::FourSwitchBuckBoostMap<float>{}, power::FourSwitchBuckBoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 24.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::CukModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::SEPICModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::ZetaModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F);
+}
+
+// The bridges: a half bridge, a totem-pole corrector, and three NPC, T-type, or ANPC legs that balance their bus.
+bool bridges_run() {
+    const auto half = power::HalfBridgeMap<float>{}.modulate({.v = 50.0F}, {.i = 1.0F, .v_dc = 400.0F});
+    const auto pfc = power::TotemPoleMap<float>{}.modulate({.v = 0.0F}, {.i = -1.0F, .v_ac = -100.0F, .v_dc = 400.0F, .positive = false});
+    const auto legs = power::ThreeLevelLegs<3, float>{.balance = {.gain = 2.0F}}.modulate({100.0F, -50.0F, -50.0F}, {.i = {10.0F, -5.0F, -5.0F}, .v_dc = 800.0F, .v_mid = 390.0F});
+    return half.duties[0] > 0.6F && pfc.duties[1] > 0.5F && !legs.clipped && legs.offset > 0.0F && legs.v_sat[0] > 99.0F;
 }
 
 // The motors: each model at rest, and the current for a torque past the base speed
@@ -205,5 +226,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && friction_runs() && power_runs() && motors_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && friction_runs() && power_runs() && converters_run() && bridges_run() && motors_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

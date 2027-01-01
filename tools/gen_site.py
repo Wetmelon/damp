@@ -124,7 +124,18 @@ BLOCKS: dict[str, list[str]] = {
     "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/five_bar.hpp", "kinematics/stewart.hpp"],
     "Delta geometry": ["kinematics/delta.hpp"],
     "Arm readings and simulated IMUs": ["kinematics/serial_arm_pose.hpp"],
-    "Inverter modulation": ["power/modulation.hpp", "power/dead_time.hpp", "power/concepts.hpp"],
+    "Buck converter": ["power/buck.hpp"],
+    "Boost converter": ["power/boost.hpp"],
+    "Inverting buck-boost converter": ["power/buck_boost.hpp"],
+    "Four-switch buck-boost converter": ["power/four_switch_buck_boost.hpp"],
+    "Cuk converter": ["power/cuk.hpp"],
+    "SEPIC converter": ["power/sepic.hpp"],
+    "Zeta converter": ["power/zeta.hpp"],
+    "Readings, duties, and concepts": ["power/concepts.hpp"],
+    "Half bridge": ["power/half_bridge.hpp"],
+    "Three-level legs": ["power/three_level.hpp"],
+    "Totem-pole corrector": ["power/totem_pole.hpp"],
+    "Inverter modulation": ["power/modulation.hpp", "power/dead_time.hpp"],
     "Timer compares": ["power/pwm_compare.hpp"],
     "Synchronous motors": ["motor/pmsm.hpp"],
     "Induction motors": ["motor/induction_motor.hpp"],
@@ -205,7 +216,7 @@ MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", 
 CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
-POWER_BLOCKS = {"Modulation and PWM": ["Inverter modulation", "Timer compares"], "Losses and temperature": ["Junction temperature and derating", "Thermal networks"]}  # the power pack's
+POWER_BLOCKS = {"DC-DC converters": ["Buck converter", "Boost converter", "Inverting buck-boost converter", "Four-switch buck-boost converter", "Cuk converter", "SEPIC converter", "Zeta converter", "Readings, duties, and concepts"], "Modulation and PWM": ["Inverter modulation", "Timer compares"], "Bridges and three-level legs": ["Half bridge", "Three-level legs", "Totem-pole corrector"], "Losses and temperature": ["Junction temperature and derating", "Thermal networks"]}  # the power pack's
 MOTOR_BLOCKS = {"Motor models": ["Synchronous motors", "Induction motors", "DC motors", "Steppers", "Mechanical loads"], "Motor currents": ["Drive and battery limits", "Field-oriented control", "Six-step commutation", "Cogging torque"]}  # the motor pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
@@ -274,7 +285,9 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
         ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Modulation and PWM", []),
+        ("Bridges and three-level legs", []),
         ("Losses and temperature", []),
+        ("DC-DC converters", []),
         ("Motor models", []),
         ("Motor currents", []),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
@@ -388,7 +401,7 @@ TOPIC_ORDER = {
 }
 # What llms-full.txt holds: the docs, and the pages of the core's main designs, options, and specs. The packs outside control.hpp and the
 # test signals stay out, whatever room there is, and llms.txt links their pages.
-LEFT_OUT = {"Trajectories", "Robot kinematics", "Modulation and PWM", "Losses and temperature", "Motor models", "Motor currents", "Test signals"}
+LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Motor models", "Motor currents", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -425,7 +438,7 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
     ("Identification", ["System identification", "Test signals"]),
     ("Motion", ["Trajectories", "Robot kinematics"]),
-    ("Power electronics", ["Modulation and PWM", "Losses and temperature"]),
+    ("Power electronics", ["DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature"]),
     ("Motor control", ["Motor models", "Motor currents"]),
     ("Analysis and simulation", ["Analysis and simulation"]),
     ("Embedded toolbox", ["Embedded toolbox"]),
@@ -515,7 +528,7 @@ GROUP_NOTES = {
     "Estimation": "Estimate what you cannot measure: a plant's states, the load on it, or its attitude and position.",
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
-    "Power electronics": "The PWM of an inverter, and the temperature of its switches. It is a pack of its own, `damp/power/` and `damp/thermal/`, which `control.hpp` leaves out.",
+    "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power_pack.hpp`, which `control.hpp` leaves out.",
     "Motor control": "Models of electric motors to design a drive on, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
     "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
@@ -544,6 +557,8 @@ CATEGORY_NOTES = {
     "Trajectories": "Plan a move with trapezoidal or S-curve profiles or with splines, follow a moving target, gear or cam one axis to another, and shape a command so that a load does not swing.",
     "Robot kinematics": "Forward and inverse kinematics of robot arms, SCARAs, deltas, gantries, and Stewart platforms, and an arm's joint angles from an IMU on each link.",
     "Modulation and PWM": "Turn the voltage a current loop asks for into the duties of an inverter or an H-bridge, with the dead time compensated, and into a timer's compare levels.",
+    "DC-DC converters": "Models of seven converters, from a buck to a SEPIC, to design a voltage or a current loop on, and the maps from an inductor voltage to the duty.",
+    "Bridges and three-level legs": "Turn the voltage a law asks for into the duties of a half bridge, a totem-pole power-factor corrector, or NPC, T-type, and ANPC legs, whose bus it keeps balanced.",
     "Motor models": "Models of synchronous, induction, DC, and stepper motors, and of what they turn, to design a current, a speed, or a position loop on.",
     "Motor currents": "Turn a torque into the currents that make it with the least loss, at any speed and inside the limits of the inverter and the battery. Regulate them with field-oriented control, or commutate on Hall sensors.",
     "Losses and temperature": "Estimate the junction temperature of a converter's switches from their loss and a case reading, and derate the current on it.",

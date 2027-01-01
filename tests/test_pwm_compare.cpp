@@ -29,7 +29,7 @@ struct StatefulStage {
     using scalar = float;
     using Command = AlphaBeta<float>;
     using Feedback = VSIFeedback<float>;
-    using Output = ModulationDuties<float>;
+    using Output = ThreePhaseVSI<float>::Output;
 
     static constexpr size_t num_duties = 3;
 
@@ -39,22 +39,28 @@ struct StatefulStage {
     [[nodiscard]] constexpr float  vmax(float v_dc) const { return v_dc / 2.0f; }
     [[nodiscard]] constexpr Output modulate(const Command& v_ab, const Feedback& fb) {
         ++ticks;
-        return modulation_duty_cycles(v_ab, fb.v_dc, PWMScheme::SPWM);
+        return ThreePhaseVSI<float>{.scheme = PWMScheme::SPWM}.modulate(v_ab, fb);
     }
 };
 
-/// Output without duties: an adapter could not forward it to the timer.
-struct NoDutiesStage {
+/// A stage whose output is @p O.
+template<typename O>
+struct StageWith {
     using scalar = float;
     using Command = AlphaBeta<float>;
     using Feedback = VSIFeedback<float>;
-    struct Output {
-        bool clipped = false;
-    };
+    using Output = O;
+
     static constexpr size_t        num_duties = 3;
     [[nodiscard]] constexpr bool   valid() const { return true; }
     [[nodiscard]] constexpr float  vmax(float v_dc) const { return v_dc; }
     [[nodiscard]] constexpr Output modulate(const Command&, const Feedback&) const { return {}; }
+};
+
+/// Output without duties: an adapter could not forward it to the timer.
+struct NoDuties {
+    bool             clipped = false;
+    AlphaBeta<float> v_sat{};
 };
 
 } // namespace
@@ -101,9 +107,11 @@ TEST_SUITE("VSI inverter / dead-time") {
         CHECK(vsi.vmax(48.0f) == doctest::Approx(48.0f / std::sqrt(3.0f)));
     }
 
-    TEST_CASE("VoltageSourceStage admits stateful stages and requires a duty output") {
+    TEST_CASE("VoltageSourceStage admits stateful stages and requires the duties and the voltage applied") {
         static_assert(VoltageSourceStage<StatefulStage>);
-        static_assert(!VoltageSourceStage<NoDutiesStage>);
+        static_assert(VoltageSourceStage<StageWith<ThreePhaseVSI<float>::Output>>);
+        static_assert(!VoltageSourceStage<StageWith<NoDuties>>);
+        static_assert(!VoltageSourceStage<StageWith<ModulationDuties<float>>>); // a law in front could not be told of a clip
         StatefulStage s;
         static_cast<void>(s.modulate({.alpha = 1.0f, .beta = 0.0f}, {.v_dc = 10.0f}));
         CHECK(s.ticks == 1);

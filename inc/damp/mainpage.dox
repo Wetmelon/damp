@@ -28,8 +28,8 @@
  * the name map is `docs/guide.md`.
  *
  * The domain packs are opt-in headers outside `control.hpp`: the motion pack, `damp/motion_pack.hpp`
- * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power/` and `damp/thermal/`, and the
- * motor pack, `damp/motor/`.
+ * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power_pack.hpp` (`damp/power/` and
+ * `damp/thermal/`), and the motor pack, `damp/motor/`.
  *
  * @section main_did Design Is Deploy
  *
@@ -215,7 +215,7 @@
 
 /**
  * @dir power
- * @brief Inverter modulation, dead time, timer compares, and FET losses (the power pack, opt-in).
+ * @brief DC-DC converter models and duty maps, the modulation of inverters, bridges, and three-level legs, dead time, timer compares, and FET losses (the power pack, opt-in).
  */
 
 /**

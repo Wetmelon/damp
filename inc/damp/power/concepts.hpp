@@ -11,18 +11,56 @@
  *
  * A map turns the voltage a law commands into the duties that apply it, from the measurements of the
  * same tick. It holds its settings and no state, and it does not regulate: the law in front of it does.
- * Every map is a HardSwitchingConverter, and one that says what voltage it can apply, which a machine's
- * or a grid converter's current loop stays inside, is a VoltageSourceStage.
+ * So the tick of every converter has the same three steps, whatever the law is:
+ *
+ * @code
+ * const float v = law.step(v_ref, y.v_out, y.i); // the voltage to apply
+ * const auto  pwm = kMap.modulate({.v = v}, y);  // the duties that apply it
+ * law.back_calculate(pwm.v_sat);                 // the voltage they do apply, so that no integral winds up
+ * @endcode
+ *
+ * Every map is a HardSwitchingConverter. One that also says ahead of the tick what voltage it can apply,
+ * which a machine's field weakening needs, is a VoltageSourceStage.
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp::power {
 
+/** @brief Commands a map with one voltage: the averaged inductor voltage of a DC-DC converter, or the voltage of a bridge. */
+template<typename T = float>
+struct VoltageCommand {
+    T v{}; ///< Voltage to apply, averaged over this PWM period [V]
+};
+
+/** @brief Holds the measurements that a DC-DC converter's map reads. */
+template<typename T = float>
+struct DCDCFeedback {
+    T i{};     ///< Inductor current, averaged over the period [A]: no map reads it, a current law does
+    T v_in{};  ///< Input voltage [V]
+    T v_out{}; ///< Output voltage [V]
+};
+
+/**
+ * @brief Holds the duties of a map with one voltage, and what the current law in front of it needs to know of them.
+ *
+ * @tparam N Duty channels
+ * @tparam T Scalar type
+ */
+template<size_t N, typename T = float>
+struct SwitchDuties {
+    ColVec<N, T> duties{};       ///< Duty of each channel, in [0, 1]
+    bool         clipped{false}; ///< True if the command was not realized: a duty limit, or readings at which the duty has no authority
+    T            v_sat{};        ///< Voltage applied [V], for the current law's `back_calculate`: the command, or what the duty gives where it clipped
+};
+
 namespace detail {
+
+using ::damp::detail::convert; ///< The core's as<U>() conversion, named once in the power pack
 
 /** @brief Duty limits a map can run: finite and 0 ≤ lower < upper ≤ 1. An end left out is unbounded, so it is not one. */
 template<typename T>
@@ -67,6 +105,19 @@ template<typename T>
 }
 
 /**
+ * @brief Returns the output of a map with one voltage: the duties, and the voltage applied, @p v_cmd or
+ *        @p v_at_duty where the duty clipped
+ *
+ * A reading that is not finite gives a clipped duty and a voltage of 0, so a current law's integral never
+ * takes a NaN from a map.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr SwitchDuties<N, T> switch_duties(const ColVec<N, T>& duties, bool clipped, T v_cmd, T v_at_duty) {
+    const T v = clipped ? v_at_duty : v_cmd;
+    return {.duties = duties, .clipped = clipped, .v_sat = damp::isfinite(v) ? v : T{0}};
+}
+
+/**
  * @brief Leg A's duty for the bridge voltage @p v, ½ + v/(2·V_dc), given @p inv_2vdc = 1/(2·V_dc),
  *        which serves every bridge on one bus. Leg B's is its complement.
  */
@@ -77,10 +128,11 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief Requires an output with the switch duties, `duties`, and `clipped`, which tells that the command was not realized. */
+/** @brief Requires an output with the switch duties, as `duties`, the voltage they apply, as `v_sat`, and `clipped`, which tells that the command was not realized. */
 template<typename O>
 concept HasSwitchDuties = requires(const O& o) {
     o.duties;
+    o.v_sat;
     { o.clipped } -> damp::convertible_to<bool>;
 };
 
@@ -90,7 +142,7 @@ concept HasSwitchDuties = requires(const O& o) {
  * A map provides:
  * - @c scalar, the arithmetic type, and @c num_duties, the duty channels;
  * - @c Command and @c Feedback, the voltage command and the measurements it is realized with;
- * - @c Output, with HasSwitchDuties;
+ * - @c Output, with HasSwitchDuties, whose `v_sat` is in the command's form;
  * - `modulate(cmd, fb)`, which returns an Output;
  * - `valid()`, whether its settings can be run.
  */

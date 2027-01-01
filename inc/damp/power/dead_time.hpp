@@ -69,7 +69,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/power/concepts.hpp"
@@ -77,9 +76,21 @@
 namespace damp::power {
 
 namespace detail {
-using ::damp::detail::convert;            ///< The core's as<U>() conversion, named once in the power pack
 using ::damp::detail::invertible;         ///< The core's divisor test, named once in the power pack
 using ::damp::detail::smooth_sign_scaled; ///< The core's smooth sign by a reciprocal band, named once in the power pack
+
+/**
+ * @brief Adds the dead-time increment to a leg's duty, inside [0, 1]. A leg parked on a rail
+ * (DPWM clamp, over-modulation) does not switch, so it has no blanking error.
+ */
+template<typename T>
+[[nodiscard]] constexpr T compensate_leg(T duty, T delta) {
+    if (!(duty > T{0}) || !(duty < T{1})) {
+        return duty;
+    }
+    return damp::clamp(duty + delta, T{0}, T{1});
+}
+
 } // namespace detail
 
 /**

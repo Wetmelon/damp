@@ -96,7 +96,7 @@ flowchart TD
 A header's folder says whether a user has to ask for it.
 
 - **The core** is every folder that `control.hpp` draws on. `control.hpp` exports each public header in them, and their names are in `damp::` and `damp::design::`.
-- **A domain pack** serves one field, and nothing in it is in `control.hpp`, so a firmware that does not include it pays no compile time for it. There are three: the motion pack, `damp/motion_pack.hpp`, in the folders `trajectory/` and `kinematics/`, the power pack, in `power/` and `thermal/`, and the motor pack in `motor/`.
+- **A domain pack** serves one field, and nothing in it is in `control.hpp`, so a firmware that does not include it pays no compile time for it. There are three: the motion pack, `damp/motion_pack.hpp`, in the folders `trajectory/` and `kinematics/`, the power pack, `damp/power_pack.hpp`, in `power/` and `thermal/`, and the motor pack in `motor/`.
 - **The host side** (`analysis/`, `simulation/`, `matlab.hpp`) comes with `workbench.hpp`.
 
 A pack keeps to one layout:

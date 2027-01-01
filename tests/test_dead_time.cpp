@@ -303,7 +303,7 @@ TEST_SUITE("Dead-time compensation") {
         static_assert(dtf.duration > 0.0f);
     }
 
-    TEST_CASE("BipolarHBridges: duty map, budget and clip flag") {
+    TEST_CASE("BipolarHBridges: duty map, budget, clip flag, and the voltage applied") {
         const power::BipolarHBridges<2, double> hb{.max_modulation = 0.9};
         CHECK(hb.vmax(24.0) == doctest::Approx(21.6));
         CHECK(hb.vmax(-1.0) == 0.0);
@@ -312,9 +312,17 @@ TEST_SUITE("Dead-time compensation") {
         CHECK(in.duties[0] == doctest::Approx(0.75)); // (2d − 1)·Vdc = 12
         CHECK(in.duties[1] == doctest::Approx(0.0));
         CHECK_FALSE(in.clipped); // ±Vdc is still realizable
+        CHECK(in.v_sat == ColVec{12.0, -24.0});
 
         const auto over = hb.modulate(ColVec<2, double>{30.0, 0.0}, {.v_dc = 24.0});
         CHECK(over.duties[0] == 1.0);
         CHECK(over.clipped);
+        CHECK(over.v_sat == ColVec{24.0, 0.0}); // each bridge on its own
+        CHECK(hb.modulate(ColVec{-30.0, 5.0}, {.v_dc = 24.0}).v_sat == ColVec{-24.0, 5.0});
+
+        // No bus, or a command that is not finite: no voltage, and the other bridge runs on
+        CHECK(hb.modulate(ColVec{12.0, 5.0}, {.v_dc = 0.0}).v_sat == ColVec<2>{});
+        CHECK(hb.modulate(ColVec{12.0, 5.0}, {.v_dc = test::runtime_nan<double>()}).v_sat == ColVec<2>{});
+        CHECK(hb.modulate(ColVec{test::runtime_nan<double>(), 5.0}, {.v_dc = 24.0}).v_sat == ColVec{0.0, 5.0});
     }
 }
