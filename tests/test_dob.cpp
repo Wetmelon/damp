@@ -10,8 +10,9 @@
 #include "damp/backend.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/dob.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -91,6 +92,17 @@ TEST_SUITE("Innovation DOB") {
         CHECK(dob.disturbance_estimate() == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
     }
 
+    TEST_CASE("InnovationDOB ticks under constant evaluation: d̂ follows d at the bandwidth") {
+        constexpr double d_hat = [] {
+            InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3)};
+            for (int k = 0; k < 5; ++k) {
+                dob.update(dob.disturbance_estimate(), 2.0);
+            }
+            return dob.disturbance_estimate();
+        }();
+        static_assert(damp::abs(d_hat - (2.0 * (1.0 - damp::exp(-1.0)))) < 1e-12); // ω·k·Ts = 1
+    }
+
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
         InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3)};
         for (int k = 0; k < 200; ++k) {
@@ -120,16 +132,16 @@ TEST_SUITE("Innovation DOB") {
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.disturbance_estimate() == T{1});
-        CHECK(dob.limits().disturbance.upper(0) == T{1});
+        CHECK(dob.disturbance_limits().upper[0] == T{1});
 
-        auto lim = dob.limits();
-        lim.disturbance.upper(0) = static_cast<T>(0.5);
+        auto lim = dob.disturbance_limits();
+        lim.upper = static_cast<T>(0.5);
         REQUIRE(dob.set_limits(lim));
         CHECK(dob.disturbance_estimate() == static_cast<T>(0.5)); // clamped at once
 
-        lim.disturbance.lower(0) = T{2}; // not a box
+        lim.lower = T{2}; // not a box
         CHECK_FALSE(dob.set_limits(lim));
-        CHECK(dob.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(dob.disturbance_limits().upper[0] == static_cast<T>(0.5));
     }
 
     TEST_CASE("gains() and set_gains() retune the bandwidth at the design's Ts, all or none") {
@@ -195,7 +207,7 @@ constexpr StateSpace<1, 1, 1> discrete_plant() {
 }
 
 auto make_dob() {
-    return design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -std::log(rho)});
+    return design::dob(discrete_plant(), design::DOBSpec{.bandwidth = -std::log(rho)});
 }
 } // namespace
 
@@ -218,8 +230,8 @@ TEST_SUITE("DOB") {
     TEST_CASE_TEMPLATE("the sampled form is the discrete form on discretize(plant, Ts)", T, float, double) {
         const T                      Ts = static_cast<T>(1e-3);
         const StateSpace<2, 1, 1, T> plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{-100}, T{-20}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{100}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
-        const auto                   sampled = design::dob<2>(plant, Ts, design::DOBSpec{.q_bandwidth = T{200}});
-        const auto                   discrete = design::dob<2>(*discretize(plant, Ts), design::DOBSpec{.q_bandwidth = T{200}});
+        const auto                   sampled = design::dob<2>(plant, Ts, design::DOBSpec{.bandwidth = T{200}});
+        const auto                   discrete = design::dob<2>(*discretize(plant, Ts), design::DOBSpec{.bandwidth = T{200}});
         REQUIRE(sampled.success);
         REQUIRE(discrete.success);
         for (size_t i = 0; i < sampled.fy_num.size(); ++i) {
@@ -270,18 +282,18 @@ TEST_SUITE("DOB") {
     }
 
     TEST_CASE("DisturbanceLimits clamp the estimate, and set_limits moves the box") {
-        DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
+        DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
         double y = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u = dob.step(y, 0.0);
             y = alpha * y + beta * (u + 1.0);
         }
         CHECK(dob.disturbance_estimate() == 0.3);
-        auto lim = dob.limits();
-        lim.disturbance.upper(0) = 0.2;
+        auto lim = dob.disturbance_limits();
+        lim.upper = 0.2;
         REQUIRE(dob.set_limits(lim));
         CHECK(dob.disturbance_estimate() == 0.2);
-        lim.disturbance.lower(0) = 1.0;
+        lim.lower = 1.0;
         CHECK_FALSE(dob.set_limits(lim));
     }
 
@@ -289,20 +301,20 @@ TEST_SUITE("DOB") {
         constexpr double Ts = 1e-3;
         // ZOH double integrator, delay removed: Bn = Ts²/2·(1 + z⁻¹), a zero at z = −1.
         const StateSpace<2, 1, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK_FALSE(design::dob(di, Ts, design::DOBSpec{.q_bandwidth = 100.0}).success);
+        CHECK_FALSE(design::dob(di, Ts, design::DOBSpec{.bandwidth = 100.0}).success);
         // ZOH triple integrator: a zero at z ≈ −3.73.
         const StateSpace<3, 1, 1> ti{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {0.0}, {1.0}}, .C = Matrix{{1.0, 0.0, 0.0}}};
-        CHECK(design::dob(ti, Ts, design::DOBSpec{.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
+        CHECK(design::dob(ti, Ts, design::DOBSpec{.bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
         // 1/(s(s+1)) at Ts = 0.01: the sampling zero sits just inside, at z ≈ −0.997, and passes.
         const StateSpace<2, 1, 1> rd2{.A = Matrix{{0.0, 1.0}, {0.0, -1.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK(design::dob<2>(rd2, 0.01, design::DOBSpec{.q_bandwidth = 20.0}).success);
+        CHECK(design::dob<2>(rd2, 0.01, design::DOBSpec{.bandwidth = 20.0}).success);
         // The domain: a Ts, a continuous plant on the discrete form, a feedthrough, a Q bandwidth.
-        CHECK(design::dob(rd2, 0.0, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::dob(rd2, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::dob(rd2, 0.01, design::DOBSpec{.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob(rd2, 0.0, design::DOBSpec{.bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::dob(rd2, design::DOBSpec{.bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::dob(rd2, 0.01, design::DOBSpec{.bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
         auto through = rd2;
         through.D(0, 0) = 1.0;
-        CHECK(design::dob(through, 0.01, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob(through, 0.01, design::DOBSpec{.bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the coefficient kernel refuses an unstable inverse or Q, and reads realizability scale-free") {
@@ -341,12 +353,12 @@ TEST_SUITE("DOB") {
     }
 
     TEST_CASE("DOB deploys with static constinit") {
-        static constinit DOB<1, 2, 1, 2, double> cdob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = 0.1625})};
+        static constinit DOB<1, 2, 1, 2, double> cdob{design::dob(discrete_plant(), design::DOBSpec{.bandwidth = 0.1625})};
         CHECK(cdob.valid());
     }
 
     TEST_CASE("invalid design is inert; reset clears filter state") {
-        DOB bad{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -1.0})};
+        DOB bad{design::dob(discrete_plant(), design::DOBSpec{.bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 3.0) == doctest::Approx(3.0)); // pass-through
 
@@ -359,7 +371,7 @@ TEST_SUITE("DOB") {
     TEST_CASE("float deployment via as<float>() of a sampled design") {
         // 10/(s + 10) at Ts = 0.01: a = e^(−0.1), the DOB on its ZOH model, in float.
         const StateSpace<1, 1, 1> plant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
-        DOB                       dob{design::dob(plant, 0.01, design::DOBSpec{.q_bandwidth = 30.0}).as<float>()};
+        DOB                       dob{design::dob(plant, 0.01, design::DOBSpec{.bandwidth = 30.0}).as<float>()};
         REQUIRE(dob.valid());
         const float a = std::exp(-0.1f);
         float       y = 0.0f;
@@ -390,13 +402,13 @@ TEST_SUITE("DOB") {
             }
             CHECK(static_cast<double>(dob.disturbance_estimate()) == doctest::Approx(load).epsilon(2e-3));
         };
-        check(DOB{damp::as<T>(design::dob<2>(plant, Ts, design::DOBSpec{.q_bandwidth = 5.0}))});
-        check(DOB{damp::as<T>(design::dob<3>(plant, Ts, design::DOBSpec{.q_bandwidth = 5.0}))});
+        check(DOB{damp::as<T>(design::dob<2>(plant, Ts, design::DOBSpec{.bandwidth = 5.0}))});
+        check(DOB{damp::as<T>(design::dob<3>(plant, Ts, design::DOBSpec{.bandwidth = 5.0}))});
     }
 
     TEST_CASE("DOB is constexpr-evaluable") {
         constexpr double y_final = []() consteval {
-            DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = 0.1625})};
+            DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.bandwidth = 0.1625})};
             double y = 0.0;
             for (int k = 0; k < 400; ++k) {
                 const double u = dob.step(y, 0.0);
