@@ -128,6 +128,7 @@
 #include "damp/controllers/sum.hpp"                    // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 #include "damp/law.hpp"                                // IWYU pragma: export
+#include "damp/law_crc.hpp"                            // IWYU pragma: export
 
 // --- Core design-is-deploy estimators ---------------------------------------
 #include "damp/estimation/delayed_ins.hpp"         // IWYU pragma: export

@@ -11,7 +11,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/status.hpp"
-#include "damp/detail/named_constant.hpp"
+#include "damp/law_crc.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
@@ -60,18 +60,11 @@ constexpr design::MPCCost kCost{
     .Ru = diag(weight(T{6}), weight(static_cast<T>(1.5))),
 };
 
-/** A digest of every number of a design. */
-template<typename R>
-constexpr uint64_t digest(const R& res) {
-    damp::detail::ConstantDigest out{};
-    damp::detail::feed_constants(out, res);
-    return out.state;
-}
-
 /** Two designs of one type, good, and with the same bits in every value: the QP, the filter, the target, and the limits. */
 template<typename R>
 constexpr bool same(const R& a, const R& b) {
-    return a.success && b.success && a.mpc.H == b.mpc.H && a.mpc.P == b.mpc.P && digest(a) == digest(b);
+    using T = typename R::T;
+    return a.success && b.success && a.mpc.H == b.mpc.H && a.mpc.P == b.mpc.P && law_crc<T>(a) == law_crc<T>(b);
 }
 
 /** Every form of design::mpc, on the tolerances and on the MPCCost. */

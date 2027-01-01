@@ -381,7 +381,7 @@ private:
     bool                 usable_{true}; ///< The lists were read whole
 
 public:
-    /** @brief Its members, public, in declaration order: what feed_constants walks in place of the class, whose members it cannot bind. */
+    /** @brief Its members, public, in declaration order: what law_crc walks in place of the class, whose members it cannot bind. */
     struct Values {
         size_t               state{none}; ///< The state asked for
         Bounds<1, T>         lim{};       ///< The box
@@ -448,7 +448,7 @@ public:
         return usable_ && (state == none || (state < NX && !outer_[state] && lim.valid()));
     }
 
-    /** @brief Its members, for a name that holds them (feed_constants). */
+    /** @brief Its members, for law_crc (damp/law_crc.hpp). */
     [[nodiscard]] constexpr Values law_values() const { return Values{state, lim, outer_, usable_}; }
 
     /** @brief Whether @p o is the same limit: both off, or the same state, terms, and box (both valid, so their ends are numbers). */
