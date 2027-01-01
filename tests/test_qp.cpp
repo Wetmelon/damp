@@ -170,6 +170,35 @@ EnumeratedQP enumerate_qp(const Matrix<4, 4, float>& H, const ColVec<4, float>& 
     return best;
 }
 
+/**
+ * @brief Solves min ½‖x‖² − pull·Σ x_held − Σ x_free with each held variable ≤ 0: x is 0 on the NH held
+ *        variables and 1 on the others, which rows past the held ones bound at 2, inactive.
+ */
+template<size_t NV, size_t NH, size_t NI, typename T>
+auto held_beside_free(T pull) {
+    ColVec<NV, T>     f{};
+    Matrix<NI, NV, T> A{};
+    ColVec<NI, T>     b{};
+    for (size_t i = 0; i < NV; ++i) {
+        f(i) = (i < NH) ? -pull : T{-1};
+    }
+    for (size_t i = 0; i < NI; ++i) {
+        A(i, i) = T{1};
+        b(i) = (i < NH) ? T{0} : T{2};
+    }
+    return design::solve_qp(Matrix<NV, NV, T>::identity(), f, A, b);
+}
+
+/// Whether @p res is Success at 0 on the first NH entries and 1 on the others, to @p tol.
+template<size_t NH, typename Result, typename T>
+bool held_at_zero_free_at_one(const Result& res, T tol) {
+    bool ok = res.status == QPStatus::Success;
+    for (size_t i = 0; i < res.x.rows(); ++i) {
+        ok = ok && damp::abs(res.x(i) - ((i < NH) ? T{0} : T{1})) <= tol;
+    }
+    return ok;
+}
+
 } // namespace
 
 TEST_CASE("solve_qp reproduces the MATLAB® quadprog example") {
@@ -329,8 +358,31 @@ TEST_CASE_TEMPLATE("solve_qp meets a row through a heavily weighted slack", T, f
     CHECK(res.lambda(2) == T{0});
 }
 
+TEST_CASE_TEMPLATE("solve_qp keeps a free part far below the pull on a variable held at its limit (#714)", T, float, double) {
+    //! The minimizer on the active face zeroed a free part within (KMAX + 1)·ε of y₀'s largest entry,
+    //! and solve_qp returned Success at x = 0: from a pull of 10⁷ in float on two variables, of 10⁶ on
+    //! sixteen with a row each, and of 10¹⁶ in double. No normal reaches a free variable, so it keeps
+    //! its 1 to its own roundoff, whatever the pull.
+    const T tol = T{4} * eps<T>();
+    for (const T pull : {T{1} / (T{4} * eps<T>()), T{8} / eps<T>()}) {
+        CHECK(held_at_zero_free_at_one<1>(held_beside_free<2, 1, 1>(pull), tol));
+        CHECK(held_at_zero_free_at_one<2>(held_beside_free<3, 2, 2>(pull), tol));
+        CHECK(held_at_zero_free_at_one<1>(held_beside_free<16, 1, 16>(pull), tol));
+
+        // A row x₀ + t·x₁ ≤ 0 that reaches the free variable a little takes t·pull from it, here 1 %.
+        const T    tilt = T{1} / (T{100} * pull);
+        const auto tilted = design::solve_qp(Matrix<2, 2, T>::identity(), ColVec{-pull, T{-1}}, Matrix{{T{1}, tilt}}, ColVec{T{0}});
+        const auto t = static_cast<double>(tilt);
+        const auto free = 1.0 - ((t * (static_cast<double>(pull) + t)) / (1.0 + (t * t)));
+        const auto dtol = static_cast<double>(tol);
+        CHECK(tilted.status == QPStatus::Success);
+        CHECK(std::fabs(static_cast<double>(tilted.x(1)) - free) <= dtol);
+        CHECK(std::fabs(static_cast<double>(tilted.x(0)) + (t * free)) <= dtol * t); // the row met to its own terms
+    }
+}
+
 TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and drops", T, float, double) {
-    //! Q·[R; 0] is the set of active normals and Q is orthogonal after every change: the solver
+    //! QᵀR is the set of active normals and the rows of Q are orthonormal after every change: the solver
     //! reads the dependence test, the minimizer on the active face and its multipliers from them.
     constexpr size_t   NV = 5;
     unsigned long long s = 99;
@@ -348,14 +400,13 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     const T tol = T{16} * static_cast<T>(NV) * eps<T>(); // of vectors of length about 1
 
     damp::detail::ActiveNormals<NV, NV, T> normals{};
-    normals.start();
-    damp::array<ColVec<NV, T>, NV> held{}; // the active normals, in the factor's order
-    const auto                     check = [&] {
-        for (size_t i = 0; i < NV; ++i) {
-            for (size_t j = 0; j < NV; ++j) {
+    damp::array<ColVec<NV, T>, NV>         held{}; // the active normals, in the factor's order
+    const auto                             check = [&] {
+        for (size_t i = 0; i < normals.k; ++i) {
+            for (size_t j = 0; j < normals.k; ++j) {
                 T dot{0};
                 for (size_t r = 0; r < NV; ++r) {
-                    dot += normals.Q(r, i) * normals.Q(r, j);
+                    dot += normals.Q(i, r) * normals.Q(j, r);
                 }
                 CHECK(damp::abs(dot - ((i == j) ? T{1} : T{0})) <= tol);
             }
@@ -364,7 +415,7 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
             for (size_t r = 0; r < NV; ++r) {
                 T entry{0};
                 for (size_t j = 0; j <= a; ++j) {
-                    entry += normals.Q(r, j) * normals.R(j, a);
+                    entry += normals.Q(j, r) * normals.R(j, a);
                 }
                 CHECK(damp::abs(entry - held[a](r)) <= tol * T{4});
             }
@@ -372,10 +423,10 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     };
     const auto add = [&](const ColVec<NV, T>& v) {
         held[normals.k] = v;
-        const ColVec<NV, T> c = normals.rotate(v);
-        normals.append(c, normals.free_norm_sq(c));
+        const auto split = normals.split(v);
+        normals.append(split, dot(split.free, split.free));
     };
-    const auto drop = [&](size_t a, ColVec<NV, T>& candidate) {
+    const auto drop = [&](size_t a, auto& candidate) {
         for (size_t i = a; i + 1 < normals.k; ++i) {
             held[i] = held[i + 1];
         }
@@ -387,16 +438,19 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     }
     check();
     const ColVec<NV, T> v = random_vector();
-    ColVec<NV, T>       c = normals.rotate(v); // a candidate turns with Q through a drop
-    drop(1, c);
+    auto                split = normals.split(v); // a candidate turns with Q through a drop, and takes back what leaves
+    drop(1, split);
     check();
-    const ColVec<NV, T> c_fresh = normals.rotate(v);
+    const auto anew = normals.split(v);
     for (size_t i = 0; i < NV; ++i) {
-        CHECK(damp::abs(c(i) - c_fresh(i)) <= tol * T{4});
+        CHECK(damp::abs(split.free(i) - anew.free(i)) <= tol * T{4});
+    }
+    for (size_t a = 0; a < normals.k; ++a) {
+        CHECK(damp::abs(split.c(a) - anew.c(a)) <= tol * T{4});
     }
     add(v);
-    drop(0, c);
-    drop(normals.k - 1, c);
+    drop(0, split);
+    drop(normals.k - 1, split);
     add(random_vector());
     check();
     REQUIRE(normals.k == 3);
@@ -416,13 +470,21 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
         }
         CHECK(damp::abs(row - beta(a)) <= tol * T{8});
     }
-    for (size_t j = normals.k; j < NV; ++j) {
-        T free{0};
-        for (size_t r = 0; r < NV; ++r) {
-            free += normals.Q(r, j) * (y(r) - y0(r));
-        }
-        CHECK(damp::abs(free) <= tol * T{8});
+    const auto moved = normals.split(y - y0);
+    CHECK(damp::sqrt(dot(moved.free, moved.free)) <= tol * T{8});
+
+    // Of a y₀ on the active normals nothing is free: with β = 0 the point is 0, not the roundoff of
+    // y₀, which no row at a limit of 0 would hold to its own terms.
+    const ColVec<NV, T> vertex = normals.nearest(held[0] + held[1] - held[2], ColVec<NV, T>{});
+    for (size_t i = 0; i < NV; ++i) {
+        CHECK(vertex(i) == T{0});
     }
+
+    // A normal a few dependence floors off the active ones joins at a right angle to them all the
+    // same (#500): one pass of Gram–Schmidt would leave it off by about a percent.
+    add(held[0] + (T{4} * damp::detail::dependence_tol<NV, T>() * random_vector()));
+    check();
+    REQUIRE(normals.k == 4);
 }
 
 TEST_CASE("float solve_qp agrees with double on random QPs") {
@@ -621,6 +683,32 @@ TEST_CASE("inconsistent equalities are reported infeasible") {
     const auto res = design::solve_qp(H, f, A, b, Aeq, beq);
     CHECK(!res.success);
     CHECK(res.status == QPStatus::Infeasible);
+}
+
+TEST_CASE_TEMPLATE("equalities that repeat or imply one another are met, their multipliers on the sides that bind (#486)", T, float, double) {
+    // min 1/2||x||² − x₁ − 2x₂ with x₁ + x₂ + x₃ = 1 twice, x₁ − x₂ = 0.5, and the sum of the two, 2x₁ + x₃ = 1.5.
+    const auto            H = Matrix<3, 3, T>::identity();
+    const ColVec<3, T>    f{T{-1}, T{-2}, T{0}};
+    const Matrix<1, 3, T> A{{T{0}, T{0}, T{1}}};
+    const ColVec<1, T>    b{unbounded_bound<T>()};
+    const Matrix<4, 3, T> Aeq{{T{1}, T{1}, T{1}}, {T{1}, T{1}, T{1}}, {T{1}, T{-1}, T{0}}, {T{2}, T{0}, T{1}}};
+    const ColVec<4, T>    beq{T{1}, T{1}, static_cast<T>(0.5), static_cast<T>(1.5)};
+    const auto            res = design::solve_qp(H, f, A, b, Aeq, beq);
+    REQUIRE(res.status == QPStatus::Success);
+    const ColVec<4, T> met{(Aeq * res.x) - beq};
+    CHECK(mat::all_of(met, [](T miss) { return damp::abs(miss) <= T{16} * eps<T>(); }));
+
+    // Stationarity, H·x + f + Aeqᵀ(λ⁺ − λ⁻) = 0, with one side of an equality at most.
+    ColVec<4, T> lam{};
+    for (size_t e = 0; e < 4; ++e) {
+        CHECK(damp::min(res.lambda(1 + e), res.lambda(5 + e)) == T{0});
+        lam(e) = res.lambda(1 + e) - res.lambda(5 + e);
+    }
+    const ColVec<3, T> gradient{(H * res.x) + f + (Aeq.transpose() * lam)};
+    CHECK(mat::all_of(gradient, [](T g) { return damp::abs(g) <= T{64} * eps<T>(); }));
+
+    // The same rows with a sum that does not agree have no solution.
+    CHECK(design::solve_qp(H, f, A, b, Aeq, ColVec<4, T>{T{1}, T{1}, static_cast<T>(0.5), T{2}}).status == QPStatus::Infeasible);
 }
 
 TEST_CASE("equality-constrained solve_qp is constexpr") {

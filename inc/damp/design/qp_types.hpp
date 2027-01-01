@@ -8,11 +8,11 @@
 
 /**
  * @file qp_types.hpp
- * @brief Holds what a QP is given and answers with: its status, its results, its two-sided rows, and
- *        the bound of a row without a limit.
+ * @brief Defines the status and the result of a QP solve, and its constraints with a lower and an upper
+ *        limit.
  *
  * The one-shot solves (`design::solve_qp` and its siblings), the solvers an `MPC` or an `MHE` runs
- * on each tick (`ActiveSetSolver`, `WarmStartActiveSetSolver`, `AdmmSolver`, and
+ * on each tick (`ActiveSetSolver`, `WarmStartActiveSetSolver`, `ADMMSolver`, and
  * `InteriorPointSolver`), and `project_affine` answer with these, and an MPC's or an MHE's
  * `last_qp_status()` is a `QPStatus`. They are in `damp::`, beside the runtimes that report them.
  */
@@ -64,7 +64,7 @@ enum class [[nodiscard]] QPStatus : uint8_t {
     NotPositiveDefinite, ///< H did not factor, so it is not positive definite (for ADMM, not positive semidefinite)
     Unbounded,           ///< The cost decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0 for some d (only ADMM reports it)
     NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ, and the objective zero)
-    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid(), or an AdmmSettings out of its range
+    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid(), or an ADMMSpec out of its range
 };
 
 /**
@@ -142,7 +142,10 @@ struct [[nodiscard]] ActiveSetResult {
     damp::array<size_t, KMAX> rows{};                          ///< Their indices, the first `active` entries
     damp::array<T, KMAX>      lambda{};                        ///< Their multipliers, λ ≥ 0
 
-    /** @brief The same solve with a multiplier per row, zero off the active set: QPResult<NV, NI, T>; on two-sided rows, dense<2 * NI>() has one per side. */
+    /**
+     * @brief Returns the same solve with a multiplier per row, zero off the active set:
+     *        QPResult<NV, NI, T>; on two-sided rows, dense<2 * NI>() has one per side.
+     */
     template<size_t NI>
     constexpr QPResult<NV, NI, T> dense() const {
         QPResult<NV, NI, T> out{};
@@ -185,7 +188,7 @@ struct TwoSidedRows {
     Matrix<NI, NV, T> A{};            ///< The rows, as the upper sides read them
     ColVec<NI, T>     lower_offset{}; ///< What the lower sides' coefficients on the last variable have over −A(i, last): 0 for a plain row
 
-    /** @brief The lower side of row @p i on the last variable: lower_offset(i) − A(i, last). */
+    /** @brief Returns the lower side of row @p i on the last variable: lower_offset(i) − A(i, last). */
     [[nodiscard]] constexpr T lower_last(size_t i) const { return lower_offset(i) - A(i, NV - 1); }
 
     /** @brief The rows in another scalar. */
@@ -194,7 +197,7 @@ struct TwoSidedRows {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief Both sides as rows aᵀz ≤ b: row i the upper side of row i, row NI + i its lower side. */
+    /** @brief Returns both sides as rows aᵀz ≤ b: row i the upper side of row i, row NI + i its lower side. */
     constexpr Matrix<2 * NI, NV, T> one_sided() const {
         Matrix<2 * NI, NV, T> out{};
         for (size_t i = 0; i < NI; ++i) {
@@ -233,11 +236,16 @@ namespace design {
  * the plan is feasible, and otherwise holds its input. An MHE takes the estimate the solve reached,
  * clamped into its hard limits.
  *
+ * With an `IntegerInputs`, an iteration is one relaxation of the branch and bound, a whole QP. A search
+ * that runs out of them applies the best integer plan it found. A relaxation of a QP with `n` variables
+ * (the moves, and the slack of soft limits) and `m` rows changes the active set at most `10·(3n + 2m)`
+ * times, so the tick's worst case is `max_iterations` times that.
+ *
  * A budget of 0 is refused with `DesignStatus::invalid_parameter`.
  */
 struct QPIterations {
     using option_kind = kind::QPIterations; ///< Design option kind
-    size_t budget{0};                       ///< Maximum QP solver iterations per tick (≥ 1; default 0 is refused)
+    size_t max_iterations{0};               ///< Maximum QP solver iterations per tick (≥ 1; default 0 is refused)
 };
 
 /**
@@ -260,7 +268,7 @@ constexpr ColVec<N, T> filled_vector(T value) {
     return out;
 }
 
-/** @brief Scale factor from a constraint range: (max − min) when both finite, else 1 (design::mpc's and design::mhe's QP scaling). */
+/** @brief Scale factor from a constraint range: (max − min) when both finite, else 1 (design::mpc's QP scaling). */
 template<typename T>
 [[nodiscard]] constexpr T scale_from_range(T lo, T hi) {
     constexpr T thresh = damp::numeric_limits<T>::max() / T{4};
