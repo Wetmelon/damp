@@ -630,6 +630,43 @@ TEST_SUITE("Transforms & Modulation") {
         CHECK(vsi.modulate({.alpha = 1.05f * vsi.vmax(Vdc), .beta = 0.0f}, {.v_dc = Vdc}).clipped);
     }
 
+    TEST_CASE_TEMPLATE("ThreePhaseVSI says what voltage its legs apply: the command, or what is left of it past the hexagon", T, float, double) {
+        const T    v_dc = T{600};
+        const auto line = [](const auto& legs) { return ColVec<2, T>{legs[0] - legs[1], legs[1] - legs[2]}; }; // what the load sees
+        int        cut = 0;
+        for (const PWMScheme scheme : {PWMScheme::SPWM, PWMScheme::SVPWM, PWMScheme::DPWM1}) {
+            const ThreePhaseVSI<T> vsi{.scheme = scheme};
+            const ThreePhaseVSI<T> blanked{.scheme = scheme, .dead_time = {.duration = static_cast<T>(1e-6), .pwm_frequency = T{20000}, .current_band = T{1}}};
+            for (const double share : {0.3, 0.8, 1.05, 1.4, 4.0}) {
+                for (int k = 0; k < 48; ++k) {
+                    const double       angle = k * std::numbers::pi / 24.0;
+                    const AlphaBeta<T> v{static_cast<T>(share * 346.4 * std::cos(angle)), static_cast<T>(share * 346.4 * std::sin(angle))};
+                    const auto         out = vsi.modulate(v, {.v_dc = v_dc});
+                    const auto         legs = line(ColVec<3, T>(out.duties * v_dc));
+                    const auto         told = line(inverse_clarke_transform(out.v_sat));
+                    CHECK(mat::all_of(ColVec<2, T>(told - legs), [&](T x) { return damp::abs(x) < T{16} * eps<T>() * (v_dc + v.abs()); }));
+                    if (out.clipped) {
+                        ++cut;
+                        CHECK(out.v_sat.abs() < v.abs());
+                    } else {
+                        CHECK(out.v_sat == v);
+                    }
+                    CHECK(blanked.modulate(v, {.i_abc = {T{10}, T{-4}, T{-6}}, .v_dc = v_dc}).v_sat == out.v_sat); // the dead time's share is the switches' own
+                }
+            }
+        }
+        CHECK(cut > 300);
+
+        // Nothing applied: no bus, or a command that cannot be used
+        for (const T bus : {T{0}, T{-600}, test::runtime_nan<T>()}) {
+            CHECK(ThreePhaseVSI<T>{}.modulate({.alpha = T{100}, .beta = T{50}}, {.v_dc = bus}).v_sat == AlphaBeta<T>{});
+        }
+        const auto lost = ThreePhaseVSI<T>{}.modulate({.alpha = test::runtime_nan<T>(), .beta = T{0}}, {.v_dc = v_dc});
+        CHECK(lost.clipped);
+        CHECK(lost.v_sat == AlphaBeta<T>{});
+        static_assert(ThreePhaseVSI<T>{}.modulate({.alpha = T{100}, .beta = T{0}}, {.v_dc = T{600}}).v_sat.alpha == T{100});
+    }
+
     TEST_CASE("THIPWM stays linear up to the SVPWM limit Vdc/sqrt(3)") {
         const double Vdc = 100.0;
         const double Vpk = 0.57 * Vdc; // > Vdc/2 (SPWM limit), < Vdc/√3

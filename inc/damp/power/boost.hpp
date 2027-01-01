@@ -88,7 +88,7 @@ struct BoostMap {
     }
 };
 
-static_assert(SingleCurrentConverter<BoostMap<float>>);
+static_assert(HardSwitchingConverter<BoostMap<float>>);
 
 /**
  * @brief Models a boost converter with a resistive load, averaged over a PWM period: x = [i_L, vₒ] and u = [d].

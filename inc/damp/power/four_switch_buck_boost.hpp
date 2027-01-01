@@ -128,7 +128,7 @@ struct FourSwitchBuckBoostMap {
     }
 };
 
-static_assert(SingleCurrentConverter<FourSwitchBuckBoostMap<float>>);
+static_assert(HardSwitchingConverter<FourSwitchBuckBoostMap<float>>);
 
 /**
  * @brief Models a four-switch buck-boost converter with a resistive load, averaged over a PWM period: x = [i_L, vₒ] and u = [d₁, d₃].

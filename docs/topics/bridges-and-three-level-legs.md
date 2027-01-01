@@ -1,4 +1,4 @@
-A converter's bridge turns the voltage a law asks for into switching. Each type here holds the settings of one topology and has one call, `modulate`, which gives the duties for a timer. A half bridge, a totem pole, and three-level legs also say in `.v_sat` what voltage those duties apply. Give it to the law's `back_calculate` on every tick, and the law's integral stops where the bus does. A `BipolarHBridges` and a `ThreePhaseVSI` say beforehand what the law may ask for, with `vmax(v_dc)`.
+A converter's bridge turns the voltage a law asks for into switching. Each type here holds the settings of one topology and has one call, `modulate`, which gives the duties for a timer, and in `.v_sat` the voltage that those duties apply. Give it to the law's `back_calculate` on every tick, and the law's integral stops where the bus does.
 
 | Topology | Use | Its voltage |
 | --- | --- | --- |

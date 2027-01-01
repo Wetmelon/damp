@@ -146,6 +146,7 @@ template<size_t N, typename T>
  * const float            v0 = modulation_zero_sequence(v, v_ab, v_dc, PWMScheme::SVPWM);
  * const auto             pwm = kInverter.modulate({v[0] + v0, v[1] + v0, v[2] + v0}, {.i = i_abc, .v_dc = v_dc, .v_mid = v_mid});
  * const auto             ccrs = pwm_center_aligned_ccrs(pwm.duties, kPeak); // S1 of a, b, and c, then S2 of each
+ * const AlphaBeta<float> v_sat = clarke_transform(pwm.v_sat);               // for the current loops: v0 drops out
  * @endcode
  *
  * Compare both duties of a leg with one counter. The result is phase-disposition PWM, whose voltages

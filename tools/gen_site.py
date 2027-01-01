@@ -514,7 +514,7 @@ GROUP_NOTES = {
     "Estimation": "Estimate what you cannot measure: a plant's states, the load on it, or its attitude and position.",
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
-    "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power/` and `damp/thermal/`, which `control.hpp` leaves out.",
+    "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power_pack.hpp`, which `control.hpp` leaves out.",
     "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.

@@ -34,7 +34,9 @@ namespace damp::power {
  *
  * Every quantity keeps its sign over the whole line cycle. The current loop in front sees one plant,
  * di/dt = v/L, through both half-cycles and the crossing, so its integral is not turned round there. Its
- * reference is i_ref = G·v_ac, with G from the bus voltage's loop.
+ * reference is i_ref = G·v_ac, with G = P/V_rms² for the power P that the bus voltage's loop commands. That
+ * loop's plant is then 1/(C·V_dc·s) at every line voltage. The power pulses at twice the line's frequency and
+ * the bus with it: a notch there, as a `design::MeasurementFilter`, keeps the ripple out of the current.
  *
  * @code
  * constexpr TotemPoleMap<float> kBridge{};
@@ -47,6 +49,8 @@ namespace damp::power {
  * At the crossing the fast leg's duty goes from one rail to the other while the slow leg commutates, and a
  * mismatch of the two puts the bus across the inductor. Turn all four switches off while the sign is
  * uncertain, and take `positive` from a PLL or from a comparator with hysteresis, never from one reading.
+ * Keep the upper duty limit close to 1: until the line is above (1 − limit)·V_dc, nothing drives the current
+ * up again.
  *
  * The dead time is not corrected. Its error, V_dc times the share of the period, holds its sign for a
  * half-cycle, and the current loop takes it out.
@@ -103,6 +107,6 @@ struct TotemPoleMap {
     }
 };
 
-static_assert(SingleCurrentConverter<TotemPoleMap<float>>);
+static_assert(HardSwitchingConverter<TotemPoleMap<float>>);
 
 } // namespace damp::power
