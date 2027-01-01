@@ -28,6 +28,7 @@ examples/<domain>/<name>/
   <name>_sketch.cpp       # copy onto target
   <name>_sil.cpp          # host plant, checks, plots
   <name>_derivation.md    # plant notes (optional)
+  <name>_report.cpp       # design report of the laws deployed, checked against <name>_report.txt (optional)
 ```
 
 | Role | Used for |

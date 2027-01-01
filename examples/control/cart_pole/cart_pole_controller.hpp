@@ -13,6 +13,7 @@
  *   cart_pole_sketch.cpp      — the firmware loop: two encoders in, the force out (float deploy)
  *   cart_pole_sil.cpp         — host SIL: this model integrated under the sketch's law, checked and plotted
  *   cart_pole_derivation.md   — the model's derivation and the design's choices
+ *   cart_pole_report.cpp      — host: the law's design report, checked against cart_pole_report.txt
  *
  * Copy this header + sketch onto target; replace the encoder reads and the force write.
  * The model is evaluated only at compile time here, by design::linearize, so it costs the
