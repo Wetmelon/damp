@@ -96,6 +96,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
 - `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
 - [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on, for everything but motor control: what is covered, how a name is deprecated, and what a minor release may still change.
+- The docs have every design function on one page, [API at a glance](https://wetmelon.github.io/damp/at-a-glance.html): its call, the specs it takes, and its runtime, then the main options, the calls you make while a law runs, and the units.
 
 ### Changed
 

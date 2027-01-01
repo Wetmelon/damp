@@ -54,9 +54,12 @@ class Xml:
         self.line += 1
         return f"<name>{name}</name><id>{id_}</id><parent>{parent}</parent><loc><defLoc><shortPath>{HEADER}</shortPath><lineNumber>{self.line}</lineNumber></defLoc></loc>"
 
-    def record(self, name: str, kind: str = "", fields: tuple[str, ...] = ("a",), scope: str = "design", takes: tuple[str, ...] = (), functions: dict[str, str] = {}) -> None:
-        """A type with its fields, of an option kind when @p kind names one, a constructor from each type of @p takes, and @p functions, each of one argument."""
-        ids: dict[str, list[str]] = {"variables": [], "typedefs": [], "functions": []}
+    def record(self, name: str, kind: str = "", fields: tuple[str, ...] = ("a",), scope: str = "design", takes: tuple[str, ...] = (), functions: dict[str, str] = {}, sizes: dict[str, int] = {}) -> None:
+        """A type with its fields, of an option kind when @p kind names one, a constructor from each type of @p takes, @p functions, each of one argument, and the constants @p sizes."""
+        ids: dict[str, list[str]] = {"variables": [], "staticVariables": [], "typedefs": [], "functions": []}
+        for n, value in sizes.items():
+            ids["staticVariables"].append(f"{name}.{n}")
+            self.out.append(f"<variable>{self.head(n, f'{name}.{n}', name)}{type_xml('size_t')}<initializer>{value}</initializer></variable>")
         for f in fields:
             ids["variables"].append(f"{name}.{f}")
             self.out.append(f"<variable>{self.head(f, f'{name}.{f}', name)}<doc><brief>{text('What it is')}</brief></doc>{type_xml('detail::NamedEnds<T>' if f == 'named' else 'double')}</variable>")
@@ -497,6 +500,61 @@ class TopicTypes(unittest.TestCase):
         self.assertEqual({t.title: t.types for t in tree}, {"A": [("Specs", [("spec.Cost.html", "Cost")])], "B": [("Options", [("option.Noise.html", "Noise")]), ("Specs", [("spec.Cost.html", "Cost")])], "C": []})
 
 
+class Glance(unittest.TestCase):
+    """at-a-glance.html: a row for each design call, and the options that several topics share."""
+
+    CATS = {"design": [("A", ["one", "two", "helper"]), ("B", ["three"]), ("Empty", [])], "option": [("A", ["Noise"]), ("Limits", ["Limits"])],
+            "spec": [("A", ["Cost", "RuleA", "RuleB", "BandSpec"])], "runtime": [("A", ["Runner"])], "block": []}
+
+    def setUp(self) -> None:
+        x = library()
+        x.design("one", "StateSpace<T> sys, Cost cost, Opts... opts", "Designs one. More on it.")
+        x.design("one", "StateSpace<T> plant, double Ts, Cost cost, Opts... opts")
+        x.design("one", "BandSpec band_spec, double Ts, Opts... opts")
+        x.design("two", "StateSpace<T> plant, FixResult res", "Measures two.")
+        x.design("two", "BandSpec band_spec, FixResult res")
+        x.design("three", "StateSpace<T> plant, Rule rule, Limits given", returns="SplineResult")
+        x.design("helper", "double x", "Helps.")
+        x.record("Runner", fields=(), scope="damp")
+        self.c = x.corpus()
+        self.c.type_pages = {"Cost": "spec.Cost.html", "RuleA": "spec.RuleA.html", "RuleB": "spec.RuleB.html", "BandSpec": "spec.BandSpec.html", "Runner": "runtime.Runner.html"}
+        self.c.runs = {"one": ["Runner"]}
+        for name, value in (("CATEGORIES", self.CATS), ("GROUP_OF", {"A": "G", "B": "G"}), ("MORE", {"helper"}), ("SUBLISTS", {}), ("APART", set()), ("SPECS", {}), ("SLOT_TYPES", {("three", "rule"): ["RuleA", "RuleB"]})):
+            patch = mock.patch.object(gen_site, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.designs = {n: gen_site.Design(n, self.c) for n in self.c.design_calls}
+
+    def test_specs(self) -> None:
+        """A design's specs by argument, in any of its forms, an option it takes by position too, and none where a form does without one."""
+        self.assertEqual({n: gen_site.spec_args(d) for n, d in self.designs.items()}, {"one": {"cost": ["Cost"], "band_spec": ["BandSpec"]}, "two": {}, "three": {"rule": ["RuleA", "RuleB"], "given": ["Limits"]}, "helper": {}})
+
+    def test_designs(self) -> None:
+        """A form and its twin in one line, an argument named where its type's name does not say it, what a design without a spec does, and
+        the result's type where no runtime takes it. A helper is a link under the table, and a topic without a design is left out."""
+        toc: list[tuple[str, str]] = []
+        page = gen_site.glance_designs(self.designs, self.c, toc)
+        self.assertEqual(toc, [("a", "A"), ("b", "B")])
+        cells = [[[gen_site.plain_text(p) for p in re.findall(r"<p>(.*?)</p>", td)] or [gen_site.plain_text(td)] for td in re.findall(r"<td[^>]*>(.*?)</td>", tr)] for tr in re.findall(r"<tr>(.*?)</tr>", page) if "<td" in tr]
+        self.assertEqual(cells, [
+            [["one(sys, [Ts,] cost, opts...)", "one(band_spec, Ts, opts...)"], ["Cost", "BandSpec"], ["Runner"]],
+            [["two(plant, res)", "two(band_spec, res)"], ["Measures two."], ["FixResult"]],
+            [["three(plant, rule, given)"], ["rule: RuleA or RuleB", "given: Limits"], ["SplineResult"]],
+        ])
+        self.assertIn("More functions: helper.", gen_site.plain_text(page))
+
+    def test_options(self) -> None:
+        """A limit whoever takes it, and another option where designs of several topics do, in the topics' order, not one a design takes by position alone."""
+        row = lambda takers: [[gen_site.plain_text(td) for td in re.findall(r"<td[^>]*>(.*?)</td>", tr)] for tr in re.findall(r"<tr>(.*?)</tr>", gen_site.glance_options(takers, self.c)) if "<td" in tr]  # noqa: E731
+        self.assertEqual(row({"Noise": {"three": "", "one": ""}, "Limits": {"two": ""}}), [["Noise", "one, three"], ["Limits", "two"]])
+        self.assertEqual(row({"Noise": {"two": "", "one": "", "three": "noise"}, "Limits": {"three": "given"}}), [])
+
+    def test_sample(self) -> None:
+        """A sample is compiled where checks/llms_sample.cpp holds its code, however it is commented and broken into lines."""
+        self.assertTrue(gen_site.compiled("static constinit // the law\n    Law<kLqi, float> lqi;"))
+        self.assertFalse(gen_site.compiled("static constinit Law<kOther, float> lqi;"))
+
+
 class DocLinks(unittest.TestCase):
     def test_own_site(self) -> None:
         """A doc's link to the published site is the page beside it, in a local build and offline too."""
@@ -704,8 +762,9 @@ class BuiltFrom(unittest.TestCase):
         self.assertIn('href="runtime.Runner.html"', index)
 
     def test_runtime_of_a_result(self) -> None:
-        """A runtime runs the results its constructors take, but one of another size."""
+        """A runtime runs the results its constructors take, but one of another size, also a size the class fixes by name."""
         x = library()
+        x.record("Fixed", fields=(), scope="damp", takes=("design::FixResult<NDX, NY>",), sizes={"NDX": 6})
         x.record("Runner", fields=(), scope="damp", takes=("design::FixResult<3, T>",))
         x.design("three", "Cost cost", returns="FixResult<3, T>")
         x.design("four", "Cost cost", returns="FixResult<4, T>")
@@ -714,6 +773,7 @@ class BuiltFrom(unittest.TestCase):
         c = x.corpus()
         takes = gen_site.built_from(c.records["Runner"][0], c)
         self.assertEqual(takes, [("FixResult", ["3", "T"])])
+        self.assertEqual(gen_site.built_from(c.records["Fixed"][0], c), [("FixResult", ["6", "NY"])])
         rec = {"other": c.records["SplineResult"][0]}
         self.assertEqual([n for n in ("three", "four", "any", "other") if gen_site.builds(takes, c.functions(n)[0], rec.get(n, c.records["FixResult"][0]))], ["three", "any"])
 

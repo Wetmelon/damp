@@ -116,6 +116,7 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 - [Examples](../examples/README.md): folders to copy, each with a deploy header, a sketch, and a simulation that runs the same law.
 - [Configuration](configuration.md): the profile header, ETL instead of the standard library, and the math backends, your own included.
 - [MATLAB® names](https://wetmelon.github.io/damp/matlab.html): the `matlab::` aliases by group, with what each returns.
+- [API at a glance](https://wetmelon.github.io/damp/at-a-glance.html): every design function with its specs and its runtime, the main options, and the calls you make while a law runs, on one page.
 - [REFERENCE.md](../REFERENCE.md): every public name, and [design_calls.md](design_calls.md): the options each design takes.
 - [Known limitations](known_limitations.md) and [known issues](known_issues.md), compiler bugs included.
 - [API stability](stability.md): what a version number promises, from 1.0 on.

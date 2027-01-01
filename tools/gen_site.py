@@ -17,6 +17,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/llms.txt               docs/site/llms.md: how to write Damp code, and a line on each page (llmstxt.org)
     docs/site/build/llms-full.txt          the docs, and what a call needs of every design, option, and spec, in one file
     docs/site/build/options.html           every option type, by category
+    docs/site/build/at-a-glance.html       every design call, its specs, and its runtime, from docs/site/at_a_glance.md
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
     docs/site/build/option.<Type>.html     one per option type those designs take
@@ -391,6 +392,8 @@ SLOT_TYPES = {
     ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
     ("per_channel", "parts"): ["Through"],
 }
+# The runtimes that take a design's result as a template argument, which names no result for built_from to read, by design.
+PLAYERS = {"trajectory": "Trajectory", "cartesian_move": "Trajectory", "topp": "Trajectory"}
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
@@ -1588,6 +1591,12 @@ def to_markdown(body: str) -> str:
     return re.sub(r"\n[ \t]*(?:\n[ \t]*)+", "\n\n", t).strip() + "\n"
 
 
+def compiled(sample: str) -> bool:
+    """Whether checks/llms_sample.cpp, which `make` compiles, holds @p sample, its comments and its line breaks aside: clang-format wraps the check's copy its own way."""
+    words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731
+    return words(sample) in words((ROOT / "checks" / "llms_sample.cpp").read_text(encoding="utf-8"))
+
+
 def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], designs: dict[str, Design], c: Corpus) -> None:
     """Every page as Markdown, llms.txt from docs/site/llms.md, and llms-full.txt, which leaves the runtimes' functions and the methods
     to their pages. @p bodies gives each file's title and body."""
@@ -1612,14 +1621,13 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
-    words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
-    if words(re.search(r"```cpp\n.*?namespace damp;\n(.*?)```", head, re.S).group(1)) not in words((ROOT / "checks" / "llms_sample.cpp").read_text(encoding="utf-8")):
+    if not compiled(re.search(r"```cpp\n.*?namespace damp;\n(.*?)```", head, re.S).group(1)):
         warn("the sample in docs/site/llms.md is not the one checks/llms_sample.cpp compiles")
     parts = {
         "version": readme()["version"], "github": GITHUB, "site": SITE_URL, "tokens": f"{round(len(pages) / 4, -4):,.0f}",
         "docs": "\n".join(line(page, title, summary(page)) for title, _, page in DOCS[:START_DOCS]),
         "topics": "\n".join(topics).strip(),
-        "optional": "\n".join([line(SECTION_HOME[k], SECTION_TITLES[k], INDEX_LEDES[k]) for k in ("option", "spec")] + [line(page, title, "") for title, _, page in DOCS[START_DOCS:]]),
+        "optional": "\n".join([line(GLANCE[2], GLANCE[0], summary(GLANCE[2]))] + [line(SECTION_HOME[k], SECTION_TITLES[k], INDEX_LEDES[k]) for k in ("option", "spec")] + [line(page, title, "") for title, _, page in DOCS[START_DOCS:]]),
     }
     index = re.sub(r"\{(" + "|".join(parts) + r")\}", lambda m: parts[m.group(1)], head)
     (BUILD / "llms.txt").write_text(index, encoding="utf-8", newline="\n")
@@ -1903,7 +1911,7 @@ def nav_html(current: str, tree: list[Topic]) -> str:
             is_open = " open" if any(inside for _, inside in shown) else ""
             is_open = " open" if is_open or group_file(group) == current else ""
             out.append(f'<details class="cat grp" name="group"{is_open}><summary>{link(group_file(group), group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
-    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
+    lists = [GLANCE] + [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
 
@@ -2600,13 +2608,14 @@ def built_from(rec: ET.Element, c: Corpus) -> list[tuple[str, list[str]]]:
     (KalmanResult, a class's own Result) as the result it names."""
     aliases = {t.findtext("name"): type_text(t.find("type")) for t in c.members(rec, "typedefs") + [t for t in c.root.iter("typedef") if c.scope(t) == "damp::design"]}
     guides = [c.by_id[i] for i in (rec.findtext("deductionGuides") or "").split() if i in c.by_id]
+    sizes = {v.findtext("name"): v.findtext("initializer") or "" for v in c.members(rec, "staticVariables")}  # a size the class fixes by name: ESKFOrientationFilter's NDX, 6
     out = []
     for p in (p for x in c.records[rec.findtext("name") or ""] for e in guides + constructors(x, c) for p in e.findall("params/param")):
         m = RESULT.search(type_text(p.find("type")))
         if m and m.group(1) in aliases:
             m = RESULT.search(aliases[m.group(1)])
         if m:
-            out.append((m.group(1), [a.strip() for a in (m.group(2) or "").split(",")]))
+            out.append((m.group(1), [n if (n := sizes.get(a.strip(), "")).isdigit() else a.strip() for a in (m.group(2) or "").split(",")]))
     return out
 
 
@@ -3109,6 +3118,7 @@ FULL_LISTS = [
     ("Reference index", "idx", "REFERENCE_INDEX.md", "reference-index.html", 'Every public name of the library, from A to Z. The <a href="reference.html">reference</a> has the same names by domain.'),
 ]
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
+GLANCE = ("API at a glance", "docs/site/at_a_glance.md", "at-a-glance.html")  # glance_page: the text by hand, its tables from the headers
 START_DOCS = 5  # the sidebar's Start here; the rest are its Releases
 
 
@@ -3269,7 +3279,7 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     return "\n".join(body), toc
 
 
-INDEX_LINKS = '<p>Every public name is in the <a href="reference.html">reference</a>, by domain, and in the <a href="reference-index.html">reference index</a>, from A to Z. The designs\' arguments are under <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>'
+INDEX_LINKS = '<p>Every design call, with its specs and its runtime, is on one page, the <a href="at-a-glance.html">API at a glance</a>. Every public name is in the <a href="reference.html">reference</a>, by domain, and in the <a href="reference-index.html">reference index</a>, from A to Z. The designs\' arguments are under <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>'
 
 
 def counted(cat: str) -> str:
@@ -3512,6 +3522,80 @@ def types_index(kind: str, recs: list[tuple[str, ET.Element]], c: Corpus, takers
     return "\n".join(body), toc
 
 
+def spec_args(d: Design) -> dict[str, list[str]]:
+    """The arguments of @p d that are a spec, each with the types it takes: a cost, a rule, a noise, or a model of a type of its own. None
+    for a design with a form that takes no spec, such as loop_margins, whose plant may be an FOPDT."""
+    types = {n for kind in ("option", "spec") for _, ns in CATEGORIES[kind] for n in ns}
+    slots, out = slot_types(d), {}
+    for f, args in zip(d.fs, d.args):
+        its = {a: ts for a, p in zip(args, f.findall("params/param")) if not is_pack(p) and a != "Ts" for ts in [slots.get(a) or [bare_type(p)]] if types.issuperset(ts)}
+        if not its:
+            return {}
+        out |= its
+    return out
+
+
+def glance_designs(designs: dict[str, Design], c: Corpus, toc: list[tuple[str, str]]) -> str:
+    """Every design call by topic, a row each: its forms, the specs it takes, or what it does where it takes none, and the runtimes of its
+    result, or the result's type where no runtime takes it. A topic's other functions are a line of links under its table."""
+    link = lambda n, text, title="", at="": f'<a href="{page_file("design", n)}{at}"' + (f' title="{esc(title)}"' if title else "") + f">{esc(text)}</a>"  # noqa: E731
+
+    def row(d: Design) -> list[str]:
+        about = lede_sentence(d)
+        forms = [i for i in range(len(d.fs)) if i not in d.twin]
+        calls = [f"<p><code>{link(d.name, d.name, plain_text(about), f'#{d.anchor(i)}' if len(forms) > 1 else '')}{esc(d.call(i, '').removeprefix(d.name))}</code></p>" for i in forms]
+        specs = spec_args(d)
+        named = {a for a, ts in specs.items() if len(specs) > 1 and [snake(t) for t in ts] != [a]}  # parallel, a Parallel, says so itself
+        takes = "".join(f"<p>{f'<code>{esc(a)}</code>: ' if a in named else ''}{either([type_link(t, c) for t in ts])}</p>" for a, ts in specs.items())
+        results = dict.fromkeys(r.findtext("name") or "" for f in d.fs if (r := d.result(f)) is not None)
+        gives = [type_link(n, c) for n in c.runs.get(d.name, [])] or [f'<a href="{page_file("design", d.name)}#returns"><code>{esc(n)}</code></a>' for n in results]
+        said = d.fs[0].find("doc/returns/returns")
+        return ["".join(calls), takes or about, either(gives) if gives else stopped(split_first_sentence(inlines(said, c))[0]) if said is not None else ""]
+
+    out = ""
+    for cat, names in CATEGORIES["design"]:
+        main = [n for n in names if n not in MORE | APART]
+        others = [(h, [n for n in names if n in ns]) for h, ns in [*SUBLISTS.items(), ("More functions" if main else "Functions", MORE)]]
+        if not names:
+            continue
+        toc.append((slug(cat), cat))
+        out += f'<h3 id="{slug(cat)}" class="grp"><a href="{topic_file(cat)}">{esc(cat)}</a></h3>'
+        out += table(["Call", "Spec, or what it does", "Runtime, or result"], [row(designs[n]) for n in main], "calls") if main else ""
+        out += "".join(f'<p class="note">{h}: {", ".join(f"<code>{link(n, n, plain_text(lede_sentence(designs[n])))}</code>" for n in ns)}.</p>' for h, ns in others if ns)
+    return out
+
+
+def glance_options(takers: Takers, c: Corpus) -> str:
+    """The limits, and the options that designs of several topics take, a row for each set of designs that takes them. The rest are on their topic's page."""
+    topic_of = {n: cat for cat, names in CATEGORIES["design"] for n in names}
+    rows = []
+    for cat, names in CATEGORIES["option"]:
+        sets: dict[tuple[str, ...], list[str]] = {}
+        for n in names:
+            by = tuple(d for d in topic_of if takers.get(n, {}).get(d) == "" and d not in MORE)
+            if by and (cat == "Limits" or len({topic_of[d] for d in by}) > 1):
+                sets.setdefault(by, []).append(n)
+        rows += [["".join(f'<p><a href="{page_file("option", n)}" title="{esc(plain_text(brief(record_named(n, c), c)))}"><code>{esc(n)}</code></a></p>' for n in ns),
+                  ", ".join(f'<a href="{page_file("design", d)}"><code>{d}</code></a>' for d in by)] for by, ns in sets.items()]
+    return table(["Option", "Taken by"], rows, "cat")
+
+
+def glance_page(designs: dict[str, Design], takers: Takers, c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """at-a-glance.html: docs/site/at_a_glance.md, with the tables that the headers give in place of its {designs} and {options}."""
+    src = GLANCE[1]
+    if (sample := re.search(r"```cpp\n(.*?)```", (ROOT / src).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)) is None or not compiled(sample.group(1)):
+        warn(f"the sample in {src} is not in checks/llms_sample.cpp, which compiles it")
+    title, body, heads = doc_page(src)
+    first, rest = re.match(r"<p>(.*?)</p>\n?(.*)", body, re.S).groups()
+    topics: list[tuple[str, str]] = []
+    for name, html_ in (("designs", glance_designs(designs, c, topics)), ("options", glance_options(takers, c))):
+        if rest.count(f"<p>{{{name}}}</p>") != 1:
+            sys.exit(f"gen_site: {src} needs one paragraph {{{name}}}, where its table goes")
+        rest = rest.replace(f"<p>{{{name}}}</p>", html_)
+    toc = [e for h in heads for e in ([h, *topics] if h[0] == "design-functions" else [h])]
+    return f'<h1 class="title">{esc(title)}</h1><p class="lede">{first}</p>{rest}', toc
+
+
 def spec_types(c: Corpus, options: set[str], option_kinds: set[str], labels: dict[str, str]) -> list[tuple[str, ET.Element]]:
     """The spec types, each with its kind ("" for none): the types of a kind no design takes as an option (LQRCost, SIMC),
     and the record a design call's positional argument names, not an option (InnovationDOBSpec, Parallel, FOPDT)."""
@@ -3598,8 +3682,11 @@ def main() -> int:
     TYPE_PAGES.update({n: row for n, row in (c.rows | c.bare_rows).items() if n not in TYPE_PAGES})
     # The runtimes each design's result builds.
     takes = {n: built_from(c.records[n][0], c) for n in runtimes}
+    placed = [n for _, ns in CATEGORIES["runtime"] for n in ns]
     for n, d in designs.items():
-        c.runs[n] = [m for m in runtimes if any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
+        own = in_topic("runtime", where[page_file("design", n)])
+        runs = [m for m in placed if PLAYERS.get(n) == m or any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
+        c.runs[n] = sorted(runs, key=lambda m: m not in own)  # its own topic's first, each in CATEGORIES' order
     check_runs(designs, c)
     c.spec_runtimes = runtimes_taking({r.findtext("name") or "" for _, r in spec_recs}, runtimes, c) | options_of_runtimes(lists, labels, c)
     takers = takers_of(designs, lists, labels)
@@ -3657,6 +3744,9 @@ def main() -> int:
         if page in [p for _, _, p in DOCS[:START_DOCS]]:
             headings += [(page, title, "Docs")] + [(f"{page}#{id_}", plain_text(text), title) for id_, text in re.findall(r'<h[23] id="([^"]+)">(.*?)</h', body)]
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
+    glance = glance_page(designs, takers, c)
+    headings += [(GLANCE[2], GLANCE[0], "Full list")] + [(f"{GLANCE[2]}#{id_}", plain_text(text), GLANCE[0]) for id_, text in re.findall(r'<h2 id="([^"]+)">(.*?)</h', glance[0])]
+    write(GLANCE[2], GLANCE[0], '<a href="index.html">Home</a>', glance, "full")
     for file, title, page in full_lists(c):
         write(file, title, '<a href="index.html">Home</a>', page, "full")
     write(MATLAB_PAGE, "MATLAB® names", '<a href="index.html">Home</a>', matlab_page(c), "full")
