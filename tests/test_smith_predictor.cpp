@@ -6,7 +6,7 @@
 /**
  * @file test_smith_predictor.cpp
  * @brief Smith predictor: design, L=0 equivalence to PID, dead-time closed loop,
- *        a fraction of a sample of delay, custom SisoLaw primary, handover
+ *        a fraction of a sample of delay, custom SISOLaw primary, handover
  */
 
 #include <cmath>
@@ -83,11 +83,6 @@ struct FopdtPlant {
 
 /// Minimal custom primary to prove Primary is not PID-only: a proportional law on the SISO contract
 struct ProportionalPrimary {
-    /// Its limits: the command's
-    struct Limits {
-        Bounds<1, double> actuator{};
-    };
-
     double            k{1.0};
     Bounds<1, double> lim{};
     double            u_cmd{0.0};
@@ -101,19 +96,22 @@ struct ProportionalPrimary {
 
     constexpr void track(double u, double /*r*/, double /*y*/) { u_cmd = u; }
 
-    [[nodiscard]] constexpr Limits limits() const { return {lim}; }
+    /// Its limits, the command's, as a design's option
+    [[nodiscard]] constexpr design::ActuatorLimits<> actuator_limits() const { return {.lower = lim.lower(0), .upper = lim.upper(0)}; }
 
-    [[nodiscard]] constexpr bool set_limits(const Limits& l) {
-        if (!l.actuator.valid()) {
+    [[nodiscard]] constexpr bool set_limits(const design::ActuatorLimits<>& l) {
+        const Bounds<1, double> box{.lower = {l.lower[0]}, .upper = {l.upper[0]}};
+        if (!box.valid()) {
             return false;
         }
-        lim = l.actuator;
+        lim = box;
         return true;
     }
 
     [[nodiscard]] constexpr double last_command() const { return u_cmd; }
 
     [[nodiscard]] constexpr bool valid() const { return true; }
+
 
     constexpr void reset() { u_cmd = 0.0; }
 };
@@ -168,10 +166,52 @@ double max_command_gap(const Primary& c, double K, double tau, double L, double 
     return gap;
 }
 
-static_assert(SisoLaw<ProportionalPrimary, double>);
-static_assert(SisoLaw<SmithPredictor<8, double>, double>);
-static_assert(SisoLaw<SmithPredictor<8, float, PIController<float>>, float>);
-static_assert(SisoLaw<SmithPredictor<8, double, ProportionalPrimary>, double>);
+static_assert(SISOLaw<ProportionalPrimary, double>);
+static_assert(SISOLaw<SmithPredictor<8, double>, double>);
+static_assert(SISOLaw<SmithPredictor<8, float, PIController<float>>, float>);
+static_assert(SISOLaw<SmithPredictor<8, double, ProportionalPrimary>, double>);
+
+/// A P primary, which has no integral to preload, with a Handover and without; the first about a point, u_op = 3 and y_op = 0.5, too
+constexpr double                         kFade = 1.0; // [s]
+constexpr double                         kFadeTs = 0.05;
+constexpr design::FOPDT                  kFadeModel{.K = 1.0, .tau = 1.0};
+constexpr design::InputDelay<16, double> kFadeDelay{0.5};
+constexpr design::Parallel               kP{.Kp = 2.0};
+constexpr auto                           kFaded = design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{.fade_time = kFade});
+constexpr auto                           kUnfaded = design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP);
+constexpr auto                           kFadedAbout = design::smith_predictor(
+    kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{.fade_time = kFade}, design::OperatingPoint{.x = {}, .u = {3.0}, .y = {0.5}}
+);
+static_assert(kFaded && kUnfaded && kFadedAbout);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kUnfaded)>, design::SmithPredictorResult<double, 16>>); // without one it is the type it was
+static_assert(sizeof(Law<kFaded, float>) > sizeof(Law<kUnfaded, float>));                                         // the mismatch and its flag
+static_assert(design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, design::SIMC{.tau_c = 0.5}, design::Handover{.fade_time = kFade}));
+static_assert(design::smith_predictor(kFadeModel, kFadeTs, kFadeDelay, kP, design::Handover{}).status == design::DesignStatus::invalid_parameter);
+
+/// @p smith, whose primary is kP about @p u_op, tracks an input at a fixed (r, y): its next command is that input, and what the
+/// command holds beyond the primary's own on the prediction then decays by exp(−Ts/fade_time) a tick
+template<typename T, typename Smith>
+void check_smith_fade(Smith smith, T u_op) {
+    const T r{1};
+    const T y = static_cast<T>(0.25);
+    const T tracked{4};
+    for (int k = 0; k < 40; ++k) {
+        smith.track(tracked, r, y);
+    }
+    const T decay = static_cast<T>(std::exp(-kFadeTs / kFade));
+    T       e{0};
+    for (int k = 0; k < 200; ++k) {
+        const T own = u_op + (static_cast<T>(kP.Kp) * (r - (y + (smith.model_output() - smith.delayed_model_output()))));
+        const T u = smith.step(r, y);
+        e = (k == 0) ? tracked - own : e * decay;
+        CHECK(within_ulps(u, own + e, T{64}, damp::abs(own) + damp::abs(e) + T{4}));
+        if (k == 0) {
+            CHECK(within_ulps(u, tracked, T{16}, tracked + damp::abs(own)));
+            CHECK(damp::abs(e) > static_cast<T>(0.1)); // there is something to fade
+        }
+    }
+    CHECK(damp::abs(e) < static_cast<T>(1e-3));
+}
 
 } // namespace
 
@@ -199,16 +239,28 @@ TEST_SUITE("Smith Predictor") {
         CHECK(sp.pid.gains.Kp > 0.0);
         CHECK(sp.pid.gains.Ki > 0.0); // PI from SIMC
 
-        // SIMC on delay-free plant: Kp = tau / (K * tau_c). The packed PIDResult carries the
+        // SIMC on the delay-free plant, the hold's half period its dead time: Kp = tau / (K (tau_c + Ts/2)). The packed PIDResult carries the
         // continuous gains and Ts (the discrete Ki·Ts is the runtime's).
         const auto cont = design::pid(design::FOPDT{.K = K, .L = 0.0, .tau = tau}, Ts, design::SIMC{.tau_c = tau_c}).gains;
         CHECK(sp.pid.gains.Kp == doctest::Approx(cont.Kp));
         CHECK(sp.pid.gains.Ki == doctest::Approx(cont.Ki));
-        CHECK(sp.pid.gains.Kp == doctest::Approx(tau / (K * tau_c)));
+        CHECK(sp.pid.gains.Kp == doctest::Approx(tau / (K * (tau_c + (0.5 * Ts)))));
 
         // Without a rule: SIMC's PI with τ_c = τ, as the old τ_c ≤ 0 default.
         constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L});
-        CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * tau)));
+        CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * (tau + (0.5 * Ts)))));
+
+        // SIMC with τ_c left out: the plant's dead time, the delay and the hold's half period, as design::pid takes it.
+        constexpr auto left_out = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{});
+        constexpr auto given = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{.tau_c = L + (0.5 * Ts)});
+        static_assert(left_out.success && left_out.pid.gains.Kp == given.pid.gains.Kp && left_out.pid.gains.Ki == given.pid.gains.Ki);
+
+        // It holds with a real delay half again the modeled one; the fastest loop the period allows does not at a tenth more.
+        const auto with_margin = [&](design::SIMC<double> rule, double extra) {
+            return design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, rule, design::Require{.delay_margin = extra});
+        };
+        CHECK(with_margin(design::SIMC{}, 0.5 * L).success);
+        CHECK(with_margin(design::SIMC{.tau_c = 0.5 * Ts}, 0.1 * L).status == design::DesignStatus::margins_not_met);
     }
 
     TEST_CASE("the design refuses a non-physical plant, a dead time in the model, and a delay past N·Ts") {
@@ -242,7 +294,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(sp.pid.limits.actuator.upper(0) == 1.0);
         CHECK(sp.delay_samples == 10);
         SmithPredictor smith{sp};
-        CHECK(smith.limits().actuator.upper(0) == 1.0); // the primary's limits are the predictor's
+        CHECK(smith.actuator_limits().upper[0] == 1.0); // the primary's limits are the predictor's
         CHECK(smith.step(10.0, 0.0) == 1.0);
     }
 
@@ -421,7 +473,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(gap_p < 1e-12);
     }
 
-    TEST_CASE("custom SisoLaw primary (not PID-family)") {
+    TEST_CASE("custom SISOLaw primary (not PID-family)") {
         constexpr double K = 1.0;
         constexpr double tau = 2.0;
         constexpr double Ts = 0.05;
@@ -454,7 +506,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(max_diff < 1e-12);
         CHECK(smith.primary().k == doctest::Approx(1.5));
         //! The limits are the primary's.
-        REQUIRE(smith.set_limits(ProportionalPrimary::Limits{{.lower = -0.1, .upper = 0.1}}));
+        REQUIRE(smith.set_limits(design::ActuatorLimits{.lower = -0.1, .upper = 0.1}));
         CHECK(smith.primary().lim.upper(0) == 0.1);
         CHECK(smith.step(10.0, 0.0) == 0.1);
     }
@@ -600,6 +652,21 @@ TEST_SUITE("Smith Predictor") {
         CHECK(smith.step(1.0, y) == doctest::Approx(u_op).epsilon(1e-12));
     }
 
+    TEST_CASE_TEMPLATE("with a Handover a primary with no integral starts from the input tracked and fades to its own command", T, float, double) {
+        SUBCASE("its Law") {
+            check_smith_fade<T>(Law<kFaded, T>{}, T{0});
+        }
+        SUBCASE("its ::Tunable") {
+            check_smith_fade<T>(typename Law<kFaded, T>::Tunable{}, T{0});
+        }
+        SUBCASE("the runtime its result deduces") {
+            check_smith_fade<T>(SmithPredictor{kFaded.as<T>()}, T{0});
+        }
+        SUBCASE("about an operating point") {
+            check_smith_fade<T>(Law<kFadedAbout, T>{}, T{3});
+        }
+    }
+
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
         static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>::Tunable law;
@@ -689,7 +756,7 @@ TEST_SUITE("Smith Law") {
         CHECK((delayed->C * xa)(0, 0) == doctest::Approx(0.3).epsilon(0.02)); // the loop holds the reference
         //! Its limits, the primary's, are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kLate, float>> && !HoldsLimits<Law<kLate, float>>);
-        CHECK(law.limits().actuator.upper(0) == 2.0f);
+        CHECK(law.actuator_limits().upper[0] == 2.0f);
         CHECK(law.step(10.0f, 0.0f) == 2.0f);
         // law = Law<kLate, float>::Dense{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense: the commands in flight, both models and the PI's integral.

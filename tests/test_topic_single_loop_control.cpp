@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Classical SISO": tools/gen_site.py shows the lines
+// The example on the site's page of the topic "Single-loop control": tools/gen_site.py shows the lines
 // between the markers, and the checks after them hold what its comments say.
 
 #include <algorithm>
@@ -33,11 +33,14 @@ struct StepLog {
 // The law, made at start-up from the log. The fit gives K, L, and τ, and the point the test started
 // from: 20 % and the temperature the oven rested at. Designed about that point, the PI reads the
 // temperature and returns the power as they are, absolute, and at the point it commands 20 %.
-// SIMC's τc = L is its tight setting, and the power is clamped to 0–100 %. A fit that failed has
+// SIMC{} is the rule's tight setting, τc = L, and the power is clamped to 0–100 %. A fit that failed has
 // K = 0, which the design refuses: the law is then not valid(), and returns 0, the heater off.
 PIController<float, Holds::point> oven_law(const StepLog& log) { // a PI about the step test's point
     const auto fit = design::fit_fopdt(log.t, log.u, log.y);
-    return design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}}, fit.point);
+    return design::pid(
+        fit.model, kTs, design::SIMC{}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}},
+        fit.point
+    );
 }
 
 // Each tick: the temperature in, the power out, inside 0–100 %. Asked for 70 °C from 32 °C, the
@@ -115,7 +118,7 @@ Run run(PIController<float, Holds::point>& law) {
 
 } // namespace
 
-TEST_CASE("Topic example: classical SISO") {
+TEST_CASE("Topic example: single-loop control") {
     const StepLog log = step_test(20.0, 35.0);
     const auto    fit = design::fit_fopdt(log.t, log.u, log.y);
     REQUIRE(fit.success);
@@ -142,7 +145,7 @@ TEST_CASE("Topic example: classical SISO") {
     CHECK(held.last == doctest::Approx(70.0).epsilon(1e-4));
 
     // The same PI without its limits, clamped after it where it cannot see the clamp: it winds up.
-    PIController unclamped{design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, fit.point)};
+    PIController unclamped{design::pid(fit.model, kTs, design::SIMC{}, fit.point)};
     const Run    wound = run(unclamped);
     CHECK(wound.flat_out > 3 * held.flat_out);
     CHECK(wound.peak > 76.0); // 7 °C over

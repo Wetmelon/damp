@@ -7,15 +7,17 @@
 
 /**
  * @file pid.hpp
- * @brief The PID runtime, PIDController, and what it is built from: design::PIDGains,
- *        design::PIDLimits and design::PIDResult (designed by design::pid, design/pid_design.hpp)
+ * @brief Runs a PID, PIDController, and defines what it is built from: design::PIDGains and
+ *        design::PIDResult (designed by design::pid, design/pid_design.hpp).
  */
 
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
 #include "damp/controllers/detail/handover_fade.hpp"
-#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -36,8 +38,7 @@ namespace detail {
 
 /** @brief Which of the PID's optional members an Off stands in for (Off, maybe). */
 enum class PidSlot : uint8_t {
-    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
-    pid_integral_box,      ///< PIDIntegral's limits less u_op (a design about no point, or limits that are the type's)
+    pid_integral_limit,    ///< PIDIntegral's limits (a design without IntegralLimits, or limits that are the type's)
     pid_tracking,          ///< PIDGainSet's tracking time (a structure without one: T_t = 0)
     pid_derivative_weight, ///< PIDGainSet's c (a structure that fixes it at 1 or 0)
     pid_filter,            ///< PIDGainSet's derivative filter (a structure without one: T_f = 0)
@@ -47,8 +48,8 @@ enum class PidSlot : uint8_t {
     pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
     pid_integral,          ///< PIDController's integral term (a P or a PD)
     pid_derivative,        ///< PIDController's derivative term (a P or a PI)
+    pid_last_reference,    ///< PIDDerivative's last reference (a structure that fixes c at 1 or 0)
     pid_period,            ///< PIDController's last period (no back-calculation to charge it)
-    pid_point,             ///< PIDGainSet's operating point (a design about none)
     pid_fade,              ///< PIDGainSet's handover fade (a design without a Handover)
     pid_fade_decay,        ///< HandoverFade's own factor (the PID's is in its gain set)
     pid_handover,          ///< PIDController's handover mismatch (a design without a Handover)
@@ -169,7 +170,6 @@ template<typename T>
 enum class PIDIntegralParts : uint8_t {
     none = 0,         ///< I alone, unbounded
     limits = 1U << 0, ///< Limits I is clamped into: members, or the constants of the type a `constexpr` design's Law reads
-    point = 1U << 1,  ///< An operating point: the members hold the limits absolute, and the box I is clamped into less u_op
 };
 
 /** @brief PIDIntegralParts is a set of parts (detail/parts.hpp). */
@@ -181,59 +181,28 @@ inline constexpr bool is_parts<PIDIntegralParts> = true;
  *        with @p Fixed the constants of the type a `constexpr` design's Law reads) and I
  *        (absent on a P or a PD)
  *
- * About an operating point (PIDIntegralParts::point) the members hold the limits absolute, as `limits()`
- * reads them, and the box I is clamped into, those less u_op, formed from them where the limit or the
- * point is set (hold): neither is formed from the other twice, so a point moved again and again leaves
- * the limits as set.
+ * I is a term of the command beside u_op, so its limits are its own share of u, about a point or not.
  */
 template<typename T, PIDIntegralParts Parts = PIDIntegralParts::limits, typename Fixed = void>
 struct PIDIntegral {
-    static constexpr bool kLimited = has(Parts, PIDIntegralParts::limits);         ///< I is clamped into limits
-    static constexpr bool kAbout = has(Parts, PIDIntegralParts::point);            ///< The law works about an operating point
-    static constexpr bool kHeld = kLimited && damp::is_same_v<Fixed, void>;        ///< The limits are members
-    using Limits = maybe<kHeld, Bounds<1, T>, PidSlot::pid_integral_limit>;        ///< The limits on I, where held as members
-    using Box = maybe<(kHeld && kAbout), Bounds<1, T>, PidSlot::pid_integral_box>; ///< The limits less u_op, where held about a point
+    static constexpr bool kLimited = has(Parts, PIDIntegralParts::limits);  ///< I is clamped into limits
+    static constexpr bool kHeld = kLimited && damp::is_same_v<Fixed, void>; ///< The limits are members
+    using Limits = maybe<kHeld, Bounds<1, T>, PidSlot::pid_integral_limit>; ///< The limits on I, where held as members
 
-    [[no_unique_address]] Limits lim{};       ///< The limits (u's units), absolute: none where the structure leaves them out or they are the type's
-    [[no_unique_address]] Box    about{};     ///< lim less u_op, the box I is clamped into on a law about an operating point
+    [[no_unique_address]] Limits lim{};       ///< The limits (u's units): none where the structure leaves them out or they are the type's
     T                            value{T{0}}; ///< The integral term I (u's units)
     T                            base{T{0}};  ///< I before the last tick added to it: what a clamp holds it back toward when T_t = 0 (the step is value − base)
 
     /** @brief @p v clamped into the limits on I, where held. */
     [[nodiscard]] constexpr T clamp(T v) const {
         if constexpr (kLimited) {
-            return box().saturate(v);
+            return limits().saturate(v);
         } else {
             return v;
         }
     }
 
-    /** @brief The box the I term is clamped into: the limits less u_op on a law about an operating point, unbounded where none is held. */
-    [[nodiscard]] constexpr Bounds<1, T> box() const {
-        if constexpr (!kLimited) {
-            return Bounds<1, T>{};
-        } else if constexpr (kHeld && kAbout) {
-            return about;
-        } else if constexpr (kHeld) {
-            return lim;
-        } else {
-            return Fixed::integral_about;
-        }
-    }
-
-    /** @brief Holds the absolute limits @p l, and about an operating point the box less @p u_op that I is clamped into. */
-    constexpr void hold(const Bounds<1, T>& l, T u_op)
-        requires kHeld
-    {
-        lim = l;
-        if constexpr (kAbout) {
-            about = bounds_less(l, ColVec<1, T>{u_op});
-        } else {
-            static_cast<void>(u_op);
-        }
-    }
-
-    /** @brief The limits on I, absolute: the members, or the type's constants. */
+    /** @brief The limits on I: the members, or the type's constants, unbounded where none is held. */
     [[nodiscard]] constexpr Bounds<1, T> limits() const {
         if constexpr (!kLimited) {
             return Bounds<1, T>{};
@@ -246,11 +215,13 @@ struct PIDIntegral {
 };
 
 /** @brief A PIDController's derivative memory (absent on a P or a PI). */
-template<typename T>
+template<typename T, typename LastReference = T>
 struct PIDDerivative {
     T    prev_x{T{0}}; ///< Previous c·r − y
     T    value{T{0}};  ///< The filtered derivative term D
     bool first{true};  ///< The next tick seeds prev_x (no derivative kick)
+
+    [[no_unique_address]] LastReference prev_r{}; ///< Previous r, which a new c moves prev_x by: none where c is fixed
 };
 
 /** @brief A setpoint weight as a PID law's structure holds it: a member, or fixed by the design at an exact 1 or 0. */
@@ -270,8 +241,8 @@ enum class PIDWeight : uint8_t {
  * set_gains refuses a gain that would need it (false, nothing changed), as a matrix family's Law
  * refuses a nonzero where its design has an exact 0. The integral and the derivative themselves
  * are the mode's (PIDMode). Each flag is one term's or one limit's, read from the design result:
- * a limit the design leaves out (an ActuatorLimits, ActuatorRateLimits, or AntiWindup::limits that bounds
- * nothing, or none) is no code and no RAM too, and set_limits refuses to add it.
+ * a limit the design leaves out (an ActuatorLimits, ActuatorRateLimits, or IntegralLimits that bounds
+ * nothing, or none) is no code and no RAM too, and set_limits of it does not compile.
  */
 struct PIDStructure {
     bool      proportional{true};   ///< The P term, K_p·(b·r − y): left out at K_p = 0
@@ -279,9 +250,8 @@ struct PIDStructure {
     PIDWeight c{PIDWeight::held};   ///< The D term's setpoint weight c (a PD or a PID)
     bool      filter{true};         ///< The derivative filter's pole T_f/(T_s + T_f): left out at T_f = 0, D = K_d/T_s·Δ(c·r − y) (a PD or a PID)
     bool      tracking{true};       ///< Back-calculation at 1/T_t: left out at T_t = 0, conditional integration alone (a PI or a PID)
-    bool      integral_limit{true}; ///< The limits on the I term: left out where AntiWindup::limits bounds nothing (a PI or a PID)
+    bool      integral_limit{true}; ///< The limits on the I term: left out where IntegralLimits bounds nothing (a PI or a PID)
     SisoShape siso{};               ///< The command's limits held, and whether the design was checked when the program was built
-    bool      point{false};         ///< The design is about an operating point: the law reads y − y_op and r − y_op, and adds u_op to its command
     bool      handover{false};      ///< The design took a Handover: the command after a track fades from the input tracked
 };
 
@@ -385,40 +355,28 @@ struct PIDGainSet {
     [[no_unique_address]] maybe<kI, Integral, PidSlot::pid_integral_gains>     i{}; ///< The integral's gains: none on a P or a PD
     [[no_unique_address]] maybe<kD, Derivative, PidSlot::pid_derivative_gains> d{}; ///< The derivative's gains: none on a P or a PI
 
-    /** @brief The operating point the law works about: the loop's input and output there. */
-    struct Point {
-        T u{T{0}}; ///< u_op, what the command adds to the terms
-        T y{T{0}}; ///< y_op, what the reading and the reference are less
-    };
-
     /** @brief The handover's fade: its time constant and its factor per tick at T_s. */
     struct Fade {
         T time{T{0}};  ///< [s] Handover::fade_time
         T decay{T{0}}; ///< exp(−T_s/fade_time)
     };
 
-    [[no_unique_address]] maybe<S.point, Point, PidSlot::pid_point>  point{}; ///< The operating point: none on a design about none
-    [[no_unique_address]] maybe<S.handover, Fade, PidSlot::pid_fade> fade{};  ///< The handover's fade: none without a Handover
+    [[no_unique_address]] maybe<S.handover, Fade, PidSlot::pid_fade> fade{}; ///< The handover's fade: none without a Handover
 };
 
 } // namespace detail
 
-namespace design {
+namespace detail {
+
+/** @brief The limits a PID's set_limits takes. */
+using pid_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits>;
 
 /**
- * @struct PIDLimits
- * @brief Holds the limits of a PID law: on its command, on the command's move, and on its integral
- *        term.
+ * @brief The limits of a PID law as it holds them: on its command, on the command's rate in u's units per
+ *        second, and on its integral term, which enters u with unit gain, so in u's units.
  *
- * Unbounded by default. design::pid sets the ones a law starts with from its options (ActuatorLimits,
- * ActuatorRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
- * PIDController::limits and PIDController::set_limits.
- *
- * @p actuator_rate bounds the command's rate, in u's units per second, as StateFeedbackLimits'
- * does: each tick's move u_k − u_{k−1} is at most actuator_rate·T_s, or actuator_rate·dt on
- * step(r, y, dt). @p integral clamps the integral term I, which enters u with unit gain, so it is in u's
- * units. That differs from StateFeedbackLimits::integral, which bounds the LQ integrators ξ ≈ ∫e dt
- * in the units of e times seconds.
+ * Unbounded by default. PIDController reads them as the options ActuatorLimits, ActuatorRateLimits, and
+ * IntegralLimits.
  */
 template<typename T = double>
 struct PIDLimits {
@@ -435,6 +393,15 @@ struct PIDLimits {
         return detail::convert<T, U>(*this);
     }
 };
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PIDLimits;
+
+} // namespace detail
 
 /**
  * @struct PIDGains
@@ -622,11 +589,11 @@ struct [[nodiscard]] PIDResult {
     using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::PidSlot::pid_design_point>;
     using FadeTime = detail::maybe<kHandover, T, detail::PidSlot::pid_design_fade_time>;
 
-    PIDGains<T>  gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
-    PIDLimits<T> limits{};                            ///< Initial limits on the command, its rate, and the integral term
-    T            Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    PIDGains<T>          gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
+    detail::PIDLimits<T> limits{};                            ///< Initial limits on the command, its rate, and the integral term
+    T                    Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool                 success{false};                      ///< status == DesignStatus::ok
+    DesignStatus         status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /**
      * @brief The loop's input and output at the plant's operating point, u_op and y_op, on a design
@@ -711,21 +678,9 @@ template<PIDMode Mode, typename U, Holds Parts>
         s.tracking = g.tracking_time != U{0};
         s.integral_limit = bounds_anything(r.limits.integral);
     }
-    s.siso = siso_shape_of(r.limits);
-    s.point = has(Parts, Holds::point);
+    s.siso = siso_shape_of(r);
     s.handover = has(Parts, Holds::handover);
     return s;
-}
-
-/** @brief The operating point of the design @p r as a PID law holds it, u_op and y_op, on the set @p Set: none on a design about none. */
-template<typename Set, typename T, typename U, Holds Parts>
-[[nodiscard]] constexpr auto pid_point_of(const design::PIDResult<U, Parts>& r) {
-    if constexpr (has(Parts, Holds::point)) {
-        return typename Set::Point{.u = static_cast<T>(r.operating_point.u(0)), .y = static_cast<T>(r.operating_point.y(0))};
-    } else {
-        static_cast<void>(r);
-        return decltype(Set{}.point){};
-    }
 }
 
 /** @brief The handover's fade of the design @p r as a PID law holds it, its time and its factor at T_s, on the set @p Set: none without a Handover. */
@@ -834,15 +789,15 @@ using ::damp::detail::pid_gain_set;
  * over: the integral and the derivative hold, and a bounded move limit allows no move.
  *
  * @par Limits and anti-windup
- * The integral is clamped into `limits().integral`, then the command's move into
- * `limits().actuator_rate` times the period, then the command into `limits().actuator`. Against
+ * The integral is clamped into `integral_limits()`, then the command's move into
+ * `actuator_rate_limits()` times the period, then the command into `actuator_limits()`. Against
  * those two clamps, and one reported with `back_calculate`, the integral gives back what the tick
  * added, up to what the clamp cut off (conditional integration). With a tracking time it unwinds
  * instead, by `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation).
  *
  * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
- * it is from 0.
+ * it is from 0, or from the point's u on a design about an operating point.
  *
  * @par Changing gains and limits
  * Read the gains or the limits, change them, and set them. They take effect at the next tick:
@@ -850,9 +805,7 @@ using ::damp::detail::pid_gain_set;
  * auto g = pid.gains();
  * g.Kp = 2.5f;
  * if (!pid.set_gains(g)) { } // refused: nothing changed
- * auto lim = pid.limits();
- * lim.actuator = {.lower = -v_bus, .upper = v_bus};
- * if (!pid.set_limits(lim)) { }
+ * if (!pid.set_limits(design::ActuatorLimits{.lower = -v_bus, .upper = v_bus})) { } // the other limits stay
  * @endcode
  * The law holds the integral term in u's units, not the integral of the error, so a new `Ki`
  * changes its rate and not its value. Retuning does not bump the command.
@@ -868,9 +821,9 @@ using ::damp::detail::pid_gain_set;
  *
  * @par Operating point
  * A design about a point (a linearization as the plant, or an `OperatingPoint` option) gives a law
- * whose arguments, command, and limits are absolute. The terms read `r − y_op` and `y − y_op`, each
- * formed once, and the command is `u_op` plus the terms, so at the point it is `u_op`.
- * `i_term()` and `d_term()` are the terms, without `u_op`. Without a point the law holds none and
+ * whose arguments, command, and limits on the command are absolute. The terms read `r − y_op` and
+ * `y − y_op`, each formed once, and the command is `u_op` plus the terms, so at the point it is `u_op`.
+ * `i_term()` and `d_term()` are the terms, without `u_op`, and `IntegralLimits` bound that I term. Without a point the law holds none and
  * does no work for one.
  *
  * @par Angles
@@ -894,10 +847,12 @@ using ::damp::detail::pid_gain_set;
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PIDGains`); changes them at run time |
  * | set_gains(res) | installs another design of `design::pid`, such as one on a relay test's point, at the same sample period |
- * | limits(), set_limits(lim) | the limits on the command, its move, and the integral (`design::PIDLimits`); changes them at run time |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits() | the limits on the command, on its rate, and on the integral term |
+ * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
  * | last_command(), sample_time() | the last command; the sample period |
+ * | saturated() | whether the last command is at a limit, on u or on its rate |
  * | valid(), reset() | whether the law runs; clears the integral, the derivative, and the last command |
  *
  * @par Algorithm
@@ -932,7 +887,7 @@ class PIDController {
     // the stores
     /** @brief The gains' storage. */
     using Store = detail::gain_store_t<
-        Gains, detail::PIDGainSet<T, Mode, detail::PIDStructure{.point = detail::has(Parts, Holds::point), .handover = detail::has(Parts, Holds::handover)}>>;
+        Gains, detail::PIDGainSet<T, Mode, detail::PIDStructure{.siso = {.point = detail::has(Parts, Holds::point)}, .handover = detail::has(Parts, Holds::handover)}>>;
 
     using GainSet = Store::Set;                  ///< The set it holds: its type says which terms
     using Fixed = detail::fixed_limits_t<Store>; ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
@@ -946,19 +901,22 @@ class PIDController {
     static constexpr bool kIntegralLimit = kI && kS.integral_limit;           ///< The I term's limits are held
     static constexpr bool kTracking = kI && kS.tracking;                      ///< A tracking time is held: back_calculate unwinds the I term by it
     static constexpr bool kIntegralLimitHeld = kIntegralLimit && kLimitsHeld; ///< The I term's limits are members: set_limits changes them
-    static constexpr bool kPoint = kS.point;                                  ///< The law works about an operating point
+    static constexpr bool kPoint = kS.siso.point;                             ///< The law works about an operating point
     static constexpr bool kHO = kS.handover;                                  ///< The command after a track fades from the input tracked
 
+    /** @brief Whether the setpoint weight c is a member: a retune can change it. */
+    static constexpr bool kWeightHeld = kD && kS.c == detail::PIDWeight::held;
+
     // the parts' types: each empty where the law has no such part
-    using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                     ///< The command's limits held, and its record
-    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::PidSlot::pid_derivative>; ///< The derivative term, where the mode has one
-    using Period = detail::maybe<kTracking, T, detail::PidSlot::pid_period>;                    ///< The last tick's period, where back-calculation charges it
+    using LastReference = detail::maybe<kWeightHeld, T, detail::PidSlot::pid_last_reference>;                  ///< The derivative's last reference, where c is a member
+    using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                                    ///< The command's limits held, and its record
+    using Deriv = detail::maybe<kD, detail::PIDDerivative<T, LastReference>, detail::PidSlot::pid_derivative>; ///< The derivative term, where the mode has one
+    using Period = detail::maybe<kTracking, T, detail::PidSlot::pid_period>;                                   ///< The last tick's period, where back-calculation charges it
 
     /** @brief The integral term, where the mode has one. */
     using Integral = detail::maybe<
         kI,
-        detail::PIDIntegral<
-            T, detail::part_if(kIntegralLimit, detail::PIDIntegralParts::limits) | detail::part_if(kPoint, detail::PIDIntegralParts::point), Fixed>,
+        detail::PIDIntegral<T, detail::part_if(kIntegralLimit, detail::PIDIntegralParts::limits), Fixed>,
         detail::PidSlot::pid_integral>;
 
     /** @brief The handover's mismatch, where the design took a Handover. */
@@ -967,22 +925,20 @@ class PIDController {
     template<typename, PIDMode, typename, Holds>
     friend class PIDController;
 
-    friend struct detail::Access; // the hooks Cascade and the composites read
+    friend struct detail::Access; // the hooks the composites read
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the runtime does; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = Command::template holds<Kind> || (damp::is_same_v<Kind, design::kind::IntegralLimits> && kIntegralLimit);
 
     // ---- members ------------------------------------------------------------------------
 
     [[no_unique_address]] Store    k_{};    ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                        cmd_{};  ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
     [[no_unique_address]] Period   dt_{};   ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
     [[no_unique_address]] Integral i_{};    ///< The integral term: no storage on a P or a PD
     [[no_unique_address]] Deriv    d_{};    ///< The derivative term: no storage on a P or a PI
     [[no_unique_address]] Fade     fade_{}; ///< The handover's mismatch: no storage without a Handover
+    [[no_unique_address]] Command  cmd_{};  ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, the next move's base, and the last tick's status
 
     /** @brief False with no gains (default-constructed) and when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{false};
@@ -1012,7 +968,8 @@ public:
      * `valid()` false.
      */
     constexpr PIDController(const design::PIDResult<T, Parts>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(r.limits.actuator, r.limits.actuator_rate, r.Ts), i_(integral_within(r.limits.integral)) {
+        : cmd_(r.limits.actuator, r.limits.actuator_rate, r.Ts) {
+        hold_integral_within(r.limits.integral);
         if (!r.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -1024,12 +981,9 @@ public:
         }
         valid_ = r.success && damp::finite_positive(r.Ts) && admits(r.limits) && take(r.gains, r.Ts);
         if constexpr (kHeld) {
-            k_.set.point = detail::pid_point_of<GainSet, T>(r);
             k_.set.fade = detail::pid_fade_of<GainSet, T>(r);
         }
-        if constexpr (kIntegralLimitHeld) {
-            hold_integral(i_.lim); // the design's limits, absolute, and less u_op the box I is clamped into
-        }
+        cmd_.start_about(r);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a non-finite gain, Tf or tracking_time below 0, or a limit that is not a box
         }
@@ -1046,17 +1000,11 @@ public:
     template<typename U, PIDMode M, typename G, Holds P>
         requires(kHeld && detail::pid_mode_covers(Mode, M) && PIDController<U, M, G, P>::kPoint == kPoint && PIDController<U, M, G, P>::kHO == kHO)
     constexpr explicit PIDController(const PIDController<U, M, G, P>& o)
-        : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
-          dt_(detail::held_or_off<Period>(static_cast<T>(o.period()))),
-          i_(integral_within(damp::as<T>(o.limits().integral))) {
+        : dt_(detail::held_or_off<Period>(static_cast<T>(o.period()))),
+          cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
+        hold_integral_within(damp::as<T>(o.limits().integral));
         using From = PIDController<U, M, G, P>;
         valid_ = o.valid_ && admits(damp::as<T>(o.limits())) && take(damp::as<T>(o.gains()), static_cast<T>(o.sample_time()));
-        if constexpr (kPoint) {
-            k_.set.point = {.u = static_cast<T>(o.k_->point.u), .y = static_cast<T>(o.k_->point.y)};
-        }
-        if constexpr (kIntegralLimitHeld) {
-            hold_integral(i_.lim); // o's limits(), absolute, and less u_op the box I is clamped into
-        }
         if constexpr (kHO) {
             k_.set.fade = {.time = static_cast<T>(o.k_->fade.time), .decay = static_cast<T>(o.k_->fade.decay)};
             fade_.offset = static_cast<T>(o.fade_.offset);
@@ -1070,6 +1018,9 @@ public:
             d_.prev_x = static_cast<T>(o.d_.prev_x);
             d_.value = static_cast<T>(o.d_.value);
             d_.first = o.d_.first;
+            if constexpr (kWeightHeld && From::kWeightHeld) {
+                d_.prev_r = static_cast<T>(o.d_.prev_r);
+            }
         }
     }
 
@@ -1092,7 +1043,7 @@ public:
     /**
      * @brief Runs one tick over the measured period @p dt and returns the command.
      *
-     * The move limit is `limits().actuator_rate` times @p dt. A `back_calculate` after it counts
+     * The move limit is `actuator_rate_limits()` times @p dt. A `back_calculate` after it counts
      * with that @p dt too. A @p dt that is not finite and positive holds the state and returns the
      * last command, and a `back_calculate` after it leaves the integral as it is.
      *
@@ -1107,7 +1058,7 @@ public:
         }
         if (!damp::finite_positive(dt)) {
             held();
-            return cmd_.last();
+            return cmd_.held();
         }
         return tick<detail::TickRate::measured>(r, y, ki_per(dt, false), derivative_at(dt), dt);
     }
@@ -1171,59 +1122,50 @@ public:
      * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if constexpr (kI) {
-            if (valid_) {
-                wind_back(cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
-            }
+        if (!valid_) {
+            return;
         }
         cmd_.applied(u_sat, u_ff);
+        if constexpr (kI) {
+            wind_back(cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
+        }
     }
 
     // ---- limits -------------------------------------------------------------------------
 
-    /**
-     * @brief Returns the limits in force: the design's, or the last ones `set_limits` took.
-     *
-     * A limit the law does not hold reads unbounded, as does the integral's on a P or a PD.
-     */
-    [[nodiscard]] constexpr design::PIDLimits<T> limits() const {
-        design::PIDLimits<T> lim{};
-        lim.actuator = cmd_.actuator();
-        lim.actuator_rate = cmd_.actuator_rate();
-        if constexpr (kI) {
-            lim.integral = i_.limits();
-        }
-        return lim;
+    /** @brief Returns the limits on the command in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorLimits<1, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the command's rate in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<1, T> actuator_rate_limits() const { return detail::limit_option<design::ActuatorRateLimits<1, T>>(limits()); }
+
+    /** @brief Returns the limits on the integral term in force: the design's, or the last ones `set_limits` took. An end without a limit is ∓max(). About an operating point they bound the term alone, without u_op. */
+    [[nodiscard]] constexpr design::IntegralLimits<1, T> integral_limits() const
+        requires kI
+    {
+        return detail::limit_option<design::IntegralLimits<1, T>>(limits());
     }
 
     /**
-     * @brief Changes the limits, from the next tick on.
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
-     * The integral is clamped into its new limits at once. A P or a PD checks the integral's limits
-     * and does not keep them. Refused (false, nothing changed) for an end that is NaN or ±Inf, or a
-     * lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
-     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
-     * the type, has no `set_limits`.
+     * It takes `ActuatorLimits`, `ActuatorRateLimits`, and `IntegralLimits`: one or more, in any order.
+     * The integral is clamped into its new limits at once. An end left out is unbounded. To move one end,
+     * change it on what the getter returns: `auto lim = pid.actuator_limits(); lim.upper = 0.8f;`.
+     * Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A limit that the design of a `Law<kRes, T>::Tunable` left out does not compile, nor do
+     * `IntegralLimits` on a P or a PD, and `::Dense` takes them all. A `Law<kRes, T>`, whose limits are
+     * constants of the type, has no `set_limits`.
+     *
+     * @param opts The limits to change
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
-            return false;
-        }
-        if constexpr (kIntegralLimit) {
-            hold_integral(Bounds<1, T>(lim.integral)); // absolute, and less u_op the box I is clamped into
-            const Bounds<1, T> box = i_.box();
-            const Clamped<T>   held = damp::clamp_with_side(i_.value, box.lower(0), box.upper(0));
-            i_.value = held.value;
-            if (held.side != ClampSide::none) {
-                i_.base = i_.value; // the clamp took it: nothing of the last step left to give back
-            }
-        }
-        return true;
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::pid_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1239,16 +1181,17 @@ public:
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Returns whether the last command is at an end of `actuator_limits()`, or was cut by `actuator_rate_limits()`. A `back_calculate` does not change it, and after a `track` it says so of the input tracked. */
+    [[nodiscard]] constexpr bool saturated() const { return cmd_.saturated(); }
+
+    /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0, or from the point's u about an operating point. */
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
             i_.base = T{0};
         }
         if constexpr (kD) {
-            d_.prev_x = T{0};
-            d_.value = T{0};
-            d_.first = true;
+            d_ = Deriv{};
         }
         cmd_.reset();
         set_period(T{0});
@@ -1266,10 +1209,13 @@ public:
         }
     }
 
-    /** @brief Sets the integral term to @p value, clamped into its limits: a preload, or a leak an outer loop applies. */
+    /** @brief Sets the integral term to @p value, clamped into its limits: a preload, or a leak an outer loop applies. One that is NaN or ±Inf changes nothing. */
     constexpr void set_i_term(T value)
         requires kI
     {
+        if (!damp::isfinite(value)) {
+            return;
+        }
         i_.value = i_.clamp(value);
         i_.base = i_.value;
     }
@@ -1346,12 +1292,15 @@ public:
     /**
      * @brief Installs another design of `design::pid`, in any scalar: its gains, and its operating point and handover where the law has them.
      *
-     * The limits, the integral, and the last command stay, so the command does not jump. A law that is
+     * The limits, the integral, and the last command stay, so the command does not jump; a design about
+     * another operating point moves it by the difference of their u, as `set_operating_point` does. A law that is
      * not `valid()`, such as one default-constructed, starts as one built from the design, with its
      * limits and its sample period. A relay test's design goes in this way:
      * @code
      * if (out.status == RelayAutotuneStatus::Done) {
-     *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+     * const auto res = design::pid(
+     *     design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+     *
      *     if (!pid.set_gains(res)) { } // refused: the loop keeps its gains
      * }
      * @endcode
@@ -1369,10 +1318,7 @@ public:
             return false;
         }
         if constexpr (kPoint) {
-            k_.set.point = detail::pid_point_of<GainSet, T>(design);
-            if constexpr (kIntegralLimitHeld) {
-                hold_integral(i_.lim); // the limits stay where they are: the box less the new u_op, as set_operating_point forms it
-            }
+            move_point(detail::siso_point_of<T>(design));
         }
         if constexpr (kHO) {
             k_.set.fade = detail::pid_fade_of<GainSet, T>(design);
@@ -1395,7 +1341,7 @@ public:
     [[nodiscard]] constexpr design::OperatingPoint<0, 1, 1, T> operating_point() const
         requires kPoint
     {
-        return design::OperatingPoint<0, 1, 1, T>{.x = {}, .u = ColVec{k_->point.u}, .y = ColVec{k_->point.y}};
+        return cmd_.point().as_operating_point();
     }
 
     /**
@@ -1403,8 +1349,8 @@ public:
      *
      * @p op is the plant's point, as every runtime's `set_operating_point` takes it: the law reads
      * its `.u`, 0 when left out, and its `.y`, which it needs, and not its `.x`. The integral, the
-     * derivative's memory, and the limits stay where they are. Refused (false, nothing changed) for
-     * an entry that is not finite. Absent on a `constexpr` design's `Law<kRes, T>`, whose point is a
+     * derivative, and the limits stay where they are, so at rest the command moves by the difference of
+     * the points' u. Refused (false, nothing changed) for an entry that is not finite. Absent on a `constexpr` design's `Law<kRes, T>`, whose point is a
      * constant of the type, and on a law whose design took no point.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
@@ -1413,21 +1359,11 @@ public:
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires(kPoint && kHeld)
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
-        static_assert(GU <= 1 && GY <= 1, "The point is the plant's: a PID's plant has one input and one output, .u one entry and .y one.");
-        static_assert(GY == 1, "A PID reads the point's y (the reading and the reference less y_op): give .y, as linearize's point holds it.");
-        if (!detail::point_finite(op)) {
-            return false;
+        const auto to = detail::siso_point_given<T>(op);
+        if (to) {
+            move_point(*to);
         }
-        if constexpr (GU == 1) {
-            k_.set.point.u = static_cast<T>(op.u(0));
-        } else {
-            k_.set.point.u = T{0};
-        }
-        if constexpr (kIntegralLimitHeld) {
-            hold_integral(i_.lim); // the limits stay where they are: the box less the new u_op, formed from them
-        }
-        k_.set.point.y = static_cast<T>(op.y(0));
-        return true;
+        return to.has_value();
     }
 
 private:
@@ -1445,24 +1381,21 @@ private:
         }
         if constexpr (kHeld) {
             auto next = *set;
-            next.point = k_->point; // the point and the fade are the design's, not the gains'
-            next.fade = k_->fade;
+            next.fade = k_->fade; // the fade is the design's, not the gains'
+            if constexpr (kWeightHeld) {
+                d_.prev_x = d_.prev_x + ((next.d.c - k_->d.c) * d_.prev_r); // the last c·r − y at the new c: a retune is no step to differentiate
+            }
             k_.set = next;
         }
         return true;
     }
 
-    /**
-     * @brief The integral term at rest within the limits @p lim (nothing on a P or a PD, no limits
-     *        where the structure leaves them out): built, not assigned, so a constant initializer can
-     *        copy the design's limits
-     */
-    [[nodiscard]] static constexpr Integral integral_within(const Bounds<1, T>& lim) {
+    /** @brief Takes the limits @p lim on the integral term, where the law holds them as members. */
+    constexpr void hold_integral_within(const Bounds<1, T>& lim) {
         if constexpr (kIntegralLimitHeld) {
-            return Integral{.lim = lim};
+            i_.lim = lim;
         } else {
             static_cast<void>(lim);
-            return Integral{};
         }
     }
 
@@ -1471,7 +1404,7 @@ private:
      *        its structure leaves the limit out (a `constexpr` design's Law); a P's or a PD's
      *        integral limits checked and not kept
      */
-    [[nodiscard]] static constexpr bool admits(const design::PIDLimits<T>& lim) {
+    [[nodiscard]] static constexpr bool admits(const detail::PIDLimits<T>& lim) {
         const bool integral = lim.integral.valid() && (!kI || kIntegralLimit || !detail::bounds_anything(lim.integral));
         return integral && Command::admits(lim.actuator, lim.actuator_rate);
     }
@@ -1493,14 +1426,6 @@ private:
             return dt_;
         } else {
             return T{0};
-        }
-    }
-
-    /** @brief A measured tick that did not run (dt not finite and positive): no period, and nothing of the last step for a back_calculate to give back. */
-    constexpr void held() {
-        set_period(T{0});
-        if constexpr (kI) {
-            i_.base = i_.value;
         }
     }
 
@@ -1578,6 +1503,9 @@ private:
             d_.value = k.b * (x - d_.prev_x); // no pole: D is this tick's alone, held for d_term()
         }
         d_.prev_x = x;
+        if constexpr (kWeightHeld) {
+            d_.prev_r = r;
+        }
     }
 
     /**
@@ -1598,9 +1526,7 @@ private:
             i_.value = i_.clamp(i_.value + (ki_dt * (at.r - at.y)));
             u_unsat = u_unsat + i_.value;
         }
-        if constexpr (kPoint) {
-            u_unsat = u_unsat + k_->point.u; // the terms, then u_op: a sum with the point, no cancellation
-        }
+        u_unsat = cmd_.absolute(u_unsat); // the terms, then u_op
         if constexpr (kHO) {
             u_unsat = u_unsat + fade_.carried(u_unsat, fade_factor<Rate>(dt)); // a feedforward to the integral, not saturation
         }
@@ -1626,13 +1552,21 @@ private:
             }
         }
         if constexpr (kI) {
-            i_.value = (k_->i.Ki != T{0}) ? i_.clamp(from_point(cmd_.saturate(u)) - next - (ki_dt * (at.r - at.y))) : i_.value;
+            i_.value = (k_->i.Ki != T{0}) ? i_.clamp(cmd_.deviation(cmd_.saturate(u)) - next - (ki_dt * (at.r - at.y))) : i_.value;
             i_.base = i_.value;
         }
         static_cast<void>(ki_dt);
         static_cast<void>(k);
         set_period(dt);
         hand_over(u);
+    }
+
+    /** @brief A measured tick that did not run (dt not finite and positive): no period, and nothing of the last step for a back_calculate to give back. */
+    constexpr void held() {
+        set_period(T{0});
+        if constexpr (kI) {
+            i_.base = i_.value;
+        }
     }
 
     /** @brief @p u recorded as the input applied, the next move's base, and with a Handover the input the next command fades from, clamped into the actuator limits. */
@@ -1652,7 +1586,8 @@ private:
     /** @brief @p r and @p y as the terms read them (Reading). */
     [[nodiscard]] constexpr Reading about(T r, T y) const {
         if constexpr (kPoint) {
-            return Reading{detail::formed(r - k_->point.y), detail::formed(y - k_->point.y)};
+            const T y_op = cmd_.point().y;
+            return Reading{detail::formed(r - y_op), detail::formed(y - y_op)};
         } else {
             return Reading{r, y};
         }
@@ -1680,7 +1615,7 @@ private:
      * The clamp's side decides, where it compared its operands (damp::clamp_with_side), or
      * back_calculate compared the input applied with the command: with none, both are no-ops, the
      * excess unread. So is the hold when the last tick added nothing (Kᵢ = 0, no period: the base
-     * is I, as a measured tick that did not run leaves it), and the unwind when dt is 0. On a law
+     * is I), and the unwind when dt is 0. On a law
      * designed without a tracking time it is the hold alone, what careful hand-written C does.
      */
     constexpr void wind_back(ClampSide side, T excess)
@@ -1700,29 +1635,54 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
-
-    /** @brief Holds the absolute limits @p lim on I, and about an operating point the box less u_op that I is clamped into, formed where the limit or the point is set. */
-    constexpr void hold_integral(const Bounds<1, T>& lim)
-        requires kIntegralLimitHeld
-    {
-        if constexpr (kPoint) {
-            i_.hold(lim, k_->point.u);
-        } else {
-            i_.hold(lim, T{0});
+    /** @brief Returns the limits as the law stores them (detail::Access): one it does not hold unbounded, as is a P's or a PD's integral. */
+    [[nodiscard]] constexpr detail::PIDLimits<T> limits() const {
+        detail::PIDLimits<T> lim{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()};
+        if constexpr (kI) {
+            lim.integral = i_.limits();
         }
+        return lim;
     }
+
+    /** @brief Puts @p lim in force, and the integral into its box, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::PIDLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        if (!admits(lim) || !cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts)) {
+            return false;
+        }
+        if constexpr (kIntegralLimit) {
+            i_.lim = Bounds<1, T>(lim.integral);
+            const Bounds<1, T> box = i_.limits();
+            const Clamped<T>   held = damp::clamp_with_side(i_.value, box.lower(0), box.upper(0));
+            i_.value = held.value;
+            if (held.side != ClampSide::none) {
+                i_.base = i_.value; // the clamp took it: nothing of the last step left to give back
+            }
+        }
+        return true;
+    }
+
+    /** @brief Returns the limits on one tick's move, the rate limits times Ts: unbounded where the law holds none. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     // ---- the operating point ------------------------------------------------------------
 
-    /** @brief The command @p u as the terms make it up: less u_op, formed once, about an operating point; as it is without one. */
-    [[nodiscard]] constexpr T from_point(T u) const {
-        if constexpr (kPoint) {
-            return detail::formed(u - k_->point.u);
-        } else {
-            return u;
+    /**
+     * @brief Works about the point @p to from the next tick on, the limits where they are, and the last c·r − y and
+     *        reference re-read about the new y_op, so the derivative sees no step
+     */
+    constexpr void move_point(const detail::SisoPoint<T>& to)
+        requires(kPoint && kHeld)
+    {
+        if constexpr (kD) {
+            const T dy = detail::formed(to.y - cmd_.point().y);
+            d_.prev_x = d_.prev_x + ((T{1} - detail::pid_weight_value<kS.c, T>(k_->d.c)) * dy); // c·(r − y_op) − (y − y_op): 1 − c per unit of y_op
+            if constexpr (kWeightHeld) {
+                d_.prev_r = d_.prev_r - dy;
+            }
         }
+        cmd_.set_point(to);
     }
 };
 
@@ -1788,7 +1748,6 @@ struct law_family<design::PIDResult<U, Parts>> : gain_set_family {
         using Set = PIDGainSet<T, m, pid_structure<m>(Res)>;
         auto set = pid_gain_set<m, pid_structure<m>(Res)>(damp::as<T>(Res.gains), static_cast<T>(Res.Ts));
         if (set) {
-            set->point = pid_point_of<Set, T>(Res);
             set->fade = pid_fade_of<Set, T>(Res);
         }
         return set;
