@@ -92,6 +92,8 @@ constexpr design::OperatingPoint      kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = 
 constexpr StateSpace                  kGeared{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{0.3, 0.0}}};
 constexpr design::OperatingPoint      kFarGeared{.x = {4096.0, 0.0}, .u = {2.0}, .y = {0.3 * 4096.0}};
 constexpr design::MeasuredDisturbance kPush{.Bd = Matrix{{0.0}, {0.5}}};
+constexpr design::OutputLimits        kSoft{.outputs = {0}, .upper = {4096.5}}; // 0.5 past kFar's, on every sample
+constexpr design::OutputLimits        kSoftHand{.outputs = {0}, .upper = {0.5}};
 constexpr auto                        kFarMeasured = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kFar);
 constexpr auto                        kFarMeasuredHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand);
 constexpr auto                        kFarFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInput, kFar);
@@ -102,10 +104,30 @@ constexpr auto                        kFarDelayed = design::mpc<12, 4>(kCart, kT
 constexpr auto                        kFarDelayedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInputHand, design::InputDelay<2>{0.08});
 constexpr auto                        kFarPushed = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInput, kFar);
 constexpr auto                        kFarPushedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInputHand);
+constexpr auto                        kFarPushedAhead = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, design::DisturbancePreview{}, kSoft, kInput, kFar);
+constexpr auto                        kFarPushedAheadHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, design::DisturbancePreview{}, kSoftHand, kInputHand);
 constexpr auto                        kFarGearedFree = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInput, kFarGeared);
 constexpr auto                        kFarGearedFreeHand = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInputHand);
+constexpr auto                        kFarLate = design::mpc<12, 4>(kCart, kTs, kCost, kInput, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                        kFarLateHand = design::mpc<12, 4>(kCart, kTs, kCost, kInputHand, design::InputDelay<2>{0.08});
+constexpr auto                        kFarLateFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInput, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                        kFarLateFilteredHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInputHand, design::InputDelay<2>{0.08});
+static_assert(kFarLate.success && kFarLateHand.success && kFarLateFiltered.success && kFarLateFilteredHand.success);
 static_assert(kFarMeasured.success && kFarMeasuredHand.success && kFarFiltered.success && kFarRegulator.success && kFarFree.success && kFarFreeHand.success);
 static_assert(kFarDelayed.success && kFarDelayedHand.success && kFarPushed.success && kFarPushedHand.success && kFarGearedFree.success && kFarGearedFreeHand.success);
+
+// Limits that couple the input, its rate and the reading, absolute about the point; by hand less what the
+// rows read there, 2 + 0.7 at kPoint and 4098 at kFar (ends that a float holds, so both round alike).
+constexpr design::CoupledLimits kCoupled{.Eu = Matrix{{1.0}, {1.0}}, .Edu = Matrix{{0.0}, {0.05}}, .Ey = Matrix{{1.0}, {0.0}}, .lower = {1.5, 0.75}, .upper = {4.5, 3.25}};
+constexpr design::CoupledLimits kCoupledHand{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {1.5 - 2.7, 0.75 - 2.0}, .upper = {4.5 - 2.7, 3.25 - 2.0}};
+constexpr design::CoupledLimits kFarCoupled{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {4097.0, 1.0}, .upper = {4098.0625, 2.5}};
+constexpr design::CoupledLimits kFarCoupledHand{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {-1.0, -1.0}, .upper = {0.0625, 0.5}};
+constexpr auto                  kMpcCoupled = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kCoupled, kPoint);
+constexpr auto                  kMpcCoupledHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand, kRate, kCoupledHand);
+constexpr auto                  kMpcCoupledMoved = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kCoupled, kMoved);
+constexpr auto                  kFarFreeCoupled = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kFarCoupled, kFar);
+constexpr auto                  kFarFreeCoupledHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInputHand, kFarCoupledHand);
+static_assert(kMpcCoupled.success && kMpcCoupledHand.success && kMpcCoupledMoved.success && kFarFreeCoupled.success && kFarFreeCoupledHand.success);
 
 // The model the loops run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
@@ -142,7 +164,7 @@ void check_measured(Law& law, Hand& hand, int ticks = 160) {
         CHECK(law.last_qp_status() == hand.last_qp_status());
         dx = next(dx, u, p);
     }
-    CHECK(within_ulps(law.applied(), hand.applied() + p.u(0), T{512}, static_cast<T>(kHigh)));
+    CHECK(within_ulps(law.last_command(), hand.last_command() + p.u(0), T{512}, static_cast<T>(kHigh)));
 }
 
 /** @brief An offset-free MPC about the point against the hand one: absolute readings and r, a load it learns, an absolute estimate. */
@@ -253,9 +275,9 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kMpc, double>::Dense     law{kMpc.as<double>()};
             Law<kMpcHand, double>::Dense hand{kMpcHand.as<double>()};
             check_measured<double>(law, hand);
-            CHECK(law.limits().actuator.lower(0) == kLow); // absolute, as the design gave them
-            CHECK(law.limits().output.upper(0) == 1.6);
-            CHECK(law.limits().state.lower(0) == 0.1);
+            CHECK(law.actuator_limits().lower[0] == kLow); // absolute, as the design gave them
+            CHECK(law.output_limits().upper[0] == 1.6);
+            CHECK(law.state_limits().lower[0] == 0.1);
             CHECK(kMpc.limits.actuator.upper(0) == kHigh);
             CHECK(within_ulps(kMpc.mpc.b_bound.lower, kMpcHand.mpc.b_bound.lower, 4.0, 1.0)); // the QP's rows: the limits less the point
             CHECK(within_ulps(kMpc.mpc.b_bound.upper, kMpcHand.mpc.b_bound.upper, 4.0, 1.0));
@@ -266,16 +288,45 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     TEST_CASE("set_limits takes absolute limits about a point: the hand MPC with them less the point") {
         Law<kMpc, float>::Dense     law{kMpc.as<float>()};
         Law<kMpcHand, float>::Dense hand{kMpcHand.as<float>()};
-        auto                        lim = law.limits();
-        auto                        lim_hand = hand.limits();
-        lim.output.upper(0) = 1.2f;
-        lim_hand.output.upper(0) = 1.2f - 0.7f;
-        lim.actuator.upper(0) = 3.0f;
-        lim_hand.actuator.upper(0) = 1.0f;
+        auto                        output = law.output_limits();
+        auto                        output_hand = hand.output_limits();
+        auto                        input = law.actuator_limits();
+        auto                        input_hand = hand.actuator_limits();
+        output.upper(0) = 1.2f;
+        output_hand.upper(0) = 1.2f - 0.7f;
+        input.upper[0] = 3.0f;
+        input_hand.upper[0] = 1.0f;
+        REQUIRE(law.set_limits(output, input));
+        REQUIRE(hand.set_limits(output_hand, input_hand));
+        CHECK(law.output_limits().upper[0] == 1.2f);
+        check_measured<float>(law, hand);
+    }
+
+    TEST_CASE("CoupledLimits about a point are absolute, moves apart: the hand MPC's less the point, through set_limits and set_operating_point") {
+        {
+            Law<kMpcCoupled, float>     law;
+            Law<kMpcCoupledHand, float> hand;
+            check_measured<float>(law, hand);
+        }
+        Law<kMpcCoupled, double>::Dense     law{kMpcCoupled.as<double>()};
+        Law<kMpcCoupledHand, double>::Dense hand{kMpcCoupledHand.as<double>()};
+        CHECK((law.coupled_limits().upper[0] == 4.5 && law.coupled_limits().upper[1] == 3.25));
+        check_measured<double>(law, hand);
+        auto lim = law.coupled_limits();
+        auto lim_hand = hand.coupled_limits();
+        lim.upper[0] = 3.5;
+        lim_hand.upper[0] = 3.5 - 2.7;
         REQUIRE(law.set_limits(lim));
         REQUIRE(hand.set_limits(lim_hand));
-        CHECK(law.limits().output.upper(0) == 1.2f);
-        check_measured<float>(law, hand);
+        CHECK(law.coupled_limits().upper[0] == 3.5);
+        check_measured<double>(law, hand);
+
+        Law<kMpcCoupled, double>::Dense moved{kMpcCoupled.as<double>()};
+        REQUIRE(moved.set_operating_point(kMoved));
+        Law<kMpcCoupledMoved, double>::Dense there{kMpcCoupledMoved.as<double>()};
+        there.back_calculate(kPoint.u(0));
+        check_alike<double>(moved, there, Point<double>{kMoved}, [](const ColVec<2>& dx, const Point<double>& q) { return dx + q.x; });
+        CHECK((moved.coupled_limits().lower[0] == 1.5 && moved.coupled_limits().lower[1] == 0.75));
     }
 
     TEST_CASE("An offset-free MPC about a point: the filter's absolute readings and estimate, its d̂ learning the load") {
@@ -305,7 +356,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             law.reset();
             hand.reset();
             CHECK(within_ulps(law.state_estimate(), x0, T{4}, T{1}));
-            CHECK(within_ulps(law.disturbance_estimate(), ColVec<1, T>{}, T{4}, T{1}));
+            CHECK(within_ulps(law.disturbance_estimate(), T{0}, T{4}, T{1}));
             check_offset_free<T>(law, hand); // from the start again, the hand MPC's commands
         };
         {
@@ -360,7 +411,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         law.reset();
         hand.reset();
         CHECK(within_ulps(law.control(), hand.control() + p.u(0), 512.0, kHigh)); // reset() put x_op in the state's place
-        CHECK(law.applied() != doctest::Approx(p.u(0)));                          // a command off u_op: the state was kept
+        CHECK(law.last_command() != doctest::Approx(p.u(0)));                     // a command off u_op: the state was kept
     }
 
     TEST_CASE("A regulator about a point takes the planned trajectory absolute, and holds the point without one") {
@@ -388,7 +439,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 check_measured<double>(law, hand, 20);
                 law.reset();
                 hand.reset();
-                CHECK(law.applied() == 2.0); // the point's u: the deviation law's 0
+                CHECK(law.last_command() == 2.0); // the point's u: the deviation law's 0
             }
             check_measured<double>(law, hand);
         }
@@ -401,18 +452,18 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         {
             Law<kMpc, double>::Dense moved{kMpc.as<double>()};
             REQUIRE(moved.set_operating_point(kMoved));
-            CHECK(moved.applied() == kPoint.u(0)); // the held input is absolute, and stays
+            CHECK(moved.last_command() == kPoint.u(0)); // the held input is absolute, and stays
             Law<kMpcMoved, double>::Dense there{kMpcMoved.as<double>()};
             there.back_calculate(kPoint.u(0)); // the law designed there starts from its own u_op: both from the same input applied
             check_alike<double>(moved, there, p, state);
-            CHECK(moved.limits().actuator.lower(0) == kLow);
+            CHECK(moved.actuator_limits().lower[0] == kLow);
         }
         {
             Law<kOffsetFree, double>::Tunable moved;
             REQUIRE(moved.set_operating_point(kMoved));
             Law<kOffsetFreeMoved, double>::Tunable there;
-            moved.estimator.reset(kMoved.x); // the filter's estimate stayed at the old point's: both from the same absolute state
-            there.estimator.reset(kMoved.x);
+            CHECK(moved.estimator.reset(kMoved.x)); // the filter's estimate stayed at the old point's: both from the same absolute state
+            CHECK(there.estimator.reset(kMoved.x));
             there.back_calculate(kPoint.u(0));
             check_alike<double>(moved, there, p, reading);
         }
@@ -420,8 +471,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFree, float>::Dense moved{kOffsetFree.as<float>()};
             REQUIRE(moved.set_operating_point(kMoved));
             Law<kOffsetFreeMoved, float>::Dense there{kOffsetFreeMoved.as<float>()};
-            moved.estimator.reset(kMoved.x.as<float>());
-            there.estimator.reset(kMoved.x.as<float>());
+            CHECK(moved.estimator.reset(kMoved.x.as<float>()));
+            CHECK(there.estimator.reset(kMoved.x.as<float>()));
             there.back_calculate(static_cast<float>(kPoint.u(0)));
             check_alike<float>(moved, there, Point<float>{kMoved}, [](const ColVec<2, float>& dx, const Point<float>& q) { return (kModel.C.as<float>() * dx) + q.y; });
         }
@@ -501,6 +552,17 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         const auto pushed = [&](auto& l, const auto& m, int k) { return l.step(r, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
         const auto pushed_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
 
+        // The same push ahead over the horizon: a disturbance has no point, so both laws take it as it is.
+        const auto ahead_of = [](auto& l, int k) {
+            typename std::remove_cvref_t<decltype(l)>::MeasuredPreview d{};
+            for (size_t j = 0; j < d.size(); ++j) {
+                d[j] = ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>(((k + static_cast<int>(j)) / 30) % 2))};
+            }
+            return d;
+        };
+        const auto pushed_ahead = [&](auto& l, const auto& m, int k) { return l.step(r, ahead_of(l, k), m); };
+        const auto pushed_ahead_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ahead_of(l, k), m); };
+
         SUBCASE("on the measured state: a target, a Preview, a trajectory beside r, an input target") {
             check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(held, held_hand, kFar);
             check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(previewed, previewed_hand, kFar);
@@ -516,11 +578,28 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(steered, steered_hand, kFar);
             check_far_spellings<kFarDelayed, kFarDelayedHand, false, T>(held, held_hand, kFar);
         }
+        SUBCASE("a trajectory on the whole delayed model: absolute, its delay states too (#235)") {
+            const auto late = [&](int k) {
+                const T s = static_cast<T>(0.05) * static_cast<T>(k % 3);
+                return ColVec<4, T>{planned(k), static_cast<T>(0.25), handed_over(u_op + s), handed_over((u_op - s) - static_cast<T>(0.1))};
+            };
+            const auto late_hand = [&](int k) {
+                const auto x = late(k);
+                return ColVec<4, T>{handed_over(x(0) - x_op), x(1), handed_over(x(2) - u_op), handed_over(x(3) - u_op)};
+            };
+            const T    u_ref = handed_over(u_op + static_cast<T>(0.125));
+            const auto on_model = [&](auto& l, const auto& m, int k) { return l.step(late(k), u_ref, m); };
+            const auto on_model_hand = [&](auto& l, const auto& m, int k) { return l.step(late_hand(k), handed_over(u_ref - u_op), m); };
+            check_far_spellings<kFarLate, kFarLateHand, true, T>(on_model, on_model_hand, kFar);
+            check_far_spellings<kFarLateFiltered, kFarLateFilteredHand, false, T>(on_model, on_model_hand, kFar);
+        }
         SUBCASE("with a disturbance model: the target is its move from the point, and the filter's anchor rides with it") {
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(held, held_hand, kFar);
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(previewed, previewed_hand, kFar);
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(fed, fed_hand, kFar);
             check_far_spellings<kFarPushed, kFarPushedHand, false, T>(pushed, pushed_hand, kFar);
+            check_far_spellings<kFarPushedAhead, kFarPushedAheadHand, false, T>(pushed_ahead, pushed_ahead_hand, kFar);
+            check_far_spellings<kFarFreeCoupled, kFarFreeCoupledHand, false, T>(held, held_hand, kFar);
         }
         SUBCASE("a reading geared 0.3 to the state: a target off the state's grid") {
             const T    geared_op = static_cast<T>(kFarGeared.y(0));
@@ -535,7 +614,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     TEST_CASE("An MPC design without a point pays nothing for it: no storage, and the type it was") {
         static_assert(!decltype(kMpcHand)::kPoint);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(kMpcHand.target)>, detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
-        static_assert(sizeof(Law<kMpcHand, float>) < sizeof(Law<kMpc, float>)); // the MPC holds its point as members, as its QP
+        static_assert(sizeof(Law<kMpcHand, float>) < sizeof(Law<kMpc, float>)); // an MPC on the measured state holds its point as members, which set_operating_point moves
         static_assert(sizeof(Law<kOffsetFreeHand, float>::Dense) < sizeof(Law<kOffsetFree, float>::Dense));
         CHECK(kMpcHand.success);
     }

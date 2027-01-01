@@ -51,7 +51,7 @@ constexpr StateSpace double_integrator_full{
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -77,7 +77,7 @@ constexpr StateSpace two_axes{
 };
 
 constexpr auto two_axes_weights() {
-    design::MPCCost weights{.Rdu = Matrix<2, 2>::identity() * 0.1};
+    design::MPCCost weights{.Qy = {}, .Rdu = Matrix<2, 2>::identity() * 0.1};
     return weights;
 }
 
@@ -132,8 +132,8 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
 
-    //! DareCost{} spells it: the same QP, to the rounding of two instantiations.
-    const auto spelled = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::DareCost{});
+    //! DARECost{} spells it: the same QP, to the rounding of two instantiations.
+    const auto spelled = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::DARECost{});
     REQUIRE(spelled.success);
     CHECK(within_ulps(spelled.mpc.H, art.mpc.H, 64.0));
     CHECK(within_ulps(spelled.mpc.F_x, art.mpc.F_x, 64.0));
@@ -214,7 +214,7 @@ TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
 
     design::MPCCost weights{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
 
-    const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::DareCost{}); // a regulator, as the LQR
+    const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::DARECost{}); // a regulator, as the LQR
     REQUIRE(art.success);
     CHECK(art.status == design::DesignStatus::ok);
     CHECK(art.mpc.n_terminal == 0);
@@ -295,12 +295,12 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
     }
 }
 
-TEST_CASE("DareCost and InvariantSet are the terminal ingredients MPCConstraints' terminal mode gave") {
+TEST_CASE("DARECost and InvariantSet are the terminal ingredients MPCConstraints' terminal mode gave") {
     //! The numbers MPCConstraints{.terminal = MPCTerminal::dare_cost} and {.terminal = invariant_set,
     //! .terminal_target_margin} gave on these designs before the options replaced them. P and H are
     //! those numbers times 4: the cost was then on each signal over its limits' range, 2 on both (#255).
     const auto weights = move_weight(0.01);
-    const auto dare = design::mpc<10, 10>(double_integrator, weights, kUnitInput, position_box(false), design::DareCost{}, design::TrackedOutputs{});
+    const auto dare = design::mpc<10, 10>(double_integrator, weights, kUnitInput, position_box(false), design::DARECost{}, design::TrackedOutputs{});
     REQUIRE(dare.success);
     CHECK(dare.mpc.terminal == design::detail::MPCTerminal::dare_cost);
     CHECK(dare.mpc.n_terminal == 0);
@@ -390,6 +390,12 @@ TEST_CASE("maximal_invariant_set adds the first propagated cut of a shear map") 
     CHECK(has_facet(set.G, set.h, set.n_rows, -0.8, -0.5, 1.0));
 }
 
+TEST_CASE("maximal_invariant_set is constexpr: |x| ≤ 1 under a shear, its first propagated cut kept") {
+    constexpr auto set = design::maximal_invariant_set<16>(Matrix{{0.5, 0.5}, {0.0, 0.5}}, Matrix{{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}}, ColVec{1.0, 1.0, 1.5, 1.5});
+    static_assert(set.success);
+    static_assert(set.n_rows == 6); // the box's four, and ±(0.5·x₀ + 0.5·x₁) ≤ 1, which the corner (1, 1.5) breaks
+}
+
 TEST_CASE("maximal_invariant_set reports empty on inconsistent G0 h0") {
     const Matrix A{{0.5}};
     const Matrix G0{{1.0}, {-1.0}};
@@ -436,7 +442,7 @@ TEST_CASE("float conversion keeps terminal rows and the float tick stays in budg
     for (size_t k = 0; k < 40; ++k) {
         const auto u = controller.step(r, x);
         CHECK(controller.last_qp_status() == QPStatus::Success);
-        CHECK(controller.last_iterations() <= art_f.mpc.max_qp_iterations);
+        CHECK(controller.last_iterations() <= art_f.mpc.max_iterations);
         x = ColVec<2, float>{
             x(0) + (0.1F * x(1)) + (0.005F * u),
             x(1) + (0.1F * u),
@@ -480,7 +486,7 @@ TEST_CASE("4-state NP=10 dare_cost design is constexpr under default ops") {
     constexpr auto art = [] {
         constexpr auto            weights = two_axes_weights();
         design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
-        return design::mpc<10, 4>(two_axes, weights, limits, design::DareCost{}, design::TrackedOutputs{});
+        return design::mpc<10, 4>(two_axes, weights, limits, design::DARECost{}, design::TrackedOutputs{});
     }();
     static_assert(art.success);
     static_assert(art.mpc.P(4, 4) > 0.0); // the v block carries the move cost
@@ -565,15 +571,13 @@ TEST_CASE("with an InvariantSet set_limits refuses a change of the QP's limits: 
     ColVec       x{0.5, 0.8}; // a fast approach the set keeps feasible
     const ColVec r{0.9};
 
-    auto lim = law.limits();
-    lim.actuator = {.lower = -0.8, .upper = 0.8};
-    CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().actuator.upper(0) == 1.0);
-    lim = law.limits();
-    lim.output = {.lower = -1.0, .upper = 0.9};
-    CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().output.upper(0) == 1.0);
-    CHECK(law.set_limits(law.limits()));
+    CHECK_FALSE(law.set_limits(design::ActuatorLimits{.lower = -0.8, .upper = 0.8}));
+    CHECK(law.actuator_limits().upper[0] == 1.0);
+    auto position = law.output_limits();
+    position.upper(0) = 0.9;
+    CHECK_FALSE(law.set_limits(position));
+    CHECK(law.output_limits().upper[0] == 1.0);
+    CHECK(law.set_limits(law.actuator_limits(), law.output_limits()));
     for (size_t k = 0; k < 30; ++k) {
         const auto u = law.step(r, x);
         CHECK(law.last_qp_status() == QPStatus::Success);

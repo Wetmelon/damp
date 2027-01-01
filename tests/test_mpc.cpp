@@ -63,7 +63,7 @@ static_assert(
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -137,7 +137,7 @@ TEST_CASE("constrained MPC tracks a step within u and du limits") {
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
         CHECK(controller.last_qp_status() == QPStatus::Success);
-        CHECK(controller.last_iterations() <= art.mpc.max_qp_iterations);
+        CHECK(controller.last_iterations() <= art.mpc.max_iterations);
 
         // Hard limits hold at every tick.
         CHECK(u <= 0.5 + 1e-9);
@@ -181,7 +181,7 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     static_assert(std::remove_cvref_t<decltype(a)>::NIX == 0); // the u rows' state term, −u_prev, is the runtime's
     CHECK(a.A_con.A(4, 0) == 1.0);
     CHECK(a.A_con.A(5, 0) == 1.0);
-    CHECK(a.max_qp_iterations == 200); // ten times 4 moves and the two ends of 8 rows
+    CHECK(a.max_iterations == 200); // ten times 4 moves and the two ends of 8 rows
     //! The commands at ticks 0, 1, 2, 5, 10, 20 and 39 of a step, then the state at the end.
     const auto run = [](const auto& res) {
         MPC                    law{res};
@@ -301,13 +301,13 @@ TEST_CASE("set_limits changes the actuator limit at run time; a bad limit is ref
     REQUIRE(art.success);
 
     MPC  controller{art};
-    auto lim = controller.limits();
-    CHECK(lim.actuator.upper(0) == 0.5);
-    static_assert(std::is_same_v<decltype(lim.actuator_rate), Bounds<0>>); // no ActuatorRateLimits: no move limit to set
+    auto lim = controller.actuator_limits();
+    CHECK(lim.upper[0] == 0.5);
+    static_assert(!detail::limits_held<decltype(controller), design::ActuatorRateLimits<>>); // no ActuatorRateLimits: no move limit to set
 
-    lim.actuator.upper(0) = 0.2;
+    lim.upper[0] = 0.2;
     REQUIRE(controller.set_limits(lim));
-    CHECK(controller.limits().actuator.upper(0) == 0.2);
+    CHECK(controller.actuator_limits().upper[0] == 0.2);
 
     ColVec<2>    x{};
     const ColVec r{1.0};
@@ -322,10 +322,10 @@ TEST_CASE("set_limits changes the actuator limit at run time; a bad limit is ref
     CHECK(u_peak == doctest::Approx(0.2));
     CHECK(x(0) == doctest::Approx(1.0).epsilon(0.02));
 
-    auto bad = controller.limits();
-    bad.actuator.lower(0) = 0.3; // above u.upper
+    auto bad = controller.actuator_limits();
+    bad.lower[0] = 0.3; // above u.upper
     CHECK_FALSE(controller.set_limits(bad));
-    CHECK(controller.limits().actuator.lower(0) == -0.5); // unchanged
+    CHECK(controller.actuator_limits().lower[0] == -0.5); // unchanged
 }
 
 TEST_CASE("MPCResult::limits: the limits the law starts with, as every result holds them") {
@@ -333,10 +333,10 @@ TEST_CASE("MPCResult::limits: the limits the law starts with, as every result ho
     const design::OutputLimits cap{.outputs = {0}, .upper = {1.5}};
     const auto                 art = design::mpc<20, 8>(double_integrator, move_weight(0.05), design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, cap, design::TrackedOutputs{});
     REQUIRE(art.success);
-    static_assert(std::is_same_v<decltype(art.limits), design::MPCLimits<MpcShape{.nu = 1, .nyc = 1}, double>>);
+    static_assert(std::is_same_v<decltype(art.limits), detail::MPCLimits<MPCShape{.nu = 1, .nyc = 1}, double>>);
     CHECK(art.limits.actuator.upper(0) == 0.5);
     CHECK(art.limits.output.upper(0) == 1.5);
-    CHECK(MPC{art}.limits().actuator.upper(0) == 0.5);
+    CHECK(MPC{art}.actuator_limits().upper[0] == 0.5);
     CHECK(art.as<float>().limits.actuator.lower(0) == -0.5f);
 
     //! Edited on the result before it is deployed, the law starts from them, as set_limits would set them.
@@ -345,12 +345,12 @@ TEST_CASE("MPCResult::limits: the limits the law starts with, as every result ho
     MPC        from_result{edited};
     MPC        set{art};
     const auto lim = [&] {
-        auto l = set.limits();
-        l.actuator.upper(0) = 0.2;
+        auto l = set.actuator_limits();
+        l.upper[0] = 0.2;
         return l;
     }();
     REQUIRE(set.set_limits(lim));
-    CHECK(from_result.limits().actuator.upper(0) == 0.2);
+    CHECK(from_result.actuator_limits().upper[0] == 0.2);
     ColVec<2> xa{};
     ColVec<2> xb{};
     for (size_t k = 0; k < 100; ++k) {
@@ -426,14 +426,14 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     CHECK(peak <= 0.3 + (std::is_same_v<T, float> ? 1e-5 : 1e-9)); // hard: plant == model, so the predicted cap holds
     CHECK(x(0) == doctest::Approx(1.0).epsilon(0.02));             // and the position still settles
 
-    auto lim = bounded.limits();
-    CHECK(lim.state.upper(0) == T(0.3));
-    lim.state.upper(0) = T(0.15);
+    auto lim = bounded.state_limits();
+    CHECK(lim.upper[0] == T(0.3));
+    lim.upper[0] = T(0.15);
     REQUIRE(bounded.set_limits(lim));
     bounded.reset();
     static_cast<void>(run(bounded, peak));
     CHECK(peak <= 0.15 + (std::is_same_v<T, float> ? 1e-5 : 1e-9));
-    lim.state.lower(0) = T(1.0); // above its upper end
+    lim.lower[0] = T(1.0); // above its upper end
     CHECK_FALSE(bounded.set_limits(lim));
 
     // Soft (the default): started past the bound, every tick solves and the speed comes back inside.
@@ -537,12 +537,12 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     CHECK(p_peak <= 0.4 + 1e-9); // hard: plant == model
 
     //! At run time the limits are the listed outputs', in the order listed.
-    auto lim = la.limits();
-    static_assert(std::is_same_v<decltype(lim.output), Bounds<2>>);
-    CHECK(lim.output.upper(1) == 0.4);
-    lim.output.upper(1) = 0.35;
+    auto lim = la.output_limits();
+    static_assert(std::is_same_v<decltype(lim), design::OutputLimits<2>>);
+    CHECK(lim.upper[1] == 0.4);
+    lim.upper[1] = 0.35;
     REQUIRE(la.set_limits(lim));
-    CHECK(la.limits().output.upper(1) == 0.35);
+    CHECK(la.output_limits().upper[1] == 0.35);
 }
 
 TEST_CASE("OutputLimits refusals: an output past the controlled ones, one listed twice, a bad box, a negative softness") {
@@ -558,10 +558,10 @@ TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NMOVES 
     const auto left_out = design::mpc<10, 4>(double_integrator, move_weight(0.05), design::TrackedOutputs{});
     REQUIRE(set.success);
     REQUIRE(left_out.success);
-    CHECK(set.mpc.max_qp_iterations == 40);
-    CHECK(left_out.mpc.max_qp_iterations == 10 * (4 + 8));                                                                                                                // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_qp_iterations == 10 * (4 + 16));    // with the Δu rows
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_qp_iterations == 340);         // with the output rows
+    CHECK(set.mpc.max_iterations == 40);
+    CHECK(left_out.mpc.max_iterations == 10 * (4 + 8));                                                                                                                   // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_iterations == 10 * (4 + 16));       // with the Δu rows
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_iterations == 340);            // with the output rows
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::QPIterations{0}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter); // not one active-set step
 
     //! The runtime solves within it: a budget of one leaves a constrained tick MaxIterations.
@@ -832,14 +832,13 @@ TEST_CASE("mpc rejects invalid plants") {
     CHECK(!design::mpc<5, 5>(feedthrough, design::MPCCost{}, design::TrackedOutputs{}).success);
 
     // Non-positive slack penalty cannot keep the Hessian PD.
-    design::MPCCost weights{.slack_weight = 0.0};
-    CHECK(!design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{}).success);
+    CHECK(design::mpc<5, 5>(double_integrator, design::MPCCost{}, design::SlackWeight{0.0}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
 }
 
 TEST_CASE("mpc is constexpr") {
     constexpr auto art = design::mpc<3, 3>(double_integrator, design::MPCCost{}, design::TrackedOutputs{});
     static_assert(art.success);
-    static_assert(art.mpc.max_qp_iterations > 0);
+    static_assert(art.mpc.max_iterations > 0);
 }
 
 namespace {
@@ -881,10 +880,10 @@ TEST_CASE("Law names an MPC member's type by its design") {
 
     //! With an OutputLimits, and offset-free with one: the law's QP carries the bounded outputs' rows.
     static constexpr design::OutputLimits cap{.outputs = {0}, .upper = {0.5}, .softness = {.upper = {0.0}}};
-    static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DareCost{}, design::TrackedOutputs{});
+    static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DARECost{}, design::TrackedOutputs{});
     Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == 3 + 3 + 1);
+    static_assert(std::is_same_v<decltype(capped_law.output_limits()), design::OutputLimits<1>> && decltype(capped_plain)::NI1 == 3 + 3 + 1);
     CHECK(within_ulps(capped_law.step(r, x), capped_plain.step(r, x), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, cap);
@@ -897,14 +896,14 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     //! design::mpc with a KalmanNoise and no disturbance model: the filter reconstructs the state
     //! from the position alone and the QP is posed about the target of r. The plant starts away
     //! from the filter's estimate, so the filter has to find it, and then the loop settles on r.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4}, design::TrackedOutputs{});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4}, design::TrackedOutputs{});
     static_assert(kRes.success);
     MPC law{kRes};
     using Filtered = decltype(law);
     static_assert(Filtered::NYM == 1 && Filtered::ND == 0 && Filtered::NM == 0); // the reading, no disturbance state, nothing measured
     static_assert(estimates_state<Filtered> && !estimates_disturbance<Filtered>);
     static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
-    static_assert(std::is_same_v<decltype(law.limits().disturbance), Bounds<0>>);
+    static_assert(!detail::limits_held<decltype(law), design::DisturbanceLimits<>>);
     static_assert(std::is_same_v<Law<kRes, double>::Dense, Filtered>);
     static_assert(sizeof(Law<kRes, float>::Tunable) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
 
@@ -926,7 +925,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
 TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance model is a regulator: step(y)") {
     //! The noise alone: the regulator of the measured state, through the filter. It takes no r,
     //! brings an unknown state to rest at 0, and its Law on constants gives the same commands.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4});
     static_assert(kRes.success);
     MPC law{kRes};
     using Regulator = decltype(law);
@@ -971,13 +970,9 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
     static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, kSoftCap, kLoad, kForce);
     Law<kOnConstants, double>::Tunable                 law{};
     MPC                                                plain{kOnConstants};
-    auto                                               lim = law.limits();
-    lim.actuator = {.lower = -0.4, .upper = 0.4};
-    lim.output = {.upper = 0.5};
-    lim.disturbance = {.lower = -0.5, .upper = 0.5};
-    REQUIRE(law.set_limits(lim));
-    REQUIRE(plain.set_limits(law.limits()));
-    CHECK(plain.limits().disturbance.upper(0) == 0.5);
+    REQUIRE(law.set_limits(design::ActuatorLimits{.lower = -0.4, .upper = 0.4}, design::OutputLimits{.outputs = {0}, .upper = 0.5}, design::DisturbanceLimits{.lower = -0.5, .upper = 0.5}));
+    REQUIRE(plain.set_limits(law.actuator_limits(), law.output_limits(), law.disturbance_limits()));
+    CHECK(plain.disturbance_limits().upper[0] == 0.5);
 
     ColVec<2> x{};
     for (size_t k = 0; k < 50; ++k) {
@@ -993,7 +988,7 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
         }
         x = plant_step(x, u);
     }
-    CHECK(law.limits().output.upper(0) == 0.5);
+    CHECK(law.output_limits().upper[0] == 0.5);
 }
 
 /// kWith's law holds more than kWithout's in each spelling, and its Law no more than its ::Tunable, nor that than ::Dense.
@@ -1024,8 +1019,8 @@ TEST_CASE("an MPC without an ActuatorRateLimits holds no Δu rows, and each Law 
     static constexpr auto                              kFreeCapped = design::mpc<10, 4>(double_integrator, design::MPCCost{}, kHalf, kCap, kSlow, design::TrackedOutputs{});
     static constexpr auto                              kFreeOf = design::mpc<10, 4>(measured, design::MPCCost{}, kHalf, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
     static constexpr auto                              kFreeOfCapped = design::mpc<10, 4>(measured, design::MPCCost{}, kHalf, kCap, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
-    static_assert(std::is_same_v<decltype(MPC{kMpc}.limits().disturbance), Bounds<0>>);
-    static_assert(std::is_same_v<decltype(MPC{kOf}.limits().disturbance), Bounds<1>>);
+    static_assert(!detail::limits_held<decltype(MPC{kMpc}), design::DisturbanceLimits<>>);
+    static_assert(std::is_same_v<decltype(MPC{kOf}.disturbance_limits()), design::DisturbanceLimits<1>>);
     holds_more<kMpc, kFree>();
     holds_more<kCapped, kFreeCapped>();
     holds_more<kOf, kFreeOf>();
@@ -1057,7 +1052,7 @@ TEST_CASE_TEMPLATE("a Softness is valid in [0, ∞), and works from a thousandth
             CAPTURE(s);
             CAPTURE(over_range);
             const ColVec soft{over_range * s, over_range * s};
-            const auto   res = damp::as<T>(softened(s, {soft, soft}));
+            const auto   res = damp::as<T>(softened(s, {.lower = soft, .upper = soft}));
             REQUIRE(res.success);
             MPC       law{res};
             ColVec<2> x{0.6, 0.6}; // past both limits
@@ -1118,7 +1113,7 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
     same(design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, soft_y, design::TrackedOutputs{}), design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, kUnbounded, soft_y, design::TrackedOutputs{}), mpc, state);
     constexpr design::StateLimits kSlow{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
     same(design::mpc<20, 8>(double_integrator, w, kUnit, kSlow, design::TrackedOutputs{}), design::mpc<20, 8>(double_integrator, w, kUnit, kSlow, kUnbounded, design::TrackedOutputs{}), mpc, state);
-    same(design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
+    same(design::mpc<8, 8>(double_integrator, w, kUnit, design::DARECost{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, design::DARECost{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
     constexpr design::OutputLimits kBox{.outputs = {0}, .lower = {-1.5}, .upper = {1.5}};
     same(design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
     constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
@@ -1126,17 +1121,16 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
     same(design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{.walk = 1e-2}), design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{.walk = 1e-2}, kUnbounded), mpc_dist, position);
 }
 
-TEST_CASE("an MPC's move limit is in its limits() only with an ActuatorRateLimits, set_limits moves it, and an InvariantSet keeps it") {
+TEST_CASE("an MPC has a move limit only with an ActuatorRateLimits, set_limits moves it, and an InvariantSet keeps it") {
     constexpr design::ActuatorLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
     constexpr design::ActuatorRateLimits<1> moves{.lower = {-2.0}, .upper = {2.0}}; // per second: 0.2 a tick
     MPC                                     rated{design::mpc<20, 8>(double_integrator, move_weight(0.05), limits, moves, design::TrackedOutputs{})};
     MPC                                     plain{design::mpc<20, 8>(double_integrator, move_weight(0.05), limits, design::TrackedOutputs{})};
-    static_assert(std::is_same_v<decltype(rated.limits().actuator_rate), Bounds<1>> && std::is_same_v<decltype(plain.limits().actuator_rate), Bounds<0>>);
-    CHECK(plain.set_limits(plain.limits())); // the empty field: nothing to move
+    static_assert(detail::limits_held<decltype(rated), design::ActuatorRateLimits<>> && !detail::limits_held<decltype(plain), design::ActuatorRateLimits<>>);
 
-    auto lim = rated.limits();
-    CHECK(lim.actuator_rate.upper(0) == 2.0);          // per second, as given
-    lim.actuator_rate = {.lower = -0.5, .upper = 0.5}; // 0.05 a tick
+    auto lim = rated.actuator_rate_limits();
+    CHECK(lim.upper[0] == 2.0);          // per second, as given
+    lim = {.lower = -0.5, .upper = 0.5}; // 0.05 a tick
     REQUIRE(rated.set_limits(lim));
     ColVec<2> x{};
     double    prev = 0.0;
@@ -1148,33 +1142,31 @@ TEST_CASE("an MPC's move limit is in its limits() only with an ActuatorRateLimit
         x = plant_step(x, u);
     }
     const double nan = runtime_nan();
-    for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
-        auto refused = rated.limits();
-        refused.actuator_rate = bad;
-        CHECK_FALSE(rated.set_limits(refused));
-        CHECK(rated.limits().actuator_rate.upper(0) == 0.5); // nothing changed
+    for (const auto& bad : {design::ActuatorRateLimits{.lower = 0.1, .upper = -0.1}, design::ActuatorRateLimits{.lower = nan}, design::ActuatorRateLimits{.upper = nan}}) {
+        CHECK_FALSE(rated.set_limits(bad));
+        CHECK(rated.actuator_rate_limits().upper[0] == 0.5); // nothing changed
     }
 
     //! The terminal set was built for the move limit too: the limit in force is taken, another refused.
     constexpr design::OutputLimits position{.outputs = {0}, .lower = {-1.0}, .upper = {1.0}};
     MPC                            terminal{design::mpc<8, 8>(double_integrator, move_weight(0.05), design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, moves, position, design::InvariantSet<128>{}, design::TrackedOutputs{})};
     REQUIRE(terminal.valid());
-    auto in_force = terminal.limits();
+    auto in_force = terminal.actuator_rate_limits();
     CHECK(terminal.set_limits(in_force));
-    in_force.actuator_rate.upper(0) = 1.0;
+    in_force.upper[0] = 1.0;
     CHECK_FALSE(terminal.set_limits(in_force));
-    CHECK(terminal.limits().actuator_rate.upper(0) == 2.0);
+    CHECK(terminal.actuator_rate_limits().upper[0] == 2.0);
 }
 
 TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an ActuatorRateLimits is the runtime's law") {
-    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::ActuatorRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
+    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::ActuatorRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
     static_assert(kRated.success);
     static constinit Law<kRated, float>::Tunable at_start{};
     Law<kRated, float>::Tunable                  law{};
     MPC                                          held{kRated.as<float>()};
     static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == 2 * 4);
     static_assert(std::is_same_v<runtime_t<decltype(kRated), float>, decltype(held)>); // the runtime of the result's type, no shape written out
-    CHECK(at_start.limits().actuator_rate.upper(0) == 1.0f);
+    CHECK(at_start.actuator_rate_limits().upper[0] == 1.0f);
     ColVec<2, float> x{};
     float            prev = 0.0f;
     for (int k = 0; k < 40; ++k) {

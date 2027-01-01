@@ -16,6 +16,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -57,84 +58,71 @@ template<size_t KMAX, typename T>
  * With H = LLᵀ and y = Lᵀx, a constraint nᵀx ≥ β reads ñᵀy ≥ β with ñ = L⁻¹n, and
  * nᵢᵀH⁻¹nⱼ = ñᵢᵀñⱼ: in y the QP is a least-distance problem. The k active ñ are the columns of
  * @f[
- *   \tilde N = Q \begin{bmatrix} R \\ 0 \end{bmatrix},
+ *   \tilde N = Q^\top R,
  * @f]
- * Q orthogonal and R upper triangular: the first k columns of Q span the active normals, the
- * others the directions still free. For a candidate ñ, c = Qᵀñ splits into its coefficients on
- * the active normals (r = R⁻¹c₁) and its free part c₂, whose length is ‖ñ‖ times the sine of the
- * angle to their span. A normal joins by one Householder reflection of the free columns and
- * leaves by a sweep of Givens rotations, O(NV²) each. Q is kept apart from L (the paper holds
- * J = L⁻ᵀQ): a normal costs one triangular solve, and no inverse of L is formed.
+ * the k rows of Q orthonormal and R upper triangular. Only the directions of the active normals are
+ * held: the free ones are what a vector leaves once its part along them is taken off. A candidate
+ * ñ splits so into its coordinates c = Qñ (its coefficients on the active normals are r = R⁻¹c) and
+ * its free part ñ − Qᵀc, whose length is ‖ñ‖ times the sine of the angle to their span (Split). Every
+ * operation costs O(k·NV): with few of many variables' limits active, as in an MHE's window, that is
+ * far below the O(NV²) of an orthogonal factor of all of ℝ^NV. Q is kept apart from L (the paper
+ * holds J = L⁻ᵀQ): a normal costs one triangular solve, and no inverse of L is formed.
  *
- * Nothing is formed from the Gram matrix ÑᵀÑ = NᵀH⁻¹N. Its Cholesky factor sees the square of
- * that sine, so it tells a dependent normal from an independent one only down to an angle of
- * √ε, 3·10⁻⁴ in single precision; the orthogonal factors resolve ε.
+ * What it guards against:
  *
- * The reciprocals of R's diagonal are kept as R changes, one division per entry written, so the
+ * - One pass of Gram–Schmidt leaves ε·‖ñ‖ of the active directions in the free part, which is not
+ *   orthogonal to them where the sine is small. The second pass takes that off, so the rows of Q
+ *   stay orthonormal to ε down to dependence_tol().
+ * - Nothing is formed from the Gram matrix ÑᵀÑ = NᵀH⁻¹N. Its Cholesky factor sees the square of
+ *   that sine, so it tells a dependent normal from an independent one only down to an angle of
+ *   √ε, 3·10⁻⁴ in single precision; the orthogonal factors resolve ε.
+ *
+ * A normal joins with its free part as the next row, and leaves by a sweep of Givens rotations. The
+ * reciprocals of R's diagonal are kept as R changes, one division per entry written, so the
  * substitutions against R multiply: a tick's solve divides once per active-set change, not once
  * per entry of every substitution.
  *
  * @see "A numerically stable dual method for solving strictly convex quadratic programs"
- *      (Goldfarb & Idnani, 1983), Mathematical Programming 27: the factors J = L⁻ᵀQ and R of
- *      the active set, and their updates when a constraint is added or dropped
- * @see "Methods for Modifying Matrix Factorizations" (Gill, Golub, Murray & Saunders, 1974),
- *      Mathematics of Computation 28(126): a column added to and removed from a QR factorization
+ *      (Goldfarb & Idnani, 1983), Mathematical Programming 27: the factors of the active set, and
+ *      their updates when a constraint is added or dropped
+ * @see "Reorthogonalization and Stable Algorithms for Updating the Gram-Schmidt QR Factorization"
+ *      (Daniel, Gragg, Kaufman & Stewart, 1976), Mathematics of Computation 30(136): the thin
+ *      factors, a column added to them by a second pass and removed by rotations
  */
 template<size_t NV, size_t KMAX, typename T>
 struct ActiveNormals {
-    Matrix<NV, NV, T>     Q{unfilled};        ///< Orthogonal: columns 0 … k−1 span the active normals; start() writes it
+    Matrix<KMAX, NV, T>   Q{unfilled};        ///< Orthonormal rows, the first k spanning the active normals: all of it that is read
     Matrix<KMAX, KMAX, T> R{unfilled};        ///< Upper triangular on its leading k × k block, all of it that is read
     ColVec<KMAX, T>       inv_diag{unfilled}; ///< 1/R(i, i) on the leading k entries, kept as R changes
     size_t                k{0};               ///< Active normals, ≤ KMAX
 
-    /** @brief With no normal active, Q is the identity: called before the first one joins, so a solve that needs none forms none. */
-    constexpr void start() {
-        Q = Matrix<NV, NV, T>::identity();
-        k = 0;
-    }
+    /** @brief A candidate normal split on the active ones, ñ = Qᵀc + free */
+    struct Split {
+        ColVec<KMAX, T> c{};    ///< Its coordinates on the rows of Q, the first k entries
+        ColVec<NV, T>   free{}; ///< Its free part, orthogonal to the active normals: the primal step direction LᵀΔx
+    };
 
-    /** @brief c = Qᵀv: the first k entries along the active normals, the rest in the free directions */
-    constexpr ColVec<NV, T> rotate(const ColVec<NV, T>& v) const {
-        ColVec<NV, T> c{};
-        for (size_t j = 0; j < NV; ++j) {
-            T dot{0};
-            for (size_t i = 0; i < NV; ++i) {
-                dot += Q(i, j) * v(i);
+    /** @brief The split of @p v: two passes of modified Gram–Schmidt against the active normals */
+    constexpr Split split(const ColVec<NV, T>& v) const {
+        const size_t n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
+        Split        out{.free = v};
+        for (size_t pass = 0; pass < 2; ++pass) {
+            for (size_t j = 0; j < n; ++j) {
+                const T along = dot_row(j, out.free);
+                out.c(j) += along;
+                add_row(out.free, -along, j);
             }
-            c(j) = dot;
         }
-        return c;
+        return out;
     }
 
-    /** @brief ‖c₂‖²: the squared length of the free part of a rotated normal, never negative */
-    [[nodiscard]] constexpr T free_norm_sq(const ColVec<NV, T>& c) const {
-        T sum{0};
-        for (size_t j = k; j < NV; ++j) {
-            sum += c(j) * c(j);
-        }
-        return sum;
-    }
-
-    /** @brief Q₂c₂: the free part of a rotated normal, back in y (the primal step direction LᵀΔx) */
-    constexpr ColVec<NV, T> free_part(const ColVec<NV, T>& c) const {
-        ColVec<NV, T> z{};
-        for (size_t i = 0; i < NV; ++i) {
-            T sum{0};
-            for (size_t j = k; j < NV; ++j) {
-                sum += Q(i, j) * c(j);
-            }
-            z(i) = sum;
-        }
-        return z;
-    }
-
-    /** @brief r = R⁻¹c₁: the least-squares coefficients of a rotated normal on the active ones */
-    constexpr ColVec<KMAX, T> coefficients(const ColVec<NV, T>& c) const {
+    /** @brief r = R⁻¹c: the least-squares coefficients of a split normal on the active ones */
+    constexpr ColVec<KMAX, T> coefficients(const Split& s) const {
         const size_t    n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
         ColVec<KMAX, T> r{};
         for (size_t ii = n; ii > 0; --ii) {
             const size_t i = ii - 1;
-            T            sum = c(i);
+            T            sum = s.c(i);
             for (size_t j = i + 1; j < n; ++j) {
                 sum -= R(i, j) * r(j);
             }
@@ -144,55 +132,35 @@ struct ActiveNormals {
     }
 
     /**
-     * @brief The normal with rotated coordinates @p c joins the active set
+     * @brief The split normal @p s joins the active set: its free part, scaled to length 1, is the new
+     *        row of Q, and (c, ‖free‖) the new column of R
      *
-     * One Householder reflection P = I − u·uᵀ/(‖c₂‖·(‖c₂‖ + |c_k|)), u = c₂ − σ·e₁, of the free
-     * columns sends c₂ to (σ, 0, …), σ = ∓‖c₂‖ with the sign that adds in u's first entry. The new
-     * column of R is (c₁, σ). The caller has checked that c₂ is not zero. u is scaled by
-     * 1/(‖c₂‖·(‖c₂‖ + |c_k|)) once, so each row of Q takes a product, not a division.
-     *
-     * @param c       The normal, rotated
-     * @param free_sq ‖c₂‖², free_norm_sq(c), which the caller tested
+     * @param s       The normal, split
+     * @param free_sq ‖free‖², which the caller has checked is not zero
      */
-    constexpr void append(const ColVec<NV, T>& c, T free_sq) {
+    constexpr void append(const Split& s, T free_sq) {
         if (k >= KMAX) {
             return; // the column would fall outside the fixed-size factor
         }
         const T len = damp::sqrt(free_sq);
-        const T alpha = c(k);
-        const T sigma = (alpha > T{0}) ? -len : len;
-        const T denom = len * (len + damp::abs(alpha));
-        const T u_k = alpha - sigma; // u = (u_k, c_{k+1}, …): c₂ with its first entry moved
-        if (denom > T{0}) {
-            const T       scale = T{1} / denom;
-            ColVec<NV, T> v{}; // u/denom: Q ← Q − (Q·u)·vᵀ
-            v(k) = u_k * scale;
-            for (size_t j = k + 1; j < NV; ++j) {
-                v(j) = c(j) * scale;
-            }
-            for (size_t i = 0; i < NV; ++i) {
-                T w = Q(i, k) * u_k;
-                for (size_t j = k + 1; j < NV; ++j) {
-                    w += Q(i, j) * c(j);
-                }
-                for (size_t j = k; j < NV; ++j) {
-                    Q(i, j) -= w * v(j);
-                }
-            }
+        const T inv = T{1} / len;
+        for (size_t i = 0; i < NV; ++i) {
+            Q(k, i) = s.free(i) * inv;
         }
         for (size_t i = 0; i < k; ++i) {
-            R(i, k) = c(i);
+            R(i, k) = s.c(i);
         }
-        R(k, k) = sigma;
-        inv_diag(k) = T{1} / sigma;
+        R(k, k) = len;
+        inv_diag(k) = inv;
         ++k;
     }
 
     /**
      * @brief Active normal @p drop leaves: the columns after it shift left, and one Givens rotation
-     *        per shifted column restores the triangle. @p c, a rotated candidate, turns with Q.
+     *        per shifted column restores the triangle. @p s, a split candidate, turns with Q, and takes
+     *        the direction that leaves into its free part.
      */
-    constexpr void remove(size_t drop, ColVec<NV, T>& c) {
+    constexpr void remove(size_t drop, Split& s) {
         if (k == 0 || k > KMAX || drop >= k) {
             return;
         }
@@ -203,7 +171,7 @@ struct ActiveNormals {
             }
         }
         for (size_t j = drop; j < last; ++j) {
-            const T h = damp::hypot(R(j, j), R(j + 1, j));
+            const T h = plain_hypot(R(j, j), R(j + 1, j)); // as add() sums the squares of the same columns
             if (!(h > T{0})) {
                 inv_diag(j) = T{0}; // a zero column, which a normal that joined never leaves: no reciprocal to keep
                 continue;           // nothing below the diagonal to remove
@@ -221,26 +189,97 @@ struct ActiveNormals {
                 R(j + 1, col) = (cs * bottom) - (sn * top);
             }
             for (size_t i = 0; i < NV; ++i) {
-                const T left = Q(i, j);
-                const T right = Q(i, j + 1);
-                Q(i, j) = (cs * left) + (sn * right);
-                Q(i, j + 1) = (cs * right) - (sn * left);
+                const T upper = Q(j, i);
+                const T lower = Q(j + 1, i);
+                Q(j, i) = (cs * upper) + (sn * lower);
+                Q(j + 1, i) = (cs * lower) - (sn * upper);
             }
-            const T upper = c(j);
-            const T lower = c(j + 1);
-            c(j) = (cs * upper) + (sn * lower);
-            c(j + 1) = (cs * lower) - (sn * upper);
+            const T upper = s.c(j);
+            const T lower = s.c(j + 1);
+            s.c(j) = (cs * upper) + (sn * lower);
+            s.c(j + 1) = (cs * lower) - (sn * upper);
         }
+        add_row(s.free, s.c(last), last);
         k = last;
     }
 
     /**
-     * @brief Q₁·R⁻ᵀ·rhs: the shortest y with ñₐᵀy = rhsₐ on every active normal
+     * @brief The point of the active face nearest y₀: y₀ − Qᵀ(Q·y₀) + QᵀR⁻ᵀβ
+     *
+     * The minimizer of the QP with the active constraints ñₐᵀy = βₐ held as equalities, from the
+     * factors alone: the free part of y₀, and the part along the active normals that meets them.
+     *
+     * A free part within the roundoff of y₀, (KMAX+1)·ε of its largest entry, is 0 wherever it is within
+     * the roundoff of its own terms (drop_roundoff). Where the active normals span ℝ^NV or y₀ lies in
+     * their span, nothing else is left of it, and the point would be off by the roundoff of y₀ where it
+     * should meet its rows to the roundoff of its own terms: at a point of 0, a vertex of limits at 0, no
+     * row would be met. An entry the active normals barely reach keeps its digits, however small beside
+     * y₀: it can be a real part of the answer.
+     *
+     * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.2: the minimizer on a set of active
+     *      constraints
+     */
+    constexpr ColVec<NV, T> nearest(const ColVec<NV, T>& y0, const ColVec<KMAX, T>& beta) const {
+        constexpr T   roundoff = static_cast<T>(KMAX + 1) * eps<T>();
+        const size_t  n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
+        ColVec<NV, T> y = y0;
+        for (size_t j = 0; j < n; ++j) {
+            add_row(y, -dot_row(j, y), j);
+        }
+        T largest{0};
+        T left{0};
+        for (size_t i = 0; i < NV; ++i) {
+            largest = damp::max(largest, damp::abs(y0(i)));
+            left = damp::max(left, damp::abs(y(i)));
+        }
+        if (left <= roundoff * largest) {
+            drop_roundoff(y, y0, largest);
+        }
+        add_range(y, beta);
+        return y;
+    }
+
+    /** @brief QᵀR⁻ᵀ·rhs: the shortest y with ñₐᵀy = rhsₐ on every active normal */
+    constexpr ColVec<NV, T> shortest(const ColVec<KMAX, T>& rhs) const {
+        ColVec<NV, T> y{};
+        add_range(y, rhs);
+        return y;
+    }
+
+private:
+    /**
+     * @brief Zeroes each entry of the free part @p y of @p y0 within the roundoff of its own terms
+     *
+     * Entry i of y₀ − Qᵀ(Q·y₀) is y₀ᵢ less, for each of the k rows, Qⱼᵢ times the row's dot product with
+     * y, whose terms sum to at most ‖y₀‖ ≤ √NV·max|y₀| (@p largest): its roundoff is at most
+     * @f[
+     *   (NV + k + 1)\,\varepsilon \Big(|y_{0,i}| + \sqrt{NV}\,\max|y_0| \sum_j |Q_{ji}|\Big).
+     * @f]
+     * An entry past it is a real part of the answer, which the active normals barely reach: one they do
+     * not reach at all is y₀ᵢ itself, exact.
+     */
+    constexpr void drop_roundoff(ColVec<NV, T>& y, const ColVec<NV, T>& y0, T largest) const {
+        constexpr T  root_nv = damp::sqrt(static_cast<T>(NV));
+        const size_t n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
+        const T      tol = static_cast<T>(NV + n + 1) * eps<T>();
+        const T      dot_terms = root_nv * largest;
+        for (size_t i = 0; i < NV; ++i) {
+            T reach{0};
+            for (size_t j = 0; j < n; ++j) {
+                reach += damp::abs(Q(j, i));
+            }
+            const bool unresolved = damp::abs(y(i)) <= tol * (damp::abs(y0(i)) + (dot_terms * reach));
+            y(i) = unresolved ? T{0} : y(i);
+        }
+    }
+
+    /**
+     * @brief @p y plus QᵀR⁻ᵀ·@p rhs
      *
      * The forward substitution is backward stable: the active constraints are met to the
      * roundoff of the terms of Rᵀ(R⁻ᵀ·rhs), however close to dependent the normals are.
      */
-    constexpr ColVec<NV, T> range_point(const ColVec<KMAX, T>& rhs) const {
+    constexpr void add_range(ColVec<NV, T>& y, const ColVec<KMAX, T>& rhs) const {
         const size_t    n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
         ColVec<KMAX, T> w{};
         for (size_t i = 0; i < n; ++i) {
@@ -249,39 +288,24 @@ struct ActiveNormals {
                 sum -= R(j, i) * w(j);
             }
             w(i) = sum * inv_diag(i);
+            add_row(y, w(i), i);
         }
-        ColVec<NV, T> y{};
-        for (size_t i = 0; i < NV; ++i) {
-            T sum{0};
-            for (size_t j = 0; j < n; ++j) {
-                sum += Q(i, j) * w(j);
-            }
-            y(i) = sum;
-        }
-        return y;
     }
 
-    /**
-     * @brief The point of the active face nearest y₀: y = Q₁·R⁻ᵀβ + Q₂·Q₂ᵀy₀
-     *
-     * The minimizer of the QP with the active constraints ñₐᵀy = βₐ held as equalities, from the
-     * factors alone: the part along the active normals that meets them, and y₀ in the free
-     * directions.
-     *
-     * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.2: the null-space method
-     */
-    constexpr ColVec<NV, T> nearest(const ColVec<NV, T>& y0, const ColVec<KMAX, T>& beta) const {
-        ColVec<NV, T> y = range_point(beta);
-        for (size_t j = k; j < NV; ++j) {
-            T dot{0};
-            for (size_t i = 0; i < NV; ++i) {
-                dot += Q(i, j) * y0(i);
-            }
-            for (size_t i = 0; i < NV; ++i) {
-                y(i) += Q(i, j) * dot;
-            }
+    /** @brief Row @p j of Q times @p v */
+    [[nodiscard]] constexpr T dot_row(size_t j, const ColVec<NV, T>& v) const {
+        T dot{0};
+        for (size_t i = 0; i < NV; ++i) {
+            dot += Q(j, i) * v(i);
         }
-        return y;
+        return dot;
+    }
+
+    /** @brief @p v plus @p weight times row @p j of Q */
+    constexpr void add_row(ColVec<NV, T>& v, T weight, size_t j) const {
+        for (size_t i = 0; i < NV; ++i) {
+            v(i) += weight * Q(j, i);
+        }
     }
 };
 
@@ -440,15 +464,15 @@ template<typename Sides, size_t KMAX, typename T, typename Row>
 }
 
 /**
- * @brief The Cholesky factor of a QP's Hessian, H = LLᵀ, with the reciprocals of its diagonal
+ * @brief The Cholesky factor of a QP's Hessian, H = LLᵀ, with the reciprocals of its diagonal in the
+ *        diagonal's place
  *
- * The substitutions of a solve multiply by the reciprocals, so a factor kept across solves
- * (WarmStartActiveSetSolver) divides when it is set, never on a tick.
+ * The substitutions of a solve multiply by the reciprocals and never read L(i, i), so a factor kept across
+ * solves (WarmStartActiveSetSolver) divides when it is set, never on a tick.
  */
 template<size_t NV, typename T>
 struct HessianFactor {
-    Matrix<NV, NV, T> L{};        ///< Lower triangular: H = LLᵀ
-    ColVec<NV, T>     inv_diag{}; ///< 1/L(i, i)
+    Matrix<NV, NV, T> L{}; ///< Lower triangular, H = LLᵀ, but on its diagonal 1/L(i, i)
 
     /** @brief The factor in another scalar. */
     template<typename U>
@@ -464,7 +488,7 @@ struct HessianFactor {
             for (size_t j = 0; j < i; ++j) {
                 sum -= L(i, j) * out(j);
             }
-            out(i) = sum * inv_diag(i);
+            out(i) = sum * L(i, i);
         }
         return out;
     }
@@ -478,7 +502,7 @@ struct HessianFactor {
             for (size_t j = i + 1; j < NV; ++j) {
                 sum -= L(j, i) * out(j);
             }
-            out(i) = sum * inv_diag(i);
+            out(i) = sum * L(i, i);
         }
         return out;
     }
@@ -498,7 +522,7 @@ struct IdentityFactor {
     constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
 };
 
-/** @brief The factor of @p H with its reciprocal diagonal, or none when H does not factor. */
+/** @brief The factor of @p H, or none when H does not factor. */
 template<size_t NV, typename T>
 [[nodiscard]] constexpr damp::optional<HessianFactor<NV, T>> factor_hessian(const Matrix<NV, NV, T>& H) {
     const auto L = mat::cholesky(H);
@@ -507,7 +531,7 @@ template<size_t NV, typename T>
     }
     HessianFactor<NV, T> out{.L = L.value()};
     for (size_t i = 0; i < NV; ++i) {
-        out.inv_diag(i) = T{1} / out.L(i, i);
+        out.L(i, i) = T{1} / out.L(i, i);
     }
     return out;
 }
@@ -735,12 +759,75 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
     return result;
 }
 
+/** @brief What a solve does with the sides of its hint. */
+enum class HintUse : uint8_t {
+    order, ///< Tries them first, from the unconstrained minimizer: any sides will do
+    hold,  ///< Starts with them active: the active set of a solve that differs in other rows' bounds alone
+};
+
+/**
+ * @brief Start an iteration with the first @p count sides of @p hint active (HintUse::hold)
+ *
+ * The dual method goes on from any active set whose multipliers are nonnegative, at the minimizer on its
+ * face. That is the last point of a solve that a new row then cuts off, as a branch cuts off its
+ * parent's relaxation, so what is left are the few changes that row asks for. The factors are formed
+ * afresh, a triangular solve and a split per side, with no scan, ratio test, or step, and the multipliers
+ * from them: y − y₀ = Ñλ gives λ = R⁻¹Q(y − y₀).
+ *
+ * @return Whether the sides can be held. False leaves @p it at the unconstrained minimizer with none
+ *         active: a side is dependent on those before it, or a multiplier is negative past the dependence
+ *         floor of its terms, so the point is not a minimizer the method can go on from.
+ */
+template<size_t NV, size_t KMAX, typename T, typename Row, typename Factor, typename Sides>
+constexpr bool hold_sides(
+    const Factor&                       L,
+    const Sides&                        sides,
+    const damp::array<Row, KMAX>&       hint,
+    size_t                              count,
+    ActiveSetIterate<NV, KMAX, T, Row>& it,
+    damp::array<T, KMAX>&               length,
+    ColVec<KMAX, T>&                    beta
+) {
+    constexpr T dep_tol = dependence_tol<KMAX, T>();
+    bool        holds = count <= KMAX;
+    for (size_t a = 0; holds && a < count && a < KMAX; ++a) {
+        const ColVec<NV, T> v = L.forward(ColVec<NV, T>(-sides.normal(hint[a])));
+        const auto          split = it.normals.split(v);
+        const T             size = dot(v, v);
+        const T             free = dot(split.free, split.free);
+        holds = free > dep_tol * dep_tol * size;
+        if (holds) {
+            it.normals.append(split, free);
+        }
+        length[a] = damp::sqrt(size);
+        beta(a) = -sides.bound(hint[a]);
+        it.active[a] = hint[a];
+    }
+    if (holds) {
+        it.y = it.normals.nearest(it.y0, beta);
+        const ColVec<NV, T> moved = it.y - it.y0;
+        const auto          lam = it.normals.coefficients(it.normals.split(moved));
+        const T             floor = dep_tol * damp::sqrt(dot(moved, moved));
+        for (size_t a = 0; a < count; ++a) {
+            holds = holds && lam(a) * length[a] >= -floor;
+            it.lam[a] = damp::max(lam(a), T{0});
+        }
+    }
+    if (!holds) {
+        it.normals.k = 0;
+        it.y = it.y0;
+    }
+    it.x = L.backward(it.y);
+    return holds;
+}
+
 /**
  * @brief Goldfarb–Idnani dual active-set core with a pre-factored Hessian
  *
- * Shared by solve_qp() (cold: factors H per call, empty hint) and
+ * Shared by solve_qp() (cold: factors H per call, empty hint),
  * WarmStartActiveSetSolver (caches the factor and seeds the hint from the
- * previous solve).
+ * previous solve), and branch_and_bound() (one factor for every node, each
+ * started from its parent's active set).
  *
  * The method. From the unconstrained minimizer, each iteration picks a violated constraint p
  * and steps toward it along the part of H⁻¹nₚ that keeps the active constraints tight, in the
@@ -753,12 +840,14 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * an orthogonal factorization of the active normals (ActiveNormals):
  *
  * - The dependence test is on the sine of the angle between ñₚ = L⁻¹nₚ and the span of the
- *   active normals, ‖c₂‖/‖ñₚ‖. Above clear_tol() the normal is independent, at or below
- *   dependence_tol() dependent. In between the row decides (row_stands_clear): aₚ − Σ rₐaₐ,
- *   formed from the rows as given, is roundoff for a dependent row whatever the conditioning
- *   of L, and whole for a row that reaches a variable the active rows do not. A dependent
- *   normal has no primal direction, and its step is in the multipliers alone.
- * - The step length to p is −sₚ/‖c₂‖²: a sum of squares, never a difference of two products.
+ *   active normals, the length of its free part over ‖ñₚ‖. Above clear_tol() the normal is
+ *   independent, at or below dependence_tol() dependent. In between the row decides
+ *   (row_stands_clear): aₚ − Σ rₐaₐ, formed from the rows as given, is roundoff for a dependent
+ *   row whatever the conditioning of L, and whole for a row that reaches a variable the active
+ *   rows do not. A dependent normal has no primal direction, and its step is in the multipliers
+ *   alone.
+ * - The step length to p is −sₚ over the squared length of that free part: a sum of squares,
+ *   never a difference of two products.
  * - After a full step the point is not the sum of the steps taken. It is recomputed as the
  *   minimizer on the active face (ActiveNormals::nearest), then corrected once on the active
  *   rows evaluated in x (one step of iterative refinement, which removes the cond(L)·ε the
@@ -821,8 +910,10 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * while any hinted side is violated, falling back to the full most-violated
  * scan — with a good hint (the previous solve's active set) the pick costs
  * O(hint·NV) instead of O(NI·NV). Any violated constraint is a valid pick, so
- * a stale or wrong hint affects speed, never correctness.
+ * a stale or wrong hint affects speed, never correctness. HintUse::hold starts with
+ * the hint's sides active instead (hold_sides), and orders the picks by them where they cannot be held.
  *
+ * @tparam Use  What the hint is for (HintUse)
  * @param L     The factor of H: HessianFactor, its substitutions multiplying by the reciprocals
  *              of its diagonal
  * @param f     The linear cost
@@ -842,7 +933,7 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), ch. 12: iterative
  *      refinement in fixed precision
  */
-template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
+template<HintUse Use = HintUse::order, size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr QPStatus gi_iterate(
     const Factor&                                                       L,
     const ColVec<NV, T>&                                                f,
@@ -888,6 +979,13 @@ constexpr QPStatus gi_iterate(
     it.y0 = -L.forward(f);
     y = y0;
     x = L.backward(y0);
+    if constexpr (Use == HintUse::hold) {
+        if (hold_sides(L, sides, hint, hint_count, it, length, beta)) {
+            for (size_t a = 0; a < hint_count; ++a) {
+                in_active[hint[a]] = true;
+            }
+        }
+    }
 
     while (true) {
         // With b, A and x finite and ‖x‖∞ inside the rows' limit, every slack below is finite.
@@ -917,9 +1015,6 @@ constexpr QPStatus gi_iterate(
         if (iterations >= max_iterations) {
             return QPStatus::MaxIterations; // x: the minimizer on the last active set
         }
-        if (k == 0) {
-            normals.start();
-        }
         const size_t p = pick.side;
 
         // Internal ≥ convention: nₚ = −aₚ, the bound −βₚ, slack sₚ = nₚᵀx + βₚ ≥ 0.
@@ -928,20 +1023,20 @@ constexpr QPStatus gi_iterate(
         for (size_t v = 0; v < NV; ++v) {
             npup += v_p(v) * v_p(v);
         }
-        const T       v_len = damp::sqrt(npup);
-        ColVec<NV, T> c = normals.rotate(v_p);
-        const T       beta_p = -sides.bound(p);
-        T             s_p = pick.slack; // the slack of p, < 0: followed along the partial steps
-        T             lam_p = T{0};
+        const T v_len = damp::sqrt(npup);
+        auto    split = normals.split(v_p);
+        const T beta_p = -sides.bound(p);
+        T       s_p = pick.slack; // the slack of p, < 0: followed along the partial steps
+        T       lam_p = T{0};
 
         // Inner loop: step toward constraint p, dropping blockers as needed.
         while (true) {
             const size_t          ka = (normals.k < KMAX) ? normals.k : KMAX;
-            const ColVec<KMAX, T> r = normals.coefficients(c);
-            // κ = ‖c₂‖² = nₚᵀ(I − projection)H⁻¹nₚ: at or below dep_tol²·‖ñₚ‖², nₚ is dependent
+            const ColVec<KMAX, T> r = normals.coefficients(split);
+            // κ = ‖free‖² = nₚᵀ(I − projection)H⁻¹nₚ: at or below dep_tol²·‖ñₚ‖², nₚ is dependent
             // on the active normals and only a dual (drop) step is possible. With KMAX normals
             // active they span ℝ^NV and nothing is free.
-            const T kappa = normals.free_norm_sq(c);
+            const T kappa = dot(split.free, split.free);
             bool    dependent = !(ka < KMAX && kappa > dep_tol * dep_tol * npup);
             if (!dependent && !(kappa > clear * clear * npup)) {
                 // A small free part is a row a heavy weight of H hides, or the roundoff of a
@@ -988,7 +1083,7 @@ constexpr QPStatus gi_iterate(
                 if (ka >= KMAX) {
                     return QPStatus::Degenerate; // unreachable (t2 is finite only with k < KMAX): the index bound for the optimizer
                 }
-                normals.append(c, kappa);
+                normals.append(split, kappa);
                 active[ka] = static_cast<Row>(p);
                 lam[ka] = lam_p;
                 length[ka] = v_len;
@@ -1009,7 +1104,7 @@ constexpr QPStatus gi_iterate(
                     }
                     miss(a) = s;
                 }
-                const ColVec<NV, T> dy = normals.range_point(miss);
+                const ColVec<NV, T> dy = normals.shortest(miss);
                 const ColVec<NV, T> dx = L.backward(dy);
                 for (size_t v = 0; v < NV; ++v) {
                     y(v) += dy(v);
@@ -1023,9 +1118,8 @@ constexpr QPStatus gi_iterate(
             // roundoff, and the step length, a multiplier as large as the cost's weights, would
             // carry it into the point.
             if (!dependent) {
-                const ColVec<NV, T> z = normals.free_part(c);
                 for (size_t v = 0; v < NV; ++v) {
-                    y(v) += t * z(v);
+                    y(v) += t * split.free(v);
                 }
                 s_p += t * kappa;
             }
@@ -1036,7 +1130,7 @@ constexpr QPStatus gi_iterate(
                 length[a] = length[a + 1];
                 beta(a) = beta(a + 1);
             }
-            normals.remove(drop, c);
+            normals.remove(drop, split);
             if (iterations >= max_iterations) {
                 x = L.backward(y);
                 return QPStatus::MaxIterations;
@@ -1049,7 +1143,7 @@ constexpr QPStatus gi_iterate(
  * @brief The solve on @p sides: gi_iterate() from the unconstrained minimizer, and its result
  * @return The point, its active set by side and the status (ActiveSetResult)
  */
-template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
+template<HintUse Use = HintUse::order, size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
     const Factor&                                                 L,
     const ColVec<NV, T>&                                          f,
@@ -1059,8 +1153,8 @@ constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
     const damp::array<typename QPSides<NV, NI, T, S>::Row, KMAX>& hint,
     size_t                                                        hint_count
 ) {
-    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, S>::Row> it; // no braces: they would zero-fill the factors, which start() writes
-    const QPStatus                                                     status = gi_iterate(L, f, sides, rows, max_iterations, hint, hint_count, it);
+    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, S>::Row> it; // no braces: they would zero-fill the factors, which append() writes
+    const QPStatus                                                     status = gi_iterate<Use>(L, f, sides, rows, max_iterations, hint, hint_count, it);
     return qp_finish(status, it);
 }
 
@@ -1069,8 +1163,11 @@ constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
  *        seeds the next, and what the scan reads of A (QPRows). The factor of H is the caller's:
  *        WarmStartActiveSetSolver::On holds a dense one beside it, damp::MHE the window's
  *        (WindowFactor).
+ *
+ * @tparam Rows Where what is read of A lives: a member (HeldValue), or a constant of the type (TypeConstant),
+ *              a `constexpr` design's
  */
-template<size_t NV, size_t NI, typename T>
+template<size_t NV, size_t NI, typename T, typename Rows = HeldValue<QPRows<NI, T>>>
 class WarmStart {
 public:
     static constexpr size_t KMAX = (NV < 2 * NI) ? NV : 2 * NI; ///< The sides active at once, at most
@@ -1078,16 +1175,18 @@ public:
     /** @brief Form what the scan reads of the rows of @p sides, where it is missing. */
     template<Sided S>
     constexpr void prepare(const QPSides<NV, NI, T, S>& sides) {
-        if (!rows_known_) {
-            rows_ = QPRows<NI, T>::of(sides);
-            rows_known_ = true;
+        if constexpr (!Rows::constant) {
+            if (!rows_known_) {
+                rows_ = Rows{QPRows<NI, T>::of(sides)};
+                rows_known_ = true;
+            }
         }
     }
 
     /** @brief The solve on @p sides with the factor @p L of H, from the last one's active set, which its own replaces (prepare() first). */
     template<typename Factor, Sided S>
     constexpr ActiveSetResult<NV, KMAX, T> solve(const Factor& L, const ColVec<NV, T>& f, const QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
-        const auto result = gi_active_set(L, f, sides, rows_, max_iterations, hint_, hint_count_);
+        const auto result = gi_active_set(L, f, sides, rows_.value(), max_iterations, hint_, hint_count_);
 
         // The active set, its sides with a positive multiplier, is the next call's hint.
         hint_count_ = 0;
@@ -1100,6 +1199,23 @@ public:
         return result;
     }
 
+    /** @brief Whether one of the rows from @p first up to @p last, itself left out, was active in the last solve, on either side and with a positive multiplier: the next one's hint. */
+    [[nodiscard]] constexpr bool active_row(size_t first, size_t last) const {
+        bool any = false;
+        for (size_t a = 0; a < hint_count_; ++a) {
+            const size_t side = hint_[a];
+            const size_t row = (side < NI) ? side : side - NI;
+            any = any || (row >= first && row < last);
+        }
+        return any;
+    }
+
+    /** @brief Take what @p other knows of its rows, another A of this size, and keep this one's last active set as the next hint. */
+    constexpr void take_rows(const WarmStart& other) {
+        rows_ = other.rows_;
+        rows_known_ = other.rows_known_;
+    }
+
     /** @brief Drop the warm start and what is known of the rows (call when A changes). */
     constexpr void reset() {
         rows_known_ = false;
@@ -1109,10 +1225,12 @@ public:
 private:
     using Row = qp_row_t<2 * NI>;
 
-    QPRows<NI, T>          rows_{}; // A's row weights, and the x its rows can be read at
-    damp::array<Row, KMAX> hint_{}; // previous solve's active set, by side
-    size_t                 hint_count_{0};
-    bool                   rows_known_{false};
+    using Known = Validity<Rows::constant ? Checked::where_declared : Checked::at_run_time>;
+
+    [[no_unique_address]] Rows  rows_{}; // A's row weights, and the x its rows can be read at
+    damp::array<Row, KMAX>      hint_{}; // previous solve's active set, by side
+    size_t                      hint_count_{0};
+    [[no_unique_address]] Known rows_known_{};
 };
 
 /** @brief The two-sided rows @p rows inside @p b as the active set reads them. */
@@ -1121,10 +1239,22 @@ template<size_t NV, size_t NI, typename T>
     return {.A = rows.A, .upper = b.upper, .lower = &b.lower, .lower_offset = &rows.lower_offset};
 }
 
-/**
- * @brief The minimizer of ½xᵀHx + fᵀx on A x ≤ b from H itself, factored here, with no hint: the
- *        solve of design::solve_qp and of ActiveSetSolver.
- */
+/** @brief The minimizer of ½xᵀHx + fᵀx on @p sides from H itself, factored here, with no hint, and its active sides. */
+template<size_t NV, size_t NI, typename T, Sided S>
+constexpr auto cold_active_set(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
+    using Sides = QPSides<NV, NI, T, S>;
+    constexpr size_t KMAX = (NV < Sides::NS) ? NV : Sides::NS;
+    const auto       factor = factor_hessian(H);
+    if (!factor) {
+        ActiveSetResult<NV, KMAX, T> failed{};
+        failed.status = factor_failure(H);
+        return failed;
+    }
+    constexpr damp::array<typename Sides::Row, KMAX> no_hint{};
+    return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0);
+}
+
+/** @brief The same solve on rows A x ≤ b, with a multiplier per row: design::solve_qp and ActiveSetSolver. */
 template<size_t NV, size_t NI, typename T>
 constexpr QPResult<NV, NI, T> cold_active_set(
     const Matrix<NV, NV, T>& H,
@@ -1133,24 +1263,18 @@ constexpr QPResult<NV, NI, T> cold_active_set(
     const ColVec<NI, T>&     b,
     size_t                   max_iterations
 ) {
-    const auto factor = factor_hessian(H);
-    if (!factor) {
-        QPResult<NV, NI, T> result{};
-        result.status = factor_failure(H);
-        return result;
-    }
-    using Sides = QPSides<NV, NI, T, Sided::one>;
-    const Sides                                                     sides{.A = A, .upper = b};
-    constexpr damp::array<typename Sides::Row, (NV < NI) ? NV : NI> no_hint{};
-    return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0).template dense<NI>();
+    return cold_active_set(H, f, QPSides<NV, NI, T, Sided::one>{.A = A, .upper = b}, max_iterations).template dense<NI>();
 }
 
 } // namespace detail
 
-/** @brief What the one-shot solve design::solve_qp runs, under the designs' own detail. */
+/** @brief What the one-shot solves design::solve_qp and design::solve_miqp call, under the designs' own detail. */
 namespace design::detail {
 
 using ::damp::detail::cold_active_set;
+using ::damp::detail::factor_failure;
+using ::damp::detail::factor_hessian;
+using ::damp::detail::two_sided;
 
 } // namespace design::detail
 

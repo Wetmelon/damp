@@ -58,7 +58,7 @@ constexpr design::ActuatorRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper 
 
 /// The move weight, and Ru pulling the input toward the target's.
 auto weights() {
-    return design::MPCCost{.Rdu = 0.05, .Ru = 0.2};
+    return design::MPCCost{.Qy = {}, .Rdu = 0.05, .Ru = 0.2};
 }
 
 /// The runs' length.
@@ -201,7 +201,7 @@ LoopGap side_by_side(const Closed& cl, const Matrix<NX, NX>& A, const Matrix<NX,
     return gap;
 }
 
-/// The block's command at the runtime's own u_prev (applied(), before its step) and inputs [w; x]: the law's one tick.
+/// The block's command at the runtime's own u_prev (last_command(), before its step) and inputs [w; x]: the law's one tick.
 template<typename Block, size_t NW, size_t NXL>
 double block_at(const Block& c, const ColVec<1>& u_prev, const ColVec<NW>& w, const ColVec<NXL>& x) {
     return ((c.C * u_prev) + (c.D * damp::detail::stacked(w, x)))(0);
@@ -216,7 +216,7 @@ template<typename Art>
 double hessian_condition(const Art& a) {
     constexpr size_t             NMOVES = Art::NMOVES;
     const Matrix<NMOVES, NMOVES> Hz = mat::block<NMOVES, NMOVES>(a.H, 0, 0);
-    const auto                   eig = mat::compute_eigenvalues(Hz);
+    const auto                   eig = mat::eigenvalues(Hz);
     REQUIRE(eig.success);
     double lo = eig.values[0].real();
     double hi = lo;
@@ -279,7 +279,7 @@ bool same_poles(const damp::array<damp::complex<double>, N>& a, const damp::arra
 /// The poles of a closed loop.
 template<size_t N>
 damp::array<damp::complex<double>, N> poles_of(const Matrix<N, N>& A) {
-    const auto eig = mat::compute_eigenvalues(A);
+    const auto eig = mat::eigenvalues(A);
     REQUIRE(eig.success);
     return eig.values;
 }
@@ -342,7 +342,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, kDouble.A, kDouble.B, kDouble.C, Matrix<2, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -404,7 +404,7 @@ TEST_SUITE("MPC unconstrained law") {
         //! sets the range y is scaled by, and last_slack() reports it.
         constexpr StateSpace plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
         const auto           settle = [&](double lower) {
-            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Rdu = 0.1, .slack_weight = 100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
+            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::SlackWeight{100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
             REQUIRE(res.success);
             MPC    law{res};
             double x = 0.0;
@@ -421,13 +421,14 @@ TEST_SUITE("MPC unconstrained law") {
         CHECK(settle(-damp::numeric_limits<double>::max()) == doctest::Approx(near).epsilon(1e-8)); // unbounded: not scaled
     }
 
-    TEST_CASE("without the target, the block in absolute coordinates misses the terminal cost's and Ru's pull: exact only with a TerminalCost and no Ru") {
-        //! The default terminal cost and Ru are posed about the target: in absolute coordinates the
-        //! r gain is the QP's reference columns alone, and the loop settles off r.
-        const auto dare = design::mpc<15, 5>(kDouble, weights(), kLoose, design::TrackedOutputs{});
+    TEST_CASE("without the target, the block in absolute coordinates misses Ru's pull: exact only with no Ru, and with a TerminalCost under a d") {
+        //! Ru is posed about the target: in absolute coordinates the r gain is the QP's reference columns
+        //! alone, the terminal cost's among them, and a loop that needs an input at rest settles off r.
+        const auto mass = discretize(kDampedMass, kTs).sys;
+        const auto dare = design::mpc<15, 5>(mass, weights(), kLoose, design::TrackedOutputs{});
         REQUIRE(dare.success);
-        const auto old_dc = analysis::dcgain(closed<1>(absolute_block(dare.mpc), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
-        const auto new_dc = analysis::dcgain(closed<1>(dare.unconstrained_law(), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
+        const auto old_dc = analysis::dcgain(closed<1>(absolute_block(dare.mpc), mass.A, mass.B, mass.C, Matrix<2, 0>{}));
+        const auto new_dc = analysis::dcgain(closed<1>(dare.unconstrained_law(), mass.A, mass.B, mass.C, Matrix<2, 0>{}));
         REQUIRE(old_dc.has_value());
         REQUIRE(new_dc.has_value());
         MESSAGE("DC gain r → y: without the target ", (*old_dc)(0, 0), ", with it ", (*new_dc)(0, 0));
@@ -437,7 +438,7 @@ TEST_SUITE("MPC unconstrained law") {
         //! A TerminalCost and no Ru: the target is an equilibrium of the plain cost, whose
         //! gradient is then zero there, so the absolute form is the same law: both blocks agree,
         //! a measured d's column too.
-        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Rdu = 0.05}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Qy = {}, .Rdu = 0.05}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(plain.success);
         const double kappa = hessian_condition(plain.mpc); // the ulps two computations of the law agree to
         const auto   a = absolute_block(plain.mpc);
@@ -462,7 +463,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, lags.A, lags.B, lags.C, Matrix<2, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -497,7 +498,7 @@ TEST_SUITE("MPC unconstrained law") {
             cl, kDouble.A, kDouble.B, kDouble.C, Matrix<2, 2>{{0.0, kDouble.B(0, 0)}, {0.0, kDouble.B(1, 0)}},
             [](size_t k) { return ColVec<2>{reference(k), (k < 15) ? 0.0 : 0.4}; },
             [&](const ColVec<2>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(ColVec<1>{w(0)}, ColVec<1>{w(1)}, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -528,7 +529,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto rgap = side_by_side(
             rcl, kDouble.A, kDouble.B, kDouble.C, kDouble.B, [](size_t k) { return ColVec<1>{(k < 15) ? 0.0 : 0.4}; },
             [&](const ColVec<1>& d, const ColVec<2>& x) {
-            const ColVec<1> u_prev = regulator.applied();
+            const ColVec<1> u_prev = regulator.last_command();
             const ColVec<1> u = regulator.step(d, x);
             free = free && unconstrained(regulator);
             tick.take(block_at(rc, u_prev, d, x), u(0));
@@ -563,7 +564,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, truth.A, truth.B, truth.C, Matrix<4, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<4>& z) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, ColVec<2>{z(0), z(1)}); // the plant's state: the law holds the delay states
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, z), u(0));
@@ -604,8 +605,8 @@ TEST_SUITE("MPC unconstrained law") {
                 const ColVec<1> u = law.step(r, kDouble.C * x);
                 free = free && unconstrained(law);
                 const ColVec<2> x_hat = law.state_estimate();
-                const ColVec<1> d_hat = law.disturbance_estimate();
-                const ColVec<4> in{r(0), d_hat(0), x_hat(0), x_hat(1)};
+                const double    d_hat = law.disturbance_estimate();
+                const ColVec<4> in{r(0), d_hat, x_hat(0), x_hat(1)};
                 const ColVec<1> uc = (c.C * xc) + (c.D * in);
                 xc = (c.A * xc) + (c.B * in);
                 u_gap.take(uc(0), u(0));
@@ -617,7 +618,7 @@ TEST_SUITE("MPC unconstrained law") {
         }
 
         //! Closed through its filter around the plant: the runtime's loop, the r step held and the load rejected.
-        const auto cl = through_filter<1, 2, 1>(c, res.observer, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
+        const auto cl = through_filter<1, 2, 1>(c, res.estimator, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
         MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(
@@ -643,7 +644,7 @@ TEST_SUITE("MPC unconstrained law") {
         damp::array<damp::complex<double>, 6> both{};
         for (size_t i = 0; i < 3; ++i) {
             both[i] = law_poles[i];
-            both[3 + i] = res.observer.e[i];
+            both[3 + i] = res.estimator.e[i];
         }
         CHECK(same_poles(poles_of(cl.A), both, 1e-10));
     }
@@ -657,10 +658,10 @@ TEST_SUITE("MPC unconstrained law") {
         const auto   truth = discretize(kDampedMass, kTs, late).value(); // [x; the readings on their way]
         const auto   c = res.unconstrained_law();                        // in [r; d̂; x̂]: the law's model, none of the readings
         static_assert(inputs<decltype(c)> == 4);
-        static_assert(std::remove_cvref_t<decltype(res.observer.M)>::rows() == 5);                                       // the filter: x, the two readings, d
+        static_assert(std::remove_cvref_t<decltype(res.estimator.M)>::rows() == 5);                                      // the filter: x, the two readings, d
         const Matrix<4, 2> load{{0.0, truth.B(0, 0)}, {0.0, truth.B(1, 0)}, {0.0, truth.B(2, 0)}, {0.0, truth.B(3, 0)}}; // [r; w]: a load at the input
 
-        const auto cl = through_filter<1, 2, 1>(c, res.observer, truth.A, truth.B, truth.C, truth.B);
+        const auto cl = through_filter<1, 2, 1>(c, res.estimator, truth.A, truth.B, truth.C, truth.B);
         MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(

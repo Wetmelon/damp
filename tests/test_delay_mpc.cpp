@@ -173,8 +173,8 @@ void check_measured_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCCost<double, double> w{.Qy = 1e4, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
+    design::MPCCost w{.Qy = 1e4, .Rdu = 1e-4};
+    const auto      mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
     REQUIRE(mpc.success);
     MPC              planner{mpc};
     Truth<NS>        c{truth};
@@ -220,8 +220,8 @@ void check_output_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
+    design::MPCCost w{.Qy = 1e3, .Rdu = 1e-4};
+    const auto      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(mpc_dist.success);
     MPC       planner{mpc_dist};
     Truth<NS> c{truth};
@@ -311,7 +311,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             }
             CHECK(ta.worst < 1e-5);
             CHECK(tb.worst > 1e-2);
-            CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+            CHECK(ca.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
         };
         SUBCASE("a load on the plant states, not delayed (B_d zero on the delay state)") {
             run(design::mpc<40, 10>(kDelayedG, w, noise, design::CustomDisturbance{.Bd = kLoadOnPlant, .walk = 1e-2}));
@@ -414,7 +414,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
         const auto                aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs});
         REQUIRE(aware.success);
-        CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(aware.estimator.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(aware.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, design::InputDelay{kTs}).target_d, 64.0));
         MPC           ca{aware};
         Truth<3>      a{kTrue1};
@@ -427,7 +427,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             ta.add(k, n, a.position() - 0.2);
         }
         CHECK(ta.worst < 1e-5);
-        CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(ca.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
     }
 
     TEST_CASE("an MPC with a disturbance model on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
@@ -441,7 +441,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
         REQUIRE(both.success);
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
-        CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(both.estimator.M, kf.M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(both.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
         MPC           cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
@@ -453,7 +453,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             tb.add(k, n, b.position() - 0.2);
         }
         CHECK(tb.worst < 1e-5);
-        CHECK(cb.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(cb.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
 
         //! Without a disturbance the target is the nominal one, on the filter's model: the readings' delay states at the steady output
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
