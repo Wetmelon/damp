@@ -33,6 +33,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -190,6 +191,24 @@ consteval size_t held_count() {
     }
 }
 
+/** @brief An IntegralAction and a disturbance model among @p Opts each list their own tracked outputs: neither lists none, which would take them all. True with one of them or none. */
+template<typename... Opts>
+inline constexpr bool offset_shares_apart = option_count<kind::IntegralAction, Opts...> == 0 || option_count<kind::Disturbance, Opts...> == 0
+                                         || (outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>> > 0
+                                             && outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>> > 0);
+
+/** @brief How many tracked outputs an IntegralAction and a disturbance model among @p Opts list together: none for one that lists none, or is left out. */
+template<typename... Opts>
+inline constexpr size_t offset_listed = outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>> + outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>>;
+
+/** @brief The outputs an IntegralAction and a disturbance model among @p Opts list are at most as many as the target holds (held_count), or it holds none. */
+template<size_t NU, size_t NY, size_t NI, typename... Opts>
+inline constexpr bool offset_shares_fit = held_count<NU, NY, NI, Opts...>() == 0 || offset_listed<Opts...> <= held_count<NU, NY, NI, Opts...>();
+
+/** @brief The target of a design with @p Opts, on a plant with @p NU inputs and @p NY outputs and a law with @p NI integrators, holds at most one output per input (held_count). */
+template<size_t NU, size_t NY, size_t NI, typename... Opts>
+inline constexpr bool target_holdable = held_count<NU, NY, NI, Opts...>() <= NU;
+
 /**
  * @brief The compile-time check of the outputs a design's target holds, the same in every design
  *        with one (design::state_feedback, design::mpc, steady_state_target): at most NU of them,
@@ -200,26 +219,23 @@ consteval size_t held_count() {
  * nearest one in least squares holds none of them, so a design that asks for more does not
  * compile and names the outputs it holds. A regulator (no disturbance model, no TrackedOutputs) has a target
  * only under a MeasuredDisturbance, which holds every output at 0, or, on an LQI, its @p NI
- * integrated outputs (0: no IntegralAction).
+ * integrated outputs (0: no IntegralAction). Each condition is a predicate of its own
+ * (offset_shares_apart, offset_shares_fit, target_holdable), which tests/test_refusals.cpp checks.
  */
 template<size_t NU, size_t NY, size_t NI, typename... Opts>
 constexpr void check_held_outputs() {
-    constexpr size_t kHeld = held_count<NU, NY, NI, Opts...>();
-    constexpr size_t kIntegrated = outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>>;
-    constexpr size_t kModelled = outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>>;
-    constexpr bool   kBoth = option_count<kind::IntegralAction, Opts...> > 0 && option_count<kind::Disturbance, Opts...> > 0;
     static_assert(
-        !kBoth || (kIntegrated > 0 && kModelled > 0),
+        offset_shares_apart<Opts...>,
         "An IntegralAction and a disturbance model each remove the offset of their own tracked outputs, and one that lists none takes them all: "
         "list each one's, IntegralAction{.Q = ..., .outputs = {i, ...}} and InputDisturbance{{j, ...}}, no output in both."
     );
     static_assert(
-        kHeld == 0 || kIntegrated + kModelled <= kHeld,
+        offset_shares_fit<NU, NY, NI, Opts...>,
         "An IntegralAction and a disturbance model list tracked outputs, the ones of the TrackedOutputs{{i, ...}} beside them (every output without one), and no output twice: "
         "together at most as many as are tracked."
     );
     static_assert(
-        kHeld <= NU,
+        target_holdable<NU, NY, NI, Opts...>,
         "No steady state holds more outputs than the plant has inputs: list the ones the target holds, at most one per input, "
         "TrackedOutputs{{i, ...}} (y_ref = 0 for a regulator under a MeasuredDisturbance) or a disturbance model's .outputs = {i, ...}; "
         "an LQI holds its IntegralAction's .outputs."
@@ -329,28 +345,37 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
- *        measured d; the rest (a filter spec and its InitialEstimate, the limits, DemandLimit,
- *        Handover, an MPC's terminal option and QP budget) leave it as it is and are ignored.
+ *        measured d; the rest (a filter spec and its InitialEstimate, the limits, an AntiWindup,
+ *        Handover, an MPC's terminal option, QP budget, integer inputs, held moves, and DisturbancePreview, a Require)
+ *        leave it as it is and are ignored.
  */
 using steady_state_target_kinds = option_set<
     kind::InputDelay,
     kind::OutputDelay,
     kind::IntegralAction,
+    kind::IntegralLimits,
+    kind::AntiWindup,
+    kind::SetpointWeights,
     kind::Disturbance,
     kind::TrackedOutputs,
     kind::MeasuredDisturbance,
-    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
+    one_filter,
     kind::ActuatorLimits,
     kind::ActuatorRateLimits,
     kind::DisturbanceLimits,
-    kind::DemandLimit,
     kind::Handover,
     kind::OutputLimits,
     kind::StateLimits,
+    kind::CoupledLimits,
     kind::Terminal,
     kind::QPIterations,
+    kind::IntegerInputs,
+    kind::SlackWeight,
+    kind::HoldSteps,
+    kind::DisturbancePreview,
     kind::OperatingPoint,
-    kind::InitialEstimate>;
+    kind::InitialEstimate, kind::InnovationGate,
+    kind::Require>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; y_ref − C_{d,z}·d]
@@ -428,19 +453,25 @@ constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
  *        @p model is that model when the caller has sampled it already (sampled_model(sys, Ts,
  *        D, delay)), else null. With @p corrected rows (OffsetFreeShare), d̂ moves the target to hold
  *        those outputs alone, by the minimum-norm solution, and y_ref is held on every one.
+ *        @p channels are the disturbance model's channels on that model when the caller has worked
+ *        them out (model_channels, as for its filter), else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
 [[nodiscard]] constexpr auto target_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{}
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Spec&                                                                                           spec,
+    const Delay&                                                                                          delay = Delay{},
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured = {},
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&                                                 corrected = {},
+    const channels_t<Spec, Delay, Sys>*                                                                   channels = nullptr
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t NXE = Sys::states + delay_states<Delay, NU, NY>;
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, Sys::process_noises>;
     constexpr size_t NZ = target_outputs<Spec, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, ND + NM, NZ, T>;
     const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
@@ -451,9 +482,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (!rows) {
         return refused<Result>(DesignStatus::bad_index_lists); // a controlled output out of range or listed twice
     }
-    const auto ch = on_late_readings(spec, disturbance_channels(spec, sys, m.law, Ts), sys, Ts, delay); // the filter's: d on a late reading as it was when taken
-    if (!mat::all_of(ch.Bd, [](T v) { return damp::isfinite(v); }) || !mat::all_of(ch.Cd, [](T v) { return damp::isfinite(v); })) {
-        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d or C_d
+    const auto ch = (channels != nullptr) ? *channels : model_channels<D>(spec, sys, m, Ts, delay); // the filter's: d on a late reading as it was when taken
+    if (ch.status != DesignStatus::ok) {
+        return refused<Result>(ch.status); // a non-finite B_d or C_d
     }
 
     //! [A − I, B; C_z, D_z]: z the listed rows of the law's model, C_{d,z} the same rows of C_d
@@ -483,6 +514,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             mat::block<NXE + NU, ND>(out.target_d, 0, 0) = under_d.target_d;
         }
     }
+    out.outputs = *rows;
     return out;
 }
 
@@ -493,15 +525,18 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        map of d is kept (target_y_ref has no columns).
  *        @p model is that model when the caller has sampled it already, else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, size_t NM>
-constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Delay&                                                             delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+template<Domain D, StateSpaceModel Sys, typename Delay, size_t NM>
+constexpr SteadyStateTargetResult<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::inputs, NM, 0, typename Sys::scalar> held_at_zero(
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Delay&                                                                                          delay,
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured,
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr size_t NXE = Sys::states + delay_states<Delay, NU, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, NM, 0, T>;
     const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
@@ -530,7 +565,26 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
 }
 
 /**
- * @brief The target @p res about the operating point @p point: the same maps, carrying the offset
+ * @brief The outputs @p held picks, as a map of what a law reads: of y through a filter (@p Read held),
+ *        @p held itself, or on a measured state of [x; u], from the plant @p sys's C and D
+ */
+template<LawFilter Read, size_t NZ, StateSpaceModel Sys>
+[[nodiscard]] constexpr auto tracked_map_of(const Matrix<NZ, Sys::outputs, typename Sys::scalar>& held, const Sys& sys) {
+    if constexpr (Read == LawFilter::held) {
+        static_cast<void>(sys);
+        return held;
+    } else {
+        constexpr size_t                          NX = Sys::states;
+        constexpr size_t                          NU = Sys::inputs;
+        Matrix<NZ, NX + NU, typename Sys::scalar> map{};
+        mat::block<NZ, NX>(map, 0, 0) = held * sys.C;
+        mat::block<NZ, NU>(map, 0, NX) = held * sys.D;
+        return map;
+    }
+}
+
+/**
+ * @brief The target @p result about the operating point @p point: the same maps, carrying the offset
  *        that makes it absolute (target_offset), y_ref in y's units through @p map, the outputs it
  *        holds, and with a disturbance y_ref at the point, @p map·y_op, for its anchor.
  *        steady_state_target's and design::state_feedback's, on the target's model with
@@ -538,25 +592,27 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
 constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target_at_point(
-    const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
+    const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& result,
     const Matrix<NZ, NY, T>&                           map,
     const OperatingPoint<NX, NU, NY, T>&               point
 ) {
-    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{res.target_d, res.target_y_ref, res.success, res.status};
-    out.offset = target_offset<NID>(res.target_y_ref, map, point);
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{result.target_d, result.target_y_ref, result.success, result.status};
+    out.offset = target_offset<NID>(result.target_y_ref, map, point);
     if constexpr (NZ > 0 && ND > 0) {
         out.reference = ColVec<NZ, T>(map * point.y);
     }
+    out.outputs = result.outputs;
     return out;
 }
 
 /**
- * @brief The target held_target returns for the pick @p Aim on the model of a plant of NX states,
- *        NU inputs, NY outputs and NW noise inputs with @p Delay, under NM measured disturbances:
+ * @brief The target held_target returns for the pick @p Aim on the model of the plant @p Sys with @p Delay, under NM measured disturbances:
  *        [x_t; u_t] per unit [d̂; d] (the disturbance model's states, then NM), per unit y_ref on the outputs it holds.
  */
-template<typename Aim, size_t NX, size_t NU, size_t NY, size_t NW, typename Delay, size_t NM, typename T>
-using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, disturbance_states<Aim, NU, NY, NW> + NM, reference_outputs<Aim, NY>, T>;
+template<typename Aim, StateSpaceModel Sys, typename Delay, size_t NM>
+using held_target_t = SteadyStateTargetResult<
+    Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, Sys::inputs, disturbance_states<Aim, Sys::inputs, Sys::outputs, Sys::process_noises> + NM,
+    reference_outputs<Aim, Sys::outputs>, typename Sys::scalar>;
 
 /**
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
@@ -566,20 +622,24 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
  *        steady_state_target's. @p model is the model when the caller has sampled it already
  *        (sampled_model(sys, Ts, D, delay), as design::mpc has for its own), else null.
- *        @p corrected is target_design's.
+ *        @p corrected and @p channels are target_design's.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
-[[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Aim&                                                               aim,
-    const Delay&                                                             delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{}
+template<Domain D, StateSpaceModel Sys, typename Aim, typename Delay, size_t NM, size_t NS = 0>
+[[nodiscard]] constexpr held_target_t<Aim, Sys, Delay, NM> held_target(
+    const Sys&                                                                                            sys,
+    typename Sys::scalar                                                                                  Ts,
+    const Aim&                                                                                            aim,
+    const Delay&                                                                                          delay,
+    const Matrix<Sys::states + delay_states<Delay, Sys::inputs, Sys::outputs>, NM, typename Sys::scalar>& measured,
+    const sampled_model_t<Sys, Delay>*                                                                    model = nullptr,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&                                                 corrected = {},
+    const channels_t<Aim, Delay, Sys>*                                                                    channels = nullptr
 ) {
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
+    static_cast<void>(channels); // a regulator's target has no disturbance model
     if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
-        return target_design<D>(sys, Ts, aim, delay, measured, model, corrected);
+        return target_design<D>(sys, Ts, aim, delay, measured, model, corrected, channels);
     } else if constexpr (NM > 0) {
         return held_at_zero<D>(sys, Ts, delay, measured, model);
     } else {
@@ -588,7 +648,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(delay);
         static_cast<void>(measured);
         static_cast<void>(model);
-        SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, 0, 0, T> none{};
+        SteadyStateTargetResult<Sys::states + delay_states<Delay, NU, Sys::outputs>, NU, 0, 0, T> none{};
         return set_status(none, DesignStatus::ok);
     }
 }
@@ -597,22 +657,22 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @brief target_with once its options fit: held_target under the measured disturbance's channel on
  *        the model of @p sys with @p delay.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay, size_t NM, size_t NS>
+template<Domain D, StateSpaceModel Sys, typename Spec, typename Delay, size_t NM, size_t NS>
 [[nodiscard]] constexpr auto held_target_under(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const Spec&                              spec,
-    const Delay&                             delay,
-    const MeasuredDisturbance<NX, NM, T>&    measured,
-    const Matrix<NS, NY, T>&                 corrected
+    const Sys&                                                        sys,
+    typename Sys::scalar                                              Ts,
+    const Spec&                                                       spec,
+    const Delay&                                                      delay,
+    const MeasuredDisturbance<Sys::states, NM, typename Sys::scalar>& measured,
+    const Matrix<NS, Sys::outputs, typename Sys::scalar>&             corrected
 ) {
     const auto channel = measured_channel<D>(sys, Ts, measured, delay);
-    using Result = held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>;
+    using Result = held_target_t<Spec, Sys, Delay, NM>;
     if (!channel) {
         const auto m = sampled_model(sys, Ts, D, delay);
         return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::non_finite_model); // the model's refusal first, as the designs'; else a non-finite B_d
     }
-    using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>;
+    using Model = sampled_model_t<Sys, Delay>;
     return held_target<D>(sys, Ts, spec, delay, *channel, static_cast<const Model*>(nullptr), corrected);
 }
 
@@ -627,12 +687,16 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @return refused as the model is (a sample time, a delay), else with DesignStatus::non_finite_model
  *         for a non-finite B_d, or bad_index_lists (offset_free_share)
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto target_with(const Sys& sys, typename Sys::scalar Ts, const Delay& delay, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     steady_state_target_kinds::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<Sys, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
     const auto       spec = target_aim(opts...);
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
@@ -658,14 +722,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief The target @p res about the point @p plant carries or an OperatingPoint among @p opts
+ * @brief The target @p result about the point @p plant carries or an OperatingPoint among @p opts
  *        gives (point_of): its offset, the point on the target's model less target_y_ref·y_op on the
  *        outputs it holds at y_ref, so y_ref is in y's units (target_at_point); refused with a failed
  *        linearization's status, and with invalid_parameter for a point that is not finite. Itself
  *        without a point.
  */
 template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T>
-[[nodiscard]] constexpr auto target_about(const P& plant, const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res, const Opts&... opts) {
+[[nodiscard]] constexpr auto target_about(const P& plant, const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& result, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
@@ -677,7 +741,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
                 return Matrix<0, plant_outputs<P>, T>{}; // a regulator's target: the point itself
             }
         }();
-        const Out out = target_at_point<input_delay_states<decltype(delays_of(opts...))>>(res, map, point);
+        const Out out = target_at_point<input_delay_states<decltype(delays_of(opts...))>>(result, map, point);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
             return refused<Out>(model);
         }
@@ -685,7 +749,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
     } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<SteadyStateTargetResult<NXE, NU, ND, NZ, T>>(model);
     } else {
-        return res;
+        return result;
     }
 }
 
@@ -748,14 +812,15 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   nor a TrackedOutputs the target is a regulator's: the steady state that holds every output at
  *   0 under d.
  * - `IntegralAction`: its list of outputs is the target's, as a TrackedOutputs', where neither a
- *   TrackedOutputs nor a disturbance model is beside it. Its reference_weight is the law's, read with
+ *   TrackedOutputs nor a disturbance model is beside it. A `SetpointWeights` beside it is the law's, read with
  *   its gain (integrators_share): the target here is the whole steady state.
- * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DareCost`,
- *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
- *   the target.
+ * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DARECost`,
+ *   `InvariantSet`, `TerminalCost`, `QPIterations`, `IntegerInputs`, `HoldSteps`,
+ *   `DisturbancePreview`: accepted and
+ *   ignored, as it does not move the target.
  * - `OperatingPoint`: y_ref is in y's units and the target absolute.
- * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
- *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
+ * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `CoupledLimits`,
+ *   `DisturbanceLimits`, `StateLimits`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
  *
  * @par Errors
