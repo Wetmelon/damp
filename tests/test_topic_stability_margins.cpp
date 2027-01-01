@@ -6,6 +6,10 @@
 // The example on the site's page of the topic "Stability margins": tools/gen_site.py shows the lines between
 // the markers, and the checks after them hold what its comments say.
 
+#include <cstdint>
+#include <sstream>
+#include <string>
+
 #include "damp/workbench.hpp"
 #include "doctest.h"
 
@@ -35,6 +39,16 @@ static constinit Law<kHold, float> hold;
 constexpr StateSpace kStrong{.A = kAxis.A, .B = Matrix{{0.0}, {100.0}}, .C = kAxis.C};
 constexpr auto       kOnStrong = design::loop_margins(kStrong, kHold, design::InputDelay{kTs}); // the delay is the plant's: give it with the plant
 static_assert(kOnStrong.stable && kOnStrong.phase_margin > 30.0);
+
+// The checksum of the gains as the target holds them, one constant in flash to log at boot
+constexpr uint32_t kHoldCrc = law_crc<float>(kHold);
+
+// On the host, the design's report for a review, which prints the same checksum
+std::string report(bool& passed) {
+    std::ostringstream text;
+    passed = analysis::write_report<float>(text, "hold", kHold, kAxis, design::InputDelay{kTs}, design::Require{.phase_margin = 45.0, .gain_margin_db = 8.0});
+    return text.str();
+}
 // [end]
 
 } // namespace
@@ -52,6 +66,15 @@ TEST_CASE("Topic example: stability margins") {
     );
     CHECK(kAsksTooMuch.status == design::DesignStatus::margins_not_met);
     CHECK(kAsksTooMuch.margins.phase_margin == doctest::Approx(kHold.margins.phase_margin));
+
+    // The report passes its checks, and prints the checksum
+    bool              passed = false;
+    const std::string text = report(passed);
+    CHECK(passed);
+    char crc[16];
+    std::snprintf(crc, sizeof crc, "0x%08X", static_cast<unsigned>(kHoldCrc));
+    CHECK(text.find(crc) != std::string::npos);
+    CHECK(text.find("FAIL") == std::string::npos);
 
     // The law holds the axis at rest
     CHECK(hold.valid());

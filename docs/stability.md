@@ -33,7 +33,7 @@ In a covered part, these change only in a major release:
 - **`detail`:** any `detail::` namespace, and any header in a `detail/` folder.
 - **A runtime's template arguments, written out.** Name the type through its design, with `Law<kRes, T>`, `Law<kRes, T>::Tunable`, or `damp::runtime_t<decltype(…), T>`, or let the compiler deduce it.
 - **The number and the order of a struct's fields.** A minor release may add a field, with a default that keeps the old behavior. Set fields by name, `{.Q = …, .R = …}`.
-- **The last digits of a design.** A minor release may compute a gain more accurately, or by another method, and the CHANGELOG says which designs. To keep a law you have reviewed as it is, pin the exact version.
+- **The last digits of a design.** A minor release may compute a gain more accurately, or by another method, and the CHANGELOG says which designs. [`law_crc`](guide.md#the-checksum) then changes, as it does when a result gains a field. To keep a law you have reviewed as it is, pin the exact version, and compare the checksum in the firmware with the one in the report.
 - **Cycles, flash, and RAM.** The codegen budget holds them during development, but no release promises them.
 - **The text of a compile error, and the set of `DesignStatus` values.** A minor release may add a status, so give a `switch` on one a `default`.
 - **What a header happens to include.** Include the header of each name you use, or `damp/control.hpp`.

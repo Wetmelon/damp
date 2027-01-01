@@ -110,6 +110,7 @@ BLOCKS: dict[str, list[str]] = {
     "Thermistors": ["toolbox/thermistor.hpp"],
     "Bounds": ["toolbox/bounds.hpp"],
     "Holds": ["holds.hpp"],
+    "Design reports and checksums": ["analysis/design_report.hpp", "law_crc.hpp"],
     "LQ shape": ["controllers/lq_shape.hpp"],
     "Observer shape": ["estimation/observer_shape.hpp"],
     "MPC shape": ["controllers/mpc_shape.hpp"],
@@ -178,7 +179,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
@@ -360,6 +361,7 @@ TOPIC_HINTS = {
     "State feedback": "LQR, LQI, LQG",
     "Cascade control": "feedforward",
     "Adaptive control": "gain scheduling",
+    "Stability margins": "design reports",
     "Nonlinear control": "sliding mode",
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
@@ -479,7 +481,7 @@ CATEGORY_NOTES = {
     "Model predictive control": "MPC plans the command ahead, inside limits on inputs, outputs, and states. It solves a small optimization problem, a QP, on each tick, or looks up an answer worked out ahead of time.",
     "Cascade control": "Run one loop inside another, such as a current loop inside a speed loop, as one controller. Add a feedforward, a setpoint filter, a notch, or a disturbance observer to a controller.",
     "Adaptive control": "Controllers for a plant that changes: schedule the gains on a speed or a pressure you measure, or estimate the plant while it runs and design the controller again.",
-    "Stability margins": "The gain, phase, and delay margins of a controller on its plant, and a design that fails when it misses them.",
+    "Stability margins": "The gain, phase, and delay margins of a controller on its plant, a design that fails when it misses them, and a report of the gains for a review.",
     "Nonlinear control": "Sliding mode for a plant you model poorly, extremum seeking to find the best operating point, and safety filters that keep a command inside its constraints.",
     "Kalman filters and observers": "Estimate a plant's states and the load on it from noisy readings: Kalman filters for linear and nonlinear plants, observers, moving-horizon estimation, disturbance observers, and speed from an encoder.",
     "Attitude and navigation": "Orientation from an IMU, with or without a magnetometer, and position and velocity from an IMU and GNSS.",
