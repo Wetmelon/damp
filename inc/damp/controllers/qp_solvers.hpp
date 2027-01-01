@@ -229,8 +229,8 @@ private:
 
     /**
      * @brief Takes what @p other has prepared, the factor and the row norms of another H and A of this
-     *        size, and keeps this one's last active set, a hint, as the next solve's start: an MPC that takes
-     *        a redesign (set_gains)
+     *        size, and keeps this one's last active set, a hint, as the next solve's start: an MPC of a
+     *        table (design::schedule) switching its design, with no factorization
      */
     constexpr void take_prepared(const On& other) {
         factor_ = other.factor_;
@@ -988,7 +988,7 @@ public:
         }
     }
 
-    /** @brief Take what @p other has prepared on another H and rows of this size, the last solve's active set kept (the warm-started active set). */
+    /** @brief Take what @p other has prepared on another H and rows of this size, the last solve's active set kept (the warm-started active set, the solver of a table's Law). */
     constexpr void take(const TickSolver& other)
         requires(damp::is_same_v<Policy, WarmStartActiveSetSolver>)
     {
