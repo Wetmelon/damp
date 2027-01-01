@@ -37,7 +37,7 @@ namespace analysis {
  */
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<damp::array<damp::complex<T>, NX>> poles(const Matrix<NX, NX, T>& A) {
-    const auto eigen = mat::compute_eigenvalues(A);
+    const auto eigen = mat::eigenvalues(A);
     if (!eigen.success) {
         return damp::nullopt;
     }
@@ -68,7 +68,7 @@ struct PoleInfo {
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<damp::array<PoleInfo<T>, NX>>
 damp(const Matrix<NX, NX, T>& A) {
-    const auto eigen = mat::compute_eigenvalues(A);
+    const auto eigen = mat::eigenvalues(A);
     if (!eigen.success) {
         return damp::nullopt;
     }
@@ -121,7 +121,7 @@ void append_poly_roots(const damp::array<T, N>& c, size_t m, std::vector<damp::c
         for (size_t j = 0; j < M; ++j) {
             companion(M - 1, j) = -c[j] / c[M];
         }
-        const auto eig = mat::compute_eigenvalues(companion);
+        const auto eig = mat::eigenvalues(companion);
         if (!eig.success) {
             return;
         }
@@ -180,7 +180,7 @@ template<size_t Nnum, size_t Nden, typename T>
 template<size_t NX, typename T>
 [[nodiscard]] PoleZeroMap<T> pzmap(const Matrix<NX, NX, T>& A) {
     PoleZeroMap<T> r;
-    const auto     eig = mat::compute_eigenvalues(A);
+    const auto     eig = mat::eigenvalues(A);
     if (!eig.success) {
         return r;
     }
@@ -277,7 +277,7 @@ template<typename T>
  * @brief The closed-loop A of the SISO plant @p sys under u = −k y, A − k/(1 + kD)·B C, or nullopt where 1 + kD is lost to
  *        round-off: a closed-loop pole at infinity, from the direct feedthrough
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> closed_loop_a(const Sys& sys, typename Sys::scalar k) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -313,7 +313,7 @@ template<SisoModel Sys>
  *
  * @note Compare with MATLAB®'s r = rlocus(sys, k).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 RootLocusResult<typename Sys::scalar> rlocus(
     const Sys&                               sys,
     const std::vector<typename Sys::scalar>& gains
@@ -325,7 +325,7 @@ RootLocusResult<typename Sys::scalar> rlocus(
 
     // Open-loop poles
     {
-        const auto eig = mat::compute_eigenvalues(sys.A);
+        const auto eig = mat::eigenvalues(sys.A);
         if (eig.success) {
             result.open_loop_poles.assign(eig.values.begin(), eig.values.end());
         }

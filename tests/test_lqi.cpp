@@ -145,7 +145,7 @@ TEST_SUITE("LQI") {
         const auto cl = feedback(*loop, positive);
         REQUIRE(cl.has_value());
 
-        const auto poles = mat::compute_eigenvalues(cl->A).values; // [xi; x]
+        const auto poles = mat::eigenvalues(cl->A).values; // [xi; x]
         for (size_t i = 0; i < 3; ++i) {
             double nearest = std::numeric_limits<double>::max();
             for (size_t j = 0; j < 3; ++j) {
@@ -289,9 +289,9 @@ TEST_SUITE("LQI") {
     TEST_CASE("LQI deduces sizes and scalar from its design") {
         static constexpr auto res = design_lqi();
         static constinit auto law = LQI{res.as<float>()}; // sizes and scalar deduced from the result
-        static_assert(std::is_same_v<decltype(law), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>>);
+        static_assert(std::is_same_v<decltype(law), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>>);
         // A double design does not narrow to the float default.
-        static_assert(std::is_same_v<decltype(LQI{res}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQI{res}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(res.K(0, 0))));
     }
 }
@@ -574,7 +574,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
                 Acl(0, 1) = plant.B(0, 0) * c.C(0, 0);
                 Acl(1, 0) = c.B(0, 1);
                 Acl(1, 1) = c.A(0, 0);
-                const auto ev = mat::compute_eigenvalues(Acl);
+                const auto ev = mat::eigenvalues(Acl);
                 REQUIRE(ev.success);
                 for (const auto& p : ev.values) {
                     const bool matched = (p - res.e[0]).abs() < 1e-9 || (p - res.e[1]).abs() < 1e-9;

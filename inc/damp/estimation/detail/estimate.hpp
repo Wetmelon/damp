@@ -96,7 +96,7 @@ inline void fence_in_register(S& v) {
  * smallest form there (written at constant indices, the fence went out of line: the LQG tick 17
  * instructions longer). A global law stays one Clang splits into its fields. Where the target has
  * no such register for the scalar (a double on a single-precision FPU, soft-float, AArch64 or
- * RISC-V, not yet measured) or the estimate is not a vector of them (SplitReal, InsState), Clang's
+ * RISC-V, not yet measured) or the estimate is not a vector of them (SplitReal, INSState), Clang's
  * fence takes x̂ in memory as g++'s does, on a local copy of x̂, which the update corrects and the
  * guard stores back when it goes out of scope, so that the address of the estimate does not
  * escape: LLVM's GlobalOpt then still splits a law at namespace scope into one global per field
@@ -130,7 +130,7 @@ inline void fence_in_register(S& v) {
  * | MHE's arrival step with a RecursiveArrival | the arrival prior x̄ |
  * | ErrorStateKalmanFilter::update_innovation | δx |
  * | ESKFOrientationFilter (eskf_apply_field) | the nominal q |
- * | ins_update_position, _velocity, _heading, _orientation (InsNavigator) | the nominal InsState |
+ * | ins_update_position, _velocity, _heading, _orientation (INSNavigator) | the nominal INSState |
  * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
  * | SinglePhasePLL, ThreePhasePLL, DSOGIPLL | θ̂ |
  * | SOGI, MSTOGI (the PLLs' quadrature generators), SOGIFLL | the resonator state x |

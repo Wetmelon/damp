@@ -11,7 +11,7 @@
  * Every SISO law holds its limits behind a getter per kind and set_limits(opts...), a move limit among them,
  * hands over with track(u, r, y),
  * reports its command with last_command() and whether it runs with valid(), and is built from its
- * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
+ * design's result (concepts.hpp: SISOLaw). A law on the whole contract is listed under "Full
  * contract", and every law is. One that lacks part of it gets a list of its own, "Known gaps", a
  * static_assert that it lacks it each: a PR that closes a gap breaks that line, and moves the law up.
  *
@@ -155,20 +155,20 @@ concept ShowsStorage = requires(const C& c) { c.limits(); };
 // Full contract
 // ---------------------------------------------------------------------------------------------
 
-static_assert(SisoLaw<PIDController<float>, float>);
-static_assert(SisoLaw<PIDController<double>, double>);
-static_assert(SisoLaw<PIController<float>, float>);
-static_assert(SisoLaw<PDController<float>, float>);
-static_assert(SisoLaw<PController<float>, float>);
-static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
-static_assert(SisoLaw<PDController<float, Holds::point>, float>);
-static_assert(SisoLaw<SMCController<float>, float>);
-static_assert(SisoLaw<SMCController<double>, double>);
-static_assert(SisoLaw<STSMCController<float>, float>);
-static_assert(SisoLaw<SmithPredictor<16, float>, float>);
-static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
-static_assert(SisoLaw<SwitchedPI, float>);
-static_assert(SisoLaw<kScheduledPi::Law, float> && SisoLaw<kScheduledPi::Dense, float>); // a table of PIs (design::schedule, #93)
+static_assert(SISOLaw<PIDController<float>, float>);
+static_assert(SISOLaw<PIDController<double>, double>);
+static_assert(SISOLaw<PIController<float>, float>);
+static_assert(SISOLaw<PDController<float>, float>);
+static_assert(SISOLaw<PController<float>, float>);
+static_assert(SISOLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
+static_assert(SISOLaw<PDController<float, Holds::point>, float>);
+static_assert(SISOLaw<SMCController<float>, float>);
+static_assert(SISOLaw<SMCController<double>, double>);
+static_assert(SISOLaw<STSMCController<float>, float>);
+static_assert(SISOLaw<SmithPredictor<16, float>, float>);
+static_assert(SISOLaw<SmithPredictor<16, float, SMCController<float>>, float>);
+static_assert(SISOLaw<SwitchedPI, float>);
+static_assert(SISOLaw<kScheduledPi::Law, float> && SISOLaw<kScheduledPi::Dense, float>); // a table of PIs (design::schedule, #93)
 
 // Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
@@ -180,25 +180,25 @@ static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 static_assert(!ShowsStorage<PIDController<float>> && !ShowsStorage<PRController<float>> && !ShowsStorage<LeadLagController<float>> && !ShowsStorage<SMCController<float>> && !ShowsStorage<STSMCController<float>>);
 static_assert(!ShowsStorage<ESC> && !ShowsStorage<SmithPredictor<16, float>> && !ShowsStorage<SwitchedPI> && !ShowsStorage<CascadePI> && !ShowsStorage<RelayAutotuner<float>>);
 static_assert(!ShowsStorage<InnovationDOB<float>> && !ShowsStorage<DOB<1, 2, 1, 2, float>> && !ShowsStorage<RLS<2, float>> && !ShowsStorage<SOGIFLL<float>> && !ShowsStorage<SinglePhasePLL<float>>);
-static_assert(!ShowsStorage<StateFeedback<LqShape{.nx = 2, .nu = 1}>> && !ShowsStorage<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && !ShowsStorage<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
+static_assert(!ShowsStorage<StateFeedback<LQShape{.nx = 2, .nu = 1}>> && !ShowsStorage<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && !ShowsStorage<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 template<typename C>
 concept HasIntegralLimits = requires(const C& c) { c.integral_limits(); };
 static_assert(HasIntegralLimits<PIDController<float>> && HasIntegralLimits<PRController<float>> && HasIntegralLimits<SmithPredictor<16, float>> && HasIntegralLimits<CascadePI>);
 static_assert(!HasIntegralLimits<PController<float>> && !HasIntegralLimits<PDController<float>> && !HasIntegralLimits<SMCController<float>> && !HasIntegralLimits<SwitchedPI>);
 
-// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is its limits (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
+// Cascade: not a SISOController (step(r, y_outer, y_inner)); its contract is its limits (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
 static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
 
-// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is its limits, track(u), last_command() and valid().
+// ExtremumSeekingController: an optimizer (step(J, valid)), not a SISOController; its contract is its limits, track(u), last_command() and valid().
 static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
-static_assert(!SisoController<ESC, float>);
+static_assert(!SISOController<ESC, float>);
 static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
-static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
-static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
-static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
-static_assert(SisoLaw<LeadLagController<double, 2>, double>);                      // design::lead_lag's series
-static_assert(SisoLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
-static_assert(SisoLaw<LeadLagController<float, 1, void, Holds::handover>, float>); // with a Handover, its pole at z = 0 (#523)
+static_assert(SISOLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
+static_assert(SISOLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
+static_assert(SISOLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
+static_assert(SISOLaw<LeadLagController<double, 2>, double>);                      // design::lead_lag's series
+static_assert(SISOLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
+static_assert(SISOLaw<LeadLagController<float, 1, void, Holds::handover>, float>); // with a Handover, its pole at z = 0 (#523)
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.
 static_assert(ErrorTracking<RepetitiveController<64, float>, float>);
@@ -283,9 +283,9 @@ inline constexpr bool retunes_as_its_runtime = (Retunable<typename Law<Res, floa
 template<typename S>
 using primary_t = damp::remove_cvref_t<decltype(damp::declval<S&>().primary())>;
 
-/** @brief Each of the three spellings of @p Res's Law in float is a SisoLaw. */
+/** @brief Each of the three spellings of @p Res's Law in float is a SISOLaw. */
 template<const auto& Res>
-inline constexpr bool all_on_contract = SisoLaw<typename Law<Res, float>::Tunable, float> && SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
+inline constexpr bool all_on_contract = SISOLaw<typename Law<Res, float>::Tunable, float> && SISOLaw<Law<Res, float>, float> && SISOLaw<typename Law<Res, float>::Dense, float>;
 
 } // namespace
 
@@ -331,7 +331,7 @@ static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kSmith>);
 static_assert(all_on_contract<kAdrc> && all_on_contract<kAdrc1> && all_on_contract<kAdrcSlewed> && HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>); // ADRC is a SISO law, of any order (#91)
-static_assert(SisoLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>);                                                                       // and a Smith predictor's primary
+static_assert(SISOLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>);                                                                       // and a Smith predictor's primary
 static_assert(damp::constructible_from<Law<kAdrc, float>::Dense, decltype(kAdrc.as<float>())>);
 static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
 static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
@@ -357,12 +357,12 @@ struct CartPosition { // y = p
 };
 
 using KF = KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>;
-using Mhe = MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>;
+using Mhe = MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>;
 using EKF = ExtendedKalmanFilter<Cart, float>;
 using UKF = UnscentedKalmanFilter<Cart, float>;
 using ESKF = ErrorStateKalmanFilter<6, float>;
 using Attitude = ESKFOrientationFilter<float, 6>;
-using Navigator = InsNavigator<float>;
+using Navigator = INSNavigator<float>;
 
 /** @brief A measurement update through a Measurement h that returns nothing, last_status() saying whether the reading was taken: update(h, y, R). */
 template<typename E, typename H, size_t NY, typename T>
@@ -447,7 +447,7 @@ static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && da
 // ---------------------------------------------------------------------------------------------
 
 static_assert(StateEstimator<Mhe, 1, 1, 1, float> && ReportsValidity<Mhe> && ReportsUpdateStatus<Mhe>);
-static_assert(damp::constructible_from<Mhe, design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>>);
+static_assert(damp::constructible_from<Mhe, design::MHEResult<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>>);
 static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 static_assert(damp::constructible_from<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, float>>);
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
@@ -487,9 +487,9 @@ static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>
 static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float, Vec3<float>, Vec3<float>>);
 static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
-static_assert(StepsTo<kinematics::SerialArmPoseFilter<2, float>, const damp::array<float, 2>&, damp::array<ImuSample<float>, 3>, float>);
+static_assert(StepsTo<kinematics::SerialArmPoseFilter<2, float>, const damp::array<float, 2>&, damp::array<IMUSample<float>, 3>, float>);
 static_assert(ReportsValidity<kinematics::SerialArmPoseFilter<2, float>> && ReportsUpdateStatus<kinematics::SerialArmPoseFilter<2, float>> && CarriesStatus<design::SerialArmPoseResult<2, double>>);
-static_assert(requires(kinematics::SerialArmPoseFilter<2, float> a, const damp::array<ImuSample<float>, 3>& imus, const Vec3<float>& p) {
+static_assert(requires(kinematics::SerialArmPoseFilter<2, float> a, const damp::array<IMUSample<float>, 3>& imus, const Vec3<float>& p) {
     requires damp::is_same_v<decltype(a.set_state(a.state())), bool> && damp::is_same_v<decltype(a.reset(a.state())), bool> && damp::is_same_v<decltype(a.reset(a.state(), a.covariance())), bool>;
     requires std::is_void_v<decltype(a.predict(imus, 0.01F))> && std::is_void_v<decltype(a.update_joint(0, 0.1F))> && std::is_void_v<decltype(a.update_position(2, p))>;
 });
@@ -506,7 +506,7 @@ static_assert(ReportsUpdateStatus<SOGIFLL<float>> && ReportsUpdateStatus<ExactDi
 
 // The INS aiding helpers are the ESKF's measurement updates: they return nothing, the filter's
 // last_status() says whether the reading was taken.
-static_assert(requires(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
+static_assert(requires(ErrorStateKalmanFilter<kInsErrorDim, float>& f, INSState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
     requires std::is_void_v<decltype(ins_update_position(f, x, p, R))> && std::is_void_v<decltype(ins_update_velocity(f, x, p, R))>;
     requires std::is_void_v<decltype(ins_update_zupt(f, x, R))> && std::is_void_v<decltype(ins_update_orientation(f, x, Quaternion<float>{}, R))>;
     requires std::is_void_v<decltype(ins_update_pose(f, x, p, Quaternion<float>{}, R, R))>;
@@ -537,7 +537,7 @@ static_assert(ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, 
 static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float>>);
 
 // Every estimator design carries success, its status and as<U>().
-static_assert(CarriesStatus<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, double>> && CarriesStatus<design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>> && CarriesStatus<design::ESOResult<2, double>>);
+static_assert(CarriesStatus<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, double>> && CarriesStatus<design::MHEResult<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
 static_assert(CarriesStatus<design::InnovationDOBResult<double>> && CarriesStatus<design::DOBResult<1, 2, 1, 2, double>>);
 static_assert(CarriesStatus<design::RLSResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
@@ -599,7 +599,7 @@ inline constexpr auto kEveryTick = []<typename L>(L& law, int k) {
     const T y = reading_at<T>(k);
     const T applied = static_cast<T>(0.2);
     T       u{};
-    if constexpr (SisoLaw<L, T>) {
+    if constexpr (SISOLaw<L, T>) {
         if (k == 3) {
             law.track(applied, r, y);
         }
@@ -689,7 +689,7 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("an estimator handed a reading while not valid() reports refused, never the status it had") {
-        //! ESKFOrientationFilter and InsNavigator skipped the update and kept the last one's status.
+        //! ESKFOrientationFilter and INSNavigator skipped the update and kept the last one's status.
         const float       nan = damp::test::runtime_nan<float>();
         const Vec3<float> level{0.0F, 0.0F, 9.81F};
         const Vec3<float> north{0.0F, 1.0F, 0.0F};
@@ -720,7 +720,7 @@ TEST_SUITE("Runtime contract") {
         Navigator  aided{ins, NavFrame::ENU};
         aided.update_position(Vec3<float>{});
         REQUIRE(aided.last_status() == UpdateStatus::ok);
-        InsState<float> x0{};
+        INSState<float> x0{};
         x0.q = Quaternion<float>::identity();
         CHECK_FALSE(aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan));
         CHECK(aided.valid());
@@ -840,7 +840,7 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {
-        CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
+        CHECK(SISOLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
     TEST_CASE_TEMPLATE("set_limits takes the design's options: one kind leaves the others, several are all or nothing, and a bad box is refused (#591, #701)", T, float, double) {
@@ -1572,7 +1572,7 @@ TEST_SUITE("Runtime contract") {
 namespace {
 
 constinit PIDController<float>                  idle_pid;
-constinit LQR<LqShape{.nx = 2, .nu = 1}, float> idle_lqr;
+constinit LQR<LQShape{.nx = 2, .nu = 1}, float> idle_lqr;
 constinit Law<kLqgiSpring, float>::Dense        idle_lqgi;
 constinit Law<kMpcDistSpring, float>::Dense     idle_mpc;
 constinit CascadePI                             idle_cascade;

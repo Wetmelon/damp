@@ -233,7 +233,7 @@ struct QpOf {
 };
 
 /** @brief The type of the QP an MPC's tick solves, from its store @p Slots: a gain without rows, an explicit MPC's piecewise-affine law, the branch and bound with integer inputs, or the solver policy, sized. */
-template<MpcShape S, typename T, typename Solver, typename Slots>
+template<MPCShape S, typename T, typename Solver, typename Slots>
 consteval auto mpc_qp() {
     using Artifacts = design::MPCArtifacts<S, T>;
     constexpr size_t NV = Artifacts::NZ1;
@@ -386,11 +386,11 @@ struct MpcConstants {
 };
 
 /** @brief Whether an MPC of the shape @p S runs on the solver policy @p Solver: with integer inputs only on the default's name, in whose place its branch and bound runs. */
-template<MpcShape S, typename Solver>
+template<MPCShape S, typename Solver>
 inline constexpr bool solves_integer_inputs = S.nui == 0 || damp::is_same_v<Solver, WarmStartActiveSetSolver>;
 
 /** @brief Whether an MPC of the shape @p S takes its measured disturbance over the horizon: its design has a DisturbancePreview. */
-template<MpcShape S>
+template<MPCShape S>
 inline constexpr bool takes_disturbance_preview = S.nmp > 0;
 
 /**
@@ -454,7 +454,7 @@ inline constexpr bool takes_disturbance_preview = S.nmp > 0;
  *   the next predict holds it over the period with the input, and the target and the QP's channels
  *   are [d̂; d], so d̂ estimates only what d does not account for.
  *
- * @tparam S         The sizes and parts (MpcShape): its NZ outputs the target holds at y_ref, listed by
+ * @tparam S         The sizes and parts (MPCShape): its NZ outputs the target holds at y_ref, listed by
  *                   a TrackedOutputs or the disturbance model (NY: every output, y_ref the QP's
  *                   reference on each; 0: a regulator, no y_ref, the QP about the steady state under d,
  *                   x = 0 and u = 0 without one, with no map of y_ref stored), its NUC inputs with
@@ -492,7 +492,7 @@ inline constexpr bool takes_disturbance_preview = S.nmp > 0;
  * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v).
  * @see design::mpc
  */
-template<MpcShape S, typename T, typename Estimator, typename Solver, typename Store = void>
+template<MPCShape S, typename T, typename Estimator, typename Solver, typename Store = void>
     requires damp::is_floating_point_v<T>
 class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
@@ -523,7 +523,7 @@ public:
     static constexpr size_t NYM = estimated ? Traits::outputs : NX;        ///< Measured outputs (the plant's state without an estimator; the law holds its delay states)
     static constexpr size_t NXE = estimated ? (Traits::states - ND) : NXL; ///< States of the estimator's model before the disturbance
     static_assert(damp::is_same_v<Estimator, NoEstimator> || estimated, "The estimator is a FixedGainObserver, or NoEstimator for the measured state.");
-    static_assert(ND == S.nd, "The shape's nd is the filter's disturbance states: MpcShape{…, .nd = ND} with FixedGainObserver<ObserverShape{…, .nd = ND}>.");
+    static_assert(ND == S.nd, "The shape's nd is the filter's disturbance states: MPCShape{…, .nd = ND} with FixedGainObserver<ObserverShape{…, .nd = ND}>.");
     static_assert(
         !estimated || Traits::inputs == NU + NM,
         "The filter takes the inputs, then the measured disturbance: FixedGainObserver<ObserverShape{.nx = NXK, .nu = NU + NM, …}> of design::mpc with a MeasuredDisturbance."

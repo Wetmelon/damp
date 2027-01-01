@@ -17,7 +17,7 @@
  * - a range onto another, as Arduino®'s `map()` does: `rescale`, and `lerp` and
  *   `inverse_lerp` for a fraction of a range;
  * - a curve given as a polynomial, such as a calibration fitted offline: `poly_horner`;
- * - a curve given as a table of points: `Lut1D` on the Lookup tables page.
+ * - a curve given as a table of points: `LUT1D` on the Lookup tables page.
  *
  * @par Example
  * @code
@@ -31,7 +31,7 @@
  * Each is `constexpr`, allocation-free, and keeps no state, so it runs in an interrupt
  * handler and in a `constexpr` table of constants alike.
  *
- * @see Lut1D, io::AnalogInput
+ * @see LUT1D, io::AnalogInput
  */
 
 #include "damp/backend.hpp"

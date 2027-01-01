@@ -9,13 +9,13 @@
  * @file composition.hpp
  * @brief Hands one actuator between a normal law, an experiment, and a backup: SwitchedController.
  *
- * `SwitchedController` is a SISO controller and a SisoLaw, so it nests in another switch and in
+ * `SwitchedController` is a SISO controller and a SISOLaw, so it nests in another switch and in
  * `simulate_sampled`. An experiment that is not a SISO controller, such as a relay test or a
  * frequency-response driver, runs outside it: switch to `SwitchMode::Experiment` and record each of
  * its commands with `inject(u)`. Laws composed at design time deploy as one `Law`: `design::cascade`,
  * `design::prefilter`, `design::series`, `design::augment`, and `design::actuator_map`.
  *
- * @see concepts.hpp SisoController, SisoLaw
+ * @see concepts.hpp SISOController, SISOLaw
  */
 
 #include "damp/backend.hpp"
@@ -95,7 +95,7 @@ enum class SwitchMode : uint8_t {
  * @tparam T          Scalar type (default: the laws', which have to run in one)
  */
 template<typename Normal, typename Experiment, typename Backup, typename T = detail::law_scalar_t<Normal>>
-    requires SisoController<Normal, T> && SisoController<Experiment, T> && SisoController<Backup, T>
+    requires SISOController<Normal, T> && SISOController<Experiment, T> && SISOController<Backup, T>
 class SwitchedController {
     static_assert(
         detail::laws_run_in<T, Normal, Experiment, Backup>,

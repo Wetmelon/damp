@@ -140,7 +140,7 @@ constexpr StateFeedforwardResult<Sys::states, Sys::inputs, typename Sys::scalar,
     if (!well_conditioned_columns(model.B)) {
         return refused<Result>(DesignStatus::singular); // an input does nothing, or almost nothing, the others cannot
     }
-    const auto qr = mat::qr_decompose(model.B);
+    const auto qr = mat::qr(model.B);
     const auto B_pinv = mat::solve(qr.R.upper_triangle(), Matrix<NU, NX, T>(qr.Q.transpose()));
     if (!B_pinv) {
         return refused<Result>(DesignStatus::singular);
@@ -597,7 +597,7 @@ constexpr Matrix<NX + NU, NX + NU, T> rest_system(
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX + NU, NU, T>> rest_solution(const Matrix<NX + NU, NX + NU, T>& M) {
-    const auto lu = mat::lu_decomposition(M);
+    const auto lu = mat::lu(M);
     if (!lu) {
         return damp::nullopt;
     }

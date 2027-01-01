@@ -12,7 +12,7 @@
 // - AntiWindup's tracking time replaces the default anti-windup (conditional integration) rather than
 //   adding to it, and on the Law, whose gains are constants, back-calculation can be the shorter of the two.
 // - Read by the design alone: a Require, pid's InputDelay and MeasurementFilter (the firmware ticks the filter
-//   itself, ahead of the law), and an MPC's DareCost and TerminalCost.
+//   itself, ahead of the law), and an MPC's DARECost and TerminalCost.
 // - A number the tick reads anyway: SlackWeight, QPIterations, a KalmanNoise's or ObserverPoles' gain, and
 //   an ObserverGain's.
 // - A start, which reset() reads and the tick does not: InitialEstimate and InitialCovariance.

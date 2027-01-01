@@ -12,7 +12,7 @@
  * Eigenvalues answer the questions of analysis: where a model's poles are, whether a closed loop
  * is stable, how fast its slowest mode decays, whether a covariance or a Gramian is positive
  * definite. Which call for which matrix:
- * - any real square A, such as a model's A or a closed loop's A − BK: `mat::compute_eigenvalues`,
+ * - any real square A, such as a model's A or a closed loop's A − BK: `mat::eigenvalues`,
  *   complex values in conjugate pairs;
  * - a symmetric (Hermitian) A, such as a covariance, a Gramian, or a Hessian:
  *   `mat::symmetric_eigen` for real eigenvalues, ascending, with orthonormal eigenvectors, or
@@ -23,7 +23,7 @@
  * @par Example
  * @code
  * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
- * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: −1 and −2, as complex<double>
+ * constexpr auto   ev = mat::eigenvalues(A); // ev.values: −1 and −2, as complex<double>
  * static_assert(ev.success);
  *
  * constexpr Matrix P{{2.0, 1.0}, {1.0, 2.0}};
@@ -36,10 +36,10 @@
  * the values. The eigenvalue routines iterate, a number of sweeps that depends on the data, under a
  * fixed cap: call them in a design or an analysis, not on a tick. They work in float and in double;
  * for a symmetric matrix in mixed units, `symmetric_eigen` keeps the small eigenvalues that
- * `compute_eigenvalues` loses below ε‖A‖.
+ * `eigenvalues` loses below ε‖A‖.
  *
  * @par Algorithm
- * `compute_eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
+ * `eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
  * diagonal similarity by powers of two), brings it to a safe scale, reduces it to Hessenberg form
  * by Householder reflections, and runs Francis double-shift QR, deflating a subdiagonal entry by
  * the Ahues–Tisseur criterion, or, where that stalls, by the roundoff of the reduction.
@@ -68,7 +68,7 @@ namespace mat {
 /**
  * @brief Holds the eigenvalues of a real square matrix and its Schur vectors.
  *
- * Returned by `compute_eigenvalues()`. The eigenvalues are complex values in the order of the
+ * Returned by `eigenvalues()`. The eigenvalues are complex values in the order of the
  * diagonal of the real Schur form; a complex pair occupies two consecutive entries, positive
  * imaginary part first. `schur_vectors` is not a matrix of eigenvectors: it is the real Schur
  * basis D·Z of the balanced matrix mapped back to A, with unit columns. Its leading k columns span
@@ -1502,7 +1502,7 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  *
  * @code
  * constexpr Matrix A{{0.0, 1.0}, {-1.0, 0.0}};
- * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: +i and −i, the positive imaginary part first
+ * constexpr auto   ev = mat::eigenvalues(A); // ev.values: +i and −i, the positive imaginary part first
  * @endcode
  *
  * @note Compare with MATLAB®'s eig(A). Its [U, T] = schur(A) returns an orthogonal U and the
@@ -1527,7 +1527,7 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real Schur form: real A only
-constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
+constexpr EigenResult<N, T> eigenvalues(const Matrix<N, N, T>& A) {
     using Cplx = damp::complex<T>;
     EigenResult<N, T> result;
 
@@ -1758,7 +1758,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
  * Real eigenvalues in ascending order and a unitary V with A = V·diag(λ)·Vᴴ: the principal axes of
  * a covariance, the modes of a Gramian. Repeated eigenvalues keep an orthonormal basis. A positive
  * definite matrix in mixed units keeps the digits and the sign of its small eigenvalues, which
- * `compute_eigenvalues()` loses below ε‖A‖.
+ * `eigenvalues()` loses below ε‖A‖.
  *
  * Reads only the lower triangle and assumes the upper mirrors it, as `cholesky()` and `ldlt()` do;
  * `mat::is_symmetric_or_hermitian` tells whether it does.

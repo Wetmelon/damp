@@ -403,7 +403,7 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
 } // namespace design
 
 /** @brief MPC law{ex}: the explicit design's MPC, the piecewise-affine law in its solver's place. */
-template<MpcShape S, typename T, typename Observer, typename Target, typename Regions>
+template<MPCShape S, typename T, typename Observer, typename Target, typename Regions>
 MPC(const design::ExplicitMPCResult<design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>, Regions>&)
     -> MPC<S, T, detail::runtime_estimator_t<Observer, T>, Regions>;
 

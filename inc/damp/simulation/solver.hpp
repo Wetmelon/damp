@@ -22,7 +22,7 @@
  * - an adaptive step, as MATLAB®'s ode45: `sim::adaptive_solve<sim::DP45>(f, x0, {t0, tf})`,
  *   `RK23` for a cheap one, or `TRBDF2`; an `AdaptiveStepSolver` for zero crossings, callbacks,
  *   and events;
- * - a continuous LTI plant stepped many times at one period with its input held: `CachedZoh`,
+ * - a continuous LTI plant stepped many times at one period with its input held: `CachedZOH`,
  *   the matrix exponential once and a product per step;
  * - one step on a target, nothing stored: the integrator itself, `sim::RK4<NX>{}.evolve(f, x, t, h)`.
  *

@@ -698,8 +698,8 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     constexpr design::ActuatorLimits limits{.lower = {-1.0}, .upper = {1.0}};
     constexpr design::OutputLimits   cap{.outputs = {0}, .upper = {1.0}, .softness = {.upper = {0.0}}};
     constexpr design::StateLimits    slow{.states = {1}, .lower = {-0.5}, .upper = {0.5}};
-    constexpr auto                   bounded = design::mpc<6, 6>(sysd, weights, limits, cap, slow, design::DareCost{}, design::QPIterations{30}, design::TrackedOutputs{});
-    constexpr auto                   reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DareCost{}, slow, cap, design::TrackedOutputs{});
+    constexpr auto                   bounded = design::mpc<6, 6>(sysd, weights, limits, cap, slow, design::DARECost{}, design::QPIterations{30}, design::TrackedOutputs{});
+    constexpr auto                   reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DARECost{}, slow, cap, design::TrackedOutputs{});
     static_assert(std::is_same_v<decltype(bounded), decltype(reordered)> && bounded.success && reordered.mpc.H == bounded.mpc.H && reordered.mpc.A_con.A == bounded.mpc.A_con.A && reordered.mpc.A_con.lower_offset == bounded.mpc.A_con.lower_offset && reordered.mpc.b_bound.lower == bounded.mpc.b_bound.lower && reordered.mpc.b_bound.upper == bounded.mpc.b_bound.upper);
     static_assert(reordered.mpc.max_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == 6 + 6 + 6);
     static_assert(design::mpc<4, 2>(sysd, design::MPCCost{}, design::TrackedOutputs{}).success && design::mpc<4, 2>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{}).success); // on a discrete plant, and on the plant at Ts

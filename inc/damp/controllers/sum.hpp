@@ -486,9 +486,9 @@ template<typename LawDesign, typename Forward, typename... Opts>
         if constexpr (damp::is_arithmetic_v<Forward>) {
             using T = detail::design_scalar_t<Inner>;
             const T         gain = static_cast<T>(ff);
-            FirResult<1, T> tap{.b = {gain}, .n_taps = 1, .Ts = detail::law_period(law)}; // a filter with one tap
+            FIRResult<1, T> tap{.b = {gain}, .taps = 1, .Ts = detail::law_period(law)}; // a filter with one tap
             static_cast<void>(detail::set_status(tap, damp::isfinite(gain) ? DesignStatus::ok : DesignStatus::invalid_parameter));
-            return detail::sum_of(detail::design_alone(law), damp::tuple<FirResult<1, T>>{tap}, DesignStatus::ok, opts...);
+            return detail::sum_of(detail::design_alone(law), damp::tuple<FIRResult<1, T>>{tap}, DesignStatus::ok, opts...);
         } else {
             return detail::sum_of(detail::design_alone(law), damp::tuple<Forward>{ff}, detail::signal_filter(ff).stable ? DesignStatus::ok : DesignStatus::bad_filter, opts...);
         }

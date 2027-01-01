@@ -674,8 +674,8 @@ TEST_CASE("KalmanResult carries MATLAB's two gains: the innovation gain M and th
     CHECK((res.L - (sys.A * res.M)).norm() <= 2.0 * damp::eps<double>() * sys.A.norm() * res.M.norm());
 
     //! The predictor's error A − L C and the current form's (I − M C) A share their poles.
-    const auto   pred = mat::compute_eigenvalues<2, double>(sys.A - (res.L * sys.C)).values;
-    const auto   curr = mat::compute_eigenvalues<2, double>((Matrix<2, 2>::identity() - (res.M * sys.C)) * sys.A).values;
+    const auto   pred = mat::eigenvalues<2, double>(sys.A - (res.L * sys.C)).values;
+    const auto   curr = mat::eigenvalues<2, double>((Matrix<2, 2>::identity() - (res.M * sys.C)) * sys.A).values;
     const double p0 = damp::min(pred[0].real(), pred[1].real());
     const double c0 = damp::min(curr[0].real(), curr[1].real());
     CHECK(p0 == doctest::Approx(c0).epsilon(1e-12));
@@ -1291,7 +1291,7 @@ TEST_CASE("design::kalman in float: a P that rounding would leave indefinite is 
     static_assert(kRes.success);
     static_assert(detail::factorable_covariance(kRes.P));
     static constexpr auto kDare = design::detail::solve_dare(
-        Matrix<4, 4, float>(kDrive.A.t()), Matrix<4, 1, float>(kDrive.C.t()), Matrix<4, 4, float>(kDriveNoise.Q), Matrix<1, 1, float>(kDriveNoise.R), Matrix<4, 1, float>{}, DareMethod::Auto
+        Matrix<4, 4, float>(kDrive.A.t()), Matrix<4, 1, float>(kDrive.C.t()), Matrix<4, 4, float>(kDriveNoise.Q), Matrix<1, 1, float>(kDriveNoise.R), Matrix<4, 1, float>{}, DAREMethod::Auto
     );
     static_assert(kDare.status == design::DesignStatus::ok);
     static_assert(!detail::factorable_covariance(kDare.X)); // the case this test is for

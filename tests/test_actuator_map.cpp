@@ -56,7 +56,7 @@ constexpr auto kZone = design::actuator_map(kPi, design::DeadZone{.lower = -10.0
 constexpr auto kFalls = design::actuator_map(kPi, design::ActuatorCurve{.command = {0, 1, 2}, .output = {30.0, 10.0, 0.0}}); // normally open
 constexpr auto kLqgiValve = design::actuator_map(kLqgi, kCurve, kOverlap, kCoil);
 static_assert(kValve && kSlewed && kFree && kZone && kFalls && kLqgiValve);
-static_assert(SisoLaw<Law<kSlewed, float>, float> && SisoLaw<Law<kSlewed, float>::Tunable, float> && SisoLaw<Law<kSlewed, float>::Dense, float>);
+static_assert(SISOLaw<Law<kSlewed, float>, float> && SISOLaw<Law<kSlewed, float>::Tunable, float> && SISOLaw<Law<kSlewed, float>::Dense, float>);
 
 // The refusals: a curve that folds back or stands still, a limit past its ends, a dead zone without 0 in it, and the law's own failure.
 template<typename... Opts>
@@ -109,7 +109,7 @@ TEST_SUITE("Actuator map") {
     TEST_CASE_TEMPLATE("inside the limits it is the law, the exchanged table, and inverse_deadband by hand, on every spelling", T, float, double) {
         const auto worst = [](auto law) {
             typename Law<kPi, T>::Dense pi{damp::as<T>(kPi)};
-            const Lut1D<5, T>           inverse{{T{-30}, T{-10}, T{0}, T{10}, T{30}}, {T{-1}, T{-0.5}, T{0}, T{0.5}, T{1}}};
+            const LUT1D<5, T>           inverse{{T{-30}, T{-10}, T{0}, T{10}, T{30}}, {T{-1}, T{-0.5}, T{0}, T{0.5}, T{1}}};
             T                           out{0};
             for (int k = 0; k < 500; ++k) {
                 const T r = static_cast<T>(0.8 * damp::sin(0.05 * k));
@@ -319,7 +319,7 @@ TEST_SUITE("Actuator map") {
         static constexpr auto kFiltered = design::actuator_map(design::series(kPi, design::lowpass_1st({.cutoff = 100.0}, kTs)), kCurve, kOverlap, kCoil);
         static constexpr auto kAhead = design::prefilter(kValve, kSmooth);
         const auto            settles = [](auto law) {
-            static_assert(SisoLaw<decltype(law), T>);
+            static_assert(SISOLaw<decltype(law), T>);
             Tank<T> tank;
             for (int k = 0; k < 6000; ++k) {
                 tank.run(valve_flow(law.step((k < 3000) ? T{3} : T{0.5}, tank.y)));

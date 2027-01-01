@@ -239,7 +239,7 @@ struct OrientationEstimate {
  * | `NavFrame::NED` (default) | −z | +x | forward, right, down | (0, 0, −g) |
  * | `NavFrame::ENU` | +z | +y | forward, left, up | (0, 0, +g) |
  *
- * Without it a filter is in NED, as InsNavigator and ESKFOrientationFilter are by default, and as
+ * Without it a filter is in NED, as INSNavigator and ESKFOrientationFilter are by default, and as
  * MATLAB®'s ahrsfilter and imufilter are. The runtime's `frame()` says which, and a redesign in the other
  * frame is refused, since the estimate it keeps would be in the wrong one.
  *
@@ -682,8 +682,8 @@ class ComplementaryFilter;
  *
  * Conventions, shared by @ref MadgwickFilter and `MahonyFilter`: `orientation()` is body to navigation
  * frame (`q.rotate(v_body)` is in the navigation frame, NED unless the design's ReferenceFrame says ENU),
- * the same as @ref ESKFOrientationFilter and @ref InsState. `accel` is the specific force in the body
- * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and `ImuSample`: (0, 0, −g) at
+ * the same as @ref ESKFOrientationFilter and @ref INSState. `accel` is the specific force in the body
+ * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and `IMUSample`: (0, 0, −g) at
  * rest and level in NED, (0, 0, +g) in ENU.
  *
  * @tparam T Scalar type (default: float)

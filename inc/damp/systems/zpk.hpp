@@ -30,12 +30,12 @@
  * | ZPK → SS | `ZPK::to_state_space` | The companion realization of that transfer function |
  * | TF → ZPK | `to_zpk(tf)` | Roots of both polynomials; succeeds where the leading coefficients are not 0 and the eigenvalues converge |
  * | SS → ZPK | `to_zpk(sys)`, SISO | Zeros from the system pencil (`transmission_zeros`), gain from the Markov parameter at the relative degree |
- * | SS → TF | `to_transfer_function(sys)` or `ss2tf(sys)` | The factors of `to_zpk(sys)` multiplied out, checked against the Markov parameters |
+ * | SS → TF | `to_transfer_function(sys)` | The factors of `to_zpk(sys)` multiplied out, checked against the Markov parameters |
  *
  * A `StateSpace` carries `Ts`, and its conversion to a ZPK drops it: set it again on a model you
  * realize from one.
  *
- * The polynomial roots are the eigenvalues of the companion matrix (`mat::compute_eigenvalues`):
+ * The polynomial roots are the eigenvalues of the companion matrix (`mat::eigenvalues`):
  * closed form to degree 2, the Francis QR iteration above, and `success` false where it does not
  * converge. The zeros of a `StateSpace` come from its system pencil, not from the numerator's
  * coefficients, so they do not carry those coefficients' rounding. The root finding is solid for
@@ -75,7 +75,7 @@ namespace damp {
  *
  * - Degree 0 (@c N == 1): empty root set, @c success = true
  * - Degree 1–2: closed form
- * - Higher degree: Francis QR via mat::compute_eigenvalues; @c success
+ * - Higher degree: Francis QR via mat::eigenvalues; @c success
  *   mirrors the eigen convergence flag
  *
  * @note Compare with MATLAB®'s roots(c).
@@ -133,7 +133,7 @@ constexpr PolyRootsResult<N, T> poly_roots(const damp::array<T, N>& c) {
         for (size_t j = 0; j < M; ++j) {
             companion(M - 1, j) = -c[N - 1 - j] * inv_lead;
         }
-        const auto eig = mat::compute_eigenvalues(companion);
+        const auto eig = mat::eigenvalues(companion);
         return PolyRootsResult<N, T>{.roots = eig.values, .success = eig.success};
     }
 }
@@ -540,7 +540,7 @@ constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
     }
 }
 
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar> ss_to_tf_full(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -578,7 +578,7 @@ template<SisoModel Sys>
  * scale[j+1] = Σᵣ |C|ᵣ (|M_{j+1}| |B|)ᵣ — the size of the terms whose sum forms
  * the coefficient, so a coefficient far below it is cancellation residue.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::array<typename Sys::scalar, Sys::states + 1> leverrier_num_scale(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -610,7 +610,7 @@ template<SisoModel Sys>
  * factors of a model whose poles spread over decades pass, as sₖ is large there. Markov
  * parameters past the range of T keep @p num.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::array<typename Sys::scalar, Sys::states + 1> markov_checked_numerator(
     const Sys&                                                sys,
     const damp::array<typename Sys::scalar, Sys::states + 1>& den,
@@ -742,7 +742,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
  * @param sys SISO plant (NU = NY = 1)
  * @return The factored model, with its number of finite zeros
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> to_zpk(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -754,7 +754,7 @@ constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> to_zpk(const Sy
         art.success = true;
         return art;
     } else {
-        const auto pe = mat::compute_eigenvalues(sys.A);
+        const auto pe = mat::eigenvalues(sys.A);
         if (!pe.success) {
             return art;
         }
@@ -801,7 +801,7 @@ constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> to_zpk(const Sy
  * @note Compare with MATLAB®'s ss2tf, or tf(ss_sys).
  * @see "Computation of zeros of linear multivariable systems" (Emami-Naeini & Van Dooren, 1982)
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar>
 to_transfer_function(const Sys& sys) {
     constexpr size_t NX = Sys::states;
@@ -829,16 +829,6 @@ to_transfer_function(const Sys& sys) {
     return tf;
 }
 
-/**
- * @brief Converts a SISO state-space model to a transfer function, as `to_transfer_function` does.
- * @note Compare with MATLAB®'s ss2tf.
- */
-template<SisoModel Sys>
-[[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar>
-ss2tf(const Sys& sys) {
-    return to_transfer_function(sys);
-}
-
 // ============================================================================
 // design:: thin aliases (design-time conversion)
 // ============================================================================
@@ -846,7 +836,6 @@ ss2tf(const Sys& sys) {
 namespace design {
 
 using damp::poly_roots;
-using damp::ss2tf;
 using damp::to_transfer_function;
 using damp::to_zpk;
 

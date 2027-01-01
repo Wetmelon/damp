@@ -127,7 +127,7 @@ constexpr design::Handover          kFade{.fade_time = 0.1};
 constexpr design::StateLimits       kLean{.states = {1}, .outer = {0}, .lower = -0.3, .upper = 0.3};
 constexpr design::StateLimits       kSpeed{.states = {1}, .lower = {-0.4}, .upper = {0.4}};
 constexpr design::InitialEstimate   kStart{0.1, 0.0};
-constexpr design::DareCost          kDare{};
+constexpr design::DARECost          kDare{};
 constexpr design::HoldSteps         kHold{2, 4};
 constexpr design::QPIterations      kIterations{20};
 constexpr design::RecursiveArrival  kPropagated{};

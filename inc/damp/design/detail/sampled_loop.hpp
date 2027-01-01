@@ -27,7 +27,7 @@ namespace damp::design::detail {
  *        plant, at z = e^{jωT_s} of a discrete one. A discrete reading is taken before the tick's command,
  *        so its feedthrough is of the command before: C(zI − A)⁻¹B + D z⁻¹.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<damp::complex<typename Sys::scalar>> plant_response(const Sys& sys, typename Sys::scalar w) {
     using T = Sys::scalar;
     using Cplx = damp::complex<T>;
@@ -49,7 +49,7 @@ template<SisoModel Sys>
  * the tick's command. Every eigenvalue of the closed loop is inside the unit circle, but for a mode
  * y does not show, which may sit on it (holds_what_it_reads).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr auto held_command_certificate(const Sys& sys) {
     return [held = held_command_model(sys)](const auto& law) { return holds_what_it_reads<HiddenModes::at_rest, 1, TimeDomain::discrete>(held.A, held.B, held.C, law); };
 }

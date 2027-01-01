@@ -290,8 +290,8 @@ struct FrfSums {
     }
 
     /** @brief Returns the point at @p frequency the sums give over @p blocks blocks: not valid with no input power or a sample that was not finite. */
-    [[nodiscard]] constexpr FrfPoint<T> point(T frequency, size_t blocks) const {
-        FrfPoint<T> p{};
+    [[nodiscard]] constexpr FRFPoint<T> point(T frequency, size_t blocks) const {
+        FRFPoint<T> p{};
         p.frequency = frequency;
         // Exact-zero guards only: an absolute floor would depend on the units of u, y. A sample that was not
         // finite is still in the sums.
@@ -319,7 +319,7 @@ struct FrfSums {
  * @brief Measures a plant's frequency response at a table of frequencies, from its input and output samples.
  *
  * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
- * holds one `FrfPoint` per frequency: `.frequency`, `.magnitude` (|G|, in units of y per unit of u),
+ * holds one `FRFPoint` per frequency: `.frequency`, `.magnitude` (|G|, in units of y per unit of u),
  * `.phase`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
  * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
  * an open loop.
@@ -403,10 +403,10 @@ public:
     [[nodiscard]] constexpr size_t frequency_index() const { return design_.bank ? size_t{0} : index_; }
 
     /** @brief Returns the table of measured points, one per frequency; check each one's `valid`. */
-    [[nodiscard]] constexpr const damp::array<FrfPoint<T>, NFreq>& table() const { return table_; }
+    [[nodiscard]] constexpr const damp::array<FRFPoint<T>, NFreq>& table() const { return table_; }
 
     /** @brief Returns the point @p i of the table, i below size(). */
-    [[nodiscard]] constexpr const FrfPoint<T>& point(size_t i) const { return table_[i]; }
+    [[nodiscard]] constexpr const FRFPoint<T>& point(size_t i) const { return table_[i]; }
 
     /** @brief Returns the number of points in the table, NFreq. */
     [[nodiscard]] static constexpr size_t size() { return NFreq; }
@@ -428,7 +428,7 @@ public:
     /** @brief Clears the table and starts the measurement again from its first point. */
     constexpr void reset() {
         for (size_t i = 0; i < NFreq; ++i) {
-            table_[i] = FrfPoint<T>{.frequency = design_.frequencies[i]};
+            table_[i] = FRFPoint<T>{.frequency = design_.frequencies[i]};
             lock_[i] = valid_ ? detail::FrfLockIn<T>(omega_of(design_.frequencies[i]), design_.block_samples[i]) : detail::FrfLockIn<T>{};
         }
         start_point(0);
@@ -481,7 +481,7 @@ private:
     }
 
     design::FrequencyResponseEstimatorResult<NFreq, T> design_{};             ///< The frequencies and the samples of each point
-    damp::array<FrfPoint<T>, NFreq>                    table_{};              ///< The measured points
+    damp::array<FRFPoint<T>, NFreq>                    table_{};              ///< The measured points
     damp::array<detail::FrfLockIn<T>, NFreq>           lock_{};               ///< Each point's lock-in
     detail::FrfSums<T>                                 sums_{};               ///< The spectra of the point being measured, over its blocks
     size_t                                             index_{NFreq};         ///< The point of a stepped sine's table being measured (NFreq: done)
@@ -538,10 +538,10 @@ namespace design {
  */
 template<size_t MaxModes, typename T = float, size_t NFreq>
 constexpr ModeExtractorResult<MaxModes, T> extract_modes(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+    const damp::array<FRFPoint<T>, NFreq>& table,
     const ModeExtractorSpec<T>&            spec = {}
 ) {
-    return detail::extract_extrema<NFreq, MaxModes, T>(table, spec, FrfFeatureKind::Peak);
+    return detail::extract_extrema<NFreq, MaxModes, T>(table, spec, FRFFeatureKind::Peak);
 }
 
 /**
@@ -577,10 +577,10 @@ constexpr ModeExtractorResult<MaxModes, T> extract_modes(
  */
 template<size_t MaxModes, typename T = float, size_t NFreq>
 constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+    const damp::array<FRFPoint<T>, NFreq>& table,
     const ModeExtractorSpec<T>&            spec = {}
 ) {
-    return detail::extract_extrema<NFreq, MaxModes, T>(table, spec, FrfFeatureKind::Valley);
+    return detail::extract_extrema<NFreq, MaxModes, T>(table, spec, FRFFeatureKind::Valley);
 }
 
 /**
@@ -602,14 +602,14 @@ constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
  * @tparam NFreq      Number of points in the table, from the table
  * @param table The measured points, in ascending order of frequency, at least 3.
  * @param spec   Which peaks and valleys are kept; left out, every one whose bandwidth the table shows.
- * @return Both lists (@ref FrfFeatureResult). `success` is false when both are empty.
+ * @return Both lists (@ref FRFFeatureResult). `success` is false when both are empty.
  */
 template<size_t MaxPeaks, size_t MaxValleys, typename T = float, size_t NFreq>
-constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+constexpr FRFFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
+    const damp::array<FRFPoint<T>, NFreq>& table,
     const ModeExtractorSpec<T>&            spec = {}
 ) {
-    FrfFeatureResult<MaxPeaks, MaxValleys, T> out{};
+    FRFFeatureResult<MaxPeaks, MaxValleys, T> out{};
     const auto                                peaks = extract_modes<MaxPeaks, T>(table, spec);
     const auto                                valleys = extract_valleys<MaxValleys, T>(table, spec);
     out.peaks = peaks.modes;
@@ -643,7 +643,7 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @tparam NFreq Number of points in the table
  * @tparam T     Scalar type
  * @param table The measured points of the open loop, in ascending order of frequency, at least 2.
- * @return The margins found (@ref FrfMargins). `success` is false when the table holds neither crossover.
+ * @return The margins found (@ref FRFMargins). `success` is false when the table holds neither crossover.
  *
  * @par Algorithm
  * The gain crossover is where @f$|L|@f$ falls through 1, and the phase margin is
@@ -654,8 +654,8 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @note Compare with MATLAB®'s margin on an frd model of the measured open loop.
  */
 template<size_t NFreq, typename T = float>
-[[nodiscard]] constexpr FrfMargins<T> margins_from_frf(const damp::array<FrfPoint<T>, NFreq>& table) {
-    FrfMargins<T> m{};
+[[nodiscard]] constexpr FRFMargins<T> margins_from_frf(const damp::array<FRFPoint<T>, NFreq>& table) {
+    FRFMargins<T> m{};
     if constexpr (NFreq < 2) {
         return m;
     }

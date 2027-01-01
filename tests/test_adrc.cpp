@@ -360,7 +360,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         static_assert(std::remove_cvref_t<decltype(adrc)>::kEstimated && std::remove_cvref_t<decltype(adrc)>::ND == 1);
         ADRC law{adrc};
         LQG  same{lqg};
-        static_assert(std::is_same_v<decltype(law), StateFeedback<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .family = LqFamily::adrc}, decltype(same.estimator), double>>);
+        static_assert(std::is_same_v<decltype(law), StateFeedback<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .family = LQFamily::adrc}, decltype(same.estimator), double>>);
         DoubleIntegrator plant{.b = b0, .d = 0.3};
         for (int k = 0; k < 2000; ++k) {
             const double u = law.step(1.0, plant.y);
@@ -474,9 +474,9 @@ void run_axis(L& law, int steps, double* commands) {
 } // namespace
 
 TEST_SUITE("ADRC Law") {
-    TEST_CASE_TEMPLATE("Law<kRes, T>, ::Tunable, and ::Dense run the same commands, and a SisoLaw each", T, float, double) {
+    TEST_CASE_TEMPLATE("Law<kRes, T>, ::Tunable, and ::Dense run the same commands, and a SISOLaw each", T, float, double) {
         static_assert(kAxis.success && kOnMotor.success);
-        static_assert(SisoLaw<Law<kAxis, T>, T> && SisoLaw<typename Law<kAxis, T>::Tunable, T> && SisoLaw<typename Law<kAxis, T>::Dense, T>);
+        static_assert(SISOLaw<Law<kAxis, T>, T> && SISOLaw<typename Law<kAxis, T>::Tunable, T> && SISOLaw<typename Law<kAxis, T>::Dense, T>);
         static_assert(std::is_same_v<typename Law<kAxis, T>::Dense, decltype(ADRC{damp::as<T>(kAxis)})>);
         Law<kAxis, T>                   constant;
         typename Law<kAxis, T>::Tunable tunable;

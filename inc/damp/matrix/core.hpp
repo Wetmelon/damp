@@ -519,7 +519,7 @@ template<typename T>
  * @tparam Cols Number of columns
  * @tparam T    Scalar, double by default: `float`, `double`, or `damp::complex` of one of them. A
  *              matrix is not a scalar: for a matrix of blocks, use one matrix and its
- *              `block<R, C>(i, j)` views; for a table on several axes, `Lut1D`, `Lut2D`, or `Lut3D`.
+ *              `block<R, C>(i, j)` views; for a table on several axes, `LUT1D`, `LUT2D`, or `LUT3D`.
  */
 template<size_t Rows, size_t Cols, typename T = double>
 struct [[nodiscard]] Matrix {
@@ -529,7 +529,7 @@ struct [[nodiscard]] Matrix {
         is_matrix_element_v<T>,
         "Matrix element type must be float, double, or damp::complex<float|double> "
         "(not nested Matrix or other types — use flat Matrix + block views, "
-        "or Lut1D/Lut2D/Lut3D for multi-parameter lookup tables)"
+        "or LUT1D/LUT2D/LUT3D for multi-parameter lookup tables)"
     );
 
 protected:

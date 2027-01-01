@@ -337,7 +337,7 @@ constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> integrators_share(
  *         bad_index_lists for a pairing with an input out of range or listed twice, or one its
  *         integrator does not move (paired_map); else @p law, a failed one as it is
  */
-template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
+template<typename Result, LQShape L, typename T, typename Fade, size_t NY = 0>
 [[nodiscard]] constexpr Result with_limits(
     Result law, const StateFeedbackLimits<L, T>& limits, T tracking_time, const Fade& handover, const Integrators<L.ni, NY, T>& pairing = {}
 ) {
@@ -463,7 +463,7 @@ template<Domain D, size_t NM, StateSpaceModel Sys, size_t NI, typename Spec, typ
  *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
-    Domain D, StateSpaceModel Sys, size_t NI, LqShape L, typename Filter, typename OffsetFree, typename Track, size_t NM, typename Delay,
+    Domain D, StateSpaceModel Sys, size_t NI, LQShape L, typename Filter, typename OffsetFree, typename Track, size_t NM, typename Delay,
     typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start, typename Gate>
 [[nodiscard]] constexpr auto designed(
     const Sys&                                                        sys,
@@ -498,7 +498,7 @@ template<
     using Estimator = damp::remove_cvref_t<decltype(estimator)>;
     constexpr size_t  NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
     constexpr size_t  NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
-    constexpr LqShape kShape{
+    constexpr LQShape kShape{
         .nx = NX,
         .nu = Sys::inputs,
         .ni = NI,
@@ -775,7 +775,7 @@ template<Domain D, StateSpaceModel Sys, typename LawGain, typename Point, typena
     const auto start = option<kind::InitialEstimate>(Unset{}, opts...);                // the filter's x̂₀
     const auto gate = option<kind::InnovationGate>(Unset{}, opts...);                  // what each reading passes
 
-    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU}, T> limits{
+    detail::StateFeedbackLimits<LQShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU}, T> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<NX + NI, T>(opts...), // its outer terms may be the integrators
     };
@@ -869,7 +869,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
         static_cast<void>(Ts);
         static_cast<void>(lq);
         (static_cast<void>(opts), ...);
-        return StateFeedbackResult<LqShape{.nx = NX, .nu = NU}, T>{}; // the message says which: nothing further
+        return StateFeedbackResult<LQShape{.nx = NX, .nu = NU}, T>{}; // the message says which: nothing further
     } else {
         auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T, NX + NI>(spec), point_of(plant, opts...), opts...);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
@@ -924,13 +924,13 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
-        return StateFeedbackResult<LqShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
+        return StateFeedbackResult<LQShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
     } else if constexpr (is_lq_cost<Spec>) {
         if constexpr (!lq_cost_size<NX, NU, Spec::states, Spec::inputs>()) {
             static_cast<void>(sys);
             static_cast<void>(Ts);
             (static_cast<void>(opts), ...);
-            return StateFeedbackResult<LqShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
+            return StateFeedbackResult<LQShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
         } else {
             return state_feedback_design_of<D>(sys, Ts, damp::as<T>(spec), LQGain{}, opts...);
         }
@@ -939,7 +939,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
             static_cast<void>(sys);
             static_cast<void>(Ts);
             (static_cast<void>(opts), ...);
-            return StateFeedbackResult<LqShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
+            return StateFeedbackResult<LQShape{.nx = NX, .nu = NU}, T>{}; // the message says why: nothing further
         } else {
             const auto& plant = plant_of(sys);
             const auto  lq = bryson_cost<NX, NU>(spec, plant.C, plant.D);

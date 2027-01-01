@@ -199,7 +199,7 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
     const T                    polish_below = static_cast<T>(1e-2);
     constexpr int              kMaxSteps = 30;
     const auto                 stabilizing = [](const Matrix<NX, NX, T>& Acl) {
-        const auto ev = mat::compute_eigenvalues(Acl);
+        const auto ev = mat::eigenvalues(Acl);
         for (size_t i = 0; i < NX && ev.success; ++i) {
             if (kDiscrete ? !(ev.values[i].abs() < T{1}) : !(ev.values[i].real() < T{0})) {
                 return false;
@@ -258,7 +258,7 @@ template<size_t NX, size_t NU, typename T = double>
     //! Handle cross-term N by reducing to standard form:
     //!   A_bar = A − B R⁻¹ Nᵀ,  Q_bar = Q − N R⁻¹ Nᵀ
     //! Solve via R * X = Nᵀ  and  R * X = Bᵀ  to avoid explicit R⁻¹, R factored once
-    const auto R_lu = mat::lu_decomposition(R);
+    const auto R_lu = mat::lu(R);
     if (!R_lu) {
         return damp::nullopt;
     }
@@ -299,7 +299,7 @@ template<size_t NX, size_t NU, typename T = double>
         //! Wk = I + Gk Hk, factored once and solved for Wk⁻¹Ak and Wk⁻¹Gk — never Wk⁻¹ itself
         //! (six products per step, not ten).
         const Matrix<NX, NX, T> Wk = Matrix<NX, NX, T>::identity() + (Gk * Hk);
-        const auto              Wk_lu = mat::lu_decomposition(Wk);
+        const auto              Wk_lu = mat::lu(Wk);
         if (!Wk_lu) {
             return damp::nullopt;
         }
@@ -795,7 +795,7 @@ template<size_t NX, size_t NU, typename T>
  * - with a singular R, a pole within 16× that band must not be a motion on the boundary the cost misses
  *   (cost_misses_motion_at()), tested at the boundary's nearest point.
  *
- * compute_eigenvalues balances the closed loop, so the poles are computed to a relative
+ * eigenvalues balances the closed loop, so the poles are computed to a relative
  * accuracy independent of the states' units. Where it isolates a pole by a permutation that pole is
  * exact, and its scaling of the rest is D whenever nothing is isolated. The PBH tests run on pairs
  * balanced by stability::detail::balanced_pair, which keeps a scaling only where it pays.
@@ -905,7 +905,7 @@ constexpr RiccatiSolution<NX, T> care_schur(
     //! Q_eff = Q − N R⁻¹ Nᵀ — solved against R rather than forming R⁻¹.
     using design::DesignStatus;
     RiccatiSolution<NX, T> out{};
-    const auto             R_lu = mat::lu_decomposition(R); // once, for both
+    const auto             R_lu = mat::lu(R); // once, for both
     if (!R_lu) {
         out.status = DesignStatus::bad_weights; // R singular
         return out;
@@ -968,7 +968,7 @@ constexpr RiccatiSolution<NX, T> care_schur(
     if (!riccati_residual_certified(sol.r)) {
         return out; // not_converged
     }
-    const auto poles = mat::compute_eigenvalues(sol.r.Acl);
+    const auto poles = mat::eigenvalues(sol.r.Acl);
     if (!closed_loop_certified<TimeDomain::continuous>(A, B, Q, R, N, sol.r.Acl, poles)) {
         out.status = DesignStatus::not_stabilizable;
         return out;
@@ -1209,12 +1209,12 @@ constexpr RiccatiSolution<NX, T> solve_dare(
     const Matrix<NX, NX, T>& Q,
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N,
-    DareMethod               method
+    DAREMethod               method
 ) {
     using design::DesignStatus;
     RiccatiSolution<NX, T> out{};
     out.status = DesignStatus::bad_weights;
-    if (!riccati_weights_valid(Q, R, N, method != DareMethod::SDA)) {
+    if (!riccati_weights_valid(Q, R, N, method != DAREMethod::SDA)) {
         return out;
     }
     const bool r_is_pd = mat::cholesky(R).has_value();
@@ -1231,7 +1231,7 @@ constexpr RiccatiSolution<NX, T> solve_dare(
         if (!riccati_residual_certified(sol.r)) {
             return DesignStatus::not_converged;
         }
-        const auto poles = mat::compute_eigenvalues(sol.r.Acl);
+        const auto poles = mat::eigenvalues(sol.r.Acl);
         if (!closed_loop_certified<TimeDomain::discrete>(A, B, Q, R, N, sol.r.Acl, poles)) {
             return DesignStatus::not_stabilizable;
         }
@@ -1240,7 +1240,7 @@ constexpr RiccatiSolution<NX, T> solve_dare(
         out.e = poles.values;
         return DesignStatus::ok;
     };
-    const bool use_sda = method == DareMethod::SDA || (method == DareMethod::Auto && r_is_pd);
+    const bool use_sda = method == DAREMethod::SDA || (method == DAREMethod::Auto && r_is_pd);
     if (r_is_pd || !has_free_input(B, R)) {
         out.status = certify(use_sda ? dare_sda(A, B, Q, R, N) : dare_qz(A, B, Q, R, N));
     }
@@ -1249,7 +1249,7 @@ constexpr RiccatiSolution<NX, T> solve_dare(
     //! 1/ε_float ≈ 10⁷). With Q = 0 and an unstable A it stays at the fixed point X = 0. QZ has
     //! neither trouble, so Auto asks it whenever SDA's answer does not certify on a stabilizable
     //! pair (an unstabilizable one has no answer).
-    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_mode<TimeDomain::discrete>(A, B, stability::detail::Modes::unstable)) {
+    if (out.status != DesignStatus::ok && use_sda && method == DAREMethod::Auto && !stability::detail::uncontrollable_mode<TimeDomain::discrete>(A, B, stability::detail::Modes::unstable)) {
         out.status = certify(dare_qz(A, B, Q, R, N));
         if (out.status != DesignStatus::ok && certify(dare_unweighted_state(A, B, Q, R, N)) == DesignStatus::ok) {
             out.status = DesignStatus::ok;
@@ -1872,7 +1872,7 @@ constexpr LQRResult<NX, NU, T> discrete_lqr(
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     LQRResult<NX, NU, T> out{.discrete = true};
-    const auto           sol = solve_dare(A, B, Q, R, N, DareMethod::Auto);
+    const auto           sol = solve_dare(A, B, Q, R, N, DAREMethod::Auto);
     if (sol.status != DesignStatus::ok) {
         return set_status(out, sol.status);
     }

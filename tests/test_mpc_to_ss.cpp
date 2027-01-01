@@ -216,7 +216,7 @@ template<typename Art>
 double hessian_condition(const Art& a) {
     constexpr size_t             NMOVES = Art::NMOVES;
     const Matrix<NMOVES, NMOVES> Hz = mat::block<NMOVES, NMOVES>(a.H, 0, 0);
-    const auto                   eig = mat::compute_eigenvalues(Hz);
+    const auto                   eig = mat::eigenvalues(Hz);
     REQUIRE(eig.success);
     double lo = eig.values[0].real();
     double hi = lo;
@@ -279,7 +279,7 @@ bool same_poles(const damp::array<damp::complex<double>, N>& a, const damp::arra
 /// The poles of a closed loop.
 template<size_t N>
 damp::array<damp::complex<double>, N> poles_of(const Matrix<N, N>& A) {
-    const auto eig = mat::compute_eigenvalues(A);
+    const auto eig = mat::eigenvalues(A);
     REQUIRE(eig.success);
     return eig.values;
 }

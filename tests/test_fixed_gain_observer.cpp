@@ -79,7 +79,7 @@ TEST_SUITE("FixedGainObserver") {
 
         // Error dynamics matrix A - L*C must have eigenvalues at {0.3, 0.4}.
         const Matrix<2, 2> A_err = A - result.L * C;
-        const auto         ev = compute_eigenvalues<2, double>(A_err).values;
+        const auto         ev = mat::eigenvalues<2, double>(A_err).values;
 
         const double a = ev[0].real();
         const double b = ev[1].real();
@@ -92,7 +92,7 @@ TEST_SUITE("FixedGainObserver") {
 
         // The current form runs M with A M = L: (I − M C) A = A⁻¹ (A − L C) A has the same poles.
         CHECK((A * result.M - result.L).norm() < 1e-12);
-        const auto ev_c = compute_eigenvalues<2, double>(current_error(A, C, result.M)).values;
+        const auto ev_c = mat::eigenvalues<2, double>(current_error(A, C, result.M)).values;
         CHECK(real_pair_is(ev_c, 0.3, 0.4));
     }
 
@@ -105,13 +105,13 @@ TEST_SUITE("FixedGainObserver") {
 
         // Gain must be real (conjugate pairs cancel imaginary parts).
         const Matrix<2, 2> A_err = A - result.L * C;
-        const auto         ev = compute_eigenvalues<2, double>(A_err).values;
+        const auto         ev = mat::eigenvalues<2, double>(A_err).values;
         // Both eigenvalues share real part 0.5 and |imag| 0.2.
         CHECK(ev[0].real() == doctest::Approx(0.5).epsilon(1e-9));
         CHECK(ev[1].real() == doctest::Approx(0.5).epsilon(1e-9));
         CHECK(std::abs(ev[0].imag()) == doctest::Approx(0.2).epsilon(1e-9));
 
-        const auto ev_c = compute_eigenvalues<2, double>(current_error(A, C, result.M)).values;
+        const auto ev_c = mat::eigenvalues<2, double>(current_error(A, C, result.M)).values;
         CHECK(ev_c[0].real() == doctest::Approx(0.5).epsilon(1e-9));
         CHECK(ev_c[1].real() == doctest::Approx(0.5).epsilon(1e-9));
         CHECK(std::abs(ev_c[0].imag()) == doctest::Approx(0.2).epsilon(1e-9));
@@ -126,7 +126,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(result.success);
 
         const Matrix<3, 3> A_err = A - result.L * C;
-        const auto         ev = compute_eigenvalues<3, double>(A_err).values;
+        const auto         ev = mat::eigenvalues<3, double>(A_err).values;
         // Match the requested spectrum {0.2, 0.3, 0.4} as a set.
         double sum = 0.0;
         double prod = 1.0;
@@ -140,7 +140,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK(result.is_stable());
 
         // The current form: the same spectrum for (I − M C) A.
-        const auto ev_c = compute_eigenvalues<3, double>(current_error(A, C, result.M)).values;
+        const auto ev_c = mat::eigenvalues<3, double>(current_error(A, C, result.M)).values;
         double     sum_c = 0.0;
         double     prod_c = 1.0;
         for (size_t i = 0; i < 3; ++i) {
@@ -159,7 +159,7 @@ TEST_SUITE("FixedGainObserver") {
         const StateSpace<4, 1, 2> sys{.A = A, .C = C, .Ts = 1.0}; // z-plane, the placement's spectrum anywhere
         const auto                result = design::observer(sys, design::ObserverPoles{damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-1.0, 1.0}, damp::complex<double>{-1.0, -1.0}});
         REQUIRE(result.success);
-        const auto ev = compute_eigenvalues<4, double>(A - (result.L * C)).values;
+        const auto ev = mat::eigenvalues<4, double>(A - (result.L * C)).values;
         int        at_minus_two = 0;
         for (size_t i = 0; i < 4; ++i) {
             if (damp::abs(ev[i] - damp::complex<double>{-2.0, 0.0}) < 1e-6) {
@@ -284,9 +284,9 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(result.success);
         CHECK((A * result.M - result.L).norm() < 1e-12); // L = A M
         CHECK(real_pair_is(result.e, 0.0, 0.3));
-        const auto ev_c = compute_eigenvalues<2, double>(current_error(A, C, result.M)).values;
+        const auto ev_c = mat::eigenvalues<2, double>(current_error(A, C, result.M)).values;
         CHECK(real_pair_is(ev_c, 0.0, 0.3));
-        const auto ev_p = compute_eigenvalues<2, double>(A - result.L * C).values;
+        const auto ev_p = mat::eigenvalues<2, double>(A - result.L * C).values;
         CHECK(real_pair_is(ev_p, 0.0, 0.3));
 
         // The estimate converges.
@@ -344,7 +344,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK(fast.M(0, 0) == doctest::Approx(4.0 / 9.0).epsilon(1e-12));
         CHECK(fast.M(1, 0) == doctest::Approx(5.0 / 9.0).epsilon(1e-12));
         CHECK(real_pair_is(fast.e, 0.5, 0.0));
-        const auto ev_c = compute_eigenvalues<2, double>(current_error(A, C, fast.M)).values;
+        const auto ev_c = mat::eigenvalues<2, double>(current_error(A, C, fast.M)).values;
         CHECK(real_pair_is(ev_c, 0.5, 0.0)); // e is the runtime's eig((I − M C) A)
 
         // The float runtime: the estimate converges with no amplified rounding along the fast mode.
@@ -408,7 +408,7 @@ TEST_SUITE("FixedGainObserver") {
         FixedGainObserver obs{kf};
         static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::anchor | damp::detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
         CHECK((obs.gains() - kf.M).norm() == 0.0);
-        const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
+        const auto ev = mat::eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
         CHECK(ev[1].abs() < 1.0);
 

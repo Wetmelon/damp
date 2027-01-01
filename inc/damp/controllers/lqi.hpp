@@ -26,7 +26,7 @@
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
-#include "damp/holds.hpp"                              // IWYU pragma: export (LQI<LqShape{…, .parts = Holds::handover}>)
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQI<LQShape{…, .parts = Holds::handover}>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -34,7 +34,7 @@ namespace damp {
 namespace design {
 
 /** @brief Names the result of an LQI design: the gain on [x; ξ], with the delay states of an input delay before ξ, and the integral action. */
-template<LqShape S, typename T = double>
+template<LQShape S, typename T = double>
     requires(S.ni > 0)
 using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
 
@@ -78,15 +78,15 @@ using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
  *
  * @note Compare with MATLAB®'s `lqi`.
  *
- * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ * @tparam S     The sizes and parts (LQShape): states, inputs, outputs, held outputs, input delay
  *               states, measured disturbances, move limits, the operating point's outputs, demand caps,
  *               and a Handover's fade: at least one integrator (.ni), each on one of the .ny outputs the
  *               integrators read through C, and y_ref of .nz entries, or of .ni with .nz 0
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename T = float, typename Store = detail::HeldGains>
-    requires(S.ni > 0 && S.family == LqFamily::state_feedback)
+template<LQShape S, typename T = float, typename Store = detail::HeldGains>
+    requires(S.ni > 0 && S.family == LQFamily::state_feedback)
 using LQI = StateFeedback<S, NoEstimator, T, Store>;
 
 } // namespace damp

@@ -239,7 +239,7 @@ TEST_SUITE("NaN guards") {
         auto fir = design::fir<16>({.taps = 9, .cutoff = 100.0}, 1e-3);
         REQUIRE(fir.success);
         fir.b[4] = big;
-        CHECK(FirFilter<16, float>{fir}.step(1.0f) == 0.0f);
+        CHECK(FIRFilter<16, float>{fir}.step(1.0f) == 0.0f);
         auto lpf = design::lowpass<2>({.cutoff = 100.0}, 1e-3);
         lpf.sections[0].b0 = big;
         CHECK(LowPass<2, float>{lpf}.step(1.0f) == 0.0f);
@@ -989,11 +989,11 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("INS and attitude steps hold on a non-finite dt", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            InsState<T> x{};
+            INSState<T> x{};
             x.v = Vec3<T>{T{1}, T{2}, T{3}};
             const Vec3<T>     omega{static_cast<T>(0.1), T{0}, T{0}};
             const Vec3<T>     a_b{T{0}, T{0}, static_cast<T>(-9.8)};
-            const InsState<T> y = mechanize_step_from_corrected(x, omega, a_b, bad, NavFrame::NED);
+            const INSState<T> y = mechanize_step_from_corrected(x, omega, a_b, bad, NavFrame::NED);
             CHECK(bits_of(y.v[0]) == bits_of(x.v[0]));
             CHECK(bits_of(y.p[2]) == bits_of(x.p[2]));
             const auto F = detail::ins_error_jacobian(x.q, omega, a_b, bad);
@@ -1105,20 +1105,20 @@ TEST_SUITE("NaN guards") {
         }
     }
 
-    TEST_CASE_TEMPLATE("InsNavigator refuses a non-finite IMU sample and holds (#478)", T, float, double) {
+    TEST_CASE_TEMPLATE("INSNavigator refuses a non-finite IMU sample and holds (#478)", T, float, double) {
         const T            dt = static_cast<T>(0.01);
-        const ImuSample<T> level{.gyro = Vec3<T>{}, .accel = specific_force_at_rest(Quaternion<T>::identity(), NavFrame::ENU)};
+        const IMUSample<T> level{.gyro = Vec3<T>{}, .accel = specific_force_at_rest(Quaternion<T>::identity(), NavFrame::ENU)};
         for (const T bad : non_finite<T>()) {
             for (size_t entry = 0; entry < 7; ++entry) {
                 CAPTURE(entry);
-                InsNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
+                INSNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
                 nav.predict(level, dt);
                 nav.update_position(Vec3<T>{static_cast<T>(0.1), T{0}, T{0}});
                 REQUIRE(nav.last_status() == UpdateStatus::ok);
-                const InsState<T> before = nav.state();
+                const INSState<T> before = nav.state();
                 const auto        P = nav.filter().covariance();
 
-                ImuSample<T> imu = level;
+                IMUSample<T> imu = level;
                 T            step = dt;
                 if (entry < 3) {
                     imu.gyro[entry] = bad;
@@ -1148,7 +1148,7 @@ TEST_SUITE("NaN guards") {
         }
     }
 
-    TEST_CASE_TEMPLATE("an orientation filter and InsNavigator refuse a negative dt, hold, and take dt = 0 (#494)", T, float, double) {
+    TEST_CASE_TEMPLATE("an orientation filter and INSNavigator refuse a negative dt, hold, and take dt = 0 (#494)", T, float, double) {
         const T       dt = static_cast<T>(0.01);
         const Vec3<T> accel{T{0}, T{1}, static_cast<T>(9.7)};
         const Vec3<T> gyro{static_cast<T>(0.3), static_cast<T>(-0.2), static_cast<T>(0.1)};
@@ -1188,17 +1188,17 @@ TEST_SUITE("NaN guards") {
         CHECK(scalar.last_status() == UpdateStatus::refused);
         CHECK(bits_of(scalar.value()) == bits_of(T{1}));
 
-        InsNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
+        INSNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
         nav.predict({.gyro = gyro, .accel = accel}, dt);
         REQUIRE(nav.last_status() == UpdateStatus::ok);
-        const InsState<T> before = nav.state();
+        const INSState<T> before = nav.state();
         const T           p00 = nav.filter().covariance()(0, 0);
         nav.predict({.gyro = gyro, .accel = accel}, -dt);
         CHECK(nav.last_status() == UpdateStatus::refused);
         CHECK(bits_of(nav.state().v[1]) == bits_of(before.v[1]));
         CHECK(bits_of(nav.filter().covariance()(0, 0)) == bits_of(p00));
 
-        InsNavigator<T> no_design{};
+        INSNavigator<T> no_design{};
         no_design.predict({.gyro = gyro, .accel = accel}, dt);
         CHECK(no_design.last_status() == UpdateStatus::refused);
     }
@@ -1467,7 +1467,7 @@ TEST_SUITE("NaN guards") {
 
             CHECK(sim::quantize(static_cast<T>(0.3), bad, T{-1}, T{1}) == static_cast<T>(0.3));
             CHECK(sim::detail::step_count(T{0}, T{1}, bad) == 0);
-            const auto zoh = sim::CachedZoh<1, 1, T>::from(sys.A, sys.B, bad);
+            const auto zoh = sim::CachedZOH<1, 1, T>::from(sys.A, sys.B, bad);
             CHECK_FALSE(zoh.success);
             CHECK(zoh.Ad(0, 0) == T{1}); // identity: the state holds
             CHECK(zoh.Bd(0, 0) == T{0});
@@ -1475,7 +1475,7 @@ TEST_SUITE("NaN guards") {
             //! A plant the exponential refuses gave NaN maps from a quiet_NaN() constant, which clang
             //! makes poison under -ffinite-math-only. Now the maps hold the state and success says why.
             const StateSpace<1, 1, 1, T> nan_plant{.A = {{bad}}, .B = {{T{1}}}, .C = {{T{1}}}};
-            const auto                   failed = sim::CachedZoh<1, 1, T>::from(nan_plant, static_cast<T>(0.1));
+            const auto                   failed = sim::CachedZOH<1, 1, T>::from(nan_plant, static_cast<T>(0.1));
             CHECK_FALSE(failed.success);
             CHECK(failed.Ad(0, 0) == T{1});
             CHECK(failed.Bd(0, 0) == T{0});
@@ -1485,7 +1485,7 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(sim::simulate_cached_zoh(sys, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, {T{0}, T{1}}, bad).success);
             CHECK_FALSE(sim::simulate_cached_zoh_multirate(nan_plant, ColVec<1, T>{T{1}}, {ColVec<1, T>{T{1}}}, static_cast<T>(0.1), 2).success);
         }
-        CHECK(sim::CachedZoh<1, 1, T>::from(StateSpace<1, 1, 1, T>{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}}, static_cast<T>(0.1)).success);
+        CHECK(sim::CachedZOH<1, 1, T>::from(StateSpace<1, 1, 1, T>{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}}, static_cast<T>(0.1)).success);
         CHECK(analysis::arange(T{0}, T{1}, static_cast<T>(0.25)).size() == 4);
         CHECK(sim::detail::step_count(T{0}, T{1}, static_cast<T>(0.25)) == 4);
     }

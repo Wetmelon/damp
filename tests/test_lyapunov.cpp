@@ -179,7 +179,7 @@ TEST_SUITE("Lyapunov on the Schur form") {
             c.B(i, 0) = rnd();
             c.B(i, 1) = rnd();
         }
-        const auto e = mat::compute_eigenvalues(A);
+        const auto e = mat::eigenvalues(A);
         double     shift = -1e300;
         double     rho = 0.0;
         for (size_t i = 0; i < 6; ++i) {

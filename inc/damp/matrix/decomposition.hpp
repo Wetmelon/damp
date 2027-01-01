@@ -18,7 +18,7 @@
  * @par Example
  * @code
  * constexpr Matrix A{{2.0, 1.0, 1.0}, {4.0, 3.0, 3.0}, {8.0, 7.0, 9.0}};
- * constexpr auto   lu = mat::lu_decomposition(A); // optional: P·A = L·U
+ * constexpr auto   lu = mat::lu(A); // optional: P·A = L·U
  * static_assert(lu.has_value());
  * constexpr auto   L = damp::get<0>(lu.value()); // unit lower triangular
  * constexpr auto   U = damp::get<1>(lu.value()); // upper triangular
@@ -405,7 +405,7 @@ constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
  * D is Hermitian with real diagonal d. A 2×2 block on rows k, k+1 keeps its off-diagonal
  * D(k+1, k) in e[k], the block's largest entry in magnitude and never zero; every other
  * entry of e is zero. (P·A·Pᵀ)(i, j) = A(perm[i], perm[j]), the convention of
- * lu_decomposition()'s pivot vector.
+ * lu()'s pivot vector.
  */
 template<size_t N, typename T>
 struct [[nodiscard]] LDLT {
@@ -713,7 +713,7 @@ struct LDLTWork {
  *
  * An entry of the active matrix that does not exceed 16·(k+1)·ε of the magnitude of the
  * k+1 terms that formed it is cancellation roundoff (the floor of `cholesky()` and
- * `lu_decomposition()`): the search counts it as zero, and one too large for the bound on L is
+ * `lu()`): the search counts it as zero, and one too large for the bound on L is
  * eliminated as zero, a perturbation within its rounding bound. A column of the active matrix
  * that is roundoff throughout makes A singular to working precision. Finiteness is tested on the
  * bit pattern, so a NaN is refused under -ffast-math. The tests compare entries to the terms that
@@ -759,7 +759,7 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
  *
  * @code
  * constexpr Matrix A{{1.0, 2.0}, {3.0, 4.0}};
- * constexpr auto   lu = mat::lu_decomposition(A);
+ * constexpr auto   lu = mat::lu(A);
  * constexpr auto   U = damp::get<1>(lu.value()); // {{3, 4}, {0, 2/3}}: row 1 of A pivots first
  * @endcode
  *
@@ -788,7 +788,7 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
  */
 template<size_t N, typename T>
 constexpr damp::optional<damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::array<size_t, N>>>
-lu_decomposition(const Matrix<N, N, T>& A) {
+lu(const Matrix<N, N, T>& A) {
     using real_t = scalar_type_t<T>;
     constexpr real_t rel = static_cast<real_t>(N) * real_t{64} * eps<T>();
     const T* const   a = A.data();
@@ -999,7 +999,7 @@ struct [[nodiscard]] QRDecomposition {
  * columns in the order [a₀, a₂, a₀ + 10⁻⁴·a₂] zero the last one.
  */
 template<typename T, size_t N, size_t M>
-constexpr QRDecomposition<T, N, M> qr_decompose(
+constexpr QRDecomposition<T, N, M> qr(
     const Matrix<N, M, T>& A,
     scalar_type_t<T>       rel_tol = static_cast<scalar_type_t<T>>(N) * scalar_type_t<T>{64} * eps<T>()
 ) {
@@ -1064,7 +1064,7 @@ constexpr QRDecomposition<T, N, M> qr_decompose(
  * @brief Holds a full QR factorization A = QR: Q square and unitary, R upper triangular.
  *
  * A = Q·R with Q an N×N unitary (orthogonal, for real T) matrix and R N×M upper-triangular.
- * Unlike `qr_decompose` (thin, N×M Q), this keeps the full unitary factor: for A of full column
+ * Unlike `qr` (thin, N×M Q), this keeps the full unitary factor: for A of full column
  * rank, its first M columns span the range of A and its last N − M columns the orthogonal
  * complement, the null space of Aᴴ.
  */
@@ -1086,7 +1086,7 @@ struct [[nodiscard]] FullQR {
  *
  * For A with full column rank M ≤ N, the first M columns of Q are an orthonormal basis of the
  * range of A and the last N − M columns an orthonormal basis of its complement: each of those is
- * orthogonal to every column of A. Use it for that complement; `qr_decompose` is cheaper when the
+ * orthogonal to every column of A. Use it for that complement; `qr` is cheaper when the
  * thin Q is enough. Takes real or `damp::complex` T, and does not iterate.
  *
  * @code

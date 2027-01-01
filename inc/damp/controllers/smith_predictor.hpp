@@ -38,7 +38,7 @@
  * not internally stable for an open-loop unstable plant: the model path ŷ − ŷ_d runs open
  * loop, so the plant's unstable pole stays in the map from a load disturbance to the output.
  *
- * The primary @f$C@f$ is any SisoLaw (default PIController). The design packs a PID designed on
+ * The primary @f$C@f$ is any SISOLaw (default PIController). The design packs a PID designed on
  * the delay-free model for the common process-control path; pass another primary with the
  * design's model when pairing Smith with ADRC, SMC, etc.
  *
@@ -56,7 +56,7 @@
  * // In loop: float u = ctrl.step(r, y);
  * @endcode
  *
- * Example: another primary (any SisoLaw) with the design's model
+ * Example: another primary (any SISOLaw) with the design's model
  * @code
  * SmithPredictor smith{ADRC{adrc_design.as<float>()}, sp.as<float>()}; // sp's PID is not used
  * @endcode
@@ -66,7 +66,7 @@
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
  *      Smith structure on unstable plants
  * @see design::SIMC for the delay-free PI tuning used by the FOPDT designer
- * @see SisoLaw
+ * @see SISOLaw
  */
 
 #include "damp/backend.hpp"
@@ -460,12 +460,12 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  *                  and its `::Tunable` name it
  *
  * @see design::smith_predictor
- * @see SisoLaw
+ * @see SISOLaw
  * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  */
 template<size_t N, typename T = float, typename Primary = PIController<T>, typename Gains = void>
-    requires SisoLaw<Primary, T>
+    requires SISOLaw<Primary, T>
 class SmithPredictor {
     static_assert(N >= 1, "SmithPredictor holds at least one delay state, as InputDelay<N> does.");
     static_assert(

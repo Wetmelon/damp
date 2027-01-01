@@ -63,8 +63,8 @@ During 0.x, a release may rename or change the API with no deprecation cycle. [A
 
 - On a discrete model with the delay built in (`discretize(..., OutputDelay)`), a measurement delay with a fraction of a sample is exact for noise held over each period, which is `discretize`'s convention for `G`. It is not exact for white noise of a density. A filter designed on the continuous plant with the `OutputDelay` option treats the density exactly.
 - For a dead time of many samples, sample more slowly or use a `SmithPredictor`.
-- A delay that changes from tick to tick is not modeled in a design. On an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter`, `LateReadings` takes each reading at its own age in seconds, to the nearest predict. `DelayedInsNavigator` does the same for `InsNavigator`, at any age between two IMU samples. The `KalmanFilter`, the `MHE`, and the other error-state filters have no such form. For a linear model, wrap an `ExtendedKalmanFilter` on it.
-- A `DelayedInsNavigator` applies every reading its whole lookback after the reading's epoch, one that arrived on time too, and gives the covariance at that time, not at the present.
+- A delay that changes from tick to tick is not modeled in a design. On an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter`, `LateReadings` takes each reading at its own age in seconds, to the nearest predict. `DelayedINSNavigator` does the same for `INSNavigator`, at any age between two IMU samples. The `KalmanFilter`, the `MHE`, and the other error-state filters have no such form. For a linear model, wrap an `ExtendedKalmanFilter` on it.
+- A `DelayedINSNavigator` applies every reading its whole lookback after the reading's epoch, one that arrived on time too, and gives the covariance at that time, not at the present.
 - An LQ design applies its input cost to the command as it is sent, and an MPC does the same with `Ru` and `RΔu`. This is exact for each input's own weight, but not for an `R` that couples inputs with different delays.
 - A cross term `N` on a delayed input is refused (`bad_weights`).
 
@@ -72,7 +72,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle. [A
 
 All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
-- On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
+- On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SISOController` that is not a `SISOLaw`) from its reset state.
 - The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` of one at run time. An `ESO`'s estimate has none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `StateLimits` on an LQ law clamps the state's reference, not the state, which can overshoot it. It has no stability certificate while it binds.
@@ -133,7 +133,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   | MHE, 4 states, a window of 10 | 3.2 M | 0.39 M |
   | LQG, 4 states, 2 readings | 3.5 M | 0.44 M |
   | LQG with an `InputDisturbance` and `InputDelay<3>` (8 filter states) | 15 M | 1.7 M |
-  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost` (9 filter states) | 21 M | 2.4 M |
+  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DARECost` (9 filter states) | 21 M | 2.4 M |
   | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs, and 40 QP iterations | 24 M | 2.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
   | `explicit_mpc` on 4 parameters, a control horizon of 2, 7 regions (`examples/control/current_loop`) | 2.5 M | 0.31 M |

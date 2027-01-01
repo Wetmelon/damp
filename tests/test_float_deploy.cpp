@@ -79,7 +79,7 @@ template<size_t NX, size_t NU, typename T>
 
 template<size_t NX, typename T>
 [[nodiscard]] constexpr bool strictly_schur(const Matrix<NX, NX, T>& Acl) {
-    const auto ev = mat::compute_eigenvalues(Acl);
+    const auto ev = mat::eigenvalues(Acl);
     if (!ev.success) {
         return false;
     }

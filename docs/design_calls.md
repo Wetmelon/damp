@@ -152,7 +152,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `OutputLimits` |  | ✓ |
 | `StateLimits` | ✓ | ✓ |
 | `CoupledLimits` |  | ✓ |
-| `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
+| `DARECost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `IntegerInputs` |  | ✓ |
 | `HoldSteps` |  | ✓ |
 | `DisturbancePreview` |  | ✓ |
@@ -282,7 +282,7 @@ A filter built from its model takes options too, in its constructor, after the m
 | Option | `serial_arm_pose` |
 | --- | --- |
 | `LinkAttitude` | ✓ |
-| `ImuMounts` | ✓ |
+| `IMUMounts` | ✓ |
 <!-- /option-matrix -->
 
 - The noise is the argument after the chain, never an option: `ArmPoseNoise{.angle_walk, .angle_std, …}`, angles and lengths in fields of their own.
@@ -405,7 +405,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
-| [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
+| [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `INSNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
 | [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec, opts...)`, `mahony(gains, opts...)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::serial_arm_pose`](../REFERENCE.md#robot-kinematics-motion-pack-opt-in) | `serial_arm_pose(chain, noise, opts...)` | `kinematics::SerialArmPoseFilter` | [kinematics/serial_arm_pose.hpp](../inc/damp/kinematics/serial_arm_pose.hpp) |
 | `design::serial_arm`, `arm_spherical_wrist`, `scara_arm` | `serial_arm(chain)`, `arm_spherical_wrist(links)`, `scara_arm(links)` | `kinematics::SerialArm` | [kinematics/serial_arm.hpp](../inc/damp/kinematics/serial_arm.hpp), [kinematics/scara.hpp](../inc/damp/kinematics/scara.hpp) |

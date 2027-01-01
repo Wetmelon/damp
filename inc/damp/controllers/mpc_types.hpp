@@ -8,7 +8,7 @@
 /**
  * @file mpc_types.hpp
  * @brief Defines the types of an MPC design: what it is given (MPCCost, OutputLimits,
- *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost,
+ *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DARECost, TerminalCost,
  *        and InvariantSet), the limits its law holds (detail::MPCLimits), and what it hands its
  *        runtime (MPCArtifacts, MPCResult).
  *
@@ -43,9 +43,9 @@ namespace damp {
 
 namespace detail {
 
-/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet, and TerminalCost). */
+/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DARECost, InvariantSet, and TerminalCost). */
 enum class MPCTerminal : uint8_t {
-    dare_cost = 0, ///< No terminal option, or DareCost: V_f, the Δu stage cost's cost-to-go on z, no extra set
+    dare_cost = 0, ///< No terminal option, or DARECost: V_f, the Δu stage cost's cost-to-go on z, no extra set
     invariant_set, ///< InvariantSet: that cost and the target-augmented invariant set
     weight,        ///< TerminalCost: the plain cost, the last step's output weighted, nothing past it
 };
@@ -55,8 +55,8 @@ enum class MPCTerminal : uint8_t {
  *        bounded outputs, bounded states, and coupled limits, the rest left out, so that the laws whose
  *        limits have the same sizes (the Law and the ::Dense of one design) take the same MPCLimits.
  */
-template<MpcShape S>
-inline constexpr MpcShape mpc_limits_shape = MpcShape{.nu = S.nu, .nd = S.nd, .ndu = S.ndu, .nyc = S.nyc, .nxc = S.nxc, .ncl = S.ncl};
+template<MPCShape S>
+inline constexpr MPCShape mpc_limits_shape = MPCShape{.nu = S.nu, .nd = S.nd, .ndu = S.ndu, .nyc = S.nyc, .nxc = S.nxc, .ncl = S.ncl};
 
 /**
  * @brief The limits of an MPC as it holds them, in physical units: on u, on Δu as a rate, on the outputs
@@ -66,10 +66,10 @@ inline constexpr MpcShape mpc_limits_shape = MpcShape{.nu = S.nu, .nd = S.nd, .n
  * Its shape names the sizes of the limits alone (mpc_limits_shape), so the Law and the ::Dense of one
  * design hold the same type.
  *
- * @tparam L The limits' sizes, an MpcShape of which it reads `nu`, `ndu`, `nyc`, `nxc`, `ncl`, and `nd`
+ * @tparam L The limits' sizes, an MPCShape of which it reads `nu`, `ndu`, `nyc`, `nxc`, `ncl`, and `nd`
  * @tparam T Scalar type
  */
-template<MpcShape L, typename T = double>
+template<MPCShape L, typename T = double>
 struct MPCLimits {
     Bounds<L.nu, T>  actuator{};      ///< On the command (ActuatorLimits)
     Bounds<L.ndu, T> actuator_rate{}; ///< On u's rate, per second: Δu within them times Ts (ActuatorRateLimits)
@@ -93,14 +93,14 @@ using mpc_limit_kinds = option_set<
     design::kind::ActuatorLimits, design::kind::ActuatorRateLimits, design::kind::OutputLimits, design::kind::StateLimits, design::kind::CoupledLimits, design::kind::DisturbanceLimits>;
 
 /** @brief The shape @p s with @p nuc inputs bounded: an MPC's u rows on every input, or on none. */
-[[nodiscard]] constexpr MpcShape with_bounded_inputs(MpcShape s, size_t nuc) {
+[[nodiscard]] constexpr MPCShape with_bounded_inputs(MPCShape s, size_t nuc) {
     s.nuc = nuc;
     return s;
 }
 
 /** @brief The shape @p S with @p NUC inputs bounded: 0 for the Law of a `constexpr` design without an ActuatorLimits, which holds no u rows. */
-template<MpcShape S, size_t NUC>
-inline constexpr MpcShape mpc_bounded_shape = with_bounded_inputs(S, NUC);
+template<MPCShape S, size_t NUC>
+inline constexpr MPCShape mpc_bounded_shape = with_bounded_inputs(S, NUC);
 
 } // namespace detail
 
@@ -582,12 +582,12 @@ struct DisturbancePreview {
 };
 
 /**
- * @struct DareCost
+ * @struct DARECost
  * @brief Ends an MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
  *        default).
  *
- * A design without a terminal option uses this one, and `DareCost{}` names it. A design takes at
- * most one of `DareCost`, `InvariantSet`, and `TerminalCost`.
+ * A design without a terminal option uses this one, and `DARECost{}` names it. A design takes at
+ * most one of `DARECost`, `InvariantSet`, and `TerminalCost`.
  *
  * It replaces the last step's output weight with @f$ V_f = z_N^\top P z_N @f$ on
  * @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$, the infinite-horizon cost-to-go of the MPC's own stage
@@ -604,7 +604,7 @@ struct DisturbancePreview {
  * cost-to-go from @f$ z_{NP} @f$. It is solved once at design time, adds nothing to the tick, and
  * is cheap enough for a `constinit` design.
  */
-struct DareCost {
+struct DARECost {
     using option_kind = kind::Terminal; ///< Design option kind
     static constexpr size_t rows = 0;   ///< Terminal inequality rows added to the QP (none)
 };
@@ -651,7 +651,7 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * @brief Ends an MPC's horizon with the DARE terminal cost, and keeps the last state in that cost's
  *        maximal invariant set with up to `NT_max` hard rows.
  *
- * It adds to `DareCost` the maximal positively invariant set of the terminal law `Δu′ = −K·z`, as
+ * It adds to `DARECost` the maximal positively invariant set of the terminal law `Δu′ = −K·z`, as
  * hard rows on the last state's `z`: `InvariantSet<64>{.target_margin = 0.05}`. The set is
  * augmented with the constant target (MPC for tracking), so one set is valid for every target that
  * keeps `target_margin` of each half-range clear of the bounds in `ActuatorLimits` and
@@ -705,12 +705,12 @@ namespace detail {
  *        design's arguments (MPCTerminalChoice, QPIterations), not limits.
  *
  * Its sizes stay its own: the design forms it from the options before the law's shape is known, on
- * the plant's NU inputs, and the QP holds it on the inputs with u rows (MpcShape::nuc).
+ * the plant's NU inputs, and the QP holds it on the inputs with u rows (MPCShape::nuc).
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t NDU = 0, size_t NCL = 0>
 struct MPCConstraintSet {
     /** @brief The boxes on u, Δu, the bounded outputs, the bounded states, and the coupled limits (what those read: MPCCoupling). */
-    MPCLimits<MpcShape{.nu = NU, .ndu = NDU, .nyc = NYC, .nxc = NXC, .ncl = NCL}, T> limits{};
+    MPCLimits<MPCShape{.nu = NU, .ndu = NDU, .nyc = NYC, .nxc = NXC, .ncl = NCL}, T> limits{};
 
     damp::array<size_t, NYC> y_outputs{};  ///< The bounded outputs (OutputLimits::outputs)
     Softness<NYC, T>         y_softness{}; ///< Of the limits.output rows
@@ -729,8 +729,8 @@ struct MPCConstraintSet {
  *        scalar, the softness of each row, and each row's scale. The bounds are the law's limits
  *        (MPCLimits::coupled).
  *
- * @tparam NCL  Rows (MpcShape::ncl; 0: no CoupledLimits)
- * @tparam NCLP The points of the horizon each holds at (MpcShape::nclp, coupled_points)
+ * @tparam NCL  Rows (MPCShape::ncl; 0: no CoupledLimits)
+ * @tparam NCLP The points of the horizon each holds at (MPCShape::nclp, coupled_points)
  */
 template<size_t NCL, size_t NCLP, size_t NU, size_t NY, typename T>
 struct MPCCoupling {
@@ -762,7 +762,7 @@ struct MPCCoupling {
  * @tparam S The law's shape, its u rows left out of account (mpc_bounded_shape on every input), so that
  *           the Law and the ::Dense of one design hold the same
  */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 struct MPCDisturbancePreview {
     static constexpr size_t NR = S.nyc + S.nxc + ((S.nclp > S.np) ? S.ncl : 0); ///< Limits that read the state at every sample: on outputs, on states, and coupled with an output
     static constexpr size_t NXR = (NR + S.nt_max > 0) ? S.nxl() : 0;            ///< States simulated: the law's model, or none where no row reads them
@@ -796,13 +796,13 @@ struct MPCDisturbancePreview {
  * quantities. Use .as<float>() for embedded deployment (bound sentinels
  * convert safely).
  *
- * @tparam S The law's sizes and parts (MpcShape): the QP is on the law's model, `S.nxl()` states,
+ * @tparam S The law's sizes and parts (MPCShape): the QP is on the law's model, `S.nxl()` states,
  *           with `S.ndm()` disturbance channels (the estimated disturbances, then the measured ones),
  *           u rows on `S.nuc` inputs (`S.nu`: a design's; 0: none, what a `constexpr` design without
  *           an ActuatorLimits deploys as Law<kRes, T> on), and Δu rows on `S.ndu`
  * @tparam T Scalar type
  */
-template<MpcShape S, typename T = double>
+template<MPCShape S, typename T = double>
 struct [[nodiscard]] MPCArtifacts {
     /** @brief Names the artifacts in another scalar: as<U>()'s type. */
     template<typename U>
@@ -819,7 +819,7 @@ struct [[nodiscard]] MPCArtifacts {
 
     // the design's sizes, which its law_family reads
     using scalar = T;                    ///< The scalar of its matrices
-    static constexpr MpcShape shape = S; ///< The law's sizes and parts
+    static constexpr MPCShape shape = S; ///< The law's sizes and parts
 
     // the QP's sizes
     static constexpr size_t NXL = S.nxl();                            ///< States of the prediction model: the plant's, then the input delay states
@@ -1009,7 +1009,7 @@ template<typename Coupling, size_t NU, size_t NY, typename T, typename Given>
  *        on the S.nuc inputs with u rows, the bounded outputs and states over the prediction horizon,
  *        and the coupled limits at each of their points (MPCArtifacts).
  */
-template<MpcShape S>
+template<MPCShape S>
 struct MpcRows {
     static constexpr size_t du = 0;                                ///< Δu
     static constexpr size_t u = S.nc * S.ndu;                      ///< u
@@ -1020,7 +1020,7 @@ struct MpcRows {
 };
 
 /** @brief The period of the horizon the QP @p art makes its planned move @p move at: that move's own number without a HoldSteps. */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 [[nodiscard]] constexpr size_t mpc_move_start(const design::MPCArtifacts<S, T>& art, size_t move) {
     if constexpr (S.nh > 0) {
         return art.move_starts[move];
@@ -1034,13 +1034,13 @@ template<MpcShape S, typename T>
  * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: every
  *        one it is held, the last move's to the end of the horizon
  */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 [[nodiscard]] constexpr size_t mpc_weighed_periods(const design::MPCArtifacts<S, T>& art, size_t move) {
     return ((move + 1 < S.nc) ? mpc_move_start(art, move + 1) : S.np) - mpc_move_start(art, move);
 }
 
 /** @brief The box on one tick's move of the QP @p art from its limits' rate @p rate: times the design's Ts, and on an integer input the whole steps inside it. */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 [[nodiscard]] constexpr Bounds<S.ndu, T> mpc_move_box(const design::MPCArtifacts<S, T>& art, const Bounds<S.ndu, T>& rate) {
     if constexpr (S.nui > 0) {
         return integers_inside(move_box(rate, art.Ts), art.integer_inputs);
@@ -1060,7 +1060,7 @@ template<MpcShape S, typename T>
  * A coupled limit's row that reads no move (mpc_coupled_rows) stays unbounded: no plan can meet or
  * break it.
  */
-template<MpcShape S, typename T, MpcShape L>
+template<MPCShape S, typename T, MPCShape L>
 constexpr void mpc_box_bounds(Bounds<design::MPCArtifacts<S, T>::NI1, T>& b, const design::MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
     static_assert(
         L.nu == S.nu && L.ndu == S.ndu && L.nyc == S.nyc && L.nxc == S.nxc && L.ncl == S.ncl,
@@ -1137,7 +1137,7 @@ constexpr void mpc_box_bounds(Bounds<design::MPCArtifacts<S, T>::NI1, T>& b, con
  *        as they are (a move and d have no point). An index past the model, which the design
  *        refuses, reads no point. design::mpc's QP bounds and the runtime's set_limits.
  */
-template<MpcShape L, typename T, size_t NXL, size_t NY>
+template<MPCShape L, typename T, size_t NXL, size_t NY>
 [[nodiscard]] constexpr MPCLimits<L, T> mpc_limits_about(
     const MPCLimits<L, T>&            lim,
     const damp::array<size_t, L.nyc>& outputs,
@@ -1224,7 +1224,7 @@ template<size_t NCL, size_t NU, typename T>
  * tick's QP would be infeasible. Rows that each meet the box and that no input meets together pass here:
  * the design tests them together too (coupled_rows_compatible), with a QP that no tick's set_limits solves.
  */
-template<MpcShape L, typename Coupling, typename T>
+template<MPCShape L, typename Coupling, typename T>
     requires(L.ncl > 0)
 [[nodiscard]] constexpr bool coupled_rows_meetable(const Coupling& c, const MPCLimits<L, T>& lim) {
     constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
@@ -1275,7 +1275,7 @@ using ::damp::detail::row_reads;
  * H_z⁻¹ the first move reads: H being symmetric, K = (H_z⁻¹·E)ᵀ·F_x with E the first NU columns
  * of I. The slack's row of H is decoupled, a positive ρ_ε, so this is the whole Hessian's test.
  */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 [[nodiscard]] constexpr auto mpc_first_move_gain(const MPCArtifacts<S, T>& art) -> damp::optional<Matrix<S.nu, MPCArtifacts<S, T>::NXL + S.nu, T>> {
     constexpr size_t      NXL = MPCArtifacts<S, T>::NXL;
     constexpr size_t      NU = S.nu;
@@ -1324,7 +1324,7 @@ template<MpcShape S, typename T>
 template<typename Law, typename Estimator, typename Target>
 struct [[nodiscard]] MPCResult {
     using T = Law::scalar;                        ///< Scalar type
-    static constexpr MpcShape shape = Law::shape; ///< The law's sizes and parts
+    static constexpr MPCShape shape = Law::shape; ///< The law's sizes and parts
 
     /** @brief Number of estimated disturbance states (0 if none). */
     static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND;
@@ -1515,7 +1515,7 @@ namespace detail {
  *        input (design_for). A design whose u limits bound anything is refused
  *        (DesignStatus::invalid_parameter): the rows would leave with the limit.
  */
-template<MpcShape S, typename T, typename Estimator, typename Target>
+template<MPCShape S, typename T, typename Estimator, typename Target>
     requires(S.nuc == S.nu)
 struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estimator, Target>> {
     using Full = design::MPCArtifacts<S, T>;                          ///< The design's QP

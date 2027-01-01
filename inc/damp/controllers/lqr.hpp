@@ -26,7 +26,7 @@
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
-#include "damp/holds.hpp"                              // IWYU pragma: export (LQR<LqShape{…, .parts = Holds::handover}>)
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQR<LQShape{…, .parts = Holds::handover}>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -64,14 +64,14 @@ namespace damp {
  *
  * @note Compare with MATLAB®'s `lqr` and `lqrd`.
  *
- * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ * @tparam S     The sizes and parts (LQShape): states, inputs, outputs, held outputs, input delay
  *               states, measured disturbances, move limits, the operating point's outputs, demand caps,
  *               and a Handover's fade, with no integrators
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename T = float, typename Store = detail::HeldGains>
-    requires(S.ni == 0 && S.family == LqFamily::state_feedback)
+template<LQShape S, typename T = float, typename Store = detail::HeldGains>
+    requires(S.ni == 0 && S.family == LQFamily::state_feedback)
 using LQR = StateFeedback<S, NoEstimator, T, Store>;
 
 } // namespace damp

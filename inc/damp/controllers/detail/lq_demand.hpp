@@ -86,13 +86,13 @@ template<size_t NX, size_t NXL>
  * the clamp here (command). What it needs of the law comes as arguments: the gain's store, z, the
  * deviation K multiplies read in place, and on a folded target its outer share.
  *
- * @tparam S     The law's shape (LqShape): the limit's terms are the plant's states, then the
+ * @tparam S     The law's shape (LQShape): the limit's terms are the plant's states, then the
  *               integrators, K's columns the law's model (the plant, then its input delay states)
  *               and the integrators, and about an operating point (S.nyp > 0) the box is placed
  * @tparam T     Scalar
  * @tparam Limit The limit as the store holds it: DemandTerms, a member (this form), or ConstDemand, constants of the type
  */
-template<LqShape S, typename T, typename Limit>
+template<LQShape S, typename T, typename Limit>
 struct LqDemand {
     static constexpr size_t NX = S.nx;           ///< Plant states
     static constexpr size_t NXL = S.nxl();       ///< The law's model: the columns of K before the integrators'
@@ -220,7 +220,7 @@ private:
  * type's: an input that does not act on the limit's state, or a limit that is off, is no code.
  * It holds nothing.
  */
-template<LqShape S, typename T, const auto& D, const auto& B, const auto& G>
+template<LQShape S, typename T, const auto& D, const auto& B, const auto& G>
 struct LqDemand<S, T, ConstDemand<D, B, G>> {
     static constexpr size_t NX = S.nx;     ///< Plant states
     static constexpr size_t NXL = S.nxl(); ///< The law's model: the columns of K before the integrators'

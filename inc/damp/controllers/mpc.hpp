@@ -38,7 +38,7 @@
  * @f$ V_f = z_N^\top P z_N @f$, the cost-to-go of this stage cost itself: a DARE on
  * @f$ z = [x - x_t;\; u'_{prev} - u'_t] @f$ with the move as input, solved once at design time,
  * so it is a control Lyapunov function for the Δu form, and it holds the last output's weight
- * (@ref damp::design::DareCost "DareCost" spells it). @ref damp::design::InvariantSet "InvariantSet"
+ * (@ref damp::design::DARECost "DARECost" spells it). @ref damp::design::InvariantSet "InvariantSet"
  * adds the maximal positively invariant set of that terminal law, augmented with the constant
  * target (MPC for tracking), as hard inequalities on @f$ z_N @f$: one set valid for every
  * target that keeps @c target_margin of each half-range clear of its bounds, the
@@ -204,7 +204,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"   // IWYU pragma: export
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
-#include "damp/holds.hpp"               // IWYU pragma: export (MpcShape{…, .parts = Holds::point})
+#include "damp/holds.hpp"               // IWYU pragma: export (MPCShape{…, .parts = Holds::point})
 #include "damp/law.hpp"                 // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -387,8 +387,8 @@ namespace design {
  *   `InvariantSet`, whose rows do not cover them, they do not compile.
  * - `DisturbanceLimits`: clamps `d̂` before the target and the QP read it. `set_limits()` moves it
  *   at run time, with an `InvariantSet` too.
- * - `DareCost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one. Left out, it is
- *   `DareCost{}`. That replaces the last step's output weight with the infinite-horizon cost-to-go
+ * - `DARECost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one. Left out, it is
+ *   `DARECost{}`. That replaces the last step's output weight with the infinite-horizon cost-to-go
  *   of the Δu stage cost, from a DARE solved once at design time, and adds nothing to the tick. It
  *   needs `Rdu + Ru ≻ 0`, and weights that see every mode on the unit circle (`bad_weights`
  *   otherwise). For example, with `Ru = 0` they do not see an input combination that moves no
@@ -498,7 +498,7 @@ namespace design {
  * `f` a map of `d`'s moves over the horizon, and to both bounds the free response to them, which the tick
  * simulates. Each tick the runtime
  * solves the QP with the Goldfarb–Idnani active-set solver under its iteration budget.
- * `MPC law{res, AdmmSolver{}}` names another solver.
+ * `MPC law{res, ADMMSolver{}}` names another solver.
  *
  * Without a terminal option, the last step's output weight is replaced by the cost-to-go of the
  * stage cost itself, @f$ V_f = z_N^\top P z_N @f$ on @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$,
@@ -794,7 +794,7 @@ template<StateSpaceModel Sys>
         return s;
     }
 
-    const auto eig = mat::compute_eigenvalues(sys.A);
+    const auto eig = mat::eigenvalues(sys.A);
     const auto integrator = detail::integrator_poles(eig.values, eps<T>() * sys.A.norm());
 
     T tau_max = T{0};
@@ -967,13 +967,13 @@ struct ExplicitMPCResult;
  *
  * @par Solver
  * The law solves its QP with a `WarmStartActiveSetSolver`, which starts from the last tick's active
- * set, and `Law<kRes, T>` always does. `MPC law{res, AdmmSolver{}}` names another, without a size:
+ * set, and `Law<kRes, T>` always does. `MPC law{res, ADMMSolver{}}` names another, without a size:
  *
  * | Solver | Pick it when |
  * | --- | --- |
  * | `WarmStartActiveSetSolver` | by default: exact, and cheapest where the active limits change little from tick to tick |
  * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
- * | `AdmmSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
+ * | `ADMMSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
  * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
  * | `PiecewiseAffineLaw` | a small problem must run with no iterations: `design::explicit_mpc` solves the QP offline, and `MPC law{ex}` looks up its command |
  *
@@ -1001,7 +1001,7 @@ struct ExplicitMPCResult;
  * `QPResult`. The law gives it the rows @f$ A x \le b @f$ as one-sided rows: the upper side
  * of each limit, then the lower side of each. It forms `A` once, when it is built, and only `f` and
  * `b` change from tick to tick. A solver that keeps state sized on the QP puts the class that holds
- * it in a member template `On<NV, NI, T>`, as `AdmmSolver` does: the law sizes it, and
+ * it in a member template `On<NV, NI, T>`, as `ADMMSolver` does: the law sizes it, and
  * `qp_solver()` reaches it.
  *
  * | Member | What it is | Present |
@@ -1046,7 +1046,7 @@ struct ExplicitMPCResult;
  *
  * @note Compare with MATLAB®'s `mpcmove(mpcobj, xc, ym, r, v)`.
  *
- * @tparam S         The sizes and parts (MpcShape): the plant's states, inputs, and outputs, the
+ * @tparam S         The sizes and parts (MPCShape): the plant's states, inputs, and outputs, the
  *                   horizons, the outputs held at y_ref, the disturbances, the input delay states,
  *                   the limits' counts, the terminal set's room, and Holds::point about an operating
  *                   point
@@ -1055,7 +1055,7 @@ struct ExplicitMPCResult;
  * @tparam Solver    QP solver, named without a size
  * @tparam Store     Where the design's data live: members (void), or on `Law<kRes, T>` constants of the type
  */
-template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver, typename Store = void>
+template<MPCShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver, typename Store = void>
 class MPC
     : private detail::MPCCore<S, T, Estimator, Solver, Store>,
       public detail::TickForms<MPC<S, T, Estimator, Solver, Store>, typename detail::MPCCore<S, T, Estimator, Solver, Store>::TickShape> {
@@ -1287,18 +1287,18 @@ private:
  *        measured state, or through its filter's FixedGainObserver (on [x; d] with a disturbance
  *        model). The shape is the QP's (MPCArtifacts::shape), where its law_family reads it.
  */
-template<MpcShape S, typename T, typename Observer, typename Target>
+template<MPCShape S, typename T, typename Observer, typename Target>
 MPC(const design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>&) -> MPC<S, T, detail::runtime_estimator_t<Observer, T>>;
 
-/** @brief MPC law{res, AdmmSolver{}}: as MPC law{res}, with that solver policy, which it sizes. */
-template<MpcShape S, typename T, typename Observer, typename Target, typename Solver>
+/** @brief MPC law{res, ADMMSolver{}}: as MPC law{res}, with that solver policy, which it sizes. */
+template<MPCShape S, typename T, typename Observer, typename Target, typename Solver>
 MPC(const design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>&, const Solver&) -> MPC<S, T, detail::runtime_estimator_t<Observer, T>, Solver>;
 
 namespace detail {
 
 /** @brief The shape of a `constexpr` MPC design's Law: every input bounded, or none where its ActuatorLimits is left out or bounds nothing (no u rows). */
 template<const auto& Res>
-inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bounds_anything(Res.limits.actuator) ? Res.mpc.shape.nu : 0);
+inline constexpr MPCShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bounds_anything(Res.limits.actuator) ? Res.mpc.shape.nu : 0);
 
 /**
  * @brief design::mpc deploys as MPC. The Law holds the QP's data, its solver's factor, and the target's

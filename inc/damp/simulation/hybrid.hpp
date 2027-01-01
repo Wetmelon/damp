@@ -199,8 +199,8 @@ template<StateSpaceModel Sys>
         return true;
     }
     // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
-    // share one CachedZoh; a shorter final remainder uses Exact.
-    const auto zoh = CachedZoh<NX, Sys::inputs, T>::from(sys.A, sys.B, options.h_fine);
+    // share one CachedZOH; a shorter final remainder uses Exact.
+    const auto zoh = CachedZOH<NX, Sys::inputs, T>::from(sys.A, sys.B, options.h_fine);
     if (!zoh.success) {
         return false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
     }

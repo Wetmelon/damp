@@ -620,7 +620,7 @@ template<ModelOutput Output, typename F, typename H, typename... Opts>
  *
  * // At the origin, hanging still: about no point, y = x
  * constexpr auto hanging = design::linearize(pendulum);
- * constexpr auto poles = mat::compute_eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
+ * constexpr auto poles = mat::eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
  *
  * // Held at 0.5 rad by the torque that balances gravity there: a law about that point
  * constexpr double kHold = kInertia * kGL * damp::sin(0.5); // I·(g/ℓ)·sin 0.5 [N·m]

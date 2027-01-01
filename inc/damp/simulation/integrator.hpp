@@ -96,7 +96,7 @@ constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
 /**
  * @brief I − s·A for an implicit step, a diagonal entry that is the roundoff of its two terms stored as 0
  *
- * 1 − s·aᵢᵢ within 16·eps·(1 + |s·aᵢᵢ|) of zero (the floor lu_decomposition() uses for one term)
+ * 1 − s·aᵢᵢ within 16·eps·(1 + |s·aᵢᵢ|) of zero (the floor lu() uses for one term)
  * cannot be told from 0: 1 − 0.1·10 is 0, or −5.6e-17 when the multiply and subtract are fused.
  * Stored as 0, an I − s·A singular to working precision is refused by the solve on every target,
  * which measures cancellation against the entries it is given, not the terms that formed them.

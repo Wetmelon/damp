@@ -129,7 +129,7 @@ TEST_SUITE("Refusals") {
         CHECK(!damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<1>>);
 
         // An LQ law's: two inputs, an integrator, and no move limit or disturbance.
-        using Lq = damp::detail::StateFeedbackLimits<damp::LqShape{.nx = 3, .nu = 2, .ni = 1}, float>;
+        using Lq = damp::detail::StateFeedbackLimits<damp::LQShape{.nx = 3, .nu = 2, .ni = 1}, float>;
         CHECK(damp::detail::limits_fit<Lq, ActuatorLimits<2>, IntegralLimits<2>, StateLimits<1, double, 3>>);
         CHECK(!damp::detail::limits_fit<Lq, IntegralLimits<1>>); // a range per input, not per integrator
         CHECK(!damp::detail::limits_fit<Lq, Limits>);
@@ -269,8 +269,8 @@ TEST_SUITE("Refusals") {
         using Whole = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}, IntegerInputs{0}));
         using Real = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}));
         CHECK(damp::detail::solves_integer_inputs<Whole::shape, damp::WarmStartActiveSetSolver>);
-        CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::AdmmSolver<>>);
-        CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::AdmmSolver<>>);
+        CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::ADMMSolver<>>);
+        CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::ADMMSolver<>>);
         CHECK(!detail::explicit_without_integer_inputs<Whole>);
         CHECK(detail::explicit_without_integer_inputs<Real>);
     }
@@ -282,7 +282,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::prefilter_takes_filter<FirstOrderSectionResult<float>>);
         CHECK(detail::prefilter_takes_filter<SecondOrderSectionsResult<2, double>>);
         CHECK(detail::prefilter_takes_filter<LowPassResult<3, double>>);
-        CHECK(detail::prefilter_takes_filter<FirResult<8, float>>);
+        CHECK(detail::prefilter_takes_filter<FIRResult<8, float>>);
         CHECK(!detail::prefilter_takes_filter<Pid>);
 
         CHECK(detail::prefilter_takes_law<Pid>);
@@ -307,7 +307,7 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::part_for_each<3, PerChannelResult<Section, Through>>);
         CHECK(!detail::part_for_each<1, PerChannelResult<Section, Through>>);
 
-        CHECK(detail::channel_parts_agree<Section, FirResult<8, float>, Through>);
+        CHECK(detail::channel_parts_agree<Section, FIRResult<8, float>, Through>);
         CHECK(detail::channel_parts_agree<Through, Curve, ActuatorCurve<5, float>>);
         CHECK(detail::channel_parts_agree<Through, Through>);
         CHECK(!detail::channel_parts_agree<Curve, Zone>);
@@ -360,7 +360,7 @@ TEST_SUITE("Refusals") {
 
         CHECK(detail::feedforward_takes<double>);
         CHECK(detail::feedforward_takes<int>);
-        CHECK(detail::feedforward_takes<FirResult<8, float>>);
+        CHECK(detail::feedforward_takes<FIRResult<8, float>>);
         CHECK(!detail::feedforward_takes<Pid>);
 
         CHECK(detail::sum_point_known<Pid>);
@@ -373,7 +373,7 @@ TEST_SUITE("Refusals") {
         using Section = BiquadResult<double>;
         using Pid = PIDResult<double>;
         CHECK(detail::signal_filter_design<Section>);
-        CHECK(detail::signal_filter_design<FirResult<8, float>>);
+        CHECK(detail::signal_filter_design<FIRResult<8, float>>);
         CHECK(!detail::signal_filter_design<Pid>);
 
         CHECK(detail::one_command<Pid>);
@@ -460,13 +460,13 @@ TEST_SUITE("Refusals") {
 
     TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, no CoupledLimits, and no IntegerInputs, and an MPC takes no Handover") {
         CHECK(detail::invariant_set_given<Set>);
-        CHECK(!detail::invariant_set_given<DareCost>);
+        CHECK(!detail::invariant_set_given<DARECost>);
         CHECK(!detail::invariant_set_given<>);
 
         CHECK(detail::invariant_set_horizon<8, 8, Limits, Set>);
         CHECK(!detail::invariant_set_horizon<8, 3, Limits, Set>);
         CHECK(detail::invariant_set_horizon<8, 3, Limits>);
-        CHECK(detail::invariant_set_horizon<8, 3, DareCost>);
+        CHECK(detail::invariant_set_horizon<8, 3, DARECost>);
 
         CHECK(detail::invariant_set_without_state_limits<Limits, Set>);
         CHECK(!detail::invariant_set_without_state_limits<Set, States>);
@@ -474,11 +474,11 @@ TEST_SUITE("Refusals") {
 
         CHECK(detail::invariant_set_without_coupled_limits<Limits, Set>);
         CHECK(!detail::invariant_set_without_coupled_limits<Set, CoupledLimits<1, double>>);
-        CHECK(detail::invariant_set_without_coupled_limits<CoupledLimits<1, double>, DareCost>);
+        CHECK(detail::invariant_set_without_coupled_limits<CoupledLimits<1, double>, DARECost>);
 
         CHECK(detail::invariant_set_without_integer_inputs<Limits, Set>);
         CHECK(!detail::invariant_set_without_integer_inputs<Set, IntegerInputs<1>>);
-        CHECK(detail::invariant_set_without_integer_inputs<IntegerInputs<1>, DareCost>);
+        CHECK(detail::invariant_set_without_integer_inputs<IntegerInputs<1>, DARECost>);
 
         CHECK(!detail::invariant_set_horizon<8, 3, Set, HoldSteps<3>>); // holds longer than 1 are fewer moves than periods
 
@@ -619,7 +619,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::filters_reading<FirstOrderSectionResult<double>>);
         CHECK(detail::filters_reading<BiquadResult<double>>);
         CHECK(detail::filters_reading<SecondOrderSectionsResult<2, double>>);
-        CHECK(detail::filters_reading<FirResult<16>>);
+        CHECK(detail::filters_reading<FIRResult<16>>);
         CHECK(detail::filters_reading<TransferFunctionResult<2, 2>>); // a filter design without Ts
         CHECK(detail::filters_reading<damp::TransferFunction<1, 2>>);
         CHECK(detail::filters_reading<damp::StateSpace<2, 1, 1>>);
@@ -692,8 +692,8 @@ TEST_SUITE("Refusals") {
     }
 
     TEST_CASE("an MHE's InitialCovariance has one row per state of its model, its delay and disturbance states included") {
-        constexpr damp::MheShape kPlain{.nx = 2, .nu = 1, .ny = 1, .nh = 4};
-        constexpr damp::MheShape kDelayed{.nx = 2, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1};
+        constexpr damp::MHEShape kPlain{.nx = 2, .nu = 1, .ny = 1, .nh = 4};
+        constexpr damp::MHEShape kDelayed{.nx = 2, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1};
         CHECK(detail::mhe_covariance_fits<kPlain, InitialCovariance<2>>);
         CHECK(!detail::mhe_covariance_fits<kPlain, InitialCovariance<1>>);
         CHECK(detail::mhe_covariance_fits<kDelayed, InitialCovariance<4>>);

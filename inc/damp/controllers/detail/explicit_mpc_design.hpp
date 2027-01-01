@@ -33,7 +33,7 @@ using explicit_mpc_spec = spec_set<kind::ExplicitRange>;
 /** @brief The sizes of the parameter θ = [x; u_prev; d; y_ref] of an MPC result of type @p R. */
 template<typename R>
 struct ExplicitSizes {
-    static constexpr MpcShape S = R::shape;
+    static constexpr MPCShape S = R::shape;
     static constexpr size_t   NXL = S.nxl();               ///< x: the law's model states
     static constexpr size_t   NU = S.nu;                   ///< u_prev
     static constexpr size_t   NDM = S.ndm();               ///< [d̂; d]

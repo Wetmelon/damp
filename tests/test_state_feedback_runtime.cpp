@@ -109,7 +109,7 @@ using LoadMeasured = FixedGainObserver<ObserverShape{.nx = 3, .nu = 2, .ny = 1, 
 using Held = detail::HeldGains;
 
 /// Whether a law refuses the design it is built from: an alias's of another kind's design, its store detail::LQKindRefused.
-template<LqShape S, typename Est, typename T, typename Store>
+template<LQShape S, typename Est, typename T, typename Store>
 constexpr bool refuses(const StateFeedback<S, Est, T, Store>* /*law*/) {
     return requires { Store::lq_kind_refused; };
 }
@@ -151,16 +151,16 @@ constexpr bool only(int kind) {
 
 // An alias named without a filter, or LQI and LQGI with no integrators, does not form.
 template<typename Est>
-concept forms_lqg = requires { typename LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, Est, double>; };
+concept forms_lqg = requires { typename LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, Est, double>; };
 template<typename Est>
-concept forms_lqgi = requires { typename LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, Est, double>; };
+concept forms_lqgi = requires { typename LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, Est, double>; };
 template<size_t NI>
-concept forms_lqi = requires { typename LQI<LqShape{.nx = 2, .nu = 1, .ni = NI, .ny = 1, .nz = NI}, double>; };
+concept forms_lqi = requires { typename LQI<LQShape{.nx = 2, .nu = 1, .ni = NI, .ny = 1, .nz = NI}, double>; };
 template<size_t NI>
-concept forms_lqgi_with = requires { typename LQGI<LqShape{.nx = 2, .nu = 1, .ni = NI, .ny = 1, .nz = NI}, PlantFilter, double>; };
+concept forms_lqgi_with = requires { typename LQGI<LQShape{.nx = 2, .nu = 1, .ni = NI, .ny = 1, .nz = NI}, PlantFilter, double>; };
 
 /// The measured-disturbance inputs a StateFeedback takes (NM).
-template<LqShape S, typename Est, typename T, typename Store>
+template<LQShape S, typename Est, typename T, typename Store>
 constexpr size_t measured_of(const StateFeedback<S, Est, T, Store>* /*law*/) {
     return S.nm;
 }
@@ -355,45 +355,45 @@ void sizes_are() {
 } // namespace
 
 // Each design deduces StateFeedback, its kind's name the same type, the one that name spelled out was.
-static_assert(std::is_same_v<decltype(StateFeedback{kLqr}), decltype(LQR{kLqr})> && std::is_same_v<decltype(LQR{kLqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrTrack}), decltype(LQR{kLqrTrack})> && std::is_same_v<decltype(LQR{kLqrTrack}), LQR<LqShape{.nx = 2, .nu = 1, .nz = 1}, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrDelayed}), decltype(LQR{kLqrDelayed})> && std::is_same_v<decltype(LQR{kLqrDelayed}), LQR<LqShape{.nx = 2, .nu = 1, .nid = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrMeasured}), decltype(LQR{kLqrMeasured})> && std::is_same_v<decltype(LQR{kLqrMeasured}), LQR<LqShape{.nx = 2, .nu = 1, .nm = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrTrackMeasured}), decltype(LQR{kLqrTrackMeasured})> && std::is_same_v<decltype(LQR{kLqrTrackMeasured}), LQR<LqShape{.nx = 2, .nu = 1, .nz = 1, .nm = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrRate}), decltype(LQR{kLqrRate})> && std::is_same_v<decltype(LQR{kLqrRate}), LQR<LqShape{.nx = 2, .nu = 1, .ndu = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrFaded}), decltype(LQR{kLqrFaded})> && std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LqShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrPlaced}), decltype(LQR{kLqrPlaced})> && std::is_same_v<decltype(LQR{kLqrPlaced}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqi}), decltype(LQI{kLqi})> && std::is_same_v<decltype(LQI{kLqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqiDelayed}), decltype(LQI{kLqiDelayed})> && std::is_same_v<decltype(LQI{kLqiDelayed}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nid = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqiMeasured}), decltype(LQI{kLqiMeasured})> && std::is_same_v<decltype(LQI{kLqiMeasured}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nm = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqiRate}), decltype(LQI{kLqiRate})> && std::is_same_v<decltype(LQI{kLqiRate}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .ndu = 1}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqiFaded}), decltype(LQI{kLqiFaded})> && std::is_same_v<decltype(LQI{kLqiFaded}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .parts = Holds::handover}, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqg}), decltype(LQG{kLqg})> && std::is_same_v<decltype(LQG{kLqg}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgTrack}), decltype(LQG{kLqgTrack})> && std::is_same_v<decltype(LQG{kLqgTrack}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, PlantFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDelayed}), decltype(LQG{kLqgDelayed})> && std::is_same_v<decltype(LQG{kLqgDelayed}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nid = 1}, DelayFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgLate}), decltype(LQG{kLqgLate})> && std::is_same_v<decltype(LQG{kLqgLate}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, DelayFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgMeasured}), decltype(LQG{kLqgMeasured})> && std::is_same_v<decltype(LQG{kLqgMeasured}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nm = 1}, MeasuredFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgRate}), decltype(LQG{kLqgRate})> && std::is_same_v<decltype(LQG{kLqgRate}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .ndu = 1}, PlantFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgFaded}), decltype(LQG{kLqgFaded})> && std::is_same_v<decltype(LQG{kLqgFaded}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .parts = Holds::handover}, PlantFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgPlaced}), decltype(LQG{kLqgPlaced})> && std::is_same_v<decltype(LQG{kLqgPlaced}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgi}), decltype(LQGI{kLqgi})> && std::is_same_v<decltype(LQGI{kLqgi}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, PlantFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgiDelayed}), decltype(LQGI{kLqgiDelayed})> && std::is_same_v<decltype(LQGI{kLqgiDelayed}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nid = 1}, DelayFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgiMeasured}), decltype(LQGI{kLqgiMeasured})> && std::is_same_v<decltype(LQGI{kLqgiMeasured}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nm = 1}, MeasuredFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgiRate}), decltype(LQGI{kLqgiRate})> && std::is_same_v<decltype(LQGI{kLqgiRate}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .ndu = 1}, PlantFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgiFaded}), decltype(LQGI{kLqgiFaded})> && std::is_same_v<decltype(LQGI{kLqgiFaded}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .parts = Holds::handover}, PlantFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDist}), decltype(LQG{kLqgDist})> && std::is_same_v<decltype(LQG{kLqgDist}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadFilter, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistDelayed}), decltype(LQG{kLqgDistDelayed})> && std::is_same_v<decltype(LQG{kLqgDistDelayed}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nid = 1, .nd = 1}, LoadDelay, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistLate}), decltype(LQG{kLqgDistLate})> && std::is_same_v<decltype(LQG{kLqgDistLate}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadDelay, double>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistMeasured}), decltype(LQG{kLqgDistMeasured})> && std::is_same_v<decltype(LQG{kLqgDistMeasured}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .nm = 1}, LoadMeasured, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistRate}), decltype(LQG{kLqgDistRate})> && std::is_same_v<decltype(LQG{kLqgDistRate}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .ndu = 1}, LoadFilter, double, Held>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistFaded}), decltype(LQG{kLqgDistFaded})> && std::is_same_v<decltype(LQG{kLqgDistFaded}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .parts = Holds::handover}, LoadFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqr}), decltype(LQR{kLqr})> && std::is_same_v<decltype(LQR{kLqr}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrTrack}), decltype(LQR{kLqrTrack})> && std::is_same_v<decltype(LQR{kLqrTrack}), LQR<LQShape{.nx = 2, .nu = 1, .nz = 1}, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrDelayed}), decltype(LQR{kLqrDelayed})> && std::is_same_v<decltype(LQR{kLqrDelayed}), LQR<LQShape{.nx = 2, .nu = 1, .nid = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrMeasured}), decltype(LQR{kLqrMeasured})> && std::is_same_v<decltype(LQR{kLqrMeasured}), LQR<LQShape{.nx = 2, .nu = 1, .nm = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrTrackMeasured}), decltype(LQR{kLqrTrackMeasured})> && std::is_same_v<decltype(LQR{kLqrTrackMeasured}), LQR<LQShape{.nx = 2, .nu = 1, .nz = 1, .nm = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrRate}), decltype(LQR{kLqrRate})> && std::is_same_v<decltype(LQR{kLqrRate}), LQR<LQShape{.nx = 2, .nu = 1, .ndu = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrFaded}), decltype(LQR{kLqrFaded})> && std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LQShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrPlaced}), decltype(LQR{kLqrPlaced})> && std::is_same_v<decltype(LQR{kLqrPlaced}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqi}), decltype(LQI{kLqi})> && std::is_same_v<decltype(LQI{kLqi}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqiDelayed}), decltype(LQI{kLqiDelayed})> && std::is_same_v<decltype(LQI{kLqiDelayed}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nid = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqiMeasured}), decltype(LQI{kLqiMeasured})> && std::is_same_v<decltype(LQI{kLqiMeasured}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nm = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqiRate}), decltype(LQI{kLqiRate})> && std::is_same_v<decltype(LQI{kLqiRate}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .ndu = 1}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqiFaded}), decltype(LQI{kLqiFaded})> && std::is_same_v<decltype(LQI{kLqiFaded}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .parts = Holds::handover}, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqg}), decltype(LQG{kLqg})> && std::is_same_v<decltype(LQG{kLqg}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgTrack}), decltype(LQG{kLqgTrack})> && std::is_same_v<decltype(LQG{kLqgTrack}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, PlantFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDelayed}), decltype(LQG{kLqgDelayed})> && std::is_same_v<decltype(LQG{kLqgDelayed}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nid = 1}, DelayFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgLate}), decltype(LQG{kLqgLate})> && std::is_same_v<decltype(LQG{kLqgLate}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, DelayFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgMeasured}), decltype(LQG{kLqgMeasured})> && std::is_same_v<decltype(LQG{kLqgMeasured}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nm = 1}, MeasuredFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgRate}), decltype(LQG{kLqgRate})> && std::is_same_v<decltype(LQG{kLqgRate}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .ndu = 1}, PlantFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgFaded}), decltype(LQG{kLqgFaded})> && std::is_same_v<decltype(LQG{kLqgFaded}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .parts = Holds::handover}, PlantFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgPlaced}), decltype(LQG{kLqgPlaced})> && std::is_same_v<decltype(LQG{kLqgPlaced}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgi}), decltype(LQGI{kLqgi})> && std::is_same_v<decltype(LQGI{kLqgi}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, PlantFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgiDelayed}), decltype(LQGI{kLqgiDelayed})> && std::is_same_v<decltype(LQGI{kLqgiDelayed}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nid = 1}, DelayFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgiMeasured}), decltype(LQGI{kLqgiMeasured})> && std::is_same_v<decltype(LQGI{kLqgiMeasured}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .nm = 1}, MeasuredFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgiRate}), decltype(LQGI{kLqgiRate})> && std::is_same_v<decltype(LQGI{kLqgiRate}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .ndu = 1}, PlantFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgiFaded}), decltype(LQGI{kLqgiFaded})> && std::is_same_v<decltype(LQGI{kLqgiFaded}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1, .parts = Holds::handover}, PlantFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDist}), decltype(LQG{kLqgDist})> && std::is_same_v<decltype(LQG{kLqgDist}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadFilter, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistDelayed}), decltype(LQG{kLqgDistDelayed})> && std::is_same_v<decltype(LQG{kLqgDistDelayed}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nid = 1, .nd = 1}, LoadDelay, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistLate}), decltype(LQG{kLqgDistLate})> && std::is_same_v<decltype(LQG{kLqgDistLate}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadDelay, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistMeasured}), decltype(LQG{kLqgDistMeasured})> && std::is_same_v<decltype(LQG{kLqgDistMeasured}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .nm = 1}, LoadMeasured, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistRate}), decltype(LQG{kLqgDistRate})> && std::is_same_v<decltype(LQG{kLqgDistRate}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .ndu = 1}, LoadFilter, double, Held>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistFaded}), decltype(LQG{kLqgDistFaded})> && std::is_same_v<decltype(LQG{kLqgDistFaded}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1, .parts = Holds::handover}, LoadFilter, double, Held>>);
 
 // The scalar is the result's, and a gain K of its own is an LQR on the measured state.
-static_assert(std::is_same_v<decltype(StateFeedback{kLqr.as<float>()}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqg.as<float>()}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, float>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqr.K}), LQR<LqShape{.nx = 2, .nu = 1}, double>> && std::is_same_v<decltype(LQR{kLqr.K}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<LQR<LqShape{.nx = 2, .nu = 1}, double>, StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, double>>);
-static_assert(std::is_same_v<LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>, StateFeedback<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, NoEstimator, double>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqr.as<float>()}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqg.as<float>()}), LQG<LQShape{.nx = 2, .nu = 1, .ny = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, float>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqr.K}), LQR<LQShape{.nx = 2, .nu = 1}, double>> && std::is_same_v<decltype(LQR{kLqr.K}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<LQR<LQShape{.nx = 2, .nu = 1}, double>, StateFeedback<LQShape{.nx = 2, .nu = 1}, NoEstimator, double>>);
+static_assert(std::is_same_v<LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>, StateFeedback<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, NoEstimator, double>>);
 
 // Each name takes its own kind's design and refuses every other's; StateFeedback takes them all.
 static_assert(only<Res<kLqr>>(kLQR) && only<Res<kLqrTrack>>(kLQR) && only<Res<kLqrDelayed>>(kLQR) && only<Res<kLqrMeasured>>(kLQR));
@@ -414,7 +414,7 @@ static_assert(forms_lqgi<PlantFilter> && forms_lqgi<LoadFilter> && !forms_lqgi<N
 static_assert(forms_lqi<1> && !forms_lqi<0> && forms_lqgi_with<1> && !forms_lqgi_with<0>);
 
 // Law<kRes, T> runs the same type: its ::Dense is the deduced law, each kind's name.
-static_assert(std::is_same_v<Law<kLqr, float>::Dense, LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<Law<kLqr, float>::Dense, LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 static_assert(std::is_same_v<Law<kLqrTrack, double>::Dense, decltype(LQR{kLqrTrack})>);
 static_assert(std::is_same_v<Law<kLqrDelayed, double>::Dense, decltype(LQR{kLqrDelayed})>);
 static_assert(std::is_same_v<Law<kLqrMeasured, double>::Dense, decltype(LQR{kLqrMeasured})>);
@@ -432,8 +432,8 @@ static_assert(std::is_same_v<Law<kLqgDistDelayed, double>::Dense, decltype(LQG{k
 static_assert(std::is_same_v<runtime_t<decltype(kLqr)>, Law<kLqr, float>::Dense>);
 static_assert(std::is_same_v<runtime_t<decltype(kLqgi), double>, decltype(LQGI{kLqgi})>);
 static_assert(std::is_same_v<runtime_t<decltype(kLqgDistDelayed), float>, Law<kLqgDistDelayed, float>::Dense>);
-static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::members>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
-static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::constants>>, Law<kLqr, float>>);        // on the design's constants
+static_assert(std::is_base_of_v<StateFeedback<LQShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::members>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
+static_assert(std::is_base_of_v<StateFeedback<LQShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::constants>>, Law<kLqr, float>>);        // on the design's constants
 
 // What the law has follows from its design: a data member it does not carry is an empty type, a function does not compile.
 template<typename L>
@@ -453,7 +453,7 @@ concept has_tracking_time = requires(const L l) { l.tracking_time(); };
 
 // The limits it holds: an empty box for each it does not have, on the limits' sizes alone.
 template<typename L, size_t NI, size_t ND, size_t NDU>
-inline constexpr bool limits_sized = std::is_same_v<decltype(detail::Access::limits(L{})), detail::StateFeedbackLimits<LqShape{.nx = 2, .nu = 1, .ni = NI, .nd = ND, .ndu = NDU}, double>>;
+inline constexpr bool limits_sized = std::is_same_v<decltype(detail::Access::limits(L{})), detail::StateFeedbackLimits<LQShape{.nx = 2, .nu = 1, .ni = NI, .nd = ND, .ndu = NDU}, double>>;
 
 template<typename C, typename... A>
 concept controls_with = requires(C c, const A&... a) { c.control(a...); };

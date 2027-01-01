@@ -9,7 +9,7 @@
  * @file delayed_ins.hpp
  * @brief Late fixes on an inertial navigator
  *
- * DelayedInsNavigator runs an InsNavigator a fixed time behind the present, so a GNSS fix that arrives late is
+ * DelayedINSNavigator runs an INSNavigator a fixed time behind the present, so a GNSS fix that arrives late is
  * still ahead of it and goes in at its epoch. The IMU's motion since then carries the navigator's state to now.
  */
 
@@ -31,7 +31,7 @@
 namespace damp {
 
 /**
- * @brief Sets how many aiding readings a DelayedInsNavigator holds at once until its navigator reaches them.
+ * @brief Sets how many aiding readings a DelayedINSNavigator holds at once until its navigator reaches them.
  *
  * Count the readings of every sensor over the lookback and one step more, a position and a velocity as two: a 10 Hz
  * receiver's position and velocity over 200 ms in steps of 20 ms are 6 at most.
@@ -51,13 +51,13 @@ namespace detail {
  */
 template<typename T>
 struct ImuMotion {
-    InsState<T> x{};  ///< The motion from the identity, at rest
+    INSState<T> x{};  ///< The motion from the identity, at rest
     T           dt{}; ///< Its length [s]
 };
 
 /** @brief The motion with the biases of @p x taken off its samples in place of those it was made with, to first order in the change. */
 template<typename T>
-[[nodiscard]] constexpr ImuMotion<T> with_biases_of(const InsState<T>& x, const ImuMotion<T>& m) {
+[[nodiscard]] constexpr ImuMotion<T> with_biases_of(const INSState<T>& x, const ImuMotion<T>& m) {
     const Vec3<T> d_g = x.b_g - m.x.b_g;
     const Vec3<T> d_a = x.b_a - m.x.b_a;
     const Vec3<T> turned = d_g.cross(m.x.v); // a gyro's error turns the specific force more the longer it has run
@@ -75,7 +75,7 @@ template<typename T>
 
 /** @brief The state @p x moved by @p m: what mechanize_step gives sample by sample, to rounding. */
 template<typename T>
-[[nodiscard]] constexpr InsState<T> moved(const InsState<T>& x, const ImuMotion<T>& m, NavFrame frame, T g) {
+[[nodiscard]] constexpr INSState<T> moved(const INSState<T>& x, const ImuMotion<T>& m, NavFrame frame, T g) {
     const Vec3<T> fall = gravity_nav(frame, g) * m.dt;
     return {
         .q = (x.q * m.x.q).normalized(),
@@ -144,11 +144,11 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Runs an InsNavigator whose aiding readings may arrive late, such as a GNSS fix, each applied at the time
+ * @brief Runs an INSNavigator whose aiding readings may arrive late, such as a GNSS fix, each applied at the time
  *        it was taken.
  *
  * A GNSS fix arrives 50 to 200 ms after its epoch, and at 30 m/s the vehicle has moved up to 6 m since. Give the
- * navigator to a DelayedInsNavigator with how far back a reading may reach, then tick it in the navigator's place:
+ * navigator to a DelayedINSNavigator with how far back a reading may reach, then tick it in the navigator's place:
  * `predict(imu, dt)` at every IMU sample, and the update of each reading when it arrives, with its age in seconds.
  * `state()` is the state now, at the IMU's rate.
  *
@@ -157,11 +157,11 @@ template<typename T>
  *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
  *                                            .position_std = 0.5});
  * // 10 steps of 20 ms: fixes up to 200 ms old
- * static constinit DelayedInsNavigator nav{InsNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
+ * static constinit DelayedINSNavigator nav{INSNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
  *
- * void on_imu(const ImuSample<float>& imu, float dt) {
+ * void on_imu(const IMUSample<float>& imu, float dt) {
  *     nav.predict(imu, dt);
- *     const InsState<float>& x = nav.state(); // now, not 200 ms ago
+ *     const INSState<float>& x = nav.state(); // now, not 200 ms ago
  * }
  *
  * void on_fix(const Vec3<float>& p_ned, const Vec3<float>& v_ned, float age) { // from its time stamp: now less its epoch [s]
@@ -191,14 +191,14 @@ template<typename T>
  * @par Gates and refusals
  * `last_status()` says at once whether a reading is held: `refused` for one that is not finite, a covariance or a
  * gate that is not one, an age out of reach, or no place left. The gate is judged when the navigator reaches the
- * epoch, as on `InsNavigator`: `readings_rejected()` counts those it did not take, and `navigator()` has the NIS
+ * epoch, as on `INSNavigator`: `readings_rejected()` counts those it did not take, and `navigator()` has the NIS
  * and the innovation of the last.
  *
  * | Member | What it is |
  * | ------ | ---------- |
  * | `state()`, `heading()` | The state now, and the heading of a body axis |
  * | `last_status()` | Whether the last reading is held |
- * | `navigator()` | The InsNavigator, `reach()` behind the present: its covariance, NIS, and innovation |
+ * | `navigator()` | The INSNavigator, `reach()` behind the present: its covariance, NIS, and innovation |
  * | `reach()`, `readings_held()`, `readings_rejected()` | The oldest age a reading may have, those waiting, and those not taken |
  *
  * @par Pose and zero velocity
@@ -209,19 +209,19 @@ template<typename T>
  * The filter runs once a step, not once a sample, and no tick runs the lookback's filter steps again. A sample
  * within a step takes two mechanizations and no covariance. The longest tick ends a step: one filter predict, one
  * more for each epoch inside the step, the step's readings, and N steps' motion composed. None of it grows with the
- * IMU's rate. On a desktop CPU in float with 5 steps, a sample takes a fifth of `InsNavigator::predict`, the end of
- * a step 2.3 times it, and one that takes a position and a velocity 11 times, where `InsNavigator` takes 8 for the
+ * IMU's rate. On a desktop CPU in float with 5 steps, a sample takes a fifth of `INSNavigator::predict`, the end of
+ * a step 2.3 times it, and one that takes a position and a velocity 11 times, where `INSNavigator` takes 8 for the
  * two and its predict. To run a second navigator again over 100 ms at 1 kHz would take 100 predicts in one tick.
  *
  * The RAM is the navigator's, 68 bytes in float for each of N + 1 steps, and some 80 for each reading held: 3.1 kB
- * with 5 steps and 8 readings, where `InsNavigator` alone takes 2.0 kB.
+ * with 5 steps and 8 readings, where `INSNavigator` alone takes 2.0 kB.
  *
  * @par Algorithm
  * Each step's samples are integrated once, from the identity and without gravity, into a rotation, a velocity
  * change, and a position change, with the biases of the moment taken off (preintegration, as Lupton's and
  * Forster's). The error-state filter runs at the delayed horizon alone, one step at a time, and splits a step at a
  * reading's epoch. The steps since carry the horizon's state to now, each corrected to first order for a bias that
- * has changed since. With no reading, the state is that of `InsNavigator` to rounding. PX4's EKF2 runs its filter
+ * has changed since. With no reading, the state is that of `INSNavigator` to rounding. PX4's EKF2 runs its filter
  * at a delayed horizon too, and pulls a second integrator toward it with a complementary filter, where this
  * composes the steps exactly.
  *
@@ -235,7 +235,7 @@ template<typename T>
  */
 template<typename T, size_t N, size_t R = 8>
     requires(N > 0 && R > 0)
-class DelayedInsNavigator {
+class DelayedINSNavigator {
     using Covariance = Matrix<kInsMeasDim, kInsMeasDim, T>;
     using Motion = detail::ImuMotion<T>;
 
@@ -261,8 +261,8 @@ class DelayedInsNavigator {
 
     // ---- members ------------------------------------------------------------------------
 
-    InsNavigator<T>            nav_;                      ///< The navigator, at the start of the oldest step
-    InsState<T>                now_{};                    ///< The state at the last IMU sample
+    INSNavigator<T>            nav_;                      ///< The navigator, at the start of the oldest step
+    INSState<T>                now_{};                    ///< The state at the last IMU sample
     damp::array<Motion, N + 1> steps_{};                  ///< The steps since the navigator, a ring, the last one open
     damp::array<Reading, R>    readings_{};               ///< The readings held, in the order of their epochs
     T                          length_{};                 ///< The length of a step [s]
@@ -286,7 +286,7 @@ public:
      * @param step     Length of a step [s]: N times it is the oldest reading taken.
      * @param readings `HeldReadings<R>{}`: the readings held at once (default: 8).
      */
-    constexpr DelayedInsNavigator(const InsNavigator<T>& nav, Lookback<N> /*lookback*/, damp::type_identity_t<T> step, HeldReadings<R> /*readings*/ = {})
+    constexpr DelayedINSNavigator(const INSNavigator<T>& nav, Lookback<N> /*lookback*/, damp::type_identity_t<T> step, HeldReadings<R> /*readings*/ = {})
         : nav_(nav), length_(damp::finite_positive(step) ? step : T{0}) {
         if (!damp::finite_positive(step) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
@@ -301,12 +301,12 @@ public:
      *        oldest one, with the readings taken in it.
      *
      * A sample that is not finite, a `dt` that is negative or not finite, or any sample on a navigator that is not
-     * valid(), is refused as by `InsNavigator`: the state is held, and its time counts in no reading's age.
+     * valid(), is refused as by `INSNavigator`: the state is held, and its time counts in no reading's age.
      *
      * @param imu The sample in the body frame: the angular rate [rad/s] and the specific force [m/s²], as read.
      * @param dt  Time since the previous sample [s].
      */
-    constexpr void predict(const ImuSample<T>& imu, T dt) {
+    constexpr void predict(const IMUSample<T>& imu, T dt) {
         if (!valid() || !detail::imu_sample_usable(imu, dt)) {
             status_ = UpdateStatus::refused;
             return;
@@ -447,7 +447,7 @@ public:
     // ---- state --------------------------------------------------------------------------
 
     /** @brief Returns the state now, at the last IMU sample: orientation, velocity, position, and the two biases. */
-    [[nodiscard]] constexpr const InsState<T>& state() const { return now_; }
+    [[nodiscard]] constexpr const INSState<T>& state() const { return now_; }
 
     /**
      * @brief Returns the horizontal heading of a body axis now [rad], from north toward east.
@@ -457,7 +457,7 @@ public:
     [[nodiscard]] constexpr T heading(const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) const { return damp::heading(now_.q, nav_.frame(), body_axis); }
 
     /** @brief Returns the navigator, `reach()` behind the present: its state and covariance then, and what became of the last reading it came to. */
-    [[nodiscard]] constexpr const InsNavigator<T>& navigator() const { return nav_; }
+    [[nodiscard]] constexpr const INSNavigator<T>& navigator() const { return nav_; }
 
     /**
      * @brief Restarts from a state and a covariance now, and forgets the samples and the readings held.
@@ -466,7 +466,7 @@ public:
      * @param P0 Covariance of its error: orientation, velocity, position, gyroscope bias, accelerometer bias.
      * @return True when it restarted. False, with nothing changed, where the navigator's `reset(x0, P0)` refuses them.
      */
-    [[nodiscard]] constexpr bool reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
+    [[nodiscard]] constexpr bool reset(const INSState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
         if (!nav_.reset(x0, P0)) {
             return false;
         }
@@ -577,7 +577,7 @@ private:
         if (!(m.dt > T{0})) {
             return;
         }
-        InsState<T>& x = nav_.state();
+        INSState<T>& x = nav_.state();
         const Motion over = detail::with_biases_of(x, m);
         nav_.filter().predict(detail::ins_motion_jacobian(x.q, over), over.dt);
         x = detail::moved(x, over, nav_.frame(), nav_.gravity());

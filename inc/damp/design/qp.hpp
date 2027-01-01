@@ -221,9 +221,9 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * `design::solve_qp` is exact, and is the one to start with: its page compares the four QP solvers. A
  * converged `x` may violate a constraint by up to the tolerance.
  *
- * Each call starts from zero. To solve on a tick, hold an `AdmmSolver<>::On<NV, NI, T>`, which starts
+ * Each call starts from zero. To solve on a tick, hold an `ADMMSolver<>::On<NV, NI, T>`, which starts
  * from its last solution and keeps its factor, or name the solver to a law:
- * `MPC law{res, AdmmSolver{}}`.
+ * `MPC law{res, ADMMSolver{}}`.
  *
  * @code
  * // An LP: the largest x₀ + x₁ with x₀ + 2·x₁ ≤ 4, x₀ ≤ 3, x₀ ≥ 0 and x₁ ≥ 0, at x = [3, 0.5]
@@ -239,7 +239,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
  * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
  * @param max_iterations  Largest number of ADMM iterations (default 4000).
- * @param settings        Penalty, tolerances, and relaxation (default `AdmmSpec{}`, tolerances of √ε).
+ * @param settings        Penalty, tolerances, and relaxation (default `ADMMSpec{}`, tolerances of √ε).
  * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
  *         iterations used, and the `QPStatus`.
  *
@@ -252,7 +252,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  *   `NotPositiveDefinite` there.
  * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$ did not factor, so H is not
  *   positive semidefinite. Not every indefinite H is caught.
- * - `QPStatus::Refused`: a setting is out of its range (`AdmmSpec`). `x`, `lambda`, and `objective` are
+ * - `QPStatus::Refused`: a setting is out of its range (`ADMMSpec`). `x`, `lambda`, and `objective` are
  *   zero.
  * - `QPStatus::NonFinite`: an entry of the data or a setting is NaN or ±Inf, or the iterates
  *   overflowed. `x`, `lambda`, and `objective` are zero.
@@ -260,10 +260,10 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * @par Algorithm
  * The operator splitting of OSQP: one factorization of
  * @f$ H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$, then iterations of a pair of triangular solves
- * and a projection onto the bounds. `AdmmSolver` gives the penalties @f$ \rho_i @f$ and their update,
+ * and a projection onto the bounds. `ADMMSolver` gives the penalties @f$ \rho_i @f$ and their update,
  * the infeasibility certificates, and the cost per iteration.
  *
- * @see AdmmSolver, AdmmSpec, design::solve_qp()
+ * @see ADMMSolver, ADMMSpec, design::solve_qp()
  * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
  *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  */
@@ -274,9 +274,9 @@ constexpr QPResult<NV, NI, T> solve_qp_admm(
     const Matrix<NI, NV, T>& A,
     const ColVec<NI, T>&     b,
     size_t                   max_iterations = 4000,
-    const AdmmSpec<T>&       settings = {}
+    const ADMMSpec<T>&       settings = {}
 ) {
-    typename AdmmSolver<T>::template On<NV, NI, T> solver{AdmmSolver<T>{settings}};
+    typename ADMMSolver<T>::template On<NV, NI, T> solver{ADMMSolver<T>{settings}};
     return solver(H, f, A, b, max_iterations);
 }
 

@@ -28,20 +28,20 @@
 using namespace damp;
 using namespace damp::kinematics;
 using design::ArmPoseNoise;
-using design::ImuMounts;
+using design::IMUMounts;
 using design::LinkAttitude;
 
 namespace {
 
 constexpr design::AttitudeNoise<double> kImu{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3};
 
-[[nodiscard]] constexpr DhChain<4, double> digger_chain() {
-    DhChain<4, double> chain{};
+[[nodiscard]] constexpr DHChain<4, double> digger_chain() {
+    DHChain<4, double> chain{};
     const double       h = damp::numbers::pi_v<double> / 2.0;
-    chain.joints[0] = DhJoint<double>{.a = 0.0, .alpha = h, .d = 1.2, .lower = -3.2, .upper = 3.2};
-    chain.joints[1] = DhJoint<double>{.a = 5.5, .alpha = 0.0, .d = 0.0, .lower = -0.4, .upper = 1.4};
-    chain.joints[2] = DhJoint<double>{.a = 2.8, .alpha = 0.0, .d = 0.0, .lower = -2.8, .upper = -0.2};
-    chain.joints[3] = DhJoint<double>{.a = 1.4, .alpha = 0.0, .d = 0.0, .lower = -2.5, .upper = 0.8};
+    chain.joints[0] = DHJoint<double>{.a = 0.0, .alpha = h, .d = 1.2, .lower = -3.2, .upper = 3.2};
+    chain.joints[1] = DHJoint<double>{.a = 5.5, .alpha = 0.0, .d = 0.0, .lower = -0.4, .upper = 1.4};
+    chain.joints[2] = DHJoint<double>{.a = 2.8, .alpha = 0.0, .d = 0.0, .lower = -2.8, .upper = -0.2};
+    chain.joints[3] = DHJoint<double>{.a = 1.4, .alpha = 0.0, .d = 0.0, .lower = -2.5, .upper = 0.8};
     return chain;
 }
 
@@ -69,12 +69,12 @@ template<typename Filter>
 }
 
 /// Three strokes, along the world's z, −y, and x: the tool's position is linear in the joints.
-[[nodiscard]] constexpr DhChain<3, double> gantry_chain() {
+[[nodiscard]] constexpr DHChain<3, double> gantry_chain() {
     const double       h = damp::numbers::pi_v<double> / 2.0;
-    DhChain<3, double> chain{};
-    chain.joints[0] = DhJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
-    chain.joints[1] = DhJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .theta_offset = h, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
-    chain.joints[2] = DhJoint<double>{.a = 0.0, .alpha = 0.0, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    DHChain<3, double> chain{};
+    chain.joints[0] = DHJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    chain.joints[1] = DHJoint<double>{.a = 0.0, .alpha = h, .d = 0.0, .theta_offset = h, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
+    chain.joints[2] = DHJoint<double>{.a = 0.0, .alpha = 0.0, .d = 0.0, .lower = -9.0, .upper = 9.0, .type = JointType::prismatic};
     return chain;
 }
 
@@ -301,7 +301,7 @@ TEST_SUITE("SerialArmPoseFilter") {
         mounts[2].translation = {0.15, 0.0, 0.0};
 
         constexpr double dt = 0.01;
-        ImuMounts<5>     turned{};
+        IMUMounts<5>     turned{};
         turned.orientation[2] = mounts[2].orientation;
         SerialArmPoseFilter filt(design::serial_arm_pose(chain, ArmPoseNoise{.angle_walk = 0.02, .initial_angle_std = 0.1}, turned), dig(0.0));
 
@@ -431,9 +431,9 @@ TEST_SUITE("SerialArmPoseFilter") {
 
     TEST_CASE("prismatic telescope: peel zeros stroke rate; length update tracks") {
         // Minimal telescopic-boom fragment (R + R + P), not a full product MEWP
-        DhChain<3, double> chain{};
+        DHChain<3, double> chain{};
         const double       h = damp::numbers::pi_v<double> / 2.0;
-        chain.joints[0] = DhJoint<double>{
+        chain.joints[0] = DHJoint<double>{
             .a = 0.0,
             .alpha = h,
             .d = 1.0,
@@ -441,7 +441,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .upper = 3.2,
             .type = JointType::revolute
         };
-        chain.joints[1] = DhJoint<double>{
+        chain.joints[1] = DHJoint<double>{
             .a = 0.3,
             .alpha = -h,
             .d = 0.0,
@@ -449,7 +449,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .upper = 1.4,
             .type = JointType::revolute
         };
-        chain.joints[2] = DhJoint<double>{
+        chain.joints[2] = DHJoint<double>{
             .a = 0.0,
             .alpha = 0.0,
             .d = 0.0,
@@ -501,7 +501,7 @@ TEST_SUITE("SerialArmPoseFilter") {
 
     TEST_CASE("N=7 filter instantiates and peels revolutes") {
         // Free-N policy: multi-boom MEWP-scale chains are not capped at 6
-        DhChain<7, double> chain{};
+        DHChain<7, double> chain{};
         const double       h = damp::numbers::pi_v<double> / 2.0;
         chain.joints[0] = {.a = 0.0, .alpha = h, .d = 1.0, .lower = -3.0, .upper = 3.0};
         for (size_t i = 1; i < 6; ++i) {
@@ -582,12 +582,12 @@ TEST_SUITE("SerialArmPoseFilter") {
     }
 
     TEST_CASE("a full-turn revolute joint wraps across ±π; a limited joint takes the plain difference") {
-        // Default DhJoint limits [−π, π]: a turntable crossing π with a wrapped absolute encoder.
-        DhChain<1, double> turntable{};
-        turntable.joints[0] = DhJoint<double>{.a = 1.0};
+        // Default DHJoint limits [−π, π]: a turntable crossing π with a wrapped absolute encoder.
+        DHChain<1, double> turntable{};
+        turntable.joints[0] = DHJoint<double>{.a = 1.0};
         SerialArmPoseFilter<1, double>    filt(design::serial_arm_pose(turntable, ArmPoseNoise{.angle_std = 0.01}), {3.0});
         constexpr double                  dt = 0.01;
-        damp::array<ImuSample<double>, 2> imus{};
+        damp::array<IMUSample<double>, 2> imus{};
         imus[1].gyro = Vec3<double>{0.0, 0.0, 1.0};
         double q_true = 3.0;
         for (int k = 0; k < 100; ++k) {
@@ -601,8 +601,8 @@ TEST_SUITE("SerialArmPoseFilter") {
 
         // Range [0, 4.5] rad: a reading of 4.0 from 0.2 is reached through the range, not wrapped
         // to −2.48 (outside it) and clamped to 0.
-        DhChain<1, double> limited{};
-        limited.joints[0] = DhJoint<double>{.a = 1.0, .lower = 0.0, .upper = 4.5};
+        DHChain<1, double> limited{};
+        limited.joints[0] = DHJoint<double>{.a = 1.0, .lower = 0.0, .upper = 4.5};
         SerialArmPoseFilter<1, double> lim(design::serial_arm_pose(limited, ArmPoseNoise{.angle_walk = 0.05, .initial_angle_std = 3.0}), {0.2});
         lim.update_joint(0, 4.0, 1e-6);
         CHECK(lim.last_status() == UpdateStatus::ok);
@@ -610,8 +610,8 @@ TEST_SUITE("SerialArmPoseFilter") {
 
         // Multi-turn wrist at ±350°: past upper it clamps, not wraps a turn down, and tracks the encoder.
         const double       q_lim = 350.0 * damp::numbers::pi_v<double> / 180.0;
-        DhChain<1, double> wrist{};
-        wrist.joints[0] = DhJoint<double>{.a = 1.0, .lower = -q_lim, .upper = q_lim};
+        DHChain<1, double> wrist{};
+        wrist.joints[0] = DHJoint<double>{.a = 1.0, .lower = -q_lim, .upper = q_lim};
         SerialArmPoseFilter<1, double> wr(design::serial_arm_pose(wrist, ArmPoseNoise{}), {q_lim - 0.01});
         wr.step(imus, 0.02);
         CHECK(wr.state()[0] == doctest::Approx(q_lim));
@@ -624,11 +624,11 @@ TEST_SUITE("SerialArmPoseFilter") {
 
     TEST_CASE("predict_joints keeps the designed prior and reset states it") {
         // P₀ = 9 rad² from the design stays 9 + Q·dt after one predict (no cap at 1).
-        DhChain<1, double> chain{};
-        chain.joints[0] = DhJoint<double>{.a = 1.0};
+        DHChain<1, double> chain{};
+        chain.joints[0] = DHJoint<double>{.a = 1.0};
         const auto          d = design::serial_arm_pose(chain, ArmPoseNoise{.angle_walk = 0.05, .initial_angle_std = 3.0});
         SerialArmPoseFilter filt(d);
-        filt.predict(damp::array<ImuSample<double>, 2>{}, 0.01);
+        filt.predict(damp::array<IMUSample<double>, 2>{}, 0.01);
         CHECK(filt.covariance()(0, 0) == doctest::Approx(9.0 + 0.05 * 0.05 * 0.01).epsilon(1e-12));
 
         filt.reset(); // to the design's P₀, not an identity
@@ -652,7 +652,7 @@ TEST_SUITE("SerialArmPoseFilter") {
         CHECK(design::serial_arm_pose(chain, ArmPoseNoise{.angle_std = -0.01}).status == DesignStatus::bad_weights);
         CHECK(design::serial_arm_pose(chain, ArmPoseNoise{.position_std = test::runtime_nan<double>()}).status == DesignStatus::bad_weights);
 
-        ImuMounts<5> bent{};
+        IMUMounts<5> bent{};
         bent.orientation[3].x() = test::runtime_nan<double>();
         CHECK(design::serial_arm_pose(chain, ArmPoseNoise{}, bent).status == DesignStatus::invalid_parameter);
 
@@ -701,9 +701,9 @@ TEST_SUITE("SerialArmPoseFilter") {
 
     TEST_CASE_TEMPLATE("readings that are not finite are refused and the estimate holds", T, float, double) {
         const auto                   chain = digger_chain();
-        const auto                   res = design::serial_arm_pose(chain, ArmPoseNoise{.angle_std = 0.01, .position_std = 0.03}, LinkAttitude{.frame = 0, .noise = kImu}, ImuMounts<5>{});
+        const auto                   res = design::serial_arm_pose(chain, ArmPoseNoise{.angle_std = 0.01, .position_std = 0.03}, LinkAttitude{.frame = 0, .noise = kImu}, IMUMounts<5>{});
         SerialArmPoseFilter          filt(res.template as<T>(), {T(0.1), T(0.5), T(-1.0), T(-0.5)});
-        damp::array<ImuSample<T>, 5> imus{};
+        damp::array<IMUSample<T>, 5> imus{};
         for (auto& imu : imus) {
             imu.accel = specific_force_at_rest(Quaternion<T>::identity(), NavFrame::ENU);
             imu.gyro = Vec3<T>{T(0.01), T(0.02), T(0.03)};
@@ -773,8 +773,8 @@ TEST_SUITE("SerialArmPoseFilter") {
         const damp::array<T, 4>            q0{T(0.1), T(0.5), T(-1.0), T(-0.5)};
         const auto                         P0 = filt.covariance();
         const auto                         P0_att = filt.attitude().covariance();
-        const damp::array<ImuSample<T>, 5> imus = [] {
-            damp::array<ImuSample<T>, 5> out{};
+        const damp::array<IMUSample<T>, 5> imus = [] {
+            damp::array<IMUSample<T>, 5> out{};
             for (auto& imu : out) {
                 imu.accel = specific_force_at_rest(Quaternion<T>::identity(), NavFrame::ENU);
             }
@@ -856,7 +856,7 @@ TEST_SUITE("SerialArmPoseFilter") {
         for (int k = 1; k <= ticks; ++k) {
             const auto                       q = dig(k * dt);
             const auto                       imus = synthetic_arm_imus(arm, q2, q1, q, dt, NavFrame::ENU, {}, R0);
-            damp::array<ImuSample<float>, 5> imus_f{};
+            damp::array<IMUSample<float>, 5> imus_f{};
             for (size_t i = 0; i < 5; ++i) {
                 imus_f[i].gyro = imus[i].gyro.as<float>();
                 imus_f[i].accel = imus[i].accel.as<float>();

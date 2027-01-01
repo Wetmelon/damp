@@ -271,7 +271,7 @@ template<size_t NE, typename T>
             M(NE + i, k) = mu * D[i] * h.Q(i, k);
         }
     }
-    const auto              qr = mat::qr_decompose(M);
+    const auto              qr = mat::qr(M);
     const Matrix<NE, NE, T> R = qr.R;
     const Matrix<NE, 1, T>  rhs = qr.Q.transpose() * b;
     auto                    z = mat::solve(R.upper_triangle(), rhs);

@@ -21,7 +21,7 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/estimation/fixed_gain_observer.hpp"
-#include "damp/holds.hpp" // IWYU pragma: export (LqShape{…, .parts = Holds::handover})
+#include "damp/holds.hpp" // IWYU pragma: export (LQShape{…, .parts = Holds::handover})
 #include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -253,7 +253,7 @@ namespace damp {
  *       about the context, and python-control's `create_statefbk_iosystem`, u = u_d − K(x − x_d):
  *       the same law about the point.
  *
- * @tparam S     The sizes and parts (LqShape): states, inputs, integrators, outputs, held outputs,
+ * @tparam S     The sizes and parts (LQShape): states, inputs, integrators, outputs, held outputs,
  *               input delay states, the filter's disturbance states (Est's), measured disturbances,
  *               move limits, the operating point's outputs, and a Handover's fade
  * @tparam Est   The estimator: a FixedGainObserver, or NoEstimator on the measured state
@@ -261,7 +261,7 @@ namespace damp {
  * @tparam Store Where the matrices live: in the object, dense (the default), or on a `constexpr`
  *               design's nonzeros, as `Law<kRes, T>` and its `::Tunable` name it
  */
-template<LqShape S, typename Est = NoEstimator, typename T = float, typename Store = detail::HeldGains>
+template<LQShape S, typename Est = NoEstimator, typename T = float, typename Store = detail::HeldGains>
 struct StateFeedback
     : private detail::StateFeedbackCore<S, Est, T, Store>,
       public detail::TickForms<StateFeedback<S, Est, T, Store>, typename detail::StateFeedbackCore<S, Est, T, Store>::TickShape> {
@@ -341,7 +341,7 @@ struct StateFeedback
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires requires(Core& core, const design::OperatingPoint<GX, GU, GY, U>& op) { core.set_operating_point(op); }
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
-        if constexpr (S.family == LqFamily::adrc) {
+        if constexpr (S.family == LQFamily::adrc) {
             static_assert(detail::loop_point_fits<GU, GY>, "An ADRC's point is the loop's input and output: .u one entry, or none for 0, and .y one.");
             return detail::point_finite(op) && Core::set_operating_point(detail::chain_point<S.nx>(op)); // the plant's whole point, .x too, as every SISO law's
         } else {
@@ -392,12 +392,12 @@ private:
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
-template<LqShape S, typename T, typename Observer>
+template<LQShape S, typename T, typename Observer>
 StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::lq_estimator_t<Observer, T>, T, detail::HeldGains>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
-StateFeedback(const Matrix<NU, NX, T>&) -> StateFeedback<LqShape{.nx = NX, .nu = NU}, NoEstimator, T>;
+StateFeedback(const Matrix<NU, NX, T>&) -> StateFeedback<LQShape{.nx = NX, .nu = NU}, NoEstimator, T>;
 
 namespace detail {
 
@@ -411,7 +411,7 @@ concept runs_filter = estimator_traits<Est>::present;
  *        installs a redesign of the same shape, each refused (false, nothing changed) when it needs
  *        a nonzero where the design has an exact 0.
  */
-template<LqShape S, typename U, typename Observer>
+template<LQShape S, typename U, typename Observer>
 struct law_family<design::StateFeedbackResult<S, U, Observer>> {
     template<typename T, typename Est, typename Store>
     using with = StateFeedback<S, Est, T, Store>; ///< StateFeedback with the filter @p Est on the store @p Store
@@ -429,7 +429,7 @@ enum class LQKind : unsigned char {
     lqi,  ///< Integrators, no filter
     lqg,  ///< A filter and no integrators, with or without a disturbance model
     lqgi, ///< A filter and integrators
-    adrc  ///< design::adrc's (LqFamily::adrc)
+    adrc  ///< design::adrc's (LQFamily::adrc)
 };
 
 /** @brief The sizes and the kind of an LQ design @p R, for the refusals of its alias (none for other types). */
@@ -437,15 +437,15 @@ template<typename R>
 struct lq_design_of {};
 
 /** @brief Those of design::state_feedback's result. */
-template<LqShape S, typename U, typename Observer>
+template<LQShape S, typename U, typename Observer>
 struct lq_design_of<design::StateFeedbackResult<S, U, Observer>> {
     using Scalar = U;                        ///< The design's scalar
     using Est = lq_estimator_t<Observer, U>; ///< The filter its law runs, NoEstimator for none
 
-    static constexpr LqShape shape = S; ///< Its sizes and parts
+    static constexpr LQShape shape = S; ///< Its sizes and parts
 
     /** @brief The alias that runs it. */
-    static constexpr LQKind kind = (S.family == LqFamily::adrc) ? LQKind::adrc
+    static constexpr LQKind kind = (S.family == LQFamily::adrc) ? LQKind::adrc
                                  : !runs_filter<Est>            ? (S.ni > 0 ? LQKind::lqi : LQKind::lqr)
                                                                 : (S.ni > 0 ? LQKind::lqgi : LQKind::lqg);
 };
@@ -512,7 +512,7 @@ concept lq_design_not_of = state_feedback_result<R> && (lq_design_of<R>::kind !=
  *        the plant's point where the law runs about one (each operand a prvalue: g++ 13 has an
  *        internal error on S passed to a function, or on an lvalue and a literal in one conditional)
  */
-template<LqShape S>
+template<LQShape S>
 inline constexpr ObserverShape lq_filter_shape = ObserverShape{
     .nx = S.nxl(),
     .nu = S.nu + S.nm,
@@ -523,7 +523,7 @@ inline constexpr ObserverShape lq_filter_shape = ObserverShape{
 };
 
 /** @brief The filter of a refused design's law of the shape of LQG or LQGI: a filter on the law's model (LQR and LQI have none). */
-template<LqShape S, typename U>
+template<LQShape S, typename U>
 using refused_lq_filter = FixedGainObserver<lq_filter_shape<S>, U>;
 
 /**
@@ -533,13 +533,13 @@ using refused_lq_filter = FixedGainObserver<lq_filter_shape<S>, U>;
  *        filter (refused_lq_filter) has none, and of the family the alias runs.
  */
 template<LQKind Kind>
-[[nodiscard]] consteval LqShape refused_lq_shape(LqShape s) {
+[[nodiscard]] consteval LQShape refused_lq_shape(LQShape s) {
     const bool   integral = Kind == LQKind::lqi || Kind == LQKind::lqgi;
     const size_t ni = (s.ni > 0) ? s.ni : 1;
     s.ni = integral ? ni : 0;
     s.nz = integral ? ni : 0;
     s.nd = 0;
-    s.family = (Kind == LQKind::adrc) ? LqFamily::adrc : LqFamily::state_feedback;
+    s.family = (Kind == LQKind::adrc) ? LQFamily::adrc : LQFamily::state_feedback;
     return s;
 }
 

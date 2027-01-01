@@ -9,16 +9,16 @@
  * @file damp/estimation/ins_eskf.hpp
  * @brief Runs a strapdown inertial navigator: the IMU integrated into a position, a velocity, and an orientation, corrected by aiding readings
  *
- * `design::ins_eskf` designs the navigator's filter from the IMU's noise, and `InsNavigator` runs it:
+ * `design::ins_eskf` designs the navigator's filter from the IMU's noise, and `INSNavigator` runs it:
  * `predict(imu, dt)` at every IMU sample, and an update for each aiding reading when it arrives. The
- * state, an `InsState`, is integrated by `mechanize_step` (`damp/estimation/ins_mechanization.hpp`), and a
+ * state, an `INSState`, is integrated by `mechanize_step` (`damp/estimation/ins_mechanization.hpp`), and a
  * 15-state error-state Kalman filter corrects it. The navigation frame is a local level frame on a flat
  * Earth, NED by default.
  *
  * @code
  * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
  *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3});
- * static constinit InsNavigator nav{kDesign.as<float>()}; // InsNavigator<float>, in NED
+ * static constinit INSNavigator nav{kDesign.as<float>()}; // INSNavigator<float>, in NED
  * // each IMU sample: nav.predict(imu, dt);
  * // each fix: nav.update_position(p); nav.update_heading(psi, R_psi);
  * @endcode
@@ -150,7 +150,7 @@ constexpr Matrix<1, 3, T> dheading_dforward(const Vec3<T>& f, NavFrame frame) {
 namespace design {
 
 /**
- * @struct InsNoise
+ * @struct INSNoise
  * @brief Gives an inertial navigator the noise of its IMU and of a position reading, and its initial
  *        uncertainty.
  *
@@ -176,7 +176,7 @@ namespace design {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct InsNoise {
+struct INSNoise {
     /**
      * @brief Gives the gyroscope's white noise, the datasheet's one-sided amplitude density
      *        [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s.
@@ -208,9 +208,9 @@ struct InsNoise {
  * error-state Kalman filter with 15 states. For an orientation alone, see `design::eskf_imu` and
  * `design::eskf_marg`.
  *
- * The result runs on InsNavigator, whose `predict(imu, dt)` takes its own dt. The noise is integrated over
+ * The result runs on INSNavigator, whose `predict(imu, dt)` takes its own dt. The noise is integrated over
  * it, so the design takes no sample time. The covariance of the position reading is the default of
- * `InsNavigator::update_position`. The other readings bring their own.
+ * `INSNavigator::update_position`. The other readings bring their own.
  *
  * The navigator is in NED unless its constructor is given `NavFrame::ENU`, as here. A GNSS receiver gives
  * latitude, longitude, and height: `enu_from_geodetic` (or `ned_from_geodetic` in NED) turns each fix into
@@ -220,14 +220,14 @@ struct InsNoise {
  * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
  *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
  *                                            .position_std = 0.5}); // [m], a GNSS fix's
- * static constinit InsNavigator nav{kDesign.as<float>(), NavFrame::ENU}; // a failed design does not compile
+ * static constinit INSNavigator nav{kDesign.as<float>(), NavFrame::ENU}; // a failed design does not compile
  * // each IMU sample: nav.predict(imu, dt);
  * // each GNSS fix: nav.update_position(enu_from_geodetic(fix, origin).as<float>());
  * @endcode
  *
- * @param noise The noise of the IMU and of the position reading and the initial uncertainty, an InsNoise.
+ * @param noise The noise of the IMU and of the position reading and the initial uncertainty, an INSNoise.
  * @return The design, an @ref ESKFResult with 15 error states and 3 readings. Its `R` is the covariance of
- *         a position reading, which `InsNavigator::update_position` takes when it is given none.
+ *         a position reading, which `INSNavigator::update_position` takes when it is given none.
  *
  * @par Errors
  * - `bad_weights`: a field is negative or not finite, or `position_std` is 0.
@@ -250,7 +250,7 @@ struct InsNoise {
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 template<typename T = double>
-constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<T>& noise) {
+constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const INSNoise<T>& noise) {
     using Result = ESKFResult<kInsErrorDim, kInsMeasDim, T>;
     const bool finite = damp::finite_non_negative(noise.gyro_density) && damp::finite_non_negative(noise.accel_density)
                      && damp::finite_non_negative(noise.gyro_bias_walk) && damp::finite_non_negative(noise.accel_bias_walk)
@@ -346,7 +346,7 @@ template<typename T = double>
  */
 template<typename T = double>
 [[nodiscard]] constexpr PatternMatrix<kInsResetPattern, T>
-ins_inject(InsState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
+ins_inject(INSState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
     const Vec3<T> dth{dx[0], dx[1], dx[2]};
     const Vec3<T> dv{dx[3], dx[4], dx[5]};
     const Vec3<T> dp{dx[6], dx[7], dx[8]};
@@ -367,7 +367,7 @@ ins_inject(InsState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
 
 /** @brief Whether an INS can predict on an IMU sample over @p dt: every entry finite and dt not negative. One that is not would stay in the state and the covariance. */
 template<typename T>
-[[nodiscard]] constexpr bool imu_sample_usable(const ImuSample<T>& imu, T dt) {
+[[nodiscard]] constexpr bool imu_sample_usable(const IMUSample<T>& imu, T dt) {
     return entries_finite(imu.gyro) && entries_finite(imu.accel) && period_usable(dt);
 }
 
@@ -376,7 +376,7 @@ template<typename T>
 /**
  * @brief Integrates one IMU sample into a state and propagates its error's covariance, for a filter you hold yourself.
  *
- * It is `InsNavigator::predict` on an `ErrorStateKalmanFilter` and an `InsState` of your own. An IMU
+ * It is `INSNavigator::predict` on an `ErrorStateKalmanFilter` and an `INSState` of your own. An IMU
  * sample or a `dt` that is not finite, or a negative `dt`, changes neither.
  *
  * @param eskf  The 15-state error filter, with its process-noise density, such as one built from `design::ins_eskf`.
@@ -389,8 +389,8 @@ template<typename T>
 template<typename T = double>
 constexpr void ins_predict(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x,
-    const ImuSample<T>&                      imu,
+    INSState<T>&                             x,
+    const IMUSample<T>&                      imu,
     T                                        dt,
     NavFrame                                 frame,
     T                                        g = kStandardGravity<T>
@@ -417,7 +417,7 @@ constexpr void ins_predict(
  */
 template<typename T = double>
 constexpr Vec3<T> ins_aid_position(
-    const InsState<T>& x,
+    const INSState<T>& x,
     const Vec3<T>&     lever_body = Vec3<T>{}
 ) {
     return x.p + x.q.rotate(lever_body);
@@ -431,7 +431,7 @@ namespace detail {
 template<typename T = double>
 constexpr void ins_apply_correction(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x
+    INSState<T>&                             x
 ) {
     const auto G = ins_inject(x, eskf.error_state());
     eskf.reset_error_state(G);
@@ -446,9 +446,9 @@ constexpr void ins_apply_correction(
  */
 template<const auto& Pattern, size_t NY, typename T, typename Gate, typename Form>
 constexpr ColVec<kInsMeasDim, T> ins_correct(
-    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, InsState<T>& x, const Matrix<NY, NY, T>& R, const Gate& gate, const Form& form
+    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, INSState<T>& x, const Matrix<NY, NY, T>& R, const Gate& gate, const Form& form
 ) {
-    return correct_estimate(x, [&eskf, &R, &gate, &form](InsState<T>& xhat) {
+    return correct_estimate(x, [&eskf, &R, &gate, &form](INSState<T>& xhat) {
         PatternMatrix<Pattern, T> H{};
         const ColVec<NY, T>       nu = form(xhat, H);
         if (update_behind_gate(eskf, nu, H, R, gate) == UpdateStatus::ok) {
@@ -465,9 +465,9 @@ constexpr ColVec<kInsMeasDim, T> ins_correct(
 /** @brief The position reading of ins_update_position, behind @p gate. */
 template<typename T, typename Gate>
 constexpr ColVec<kInsMeasDim, T> ins_correct_position(
-    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, InsState<T>& x, const Vec3<T>& p_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos, const Vec3<T>& lever_body, const Gate& gate
+    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, INSState<T>& x, const Vec3<T>& p_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos, const Vec3<T>& lever_body, const Gate& gate
 ) {
-    return ins_correct<kInsPositionPattern>(eskf, x, R_pos, gate, [p_meas, lever_body](const InsState<T>& xhat, PatternMatrix<kInsPositionPattern, T>& H) {
+    return ins_correct<kInsPositionPattern>(eskf, x, R_pos, gate, [p_meas, lever_body](const INSState<T>& xhat, PatternMatrix<kInsPositionPattern, T>& H) {
         // H_p = I on δp; H_θ = −R[ℓ]× for right-multiplicative attitude error
         const Mat3<T> R = xhat.q.to_dcm().matrix();
         mat::set_block<0, ins_err::dtheta>(H, Mat3<T>((R * skew_sym(lever_body)) * (-T{1})));
@@ -479,9 +479,9 @@ constexpr ColVec<kInsMeasDim, T> ins_correct_position(
 /** @brief The velocity reading of ins_update_velocity, behind @p gate. */
 template<typename T, typename Gate>
 constexpr ColVec<kInsMeasDim, T> ins_correct_velocity(
-    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, InsState<T>& x, const Vec3<T>& v_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel, const Gate& gate
+    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, INSState<T>& x, const Vec3<T>& v_meas, const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel, const Gate& gate
 ) {
-    return ins_correct<kInsVelocityPattern>(eskf, x, R_vel, gate, [v_meas](const InsState<T>& xhat, const PatternMatrix<kInsVelocityPattern, T>& /*H*/) {
+    return ins_correct<kInsVelocityPattern>(eskf, x, R_vel, gate, [v_meas](const INSState<T>& xhat, const PatternMatrix<kInsVelocityPattern, T>& /*H*/) {
         return ColVec<kInsMeasDim, T>{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
     });
 }
@@ -489,13 +489,13 @@ constexpr ColVec<kInsMeasDim, T> ins_correct_velocity(
 /** @brief The heading reading of ins_update_heading, behind @p gate: one that is not finite is refused before it is wrapped. */
 template<typename T, typename Gate>
 constexpr ColVec<kInsMeasDim, T> ins_correct_heading(
-    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, InsState<T>& x, T psi_meas, const Matrix<1, 1, T>& R_psi, NavFrame frame, const Vec3<T>& body_axis, const Gate& gate
+    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, INSState<T>& x, T psi_meas, const Matrix<1, 1, T>& R_psi, NavFrame frame, const Vec3<T>& body_axis, const Gate& gate
 ) {
     if (!damp::isfinite(psi_meas)) {
         refuse_update(eskf);
         return {};
     }
-    return ins_correct<kInsHeadingPattern>(eskf, x, R_psi, gate, [psi_meas, frame, body_axis](const InsState<T>& xhat, PatternMatrix<kInsHeadingPattern, T>& H) {
+    return ins_correct<kInsHeadingPattern>(eskf, x, R_psi, gate, [psi_meas, frame, body_axis](const INSState<T>& xhat, PatternMatrix<kInsHeadingPattern, T>& H) {
         const Vec3<T> f = xhat.q.rotate(body_axis);
         // ∂f/∂δθ = −R [e]×  (right mult); H_θ = (∂ψ/∂f)(∂f/∂δθ)
         const Mat3<T> R = xhat.q.to_dcm().matrix();
@@ -508,13 +508,13 @@ constexpr ColVec<kInsMeasDim, T> ins_correct_heading(
 /** @brief The orientation reading of ins_update_orientation, behind @p gate: one that is not finite, or of zeros, is refused. */
 template<typename T, typename Gate>
 constexpr ColVec<kInsMeasDim, T> ins_correct_orientation(
-    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, InsState<T>& x, const Quaternion<T>& q_meas, const Matrix<3, 3, T>& R_att, const Gate& gate
+    ErrorStateKalmanFilter<kInsErrorDim, T>& eskf, INSState<T>& x, const Quaternion<T>& q_meas, const Matrix<3, 3, T>& R_att, const Gate& gate
 ) {
     if (!damp::finite_positive(q_meas.norm_squared())) { // a NaN or an Inf entry carries into the sum
         refuse_update(eskf);
         return {};
     }
-    return ins_correct<kInsOrientationPattern>(eskf, x, R_att, gate, [q_meas](const InsState<T>& xhat, const PatternMatrix<kInsOrientationPattern, T>& /*H*/) {
+    return ins_correct<kInsOrientationPattern>(eskf, x, R_att, gate, [q_meas](const INSState<T>& xhat, const PatternMatrix<kInsOrientationPattern, T>& /*H*/) {
         const Vec3<T> dth = (xhat.q.conjugate() * q_meas).normalized().log();
         return ColVec<3, T>{dth[0], dth[1], dth[2]};
     });
@@ -537,7 +537,7 @@ template<typename T = double>
 /**
  * @brief Corrects a state with a position reading, y = p + R·ℓ with the lever arm ℓ, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_position`. It returns nothing: the filter's `last_status()` says whether the
+ * It is `INSNavigator::update_position`. It returns nothing: the filter's `last_status()` says whether the
  * reading was taken, and the state is corrected only when it was.
  *
  * @param eskf       The 15-state error filter.
@@ -549,7 +549,7 @@ template<typename T = double>
 template<typename T = double>
 constexpr void ins_update_position(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const Vec3<T>&                             lever_body = Vec3<T>{}
@@ -560,7 +560,7 @@ constexpr void ins_update_position(
 /**
  * @brief Corrects a state with a position reading unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_position` with a gate. A reading the gate rejects changes nothing, and the
+ * It is `INSNavigator::update_position` with a gate. A reading the gate rejects changes nothing, and the
  * filter's `last_status()` is `rejected`.
  *
  * @param eskf       The 15-state error filter.
@@ -573,7 +573,7 @@ constexpr void ins_update_position(
 template<typename T = double>
 constexpr void ins_update_position(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const design::InnovationGate<T>&           gate,
@@ -585,7 +585,7 @@ constexpr void ins_update_position(
 /**
  * @brief Corrects a state with a velocity reading at the IMU, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_velocity`. A lever arm is not modeled: take its velocity, the angular rate
+ * It is `INSNavigator::update_velocity`. A lever arm is not modeled: take its velocity, the angular rate
  * times the arm, off the reading first.
  *
  * @param eskf   The 15-state error filter.
@@ -596,7 +596,7 @@ constexpr void ins_update_position(
 template<typename T = double>
 constexpr void ins_update_velocity(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             v_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
 ) {
@@ -606,7 +606,7 @@ constexpr void ins_update_velocity(
 /**
  * @brief Corrects a state with a velocity reading unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_velocity` with a gate.
+ * It is `INSNavigator::update_velocity` with a gate.
  *
  * @param eskf   The 15-state error filter.
  * @param x      The state, corrected when the reading is taken.
@@ -617,7 +617,7 @@ constexpr void ins_update_velocity(
 template<typename T = double>
 constexpr void ins_update_velocity(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             v_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel,
     const design::InnovationGate<T>&           gate
@@ -628,7 +628,7 @@ constexpr void ins_update_velocity(
 /**
  * @brief Corrects a state with a velocity of zero while the IMU is known to be at rest (ZUPT), for a filter you hold yourself.
  *
- * It is `InsNavigator::update_zupt`.
+ * It is `INSNavigator::update_zupt`.
  *
  * @param eskf   The 15-state error filter.
  * @param x      The state, corrected when the reading is taken.
@@ -637,7 +637,7 @@ constexpr void ins_update_velocity(
 template<typename T = double>
 constexpr void ins_update_zupt(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt
 ) {
     ins_update_velocity(eskf, x, Vec3<T>{T{0}, T{0}, T{0}}, R_zupt);
@@ -646,7 +646,7 @@ constexpr void ins_update_zupt(
 /**
  * @brief Corrects a state with a velocity of zero unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_zupt` with a gate, which rejects a stop declared while the body still moves.
+ * It is `INSNavigator::update_zupt` with a gate, which rejects a stop declared while the body still moves.
  *
  * @param eskf   The 15-state error filter.
  * @param x      The state, corrected when the reading is taken.
@@ -656,7 +656,7 @@ constexpr void ins_update_zupt(
 template<typename T = double>
 constexpr void ins_update_zupt(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt,
     const design::InnovationGate<T>&           gate
 ) {
@@ -666,7 +666,7 @@ constexpr void ins_update_zupt(
 /**
  * @brief Corrects a state with a heading reading, such as a dual-antenna baseline's or a compass's, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_heading`. The innovation, the reading less the heading of `body_axis` in
+ * It is `INSNavigator::update_heading`. The innovation, the reading less the heading of `body_axis` in
  * the state, is wrapped to half a turn either way. A heading that is not finite is refused, as every
  * reading is (`last_status()`).
  *
@@ -680,7 +680,7 @@ constexpr void ins_update_zupt(
 template<typename T = double>
 constexpr void ins_update_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x,
+    INSState<T>&                             x,
     T                                        psi_meas,
     const Matrix<1, 1, T>&                   R_psi,
     NavFrame                                 frame,
@@ -692,7 +692,7 @@ constexpr void ins_update_heading(
 /**
  * @brief Corrects a state with a heading reading unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_heading` with a gate.
+ * It is `INSNavigator::update_heading` with a gate.
  *
  * @param eskf      The 15-state error filter.
  * @param x         The state, corrected when the reading is taken.
@@ -705,7 +705,7 @@ constexpr void ins_update_heading(
 template<typename T = double>
 constexpr void ins_update_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x,
+    INSState<T>&                             x,
     T                                        psi_meas,
     const Matrix<1, 1, T>&                   R_psi,
     const design::InnovationGate<T>&         gate,
@@ -718,7 +718,7 @@ constexpr void ins_update_heading(
 /**
  * @brief Corrects a state with an orientation reading, such as a motion-capture system's, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_orientation`. The innovation is the rotation from the state's orientation to
+ * It is `INSNavigator::update_orientation`. The innovation is the rotation from the state's orientation to
  * the reading, in the body frame, @f$\delta\theta = \log(q^{-1} \otimes q_{\mathrm{meas}})@f$. A reading
  * that is not finite, or a quaternion of zeros, which is no orientation, is refused (`last_status()`).
  *
@@ -730,7 +730,7 @@ constexpr void ins_update_heading(
 template<typename T = double>
 constexpr void ins_update_orientation(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x,
+    INSState<T>&                             x,
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att
 ) {
@@ -740,7 +740,7 @@ constexpr void ins_update_orientation(
 /**
  * @brief Corrects a state with an orientation reading unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_orientation` with a gate.
+ * It is `INSNavigator::update_orientation` with a gate.
  *
  * @param eskf   The 15-state error filter.
  * @param x      The state, corrected when the reading is taken.
@@ -751,7 +751,7 @@ constexpr void ins_update_orientation(
 template<typename T = double>
 constexpr void ins_update_orientation(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
-    InsState<T>&                             x,
+    INSState<T>&                             x,
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att,
     const design::InnovationGate<T>&         gate
@@ -762,7 +762,7 @@ constexpr void ins_update_orientation(
 /**
  * @brief Corrects a state with a position, then an orientation, such as a camera's pose, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_pose`. The lever arm applies to the position. A refused position stops the
+ * It is `INSNavigator::update_pose`. The lever arm applies to the position. A refused position stops the
  * update, and the orientation is not used.
  *
  * @param eskf       The 15-state error filter.
@@ -776,7 +776,7 @@ constexpr void ins_update_orientation(
 template<typename T = double>
 constexpr void ins_update_pose(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Quaternion<T>&                       q_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -792,7 +792,7 @@ constexpr void ins_update_pose(
 /**
  * @brief Corrects a state with a position, then an orientation, each unless its NIS passes the gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_pose` with a gate. A position that is refused or rejected stops the update, and
+ * It is `INSNavigator::update_pose` with a gate. A position that is refused or rejected stops the update, and
  * the orientation is not used.
  *
  * @param eskf       The 15-state error filter.
@@ -807,7 +807,7 @@ constexpr void ins_update_pose(
 template<typename T = double>
 constexpr void ins_update_pose(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Quaternion<T>&                       q_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -824,7 +824,7 @@ constexpr void ins_update_pose(
 /**
  * @brief Corrects a state with a position, then a heading, such as a dual-antenna GNSS receiver's, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_pose_heading`. A refused position stops the update, and the heading is not
+ * It is `INSNavigator::update_pose_heading`. A refused position stops the update, and the heading is not
  * used.
  *
  * @param eskf       The 15-state error filter.
@@ -840,7 +840,7 @@ constexpr void ins_update_pose(
 template<typename T = double>
 constexpr void ins_update_pose_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     T                                          psi_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -858,7 +858,7 @@ constexpr void ins_update_pose_heading(
 /**
  * @brief Corrects a state with a position, then a heading, each unless its NIS passes its gate's threshold, for a filter you hold yourself.
  *
- * It is `InsNavigator::update_pose_heading` with a gate for each reading, as they differ in size. A position
+ * It is `INSNavigator::update_pose_heading` with a gate for each reading, as they differ in size. A position
  * that is refused or rejected stops the update, and the heading is not used.
  *
  * @param eskf       The 15-state error filter.
@@ -876,7 +876,7 @@ constexpr void ins_update_pose_heading(
 template<typename T = double>
 constexpr void ins_update_pose_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
-    InsState<T>&                               x,
+    INSState<T>&                               x,
     const Vec3<T>&                             p_meas,
     T                                          psi_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -894,7 +894,7 @@ constexpr void ins_update_pose_heading(
 }
 
 // =============================================================================
-// InsNavigator (Design → Deploy runtime)
+// INSNavigator (Design → Deploy runtime)
 // =============================================================================
 
 /**
@@ -908,20 +908,20 @@ constexpr void ins_update_pose_heading(
  * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
  *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
  *                                            .position_std = 0.5});
- * static constinit InsNavigator nav{kDesign.as<float>()}; // in NED, the default
+ * static constinit INSNavigator nav{kDesign.as<float>()}; // in NED, the default
  * // each IMU sample:
  * nav.predict({.gyro = gyro, .accel = accel}, dt);
  * // each GNSS fix, in meters about an origin, the antenna at lever_arm from the IMU:
  * nav.update_position(ned_from_geodetic(fix, origin).as<float>(), lever_arm);
  * if (nav.last_status() != UpdateStatus::ok) { } // the reading was not taken
  *
- * const InsState<float>& x = nav.state(); // x.p, x.v, x.q, x.b_g, x.b_a
+ * const INSState<float>& x = nav.state(); // x.p, x.v, x.q, x.b_g, x.b_a
  * const float            psi = nav.heading(); // [rad], from north toward east
  * @endcode
  *
- * The IMU sample (an ImuSample) is in the body frame: `gyro` in rad/s and `accel`, the specific force, in
+ * The IMU sample (an IMUSample) is in the body frame: `gyro` in rad/s and `accel`, the specific force, in
  * m/s². At rest and level the accelerometer reads (0, 0, +g) with the body's axes along ENU, and (0, 0, −g)
- * with them along NED. The state (an InsState) holds the position `p` [m] and the velocity `v` [m/s] in the
+ * with them along NED. The state (an INSState) holds the position `p` [m] and the velocity `v` [m/s] in the
  * navigation frame, the orientation `q`, body to navigation, and the biases `b_g` [rad/s] and `b_a` [m/s²]
  * in the body frame.
  *
@@ -941,10 +941,10 @@ constexpr void ins_update_pose_heading(
  * after a run of rejections restart it with `reset(x0, P0)`.
  *
  * A reading is applied to the state as it is now. For one that arrives late, such as a GNSS fix 50 to 200 ms
- * after its epoch, run the navigator in a `DelayedInsNavigator`.
+ * after its epoch, run the navigator in a `DelayedINSNavigator`.
  *
  * The functions under Related functions, `ins_predict` and the `ins_update_*`, are the same steps on an
- * `ErrorStateKalmanFilter<15, T>` and an `InsState` you hold yourself, to add a reading the navigator does
+ * `ErrorStateKalmanFilter<15, T>` and an `INSState` you hold yourself, to add a reading the navigator does
  * not take.
  *
  * `valid()` is false for a navigator built from a failed design, or from a noise density, an initial
@@ -980,15 +980,15 @@ constexpr void ins_update_pose_heading(
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 template<typename T = float>
-class InsNavigator {
+class INSNavigator {
     template<typename>
-    friend class InsNavigator;
+    friend class INSNavigator;
 
     // ---- members ------------------------------------------------------------------------
 
     ErrorStateKalmanFilter<kInsErrorDim, T> eskf_{};                        ///< The error state and its covariance
     Matrix<kInsMeasDim, kInsMeasDim, T>     R_pos_{};                       ///< Default position measurement noise (the design's R)
-    InsState<T>                             x_{};                           ///< The nominal state: orientation, velocity, position, and the two biases
+    INSState<T>                             x_{};                           ///< The nominal state: orientation, velocity, position, and the two biases
     ColVec<kInsMeasDim, T>                  innovation_{};                  ///< The innovation of the last aiding reading taken or rejected, 0 past its size
     NavFrame                                frame_{NavFrame::NED};          ///< The navigation frame, NED or ENU
     T                                       g_{kStandardGravity<T>};        ///< The magnitude of gravity [m/s²]
@@ -999,7 +999,7 @@ public:
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a navigator with no design, which is not `valid()` until it is assigned one. */
-    constexpr InsNavigator() = default;
+    constexpr INSNavigator() = default;
 
     /**
      * @brief Constructs the navigator from its design, in any scalar, at the origin, at rest, and at the identity.
@@ -1012,7 +1012,7 @@ public:
      * @param g      Magnitude of gravity [m/s²] (default: 9.80665).
      */
     template<typename U>
-    constexpr InsNavigator( // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr INSNavigator( // NOLINT(google-explicit-constructor): assign-from-design
         const design::ESKFResult<kInsErrorDim, kInsMeasDim, U>& result, NavFrame frame = NavFrame::NED, T g = kStandardGravity<T>
     )
         : eskf_(result),
@@ -1026,7 +1026,7 @@ public:
     /**
      * @brief Constructs the navigator from the covariances themselves, without a design.
      *
-     * `InsNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}}`. The start is
+     * `INSNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}}`. The start is
      * required, as no covariance of a position suits every navigator.
      *
      * A matrix that is not positive semidefinite and finite does not compile when constant-evaluated. At run
@@ -1037,7 +1037,7 @@ public:
      * @param frame Navigation frame, which sets the direction of gravity and the heading (default: NED).
      * @param g     Magnitude of gravity [m/s²] (default: 9.80665).
      */
-    constexpr InsNavigator(
+    constexpr INSNavigator(
         const design::KalmanNoise<kInsErrorDim, kInsMeasDim, T>& noise,
         const design::InitialCovariance<kInsErrorDim, T>&        start,
         NavFrame                                                 frame = NavFrame::NED,
@@ -1053,7 +1053,7 @@ public:
 
     /** @brief Constructs the same navigator in another scalar, with its state, covariance, last status, and innovation. */
     template<typename U>
-    constexpr explicit InsNavigator(const InsNavigator<U>& other)
+    constexpr explicit INSNavigator(const INSNavigator<U>& other)
         : eskf_(other.filter()),
           R_pos_(damp::as<T>(other.R_pos_)),
           x_{},
@@ -1071,8 +1071,8 @@ public:
 
     /** @brief Converts the navigator to scalar type U, with its state. */
     template<typename U>
-    [[nodiscard]] constexpr InsNavigator<U> as() const {
-        return InsNavigator<U>(*this);
+    [[nodiscard]] constexpr INSNavigator<U> as() const {
+        return INSNavigator<U>(*this);
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -1087,7 +1087,7 @@ public:
      * @param imu The sample in the body frame: the angular rate [rad/s] and the specific force [m/s²], as read.
      * @param dt  Time since the previous sample [s].
      */
-    constexpr void predict(const ImuSample<T>& imu, T dt) {
+    constexpr void predict(const IMUSample<T>& imu, T dt) {
         if (!valid() || !detail::imu_sample_usable(imu, dt)) {
             last_status_ = UpdateStatus::refused;
             return;
@@ -1340,9 +1340,9 @@ public:
     // ---- state and frame ----------------------------------------------------------------
 
     /** @brief Returns the state: orientation, velocity, position, and the two biases. */
-    [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }
+    [[nodiscard]] constexpr const INSState<T>& state() const { return x_; }
     /** @brief Returns the state, writable in place. The covariance does not follow a change. */
-    [[nodiscard]] constexpr InsState<T>& state() { return x_; }
+    [[nodiscard]] constexpr INSState<T>& state() { return x_; }
     /** @brief Returns the error-state filter, an `ErrorStateKalmanFilter<15, T>`, whose `covariance()` is that of the orientation's, velocity's, position's, and two biases' errors. */
     [[nodiscard]] constexpr const auto& filter() const { return eskf_; }
     /** @brief Returns the error-state filter, writable in place: its `set_process_noise(Q)` replaces the process noise. */
@@ -1368,7 +1368,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for an entry that is not finite and for an
      *         orientation of norm 0.
      */
-    [[nodiscard]] constexpr bool set_state(const InsState<T>& x) {
+    [[nodiscard]] constexpr bool set_state(const INSState<T>& x) {
         if (!usable(x)) {
             return false;
         }
@@ -1388,7 +1388,7 @@ public:
      * @return True when the navigator restarted. False, with nothing changed, for an x0 that `set_state` refuses,
      *         and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    [[nodiscard]] constexpr bool reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
+    [[nodiscard]] constexpr bool reset(const INSState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
         if (!usable(x0) || !eskf_.reset(ColVec<kInsErrorDim, T>{}, P0)) {
             return false;
         }
@@ -1425,7 +1425,7 @@ private:
     // ---- state helpers ------------------------------------------------------------------
 
     /** @brief Whether @p x is a state to run from: every entry finite, and an orientation with a norm. */
-    [[nodiscard]] static constexpr bool usable(const InsState<T>& x) {
+    [[nodiscard]] static constexpr bool usable(const INSState<T>& x) {
         return damp::finite_positive(x.q.norm_squared()) && detail::entries_finite(x.v) && detail::entries_finite(x.p) && detail::entries_finite(x.b_g)
             && detail::entries_finite(x.b_a);
     }
@@ -1449,10 +1449,10 @@ private:
 
 /** @brief Deduce the navigator from its design, keeping the result's scalar. */
 template<typename T>
-InsNavigator(const design::ESKFResult<kInsErrorDim, kInsMeasDim, T>&, NavFrame = NavFrame::NED) -> InsNavigator<T>;
+INSNavigator(const design::ESKFResult<kInsErrorDim, kInsMeasDim, T>&, NavFrame = NavFrame::NED) -> INSNavigator<T>;
 
 /** @brief Deduce the navigator from its design and a gravity magnitude, keeping the result's scalar. */
 template<typename T, typename G>
-InsNavigator(const design::ESKFResult<kInsErrorDim, kInsMeasDim, T>&, NavFrame, G) -> InsNavigator<T>;
+INSNavigator(const design::ESKFResult<kInsErrorDim, kInsMeasDim, T>&, NavFrame, G) -> INSNavigator<T>;
 
 } // namespace damp

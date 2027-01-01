@@ -8,13 +8,13 @@
 /**
  * @file mpc_shape.hpp
  * @brief Gives the sizes of an MPC in its C++ type, for the rare place where you write the type out yourself:
- *        `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>`.
+ *        `MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>`.
  *
  * Most code never needs this. A design call works the sizes out from the plant, the horizons, and the
  * options, and `Law<kRes, T>` and `MPC law{res}` take them from its result. Where you write the type out,
  * name each size that is not 0:
  * @code
- * MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 15, .nc = 5, .nz = 1}, float> law{}; // assigned a design at start-up
+ * MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 15, .nc = 5, .nz = 1}, float> law{}; // assigned a design at start-up
  * @endcode
  * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
  * with no size written out.
@@ -22,7 +22,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/holds.hpp" // IWYU pragma: export (MpcShape{…, .parts = Holds::point})
+#include "damp/holds.hpp" // IWYU pragma: export (MPCShape{…, .parts = Holds::point})
 
 namespace damp {
 
@@ -31,7 +31,7 @@ namespace damp {
  *        optional features.
  *
  * Each field is named where it is written, and a field left out is the design's without the option
- * that sets it: `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nyc = 1}, float>`
+ * that sets it: `MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nyc = 1}, float>`
  * is an MPC on two states over 10 steps and 4 moves that holds its output at y_ref and bounds it,
  * on the measured state.
  *
@@ -39,7 +39,7 @@ namespace damp {
  * inputs a MeasuredDisturbance measures, and `ndm()` the two together, the channels [d̂; d] of the QP
  * and the target.
  */
-struct MpcShape {
+struct MPCShape {
     size_t nx{};               ///< Plant states
     size_t nu{};               ///< Inputs
     size_t ny{};               ///< Outputs the QP predicts and weights: every row of the plant's C
@@ -71,7 +71,7 @@ struct MpcShape {
     [[nodiscard]] constexpr bool about_point() const { return detail::has(parts, Holds::point); }
 
     /** @brief Whether two shapes are the same. */
-    [[nodiscard]] constexpr bool operator==(const MpcShape&) const = default;
+    [[nodiscard]] constexpr bool operator==(const MPCShape&) const = default;
 };
 
 } // namespace damp

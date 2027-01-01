@@ -49,8 +49,8 @@ void check(bool cond, const char* what) {
 }
 
 /** @brief The largest |G| of a table, and where */
-[[nodiscard]] FrfPoint<float> highest(const damp::array<FrfPoint<float>, kPoints>& table) {
-    FrfPoint<float> top{};
+[[nodiscard]] FRFPoint<float> highest(const damp::array<FRFPoint<float>, kPoints>& table) {
+    FRFPoint<float> top{};
     for (const auto& p : table) {
         top = (p.valid && p.magnitude > top.magnitude) ? p : top;
     }

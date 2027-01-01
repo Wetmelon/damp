@@ -834,7 +834,7 @@ SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> s
  * @param t_span       {t0, tf}
  * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint
  */
-template<SisoModel Sys, typename Controller, typename Solver, typename... Opts>
+template<SISOModel Sys, typename Controller, typename Solver, typename... Opts>
 SimulationResult<Sys::states, 1, 1, typename Sys::scalar> simulate_lti_siso(
     const Sys&                                                    sys,
     Controller&                                                   controller,

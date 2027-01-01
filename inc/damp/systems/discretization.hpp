@@ -344,7 +344,7 @@ constexpr DiscretizationResult<Sys> discretize_tustin_impl(
     const T      ts_half = ts_eff / T{2};
     const Matrix I = Matrix<NX, NX, T>::identity();
     const Matrix L = I - sys.A * ts_half;
-    const auto   L_lu = mat::lu_decomposition(L); // once, for A_d, B_d, and G_d
+    const auto   L_lu = mat::lu(L); // once, for A_d, B_d, and G_d
     if (!L_lu) {
         return refused<Result>(design::DesignStatus::singular);
     }
@@ -627,7 +627,7 @@ constexpr DiscretizationResult<Sys> undiscretize_tustin_impl(const Sys& sys, typ
     const T      h = *period / T{2};
     const Matrix I = Matrix<NX, NX, T>::identity();
     const Matrix P = I + sys.A;
-    const auto   P_lu = mat::lu_decomposition(P);
+    const auto   P_lu = mat::lu(P);
     if (!P_lu) {
         return refused<Result>(design::DesignStatus::singular);
     }

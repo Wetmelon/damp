@@ -345,7 +345,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
         if (!H) {
             return peak;
         }
-        const auto eig = mat::compute_eigenvalues(*H);
+        const auto eig = mat::eigenvalues(*H);
         if (!eig.success) {
             return peak;
         }
@@ -491,7 +491,7 @@ constexpr HinfNormResult<typename Sys::scalar> norm_hinf(
         return out;
     } else {
         const bool discrete = sys.is_discrete();
-        const auto eig = mat::compute_eigenvalues(sys.A);
+        const auto eig = mat::eigenvalues(sys.A);
         if (!eig.success) {
             return out;
         }

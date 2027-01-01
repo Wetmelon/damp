@@ -209,7 +209,7 @@ template<size_t NX, size_t NU, typename T>
         return damp::nullopt; // the last digit of B·K alone moves the loop by that much
     }
     const auto certified = [&](const Matrix<NX, NX, T>& loop, T center) -> damp::optional<Placed> { // loop = A − B·K − center·I, in some basis
-        const auto ev = mat::compute_eigenvalues(loop);
+        const auto ev = mat::eigenvalues(loop);
         if (!ev.success) {
             return damp::nullopt;
         }
@@ -421,7 +421,7 @@ template<typename E, size_t NX, size_t NU, typename T>
     Eigenspace<NX, NU, E>   out{.lambda = lambda, .multiplicity = multiplicity};
     const Matrix<NX, NU, E> Nx = mat::block<NX, NU>(qr.Q, 0, NX);
     const Matrix<NU, NU, E> Nu = mat::block<NU, NU>(qr.Q, NX, NX);
-    const auto              thin = mat::qr_decompose(Nx);
+    const auto              thin = mat::qr(Nx);
     const auto              Ut = mat::solve(Matrix<NU, NU, E>(thin.R.transpose()), Matrix<NU, NU, E>(Nu.transpose())); // U·R = N_u
     if (!Ut) {
         return damp::nullopt;
@@ -1929,7 +1929,7 @@ constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const
         return set_status(out, DesignStatus::invalid_parameter);
     }
     const Matrix<NX, NX, T> Acl = A - (B * K);
-    const auto              eigen = mat::compute_eigenvalues(Acl);
+    const auto              eigen = mat::eigenvalues(Acl);
     if (!eigen.success) {
         return set_status(out, DesignStatus::not_converged); // poles not known: not certified
     }

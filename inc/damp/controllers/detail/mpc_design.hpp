@@ -101,7 +101,7 @@ template<size_t NU, typename T, typename U, size_t SU, size_t NY, size_t SDU>
     return {.cost = stage_cost_of<NU, NY, T>(MPCCost{.Qy = Qy, .Rdu = Rdu, .Ru = Ru}), .valid = valid};
 }
 
-/** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DareCost), InvariantSet or TerminalCost, an InvariantSet's target margin and a TerminalCost's weight. */
+/** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DARECost), InvariantSet or TerminalCost, an InvariantSet's target margin and a TerminalCost's weight. */
 template<size_t NY, typename T>
 struct MPCTerminalChoice {
     MPCTerminal       kind{MPCTerminal::dare_cost};     ///< The terminal option given (none: the DARE cost)
@@ -162,7 +162,7 @@ template<size_t NP, size_t NH>
 }
 
 /**
- * @brief The points of the horizon the limits of a CoupledLimits among @p Opts hold at (MpcShape::nclp;
+ * @brief The points of the horizon the limits of a CoupledLimits among @p Opts hold at (MPCShape::nclp;
  *        0 without one): the NP + 1 samples from now to the horizon's end where it reads an output, each
  *        of the NC planned moves where it reads the inputs or the moves alone, and each of the NP periods
  *        where it reads both, since the period after a move has the input without the move
@@ -272,13 +272,13 @@ template<size_t NY, typename TQ>
 inline constexpr bool terminal_cost_fits<NY, TerminalCost<TQ>> = is_unset<TQ> || SquareWeight<TQ, NY>;
 
 /**
- * @brief The terminal ingredient among @p opts in the scalar `T`: the DARE cost (DareCost, or
+ * @brief The terminal ingredient among @p opts in the scalar `T`: the DARE cost (DARECost, or
  *        none given), an InvariantSet and its margin, or a TerminalCost and its weight on the
  *        NY outputs (@p Qy, the stage's, when it names none).
  */
 template<size_t NY, typename T, typename... Opts>
 [[nodiscard]] constexpr MPCTerminalChoice<NY, T> terminal_choice(const Matrix<NY, NY, T>& Qy, const Opts&... opts) {
-    using Terminal = option_t<kind::Terminal, DareCost, Opts...>;
+    using Terminal = option_t<kind::Terminal, DARECost, Opts...>;
     if constexpr (is_terminal_cost<Terminal> && terminal_cost_fits<NY, Terminal>) {
         return {.kind = MPCTerminal::weight, .Qy = square_matrix<NY, T>(the<kind::Terminal>(opts...).Qy, Qy)};
     } else if constexpr (is_terminal_cost<Terminal>) {
@@ -531,7 +531,7 @@ constexpr void mpc_push_box_row(
  * eigenvalue). The output rows are those of the bounded outputs (OutputLimits), in the order it
  * lists them.
  */
-template<MpcShape S, size_t NX, typename T, size_t NA, size_t NG>
+template<MPCShape S, size_t NX, typename T, size_t NA, size_t NG>
 constexpr void mpc_terminal_rows(
     const Matrix<S.ny, NX, T>&                                   C,
     const Matrix<S.nu, NX + S.nu, T>&                            K,
@@ -590,7 +590,7 @@ constexpr void mpc_terminal_rows(
     }
 }
 
-template<MpcShape S, typename T, size_t NZD, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NZD, size_t NXA, size_t NMOVES>
 constexpr void mpc_stack_terminal_rows(MPCArtifacts<S, T>& art, const Matrix<NZD, NXA, T>& Phi_z, const Matrix<NZD, NMOVES, T>& Gamma_z) {
     constexpr size_t NT_max = S.nt_max;
     using R = MpcRows<S>;
@@ -853,7 +853,7 @@ template<size_t NX, size_t NU, size_t NS, typename T>
 }
 
 /** @brief The periods mpc_output_cost keeps a gradient map of: every one with a DisturbancePreview, none without. */
-template<MpcShape S>
+template<MPCShape S>
 inline constexpr size_t preview_periods = (S.nmp > 0) ? S.np : 0;
 
 /**
@@ -872,7 +872,7 @@ inline constexpr size_t preview_periods = (S.nmp > 0) ? S.np : 0;
  *
  * @return false if a period's exponential fails (a non-finite weight)
  */
-template<MpcShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, size_t NMOVES>
 [[nodiscard]] constexpr bool mpc_output_cost(
     MPCArtifacts<S, T>&                                      art,
     const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&       pred,
@@ -1048,7 +1048,7 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
  * H_z is factored once, for K (mpc_first_move_gain); one that does not factor is refused
  * (singular).
  */
-template<MpcShape S, typename T, size_t NX>
+template<MPCShape S, typename T, size_t NX>
 constexpr DesignStatus mpc_unconstrained_loop(
     const MPCArtifacts<S, T>&       art,
     const Matrix<NX, NX, T>&        A,
@@ -1078,7 +1078,7 @@ constexpr DesignStatus mpc_unconstrained_loop(
  *        input that is not the plant's, or that its limits leave no integer or no step, holds that
  *        are not the horizon's (holds_cover_horizon), or a QP budget of no iteration
  */
-template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
+template<MPCShape S, size_t NX, typename T, size_t NW, size_t NV>
 constexpr DesignStatus mpc_data_status(
     const StateSpace<NX, S.nu, S.ny, T, NW, NV>&                 sys,
     const MPCStageCost<S.nu, S.ny, T>&                           cost,
@@ -1138,7 +1138,7 @@ constexpr DesignStatus mpc_data_status(
  *        output's (1 on an output no OutputLimits lists), each bounded state's, each coupled limit's,
  *        and the slack's from the softest row
  */
-template<MpcShape S, typename T>
+template<MPCShape S, typename T>
 constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints, const damp::array<size_t, S.nui>& integers) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
@@ -1185,7 +1185,7 @@ constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.
  * (mpc_set_scales, from the @p art), each end moved out by the rounding of its row, so rows that meet at a
  * point, and one whose two ends are equal, pass.
  */
-template<MpcShape S, MpcShape L, typename T>
+template<MPCShape S, MPCShape L, typename T>
     requires(S.ncl > 1)
 [[nodiscard]] constexpr bool coupled_rows_compatible(const MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
     constexpr size_t        NU = S.nu;
@@ -1314,7 +1314,7 @@ template<size_t NU, size_t NY, typename T>
  * included (mpc_weighed_periods), and its gradient reads u′_prev and the input target of each move. The
  * slack's weight closes H.
  */
-template<MpcShape S, typename T, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NXA, size_t NMOVES>
 constexpr void mpc_input_cost(
     MPCArtifacts<S, T>&              art,
     Matrix<NMOVES, NMOVES, T>&       Hm,
@@ -1406,7 +1406,7 @@ template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, type
  * @brief The DARE terminal cost: the cost-to-go P of the stage cost @p move_cost and its LQR
  *        K_terminal (mpc_dare_lqr), and P's term on z_N added to the QP's H and F_x
  */
-template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
 constexpr DesignStatus mpc_dare_terminal(
     MPCArtifacts<S, T>&                             art,
     const Matrix<NX, NX, T>&                        A,
@@ -1432,7 +1432,7 @@ constexpr DesignStatus mpc_dare_terminal(
  *        states over the prediction horizon with their softness on the slack, and their bounds
  *        (mpc_box_bounds)
  */
-template<MpcShape S, typename T, size_t NX, size_t NXA>
+template<MPCShape S, typename T, size_t NX, size_t NXA>
 constexpr void mpc_constraint_rows(
     MPCArtifacts<S, T>&                                          art,
     const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&           pred,
@@ -1506,7 +1506,7 @@ constexpr void mpc_constraint_rows(
  * made and no output read, is left a row of zeros, which mpc_box_bounds leaves unbounded, and so is one
  * no planned move reaches (an output alone now, or within a delay).
  */
-template<MpcShape S, typename T, size_t NX, size_t NXA>
+template<MPCShape S, typename T, size_t NX, size_t NXA>
 constexpr void mpc_coupled_rows(
     MPCArtifacts<S, T>&                                art,
     const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>& pred,
@@ -1578,7 +1578,7 @@ constexpr void mpc_coupled_rows(
  * @p by_period is a continuous plant's gradient map of each period (mpc_output_cost); a discrete plant's
  * is on its sampled outputs, F_r's.
  */
-template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
 constexpr void mpc_preview_maps(
     MPCArtifacts<S, T>&                                            art,
     const Matrix<NXA, NXA, T>&                                     Aa,
@@ -1664,7 +1664,7 @@ constexpr void mpc_preview_maps(
  * already: nothing where y_ref is held. P is zero with a TerminalCost, whose weight on the last output is
  * about its own reference.
  */
-template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+template<MPCShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
 constexpr void mpc_terminal_reference(MPCArtifacts<S, T>& art, const MpcTerminalMap<NX, S.nu, NXA, NMOVES, T>& map, const Matrix<NX + S.nu, S.ny, T>& steady_y) {
     Matrix<NX + S.nu, S.ny, T> target_z = steady_y; // per unit of the scaled reference, its input scaled as the terminal cost reads it
     for (size_t c = 0; c < S.ny; ++c) {
@@ -1679,7 +1679,7 @@ constexpr void mpc_terminal_reference(MPCArtifacts<S, T>& art, const MpcTerminal
 }
 
 /** @brief Keeps the rows of the invariant set @p inv that constrain z as the QP's terminal rows; the rest bound the target alone (a design assumption). */
-template<MpcShape S, typename T, typename Set>
+template<MPCShape S, typename T, typename Set>
 constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
@@ -1710,7 +1710,7 @@ constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
  *        w⁺ = blkdiag(A_z − B_z·K, I)·w, valid for every target q = [y_t; u_t] in the tightened
  *        boxes, the target entering each row's offset; its rows on z become the QP's terminal rows
  */
-template<MpcShape S, typename T, size_t NX>
+template<MPCShape S, typename T, size_t NX>
 constexpr DesignStatus mpc_invariant_terminal(
     MPCArtifacts<S, T>&                                          art,
     const Matrix<NX, NX, T>&                                     A,
@@ -1762,7 +1762,7 @@ inline constexpr bool mpc_horizons = NC >= 1 && NC <= NP;
  * model (steady_state_of_outputs), and @p steady_d per unit measured d, where a DisturbancePreview reads
  * it (no columns without one).
  */
-template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
+template<MPCShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
 constexpr MPCArtifacts<S, T> mpc_impl(
     const StateSpace<NX, S.nu, S.ny, T, NW, NV>&                 sys,
     const Matrix<NX, ND, T>&                                     Bd,
@@ -2002,7 +2002,7 @@ constexpr void check_mpc_options() {
         "HoldSteps gives the periods each planned move is held, one entry per move and NP together: mpc<NP, NC> takes NC of them, HoldSteps{1, 1, 2, 6} on mpc<10, 4>."
     );
     static_assert(
-        terminal_cost_fits<NY, option_t<kind::Terminal, DareCost, Opts...>>,
+        terminal_cost_fits<NY, option_t<kind::Terminal, DARECost, Opts...>>,
         "TerminalCost::Qy weighs every output of the plant on the last step, NY x NY: a Matrix, or a scalar on one output (left out: MPCCost::Qy)."
     );
 }
@@ -2200,7 +2200,7 @@ template<
     using T = Sys::scalar;
     constexpr size_t   NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
     constexpr size_t   NID = input_delay_states<Delay>;
-    constexpr MpcShape S{
+    constexpr MPCShape S{
         .nx = NX,
         .nu = NU,
         .ny = NY,
@@ -2306,7 +2306,7 @@ template<
     const auto map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
     using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, Sys, Delay, NM>>(), point, map));
-    constexpr MpcShape S{
+    constexpr MPCShape S{
         .nx = NX,
         .nu = NU,
         .ny = NY,

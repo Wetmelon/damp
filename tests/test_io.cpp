@@ -248,7 +248,7 @@ TEST_SUITE("Tier-2 IO appliances") {
         // 3x3 inner-track LUT over (|throttle|, |turn|): the calibration where a
         // full-turn pivot happens at half throttle, yet the inner track holds
         // 0.5 at full throttle. z(row = |throttle|, col = |turn|).
-        constexpr Lut2D<3, 3, double> inner{
+        constexpr LUT2D<3, 3, double> inner{
             {0.0, 0.5, 1.0},   // |throttle| breakpoints
             {0.0, 0.5, 1.0},   // |turn| breakpoints
             {{0.0, 0.00, 0.0}, // throttle 0.0

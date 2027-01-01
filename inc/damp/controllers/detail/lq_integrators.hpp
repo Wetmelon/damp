@@ -45,14 +45,14 @@ namespace detail {
  * It installs a design's integral action itself (admits, take), and re-forms its maps from a gain
  * set_gains(K) takes (take_gain).
  *
- * @tparam S     The law's shape (LqShape): its integrators (a law has the part where S.ni > 0),
+ * @tparam S     The law's shape (LQShape): its integrators (a law has the part where S.ni > 0),
  *               its model (the columns of K before the integrators'), its inputs, and its outputs
  * @tparam Est   The law's estimator: with a filter the integrators read the measurement y, which
  *               the part holds from the last update; on a measured state they read the law's state
  * @tparam T     Scalar
  * @tparam Store Where the matrices and scalars live: HeldGains, or a `constexpr` design's LqStore
  */
-template<LqShape S, typename Est, typename T, typename Store>
+template<LQShape S, typename Est, typename T, typename Store>
 struct LqIntegrators {
     // the sizes
     static constexpr size_t NI = S.ni;                                       ///< Integrators

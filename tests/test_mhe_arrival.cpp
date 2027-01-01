@@ -137,7 +137,7 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
 
     MHE          est{art};
     KalmanFilter kf{kf_design};
-    static_assert(damp::is_same_v<decltype(est), MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 12, .nid = 2}, double>>);
+    static_assert(damp::is_same_v<decltype(est), MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 12, .nid = 2}, double>>);
     CHECK(worst_gap(est, kf) < damp::sqrt(eps<double>())); // the scale of the window's δ = √ε·max Q: 6e-10
 
     //! The delay states are the inputs applied, as the filter's model shifts them.
@@ -240,7 +240,7 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
     REQUIRE(discrete.success);
     MHE          tank{discrete};
     KalmanFilter tank_kf{design::kalman(kTank, kTankNoise, inflow)};
-    static_assert(damp::is_same_v<decltype(tank), MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 8, .nm = 1}, double>>);
+    static_assert(damp::is_same_v<decltype(tank), MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 8, .nm = 1}, double>>);
     CHECK(worst_gap(tank, tank_kf) < damp::sqrt(eps<double>())); // 2e-11
 
     //! A channel that is not finite is refused, as design::kalman refuses it.
@@ -313,7 +313,7 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     }
 
     //! An estimator that is not valid changes nothing.
-    MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nid = 2, .nxc = 1}, double> none{};
+    MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nid = 2, .nxc = 1}, double> none{};
     none.predict(ColVec<1>{1.0});
     none.update(ColVec<1>{1.0});
     CHECK(none.last_qp_status() == QPStatus::Refused);
@@ -950,7 +950,7 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveA
     using Res = damp::remove_cvref_t<decltype(kDelayedLawRes)>;
     static_assert(Res::shape.nxk() == 2 && Res::NXW == 1 && Res::shape.nxd() == 1 && Res::shape.nid == 1);
     static_assert(kDelayedLawRes.success && Res::shape.recursive_arrival());
-    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
+    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
 
     Law<kDelayedLawRes, float> law;
     MHE                        plain{kDelayedLawRes.as<float>()};
@@ -1167,7 +1167,7 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
     using Res = damp::remove_cvref_t<decltype(kOffsetFreeLawRes)>;
     static_assert(kOffsetFreeLawRes.success && Res::shape.recursive_arrival());
     static_assert(Res::shape.nd == 1 && Res::shape.nxk() == 3 && Res::NXW == 2 && Res::shape.nxd() == 1); // [x; v; d], v held
-    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
+    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1, .nxc = 1, .parts = Holds::recursive_arrival}, float>>);
 
     static constinit MHE          constant{kOffsetFreeLawRes};
     Law<kOffsetFreeLawRes, float> law;

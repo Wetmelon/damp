@@ -11,7 +11,7 @@
  *        BrysonWeights in design/bryson_weights.hpp, ActuatorLimits and ActuatorRateLimits in
  *        design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in
  *        estimation/observer.hpp) and what it hands its runtime (StateFeedbackResult, NoEstimator;
- *        its LqShape in lq_shape.hpp).
+ *        its LQShape in lq_shape.hpp).
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
  * (state_feedback_runtime.hpp), which LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
@@ -35,7 +35,7 @@
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
-#include "damp/holds.hpp" // IWYU pragma: export (LqShape{…, .parts = Holds::handover})
+#include "damp/holds.hpp" // IWYU pragma: export (LQShape{…, .parts = Holds::handover})
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -711,8 +711,8 @@ struct IntegralDesign {
  * @struct StateFeedbackResult
  * @brief Holds a state-feedback design: the gain, and the parts the law's options add.
  *
- * Its shape (LqShape) and scalar are the runtime's: StateFeedback deduces them from it, and so does the
- * name of its kind, LQR, LQI, LQG, LQGI, or ADRC for design::adrc's (its shape's family, LqFamily::adrc), which refuses another kind's. The gain is on the law's
+ * Its shape (LQShape) and scalar are the runtime's: StateFeedback deduces them from it, and so does the
+ * name of its kind, LQR, LQI, LQG, LQGI, or ADRC for design::adrc's (its shape's family, LQFamily::adrc), which refuses another kind's. The gain is on the law's
  * state [x; xi]: the plant, then the integrators (NI > 0).
  *
  * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,
@@ -728,7 +728,7 @@ struct IntegralDesign {
  * [x; v(k−1); …; v(k−NID)]: K, S, e, the integrated outputs, the filter's model, and the target
  * cover the delay states. A measured-state runtime holds them, a filter carries them.
  *
- * @tparam Shape    The sizes and parts (LqShape): states, inputs, integrators, outputs, held outputs,
+ * @tparam Shape    The sizes and parts (LQShape): states, inputs, integrators, outputs, held outputs,
  *                  input delay states, the filter's disturbance states (Observer's), measured
  *                  disturbances, move limits, the operating point's outputs, and a
  *                  Handover's fade
@@ -737,7 +737,7 @@ struct IntegralDesign {
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<LqShape Shape, typename T = double, typename Observer = NoEstimator>
+template<LQShape Shape, typename T = double, typename Observer = NoEstimator>
 struct [[nodiscard]] StateFeedbackResult {
 private:
     // the shape's sizes, by the names the body reads
@@ -757,7 +757,7 @@ public:
     static constexpr bool kEstimated = Filter::present; ///< A filter estimates the state
 
     // the sizes
-    static constexpr LqShape shape = Shape; ///< The law's sizes and parts
+    static constexpr LQShape shape = Shape; ///< The law's sizes and parts
 
     static constexpr size_t kStates = NX;                         ///< Plant states
     static constexpr size_t kInputs = NU;                         ///< Inputs
@@ -790,7 +790,7 @@ public:
     using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::LqSlot::design_point_map>;
     using Tracked = detail::maybe<(kReferences > 0), Matrix<kReferences, (kEstimated ? NY : NX + NU), T>, detail::LqSlot::design_tracked>;
     using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::LqSlot::design_integrated>;
-    using AdrcSpec = detail::maybe<Shape.family == LqFamily::adrc, ADRCSpec<T>, detail::LqSlot::design_adrc_spec>;
+    using AdrcSpec = detail::maybe<Shape.family == LQFamily::adrc, ADRCSpec<T>, detail::LqSlot::design_adrc_spec>;
 
     // ---- members ------------------------------------------------------------------------
 
@@ -1094,11 +1094,11 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<LqShape S, typename T, typename Observer>
+template<LQShape S, typename T, typename Observer>
 struct is_state_feedback_result<design::StateFeedbackResult<S, T, Observer>> : damp::true_type {};
 
 /** @brief An LQ law reads its filter's estimate as it is: its filter, on a `constexpr` design's store too, holds no anchor (lq_estimator_t). */
-template<LqShape S, typename T, typename Observer>
+template<LQShape S, typename T, typename Observer>
 inline constexpr bool law_anchors_filter<design::StateFeedbackResult<S, T, Observer>> = false;
 
 /**

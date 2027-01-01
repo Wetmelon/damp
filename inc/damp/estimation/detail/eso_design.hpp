@@ -103,7 +103,7 @@ using eso_spec = spec_set<kind::ESOSpec>;
 template<typename P>
 struct chain_plant {};
 /** @brief A continuous SISO StateSpace: n its states. */
-template<SisoModel Sys>
+template<SISOModel Sys>
 struct chain_plant<Sys> {
     using scalar = Sys::scalar;                  ///< The plant's scalar
     static constexpr size_t order = Sys::states; ///< n
@@ -141,7 +141,7 @@ consteval bool chain_order_fits() {
  *        n states: a D that is not 0, or a Markov parameter C·Aᵏ·B, k < n − 1, above its operands'
  *        roundoff
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr typename Sys::scalar chain_gain(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -171,7 +171,7 @@ template<size_t NN, size_t ND, typename T>
 }
 
 /** @brief The plant @p P's realization as a StateSpace: itself, or a TransferFunction's controllable form (nullopt where den[0] = 0). */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<Sys> chain_realization(const Sys& sys) {
     return sys;
 }

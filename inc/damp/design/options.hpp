@@ -92,7 +92,7 @@ struct ESOSpec {};               ///< ESOSpec: design::eso's spec, the argument 
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states, or on the reference of an LQ law's state
 struct CoupledLimits {};         ///< CoupledLimits: bounds on combinations of an MPC's inputs, moves, and outputs
-struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
+struct Terminal {};              ///< DARECost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
 struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that take integer values
 struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each planned move
 struct SwitchHysteresis {};      ///< SwitchHysteresis: how far past a boundary a table of MPC designs switches
@@ -136,7 +136,7 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
 struct Require {};               ///< Require: the margins a law's loop must have on the plant it was designed on, or the design is refused
 struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
 struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
-struct ImuMounts {};             ///< ImuMounts: each IMU's orientation on its link in an arm-pose filter
+struct IMUMounts {};             ///< IMUMounts: each IMU's orientation on its link in an arm-pose filter
 struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
 struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
 struct Waypoints {};             ///< Waypoints: the points it passes between
@@ -398,7 +398,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::Terminal>) {
         static_assert(
             N <= 1,
-            "One terminal option: none or DareCost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or "
+            "One terminal option: none or DARECost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or "
             "TerminalCost{.Qy = ...} for the plain cost."
         );
     } else if constexpr (damp::is_same_v<Kind, kind::SlackWeight>) {
@@ -909,7 +909,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "OutputLimits and a terminal option (DareCost, InvariantSet, TerminalCost) are options of design::mpc, not of this design; an LQ law bounds its "
+            "OutputLimits and a terminal option (DARECost, InvariantSet, TerminalCost) are options of design::mpc, not of this design; an LQ law bounds its "
             "states with an ActionGovernor (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::IntegerInputs>) {
@@ -1098,10 +1098,10 @@ consteval bool refuse_known_option() {
             "Separation is an option of design::cascade, which holds both loops, not of this design: design::cascade(outer, close_loop(plant, inner), Separation{5}) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::ImuMounts>) {
+    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::IMUMounts>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "LinkAttitude and ImuMounts are options of design::serial_arm_pose, not of this design "
+            "LinkAttitude and IMUMounts are options of design::serial_arm_pose, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (
@@ -1216,7 +1216,7 @@ consteval void refuse_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "An option of a type this design does not take: the options are recognized by type, and option_of_kinds<the option given, kind::...> names the kinds it takes. "
-            "kind::Disturbance is InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, kind::Terminal DareCost, InvariantSet or TerminalCost, "
+            "kind::Disturbance is InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, kind::Terminal DARECost, InvariantSet or TerminalCost, "
             "kind::ArrivalCost RecursiveArrival; every other kind is its option's name."
         );
     } else {

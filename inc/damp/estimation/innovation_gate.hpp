@@ -22,7 +22,7 @@ namespace design {
  * Pass it with the reading, `kf.update(y, C, R, {.max_nis = 11.34F})`, on KalmanFilter, ExtendedKalmanFilter, and
  * UnscentedKalmanFilter, and `obs.update(y, {.max_nis = 6.63F})` on a FixedGainObserver of a Kalman design, whose
  * innovation covariance is the design's. The error-state filters take it too: `update_innovation` of
- * ErrorStateKalmanFilter, every update of InsNavigator, and the `step` of ESKFOrientationFilter. So do the readings
+ * ErrorStateKalmanFilter, every update of INSNavigator, and the `step` of ESKFOrientationFilter. So do the readings
  * of an arm's kinematics::SerialArmPoseFilter. The filter
  * forms the NIS before it applies any row of the reading, and a reading past the gate leaves the estimate and
  * the covariance as they were, with `last_status()` `rejected` and `nis()` the NIS that failed. For a reading

@@ -38,7 +38,7 @@ namespace damp::design {
  * @tparam T       Scalar type
  */
 template<size_t NJoints, size_t NGrid, typename T = double>
-struct [[nodiscard]] ToppResult {
+struct [[nodiscard]] TOPPResult {
     JointPath<NJoints, NGrid, T> joints{};                            ///< The joints along the path
     damp::array<T, NGrid>        speed{};                             ///< The tool's speed along the path at each grid point, ṡ [LU/s]
     damp::array<T, NGrid>        time{};                              ///< Arrival time at each grid point [s]
@@ -79,7 +79,7 @@ struct [[nodiscard]] ToppResult {
 
     /** @brief Converts the move to another scalar type. */
     template<typename U>
-    constexpr ToppResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
+    constexpr TOPPResult<NJoints, NGrid, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -229,13 +229,13 @@ struct ToppCells {
 
 /** @brief The least-time move from @p speeds.start to @p speeds.end: design::topp on its options' values. */
 template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename T>
-constexpr ToppResult<NJoints, NGrid, T> least_time_on_path(
+constexpr TOPPResult<NJoints, NGrid, T> least_time_on_path(
     const PathFn& path, const IkFn& ik, T length, const JointLimits<NJoints, T>& joint_limits, const PathSpeeds<T>& speeds
 ) {
     using Cells = detail::ToppCells<NJoints, T>;
     using Interval = typename Cells::Interval;
 
-    ToppResult<NJoints, NGrid, T> move{};
+    TOPPResult<NJoints, NGrid, T> move{};
     move.joints = detail::joint_path<NJoints, NGrid>(path, ik, length);
     if (!move.joints.reachable || !joint_limits.valid() || !damp::finite_non_negative(speeds.start) || !damp::finite_non_negative(speeds.end)) {
         detail::set_status(move, DesignStatus::invalid_parameter);
@@ -365,7 +365,7 @@ using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
  * @param ik     Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
  * @param length Path length [LU], whose scalar the move is planned in
  * @param opts   The JointLimits, and PathSpeeds where an end is not at rest, in any order, at most one of each kind
- * @return The move (ToppResult), with `success` and `status`
+ * @return The move (TOPPResult), with `success` and `status`
  *
  * @see "A New Approach to Time-Optimal Path Parameterization Based on Reachability Analysis" (Pham & Pham, 2018), §III
  * @see "Time-Optimal Control of Robotic Manipulators Along Specified Paths" (Bobrow, Dubowsky & Gibson, 1985)

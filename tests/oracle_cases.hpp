@@ -907,7 +907,7 @@ struct qr_random_6x4 {
     static constexpr std::array<double, 4> units{3.2506511132845515, 1.4641125099383294, 2.3553467171304843, 2.015481796255595};
 };
 
-// double only: |R(j, j)| / ‖aⱼ‖ = 3e-05 is within 4× of qr_decompose's rank-loss floor m·64·ε_float = 4e-05.
+// double only: |R(j, j)| / ‖aⱼ‖ = 3e-05 is within 4× of qr's rank-loss floor m·64·ε_float = 4e-05.
 struct qr_hilbert_5x5 {
     static constexpr const char* name = "qr_hilbert_5x5";
     static constexpr std::size_t rows = 5;

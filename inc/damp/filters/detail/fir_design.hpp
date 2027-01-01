@@ -29,7 +29,7 @@ namespace detail {
  * argument @f$ 2\pi n / M @f$. For N = 1 the window is identically 1.
  */
 template<typename T>
-[[nodiscard]] constexpr T fir_window_weight(FirWindow window, size_t n, size_t N) {
+[[nodiscard]] constexpr T fir_window_weight(FIRWindow window, size_t n, size_t N) {
     if (N <= 1) {
         return T{1};
     }
@@ -37,13 +37,13 @@ template<typename T>
     const T tn = static_cast<T>(n);
     const T two_pi = T{2} * damp::numbers::pi_v<T>;
     switch (window) {
-        case FirWindow::Rectangular:
+        case FIRWindow::Rectangular:
             return T{1};
-        case FirWindow::Hann:
+        case FIRWindow::Hann:
             return static_cast<T>(0.5) * (T{1} - damp::cos(two_pi * tn / M));
-        case FirWindow::Hamming:
+        case FIRWindow::Hamming:
             return static_cast<T>(0.54) - (static_cast<T>(0.46) * damp::cos(two_pi * tn / M));
-        case FirWindow::Blackman:
+        case FIRWindow::Blackman:
             return static_cast<T>(0.42) - (static_cast<T>(0.5) * damp::cos(two_pi * tn / M))
                  + (static_cast<T>(0.08) * damp::cos(T{2} * two_pi * tn / M));
     }
@@ -127,17 +127,17 @@ template<typename T>
 /**
  * @brief Highpass / bandstop need an integer group delay sample (odd length / Type I)
  */
-[[nodiscard]] constexpr size_t force_odd_length(size_t n_taps, size_t max_taps) {
-    if ((n_taps % 2) == 1) {
-        return n_taps;
+[[nodiscard]] constexpr size_t force_odd_length(size_t taps, size_t max_taps) {
+    if ((taps % 2) == 1) {
+        return taps;
     }
-    if (n_taps + 1 <= max_taps) {
-        return n_taps + 1;
+    if (taps + 1 <= max_taps) {
+        return taps + 1;
     }
-    if (n_taps >= 2) {
-        return n_taps - 1;
+    if (taps >= 2) {
+        return taps - 1;
     }
-    return n_taps;
+    return taps;
 }
 
 /**
@@ -157,8 +157,8 @@ constexpr void spectral_inversion(damp::array<T, MaxTaps>& b, size_t N) {
  * @brief The window design at a cutoff @p fc in cycles per sample, on (0, 0.5) (Nyquist 0.5): the one
  *        implementation behind design::fir and matlab::fir1
  *
- * Truncates the ideal impulse response to @p n_taps and multiplies it by the window. A Highpass
- * with an even @p n_taps takes the nearest odd length ≤ MaxTaps (Type I linear phase needs a
+ * Truncates the ideal impulse response to @p taps and multiplies it by the window. A Highpass
+ * with an even @p taps takes the nearest odd length ≤ MaxTaps (Type I linear phase needs a
  * centre tap for spectral inversion). The taps are scaled so the passband-centre gain is 1.
  *
  * @param Ts [s] The sample time the result holds: 1 where the caller counts in samples (matlab::fir1)
@@ -166,19 +166,19 @@ constexpr void spectral_inversion(damp::array<T, MaxTaps>& b, size_t N) {
  *         two-cutoff type, singular if the normalizing gain vanishes
  */
 template<size_t MaxTaps, typename T>
-constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, FirWindow window, T Ts) {
-    using Result = FirResult<MaxTaps, T>;
+constexpr FIRResult<MaxTaps, T> fir_cycles(size_t taps, T fc, FIRType type, FIRWindow window, T Ts) {
+    using Result = FIRResult<MaxTaps, T>;
     Result result{};
-    if (n_taps < 1 || n_taps > MaxTaps || !valid_fc(fc)) {
+    if (taps < 1 || taps > MaxTaps || !valid_fc(fc)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    if (type == FirType::Bandpass || type == FirType::Bandstop) {
+    if (type == FIRType::Bandpass || type == FIRType::Bandstop) {
         return refused<Result>(DesignStatus::invalid_parameter); // need two cutoffs
     }
 
-    size_t N = n_taps;
-    if (type == FirType::Highpass) {
-        N = force_odd_length(n_taps, MaxTaps);
+    size_t N = taps;
+    if (type == FIRType::Highpass) {
+        N = force_odd_length(taps, MaxTaps);
         if ((N % 2) == 0) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
@@ -200,7 +200,7 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, Fi
         return refused<Result>(DesignStatus::singular);
     }
 
-    if (type == FirType::Highpass) {
+    if (type == FIRType::Highpass) {
         spectral_inversion(result.b, N);
 
         // Unit gain at Nyquist (preserves the DC null)
@@ -210,7 +210,7 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, Fi
         }
     }
 
-    result.n_taps = N;
+    result.taps = N;
     result.Ts = Ts;
     return set_status(result, DesignStatus::ok);
 }
@@ -227,19 +227,19 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, Fi
  *         single-cutoff type, singular if the normalizing gain vanishes
  */
 template<size_t MaxTaps, typename T>
-constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirType type, FirWindow window, T Ts) {
-    using Result = FirResult<MaxTaps, T>;
+constexpr FIRResult<MaxTaps, T> fir_cycles(size_t taps, T f_lo, T f_hi, FIRType type, FIRWindow window, T Ts) {
+    using Result = FIRResult<MaxTaps, T>;
     Result result{};
-    if (n_taps < 1 || n_taps > MaxTaps || !valid_band(f_lo, f_hi)) {
+    if (taps < 1 || taps > MaxTaps || !valid_band(f_lo, f_hi)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    if (type != FirType::Bandpass && type != FirType::Bandstop) {
+    if (type != FIRType::Bandpass && type != FIRType::Bandstop) {
         return refused<Result>(DesignStatus::invalid_parameter); // one-cutoff types
     }
 
-    size_t N = n_taps;
-    if (type == FirType::Bandstop) {
-        N = force_odd_length(n_taps, MaxTaps);
+    size_t N = taps;
+    if (type == FIRType::Bandstop) {
+        N = force_odd_length(taps, MaxTaps);
         if ((N % 2) == 0) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
@@ -249,7 +249,7 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirTyp
         const T h_hi = ideal_lowpass_tap<T>(n, N, f_hi);
         const T h_lo = ideal_lowpass_tap<T>(n, N, f_lo);
         const T w = fir_window_weight<T>(window, n, N);
-        if (type == FirType::Bandpass) {
+        if (type == FIRType::Bandpass) {
             // Ideal bandpass = LPF(f_hi) − LPF(f_lo)
             result.b[n] = (h_hi - h_lo) * w;
         } else {
@@ -258,18 +258,18 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirTyp
         }
     }
 
-    if (type == FirType::Bandstop) {
+    if (type == FIRType::Bandstop) {
         const size_t alpha_i = (N - 1) / 2;
         result.b[alpha_i] += T{1};
     }
 
-    const T f_pb = (type == FirType::Bandpass) ? ((f_lo + f_hi) / T{2}) : T{0};
+    const T f_pb = (type == FIRType::Bandpass) ? ((f_lo + f_hi) / T{2}) : T{0};
     const T g = fir_passband_gain<MaxTaps, T>(result.b, N, f_pb);
     if (!scale_to_unit_gain(result.b, N, g)) {
         return refused<Result>(DesignStatus::singular);
     }
 
-    result.n_taps = N;
+    result.taps = N;
     result.Ts = Ts;
     return set_status(result, DesignStatus::ok);
 }

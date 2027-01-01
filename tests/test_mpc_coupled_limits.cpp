@@ -616,7 +616,7 @@ TEST_SUITE("MPC with coupled limits") {
 
         constexpr auto kPlain = design::mpc<6, 2>(kTanks, kTs, kCost);
         static_assert(std::is_empty_v<decltype(kPlain.mpc.coupling)> && std::is_empty_v<decltype(kPlain.limits.coupled)>);
-        static_assert(sizeof(detail::MPCLimits<MpcShape{.nu = 1}, float>) == sizeof(Bounds<1, float>) + (4 * sizeof(Bounds<0, float>)));
+        static_assert(sizeof(detail::MPCLimits<MPCShape{.nu = 1}, float>) == sizeof(Bounds<1, float>) + (4 * sizeof(Bounds<0, float>)));
     }
 
     TEST_CASE("the design refuses a row that reads nothing, data that is not finite, and an end or a softness out of its domain") {

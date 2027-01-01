@@ -22,7 +22,7 @@
 namespace damp::detail {
 
 /** @brief A law on the error e = r − y as a block from [r; y]: the block @p on_error, its input's column taken for r and negated for y. */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr StateSpace<Sys::states, 2, 1, typename Sys::scalar> error_law(const Sys& on_error) {
     constexpr size_t                           NX = Sys::states;
     StateSpace<NX, 2, 1, typename Sys::scalar> out{.A = on_error.A, .C = on_error.C, .Ts = on_error.Ts};

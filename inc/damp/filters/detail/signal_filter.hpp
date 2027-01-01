@@ -55,9 +55,9 @@ template<size_t NS, typename T>
 
 /** @brief Of an FIR filter, stable as it has no feedback: the sum of its taps. */
 template<size_t MaxTaps, typename T>
-[[nodiscard]] constexpr SignalFilter<T> signal_filter(const FirResult<MaxTaps, T>& r) {
+[[nodiscard]] constexpr SignalFilter<T> signal_filter(const FIRResult<MaxTaps, T>& r) {
     SignalFilter<T> out{.stable = true, .direct = r.b[0]};
-    for (size_t k = 0; k < r.n_taps; ++k) {
+    for (size_t k = 0; k < r.taps; ++k) {
         out.dc += r.b[k];
     }
     return out;

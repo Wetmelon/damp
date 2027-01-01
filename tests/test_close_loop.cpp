@@ -264,7 +264,7 @@ TEST_SUITE("close_loop") {
         REQUIRE(svf.success);
         run(lp.to_state_space(), [f = LowPass{lp}](double u) mutable { return f.step(u); });
         run(sos.to_state_space(), [f = BiquadCascade{sos}](double u) mutable { return f.step(u); });
-        run(fir.to_state_space(), [f = FirFilter{fir}](double u) mutable { return f.step(u); });
+        run(fir.to_state_space(), [f = FIRFilter{fir}](double u) mutable { return f.step(u); });
         run(*select(svf.to_state_space(), 0, 0), [f = StateVariableFilter<1, double>{svf}](double u) mutable { return f.step(ColVec{u})[0].x; });
     }
 

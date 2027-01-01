@@ -814,7 +814,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * - `IntegralAction`: its list of outputs is the target's, as a TrackedOutputs', where neither a
  *   TrackedOutputs nor a disturbance model is beside it. A `SetpointWeights` beside it is the law's, read with
  *   its gain (integrators_share): the target here is the whole steady state.
- * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DareCost`,
+ * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DARECost`,
  *   `InvariantSet`, `TerminalCost`, `QPIterations`, `IntegerInputs`, `HoldSteps`,
  *   `DisturbancePreview`: accepted and
  *   ignored, as it does not move the target.

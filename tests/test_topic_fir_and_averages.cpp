@@ -28,7 +28,7 @@ constinit MedianFilter<3>    despike;
 constinit Law<kFir, float>   lowpass;                                    // the taps are constants of the type
 constinit MovingAverage<128> mean_square{comb_notch_window(100.0, kTs)}; // i² ripples at 100 Hz: 100 samples null it
 // the reference, delayed as the chain delays the current: 1 + 20 samples
-constinit Delay<32> align{1 + ((kFir.n_taps - 1) / 2)};
+constinit Delay<32> align{1 + ((kFir.taps - 1) / 2)};
 
 struct Filtered {
     float current;   // [A] despiked and low-passed
@@ -46,7 +46,7 @@ Filtered tick(float i, float r) {
 } // namespace
 
 TEST_CASE("Topic example: FIR and averages") {
-    static_assert(kFir.success && kFir.n_taps == 41);
+    static_assert(kFir.success && kFir.taps == 41);
     CHECK(mean_square.window() == 100);
     CHECK(align.delay_samples() == 21);
 

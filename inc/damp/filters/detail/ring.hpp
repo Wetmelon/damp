@@ -11,7 +11,7 @@
  * @brief A ring buffer's index arithmetic, a compare and a wrap with no division: the slot after
  *        one (ring_next) and the slot some samples before it (ring_back)
  *
- * Every ring in Damp steps with these: Delay, MovingAverage, MedianFilter, FirFilter and NlmsFilter
+ * Every ring in Damp steps with these: Delay, MovingAverage, MedianFilter, FIRFilter and NLMSFilter
  * (their write index), RepetitiveController (its internal model) and SmithPredictor (its commands
  * in flight). An index taken modulo a run-time length is a UDIV and an MLS on a Cortex-M, and modulo
  * a capacity that is not a power of two a multiply and a shift: these are one compare and a select.

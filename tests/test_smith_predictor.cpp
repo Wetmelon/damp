@@ -6,7 +6,7 @@
 /**
  * @file test_smith_predictor.cpp
  * @brief Smith predictor: design, L=0 equivalence to PID, dead-time closed loop,
- *        a fraction of a sample of delay, custom SisoLaw primary, handover
+ *        a fraction of a sample of delay, custom SISOLaw primary, handover
  */
 
 #include <cmath>
@@ -166,10 +166,10 @@ double max_command_gap(const Primary& c, double K, double tau, double L, double 
     return gap;
 }
 
-static_assert(SisoLaw<ProportionalPrimary, double>);
-static_assert(SisoLaw<SmithPredictor<8, double>, double>);
-static_assert(SisoLaw<SmithPredictor<8, float, PIController<float>>, float>);
-static_assert(SisoLaw<SmithPredictor<8, double, ProportionalPrimary>, double>);
+static_assert(SISOLaw<ProportionalPrimary, double>);
+static_assert(SISOLaw<SmithPredictor<8, double>, double>);
+static_assert(SISOLaw<SmithPredictor<8, float, PIController<float>>, float>);
+static_assert(SISOLaw<SmithPredictor<8, double, ProportionalPrimary>, double>);
 
 /// A P primary, which has no integral to preload, with a Handover and without; the first about a point, u_op = 3 and y_op = 0.5, too
 constexpr double                         kFade = 1.0; // [s]
@@ -473,7 +473,7 @@ TEST_SUITE("Smith Predictor") {
         CHECK(gap_p < 1e-12);
     }
 
-    TEST_CASE("custom SisoLaw primary (not PID-family)") {
+    TEST_CASE("custom SISOLaw primary (not PID-family)") {
         constexpr double K = 1.0;
         constexpr double tau = 2.0;
         constexpr double Ts = 0.05;

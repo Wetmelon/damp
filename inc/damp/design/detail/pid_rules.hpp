@@ -621,7 +621,7 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
  * other sign is taken only when it alone gives a stable loop.
  *
  * The result is certified: every pole of the closed loop 1 + C_fb P lies in the open left half
- * plane (Routh–Hurwitz on the characteristic polynomial from ss2tf), but for a mode y does not show,
+ * plane (Routh–Hurwitz on the characteristic polynomial from to_transfer_function), but for a mode y does not show,
  * which the law does not move: it may sit on the axis, not grow (shown_modes, with the hidden modes
  * at −ωc).
  *
@@ -630,7 +630,7 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
  * law cannot realize the crossover with gains of one sign; not_stabilizable if the fitted loop is
  * unstable. When neither sign gives a stable loop, the status is that of the plant's sign.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr PIDTuning<typename Sys::scalar> loop_shape(const Sys& sys, const LoopSpec<typename Sys::scalar>& spec) noexcept {
     using T = Sys::scalar;
     if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec)) {
@@ -639,9 +639,9 @@ template<SisoModel Sys>
     if (!damp::isfinite(sys.Ts) || sys.Ts != T{0}) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
-    const auto plant = ::damp::ss2tf(sys);
+    const auto plant = ::damp::to_transfer_function(sys);
     const auto modes = shown_modes(sys, -spec.crossover);
-    const auto shown = modes.partial ? ::damp::ss2tf(modes.shown) : plant;
+    const auto shown = modes.partial ? ::damp::to_transfer_function(modes.shown) : plant;
     const T    first = (shown.num[Sys::states] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
     return fit_certified(sys, spec, first, [&](const PIDGains<T>& g) {
         return closed_loop_stable(plant, g) || (modes.partial && hidden_rest<TimeDomain::continuous>(modes) && closed_loop_stable(shown, g));
@@ -656,7 +656,7 @@ template<SisoModel Sys>
  * derivative, exactly as the tick computes it, closed on the plant as held_command_certificate
  * closes a law.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr auto sampled_loop_certificate(const Sys& sys) {
     using T = Sys::scalar;
     return [holds = held_command_certificate(sys), Ts = sys.Ts](const PIDGains<T>& g) {
@@ -676,7 +676,7 @@ template<SisoModel Sys>
  *
  * Refused as loop_shape is, and with invalid_parameter for a crossover above 0.99 of Nyquist (search_limit).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr PIDTuning<typename Sys::scalar> loop_shape_sampled(const Sys& sys, LoopSpec<typename Sys::scalar> spec) {
     using T = Sys::scalar;
     if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec) || spec.crossover > search_limit(sys)) {
@@ -718,7 +718,7 @@ struct FilterLag {
  * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
  *      J. Process Control 13(4), §2.1
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<FilterLag<typename Sys::scalar>> filter_lag(const Sys& sys) {
     constexpr size_t NF = Sys::states;
     using T = Sys::scalar;
@@ -1119,13 +1119,13 @@ struct AllPoleTF {
 /**
  * @brief The all-pole transfer function b₀/den(s) of a SISO state-space plant
  *
- * ss2tf gives the monic denominator. A numerator coefficient above the constant one is a finite
+ * to_transfer_function gives the monic denominator. A numerator coefficient above the constant one is a finite
  * zero unless it is cancellation residue, below √ε times the size of the terms that formed it,
  * so the verdict does not depend on the units of the states. Noise channels (G, H) do not enter.
  * invalid_sample_time on a discrete plant; invalid_parameter if D ≠ 0, the plant has a finite
  * zero, or there is no gain from u to y.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr AllPoleTF<Sys::states, typename Sys::scalar> all_pole_tf(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -1135,7 +1135,7 @@ template<SisoModel Sys>
     if (sys.D(0, 0) != T{0}) {
         return {.status = DesignStatus::invalid_parameter};
     }
-    const auto tf = ::damp::ss2tf(sys);
+    const auto tf = ::damp::to_transfer_function(sys);
     const auto scale = leverrier_num_scale(sys);
     const T    tol = damp::sqrt(eps<T>());
     for (size_t j = 1; j < NX; ++j) {

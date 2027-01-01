@@ -30,7 +30,7 @@ constexpr auto Bi = vcat(B, Matrix<1, 1>{});
 constexpr auto x_ss = mat::solve(A, -B); // empty if A were singular; here [0.25; 0]
 
 // Eigenvalues: the poles, −0.4 ± 1.96j, lightly damped
-constexpr auto poles = mat::compute_eigenvalues(A);
+constexpr auto poles = mat::eigenvalues(A);
 
 // A matrix function: the transition over one period, x[k+1] = Φ x[k] with the force at 0
 constexpr auto Phi = mat::expm(A * kTs);

@@ -90,9 +90,9 @@ namespace damp {
  * @param Q       State cost / process weight (NX × NX, positive semidefinite)
  * @param R       Input cost / measurement weight (NU × NU; for dual, NY × NY)
  * @param N       Cross-term matrix (NX × NU, default: zero)
- * @param method  DareMethod::Auto (default) selects SDA when R > 0, QZ when R is singular.
- *                DareMethod::SDA forces SDA (requires R positive definite).
- *                DareMethod::QZ forces QZ (handles R positive semidefinite).
+ * @param method  DAREMethod::Auto (default) selects SDA when R > 0, QZ when R is singular.
+ *                DAREMethod::SDA forces SDA (requires R positive definite).
+ *                DAREMethod::QZ forces QZ (handles R positive semidefinite).
  * @return Solution matrix X (NX × NX, positive semidefinite) or damp::nullopt on failure
  *
  * @par Algorithm
@@ -100,7 +100,7 @@ namespace damp {
  * algorithm, converges quadratically and needs R > 0. QZ finds the stable deflating subspace of
  * the extended symplectic pencil by its ordered generalized Schur form; it inverts neither R nor
  * A, so it takes a singular or tiny R and a singular A. Either answer is polished by Newton steps
- * (Hewer's iteration) to the n·ε rounding floor of the residual. With `DareMethod::Auto`, an SDA
+ * (Hewer's iteration) to the n·ε rounding floor of the residual. With `DAREMethod::Auto`, an SDA
  * answer that does not certify on a stabilizable pair (a tiny R, or Q = 0 with an unstable A) is
  * retried with QZ, and where QZ's does not either (in float, a large R on an unstable plant), with
  * Hewer's iteration from the solution for Q = 0.
@@ -121,7 +121,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NX, T>& Q,
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{},
-    DareMethod               method = DareMethod::Auto
+    DAREMethod               method = DAREMethod::Auto
 ) {
     const auto sol = detail::solve_dare(A, B, Q, R, N, method);
     if (sol.status != design::DesignStatus::ok) {
@@ -212,7 +212,7 @@ struct [[nodiscard]] LQRResult {
     bool                              discrete{false};                     ///< A discrete gain (e in the z-plane): discrete_lqr's and matlab::dlqr's
 
     /** @brief The limits of the design it came from, which matlab::lqgreg gives its law (default unbounded, the demand limit off). */
-    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU}, T> limits{};
+    detail::StateFeedbackLimits<LQShape{.nx = NX, .nu = NU}, T> limits{};
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

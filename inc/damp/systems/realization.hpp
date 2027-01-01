@@ -356,7 +356,7 @@ template<size_t N, typename T>
  * A real eigenvalue λ is a 1 × 1 block; a complex pair σ ± jω is the 2 × 2 block
  * @f$ \left[\begin{smallmatrix} \sigma & \omega \\ -\omega & \sigma \end{smallmatrix}\right] @f$,
  * ω > 0. The modes come from the real Schur form of the balanced A (Francis QR, the same
- * path as mat::compute_eigenvalues), which a unit block upper-triangular similarity then
+ * path as mat::eigenvalues), which a unit block upper-triangular similarity then
  * splits into its diagonal blocks by solving one small Sylvester equation per block pair
  * (Bavely–Stewart), and a diagonal scaling brings each 2 × 2 block to the form above. With
  * x = X·z, the result is @f$ (X^{-1} A X,\; X^{-1} B,\; C X,\; D) @f$ and
@@ -405,7 +405,7 @@ constexpr StateTransformResult<Sys> modal_form(const Sys& sys) {
     //! companion matrix are below the roundoff of its largest entry.
     Matrix<NX, NX, T>       Xb = Z * V;
     const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, Xb);
-    const auto              Xb_lu = mat::lu_decomposition(Xb); // once, for the four
+    const auto              Xb_lu = mat::lu(Xb); // once, for the four
     if (!Xb_lu) {
         return detail::set_status(out, Status::singular);
     }
@@ -460,7 +460,7 @@ similarity_transform(const Sys& sys, const Matrix<Sys::states, Sys::states, type
     using T = Sys::scalar;
     StateTransformResult<Sys> out{};
     const Matrix<NX, NX, T>   Tt = transform.transpose();
-    const auto                Tt_lu = mat::lu_decomposition(Tt); // once, for both
+    const auto                Tt_lu = mat::lu(Tt); // once, for both
     if (!Tt_lu) {
         return detail::set_status(out, design::DesignStatus::singular);
     }
@@ -528,7 +528,7 @@ constexpr Matrix<NX, 1, T> unit_column(size_t k) {
  * is singular to working precision, ‖A‖·‖A⁻¹‖ ≥ 1/(64·NX·ε): its inverse moments are then
  * roundoff of a mode at the origin.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr bool same_inverse_moments(const Sys& a, const Sys& b) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -564,7 +564,7 @@ template<SisoModel Sys>
  * @brief Whether two SISO models share their first 2·NX Markov parameters C·Aᵏ·B and their first
  *        NX inverse moments C·A⁻ᵏ·B, each sequence to √ε of its size
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr bool same_markov(const Sys& a, const Sys& b) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -608,7 +608,7 @@ template<SisoModel Sys>
  * @param sys  SISO model, continuous or discrete
  * @return The canonical model, the transform z = transform·x, and status
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr StateTransformResult<Sys> controllable_canonical_form(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -660,7 +660,7 @@ constexpr StateTransformResult<Sys> controllable_canonical_form(const Sys& sys) 
  * @param sys  SISO model, continuous or discrete
  * @return The canonical model, the transform z = transform·x, and status
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr StateTransformResult<Sys> observable_canonical_form(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
@@ -710,14 +710,14 @@ constexpr StateTransformResult<Sys> observable_canonical_form(const Sys& sys) {
  * @param sys  SISO model, continuous or discrete
  * @return The companion model, the transform z = transform·x, and status
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr StateTransformResult<Sys> companion_form(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
     StateTransformResult<Sys> out{};
     ColVec<NX, T>             Anb{};
     const Matrix<NX, NX, T>   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
-    const auto                Wc_lu = mat::lu_decomposition(Wc); // once, for the three
+    const auto                Wc_lu = mat::lu(Wc); // once, for the three
     if (!Wc_lu) {
         return detail::set_status(out, design::DesignStatus::singular); // (A, b) is not controllable
     }

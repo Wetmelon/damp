@@ -61,7 +61,7 @@ static_assert(kOnPi && kOnLqi && kOnLqgi && kOnMpc && kTwice);
 static_assert(design::prefilter(kPi, design::lowpass<5>({.cutoff = 4.0}, kTs)));
 static_assert(design::prefilter(kPi, design::lowpass_1st({.cutoff = 1e-3}, kTs))); // far below the sample rate
 static_assert(design::prefilter(kPi, design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F)));
-static_assert(design::prefilter(kPi, design::FirResult<4, double>{.b = {0.25, 0.25, 0.25, 0.25}, .n_taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
+static_assert(design::prefilter(kPi, design::FIRResult<4, double>{.b = {0.25, 0.25, 0.25, 0.25}, .taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
 
 // The refusals: a gain at DC other than 1, a filter that is not stable, another period, and a part's own failure first.
 constexpr auto section_of = [](double b0, double b1, double a1, double Ts = kTs) { return design::FirstOrderSectionResult<double>{.b0 = b0, .b1 = b1, .a1 = a1, .Ts = Ts}; };
@@ -167,7 +167,7 @@ TEST_SUITE("Prefilter") {
             law.track(u, r, m);     // the reference moved on the last tracked tick
             auto alone = law.law(); // the law on r itself: from u, but for what its integrator adds on this tick
             CHECK(damp::abs(law.step(r, m) - alone.step(r, m)) <= tol);
-            if constexpr (SisoLaw<decltype(law), T>) {
+            if constexpr (SISOLaw<decltype(law), T>) {
                 CHECK(damp::abs(law.last_command() - u) <= tol);
             }
         };
@@ -201,7 +201,7 @@ TEST_SUITE("Prefilter") {
     }
 
     TEST_CASE_TEMPLATE("it is a part as any law: an inner loop of a cascade, and a prefilter of its own", T, float, double) {
-        static_assert(SisoLaw<Law<kTwice, T>, T>);
+        static_assert(SISOLaw<Law<kTwice, T>, T>);
         static constexpr auto kAround = design::cascade(kPi, kTwice);
         Law<kAround, T>       cascade;
         CHECK(cascade.valid());
@@ -236,7 +236,7 @@ TEST_SUITE("Prefilter") {
         rests(LowPass{damp::as<T>(kLong)}, T{1});
         rests(Law<kNotch, T>{}, T{1});
         rests(FirstOrderSection{damp::as<T>(design::highpass_1st({.cutoff = 1.0}, kTs))}, T{0});
-        rests(FirFilter{design::FirResult<3, T>{.b = {T{0.25}, T{0.5}, T{0.5}}, .n_taps = 3, .Ts = static_cast<T>(kTs), .success = true, .status = design::DesignStatus::ok}}, T{1.25});
+        rests(FIRFilter{design::FIRResult<3, T>{.b = {T{0.25}, T{0.5}, T{0.5}}, .taps = 3, .Ts = static_cast<T>(kTs), .success = true, .status = design::DesignStatus::ok}}, T{1.25});
         FirstOrderSection<T> integrator{design::FirstOrderSectionResult<T>{.b0 = T{1}, .b1 = T{0}, .a1 = T{-1}, .Ts = static_cast<T>(kTs)}}; // a pole at z = 1: no rest
         REQUIRE(integrator.reset(T{3}));
         CHECK(integrator.last_output() == T{0});

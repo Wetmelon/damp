@@ -47,7 +47,7 @@ struct Access {
         return filter.at_command();
     }
 
-    /** @brief Takes a runtime's inputs from the next tick on as though they had always been higher by the arguments, with no transient (DOB, Biquad, BiquadCascade, LowPass, FirstOrderSection, FirFilter). */
+    /** @brief Takes a runtime's inputs from the next tick on as though they had always been higher by the arguments, with no transient (DOB, Biquad, BiquadCascade, LowPass, FirstOrderSection, FIRFilter). */
     template<typename F, typename... A>
     static constexpr decltype(auto) shift_inputs(F& runtime, const A&... args) {
         return runtime.shift_inputs(args...);

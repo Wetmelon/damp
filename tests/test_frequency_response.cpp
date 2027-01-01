@@ -214,7 +214,7 @@ TEST_SUITE("Frequency response estimator") {
         // Measured phase is atan2-wrapped to (−180°, 180°], so it jumps from −180° to +180°
         // at the crossover instead of passing through −180°.
         constexpr std::size_t             Nf = 60;
-        damp::array<FrfPoint<double>, Nf> table{};
+        damp::array<FRFPoint<double>, Nf> table{};
         const double                      two_pi = 2.0 * damp::numbers::pi_v<double>;
         for (std::size_t i = 0; i < Nf; ++i) {
             const double w = 0.2 + 0.05 * static_cast<double>(i);
@@ -235,7 +235,7 @@ TEST_SUITE("Frequency response estimator") {
         // L = 10 / (s (s+1) (s+2)): crossover phase ≈ −193°, PM ≈ −13.0° (python-control ct.margin).
         // Wrapping the phase before adding 180° read this as +347°.
         constexpr std::size_t             Nf = 120;
-        damp::array<FrfPoint<double>, Nf> table{};
+        damp::array<FRFPoint<double>, Nf> table{};
         const double                      two_pi = 2.0 * damp::numbers::pi_v<double>;
         for (std::size_t i = 0; i < Nf; ++i) {
             const double w = 0.5 + 0.025 * static_cast<double>(i);
@@ -359,14 +359,14 @@ TEST_SUITE("Mode extractor") {
         constexpr double zeta = 0.05;
 
         constexpr std::size_t             Nf = 41;
-        damp::array<FrfPoint<double>, Nf> table{};
+        damp::array<FRFPoint<double>, Nf> table{};
         // Dense log-ish grid around the resonance: 5..80 Hz
         for (std::size_t i = 0; i < Nf; ++i) {
             const double f = 5.0 + static_cast<double>(i) * (75.0 / static_cast<double>(Nf - 1));
             double       mag = 0.0;
             double       ph = 0.0;
             second_order_analytic(wn, zeta, f, mag, ph);
-            table[i] = FrfPoint<double>{f, mag, damp::rad2deg(ph), 1.0, true};
+            table[i] = FRFPoint<double>{f, mag, damp::rad2deg(ph), 1.0, true};
         }
 
         const auto modes = design::extract_modes<2>(table);
@@ -381,7 +381,7 @@ TEST_SUITE("Mode extractor") {
 
     TEST_CASE("extract_modes is constexpr on a tiny table") {
         constexpr bool ok = []() consteval {
-            damp::array<FrfPoint<double>, 5> table{};
+            damp::array<FRFPoint<double>, 5> table{};
             // Synthetic triangle peak at 30 Hz.
             table[0] = {10.0, 0.5, 0.0, 1.0, true};
             table[1] = {20.0, 1.0, 0.0, 1.0, true};
@@ -392,7 +392,7 @@ TEST_SUITE("Mode extractor") {
             cfg.require_damping_ratio = false; // coarse 5-point table
             const auto modes = design::extract_modes<1>(table, cfg);
             return modes.success && modes.modes[0].frequency == 30.0
-                && modes.modes[0].kind == FrfFeatureKind::Peak;
+                && modes.modes[0].kind == FRFFeatureKind::Peak;
         }();
         static_assert(ok);
         CHECK(ok);
@@ -400,26 +400,26 @@ TEST_SUITE("Mode extractor") {
 
     TEST_CASE("extract_valleys and extract_frf_features are constexpr on a tiny table: a peak at 20 Hz, a valley at 40 Hz") {
         static_assert([] {
-            const damp::array<FrfPoint<double>, 5> table{{{10.0, 1.0, 0.0, 1.0, true}, {20.0, 3.0, 0.0, 1.0, true}, {30.0, 1.0, 0.0, 1.0, true}, {40.0, 0.2, 0.0, 1.0, true}, {50.0, 1.0, 0.0, 1.0, true}}};
+            const damp::array<FRFPoint<double>, 5> table{{{10.0, 1.0, 0.0, 1.0, true}, {20.0, 3.0, 0.0, 1.0, true}, {30.0, 1.0, 0.0, 1.0, true}, {40.0, 0.2, 0.0, 1.0, true}, {50.0, 1.0, 0.0, 1.0, true}}};
             design::ModeExtractorSpec<double>      cfg{};
             cfg.require_damping_ratio = false; // a coarse table
             const auto valleys = design::extract_valleys<1>(table, cfg);
             const auto both = design::extract_frf_features<1, 1>(table, cfg);
             return valleys.success && valleys.modes[0].frequency == 40.0 && both.success && both.peak_count == 1 && both.valley_count == 1
-                && both.peaks[0].frequency == 20.0 && both.peaks[0].kind == FrfFeatureKind::Peak && both.valleys[0].frequency == 40.0 && both.valleys[0].kind == FrfFeatureKind::Valley;
+                && both.peaks[0].frequency == 20.0 && both.peaks[0].kind == FRFFeatureKind::Peak && both.valleys[0].frequency == 40.0 && both.valleys[0].kind == FRFFeatureKind::Valley;
         }());
     }
 
     TEST_CASE("margins_from_frf is constexpr on a tiny table") {
         // |L| crosses 1 two thirds of the way from 1 Hz to 2 Hz, at −130°; ∠L crosses −180° halfway from 2 Hz to 3 Hz, at |L| = 0.375.
-        constexpr auto m = design::margins_from_frf(damp::array<FrfPoint<double>, 3>{{{1.0, 2.0, -90.0, 1.0, true}, {2.0, 0.5, -150.0, 1.0, true}, {3.0, 0.25, -210.0, 1.0, true}}});
+        constexpr auto m = design::margins_from_frf(damp::array<FRFPoint<double>, 3>{{{1.0, 2.0, -90.0, 1.0, true}, {2.0, 0.5, -150.0, 1.0, true}, {3.0, 0.25, -210.0, 1.0, true}}});
         static_assert(m.success && m.has_phase_margin && m.has_gain_margin);
         static_assert(damp::abs(m.phase_margin - 50.0) < 1e-9 && damp::abs(m.gain_crossover_frequency - (5.0 / 3.0)) < 1e-9);
         static_assert(damp::abs(m.gain_margin_db + (20.0 * damp::log10(0.375))) < 1e-9 && damp::abs(m.phase_crossover_frequency - 2.5) < 1e-9);
     }
 
     TEST_CASE("extract_valleys finds a synthetic anti-resonance") {
-        damp::array<FrfPoint<double>, 7> table{};
+        damp::array<FRFPoint<double>, 7> table{};
         // Magnitude dips at 40 Hz.
         const double freqs[] = {10, 20, 30, 40, 50, 60, 70};
         const double mags[] = {1.0, 0.9, 0.5, 0.1, 0.5, 0.9, 1.0};
@@ -432,7 +432,7 @@ TEST_SUITE("Mode extractor") {
         const auto valleys = design::extract_valleys<2>(table, cfg);
         REQUIRE(valleys.success);
         CHECK(valleys.modes[0].frequency == doctest::Approx(40.0));
-        CHECK(valleys.modes[0].kind == FrfFeatureKind::Valley);
+        CHECK(valleys.modes[0].kind == FRFFeatureKind::Valley);
     }
 
     TEST_CASE("margins_from_frf recovers PM of a first-order loop shape") {
@@ -441,7 +441,7 @@ TEST_SUITE("Mode extractor") {
         constexpr double                  K = 10.0;
         constexpr double                  tau = 0.1;
         constexpr std::size_t             Nf = 20;
-        damp::array<FrfPoint<double>, Nf> table{};
+        damp::array<FRFPoint<double>, Nf> table{};
         for (std::size_t i = 0; i < Nf; ++i) {
             const double f = 1.0 + static_cast<double>(i) * 2.0; // 1..39 Hz
             const double w = 2.0 * damp::numbers::pi_v<double> * f;

@@ -35,7 +35,7 @@
  * - `controllability_matrix` and `observability_matrix`: the Kalman matrices, for teaching and
  *   for small models. The tests above decide the rank without forming them.
  *
- * The eigenvalues come from `mat::compute_eigenvalues`: closed form to N = 2, Francis QR above.
+ * The eigenvalues come from `mat::eigenvalues`: closed form to N = 2, Francis QR above.
  */
 
 #include "damp/backend.hpp"
@@ -164,7 +164,7 @@ template<size_t NX, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, TimeDomain domain) {
     const bool discrete = domain == TimeDomain::discrete;
-    const auto eig = mat::compute_eigenvalues(A);
+    const auto eig = mat::eigenvalues(A);
     if (!eig.success) {
         return damp::nullopt;
     }
@@ -241,7 +241,7 @@ template<size_t N, typename T>
         Matrix<N, N, double> M = damp::as<double>(A) * (1.0 / static_cast<double>(radius));
         return powers_vanish(M);
     } else {
-        const auto eigen = mat::compute_eigenvalues(A);
+        const auto eigen = mat::eigenvalues(A);
         if (!eigen.success) {
             return false;
         }
@@ -296,7 +296,7 @@ template<size_t N, typename T>
         auto                       M = mat::lu_solve(Matrix<N, N, double>(I - hS), Matrix<N, N, double>(I + hS));
         return M && powers_vanish(*M); // no M: a pole at 1/h
     } else {
-        const auto eigen = mat::compute_eigenvalues(A);
+        const auto eigen = mat::eigenvalues(A);
         if (!eigen.success) {
             return false;
         }
@@ -445,7 +445,7 @@ template<size_t NX, size_t NU, typename T>
  * @brief PBH test at one eigenvalue of a balanced pair: true when rank([λI − A, B]) < n
  *        (λ is uncontrollable).
  *
- * @p lambda must come from mat::compute_eigenvalues, which balances A too: a diagonal similarity
+ * @p lambda must come from mat::eigenvalues, which balances A too: a diagonal similarity
  * does not move an eigenvalue, but it does rescale the roundoff in a computed one, and that roundoff
  * is what the rank tolerance has to absorb. It balances for the eigenvalues
  * (mat::detail::BalanceFor). The pair keeps a scaling only where it pays, so that an entry of A that
@@ -540,7 +540,7 @@ enum class Modes : uint8_t {
 template<TimeDomain D, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool uncontrollable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, Modes modes) {
     constexpr bool kDiscrete = D == TimeDomain::discrete;
-    const auto     eigen = mat::compute_eigenvalues(A); // balanced internally
+    const auto     eigen = mat::eigenvalues(A); // balanced internally
     if (!eigen.success) {
         return true;
     }
@@ -777,7 +777,7 @@ template<StateSpaceModel Sys>
 [[nodiscard]] constexpr typename Sys::scalar stability_margin(const Sys& sys) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;
-    const auto eigen = mat::compute_eigenvalues(sys.A);
+    const auto eigen = mat::eigenvalues(sys.A);
     if (!eigen.success || (!sys.is_discrete() && !sys.is_continuous())) {
         return T{-1}; // negative margin signals "not provably stable"; also no time domain
     }
@@ -811,7 +811,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& B,
     const Matrix<NU, NX, T>& K
 ) {
-    const auto eigen = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
+    const auto eigen = mat::eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
     if (!eigen.success) {
         return damp::nullopt;
     }
