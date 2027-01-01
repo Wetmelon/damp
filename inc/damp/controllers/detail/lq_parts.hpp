@@ -29,28 +29,39 @@ namespace detail {
 enum class LqSlot : uint8_t {
     mpc_point,            ///< MPCResult::operating_point and MPC's (a design about no point)
     mpc_point_map,        ///< MPCResult::reference_map and MPC's (no point, or a regulator: no y_ref)
+    mpc_tracked,          ///< MPCResult::tracked_map (a regulator: no y_ref)
     design_integral,      ///< StateFeedbackResult::integral (NI = 0)
     design_target,        ///< StateFeedbackResult::target (NZ = 0)
     design_tracking_time, ///< StateFeedbackResult::tracking_time (NI = 0)
     design_fade_time,     ///< StateFeedbackResult::fade_time (no Handover)
     design_point,         ///< StateFeedbackResult::operating_point (a design about no point)
     design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
+    design_tracked,       ///< StateFeedbackResult::tracked_map (a regulator: no y_ref)
     design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
     applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
+    applied_command,      ///< AppliedRecord's last command (a law whose last_command() reads the input applied: all but ADRC)
     disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
     held_outputs,         ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
     held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
+    law_period,           ///< StateFeedbackCore's period (a filter's model holds it, or the integrators' step)
     actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
+    mpc_integers,         ///< MPCArtifacts::integer_inputs (no IntegerInputs)
+    mpc_search,           ///< MPC's room for the branch and bound (no IntegerInputs)
+    mpc_move_starts,      ///< MPCArtifacts::move_starts (no HoldSteps)
+    mpc_preview,          ///< MPCArtifacts::preview (no DisturbancePreview)
+    mpc_coupling,         ///< MPCArtifacts::coupling (no CoupledLimits)
+    mpc_coupled_limits,   ///< MPCLimits::coupled (no CoupledLimits)
     mpc_output_scales,    ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
     held_y,               ///< LqIntegrators::y (no estimator: the measurement is not held)
-    target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
+    target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no filter's d̂ to hold it under)
     target,               ///< StateFeedbackCore::target (NZ = 0)
     integral,             ///< StateFeedbackCore::integral (NI = 0)
     held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)
     actuator_limit,       ///< StateFeedbackCore's box on u (a design without an ActuatorLimits)
+    move_cut,             ///< StateFeedbackCore's and the MPC's record that the move limit held the last command (no ActuatorRateLimits)
     held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
     demand_box,           ///< LqDemand's box less the operating point, on a limit held as a member (no point)
     handover,             ///< StateFeedbackCore's handover fade (no Handover)
@@ -61,6 +72,7 @@ enum class LqSlot : uint8_t {
     law_integrated,       ///< StateFeedbackCore's entries of y_ref the integrators read (no integrators, or one per reference)
     law_point,            ///< StateFeedbackCore's operating point (a design about no point)
     target_offset,        ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
+    design_adrc_spec,     ///< StateFeedbackResult's ωc, ωo, and b₀ (a design of another family than design::adrc's)
 };
 
 } // namespace detail
@@ -81,6 +93,7 @@ namespace detail {
 enum class LqParts : uint8_t {
     none = 0,                      ///< The base alone
     applied_feedforward = 1U << 0, ///< AppliedRecord's feedforward added outside the law, which a move limit's base reads back
+    last_command = 1U << 1,        ///< AppliedRecord's last command, which an ADRC's last_command() reports
 };
 
 /** @brief LqParts is a set of parts (detail/parts.hpp). */
@@ -98,7 +111,8 @@ inline constexpr bool is_parts<LqParts> = true;
  * with what they asked for, which they hold themselves with the feedforward added
  * (LqIntegrators::asked), so the record keeps the feedforward only where a move limit's base, the
  * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
- * applied input has replaced it. A command is once a period: a second one moves from the first.
+ * applied input has replaced it, and a law's last_command() reads that input. Only an ADRC, on the
+ * SISO contract, keeps the command beside it (LqParts::last_command). A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -106,21 +120,37 @@ inline constexpr bool is_parts<LqParts> = true;
  *
  * @tparam NU Inputs
  * @tparam T  Scalar
- * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command
+ * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command,
+ *               and LqParts::last_command where it keeps the command apart
  */
 template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {
     static constexpr bool kFeedforward = has(Parts, LqParts::applied_feedforward);           ///< The law reads the feedforward back
     using HeldFeedforward = maybe<kFeedforward, ColVec<NU, T>, LqSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
+    static constexpr bool kCommand = has(Parts, LqParts::last_command);          ///< The law keeps its last command
+    using HeldCommand = maybe<kCommand, ColVec<NU, T>, LqSlot::applied_command>; ///< The last command, where the law keeps it
+
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
+    [[no_unique_address]] HeldCommand     command{};     ///< The last command, or the input a track handed over from: no back_calculate changes it
 
     /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
     constexpr void emit(const ColVec<NU, T>& u) {
         applied = u;
         if constexpr (kFeedforward) {
             feedforward = ColVec<NU, T>{};
+        }
+        if constexpr (kCommand) {
+            command = u;
+        }
+    }
+
+    /** @brief The input @p u a track handed over from: the input applied, all of it the law's, and the command the law reports. */
+    constexpr void hand_over(const ColVec<NU, T>& u) {
+        record(u, ColVec<NU, T>{});
+        if constexpr (kCommand) {
+            command = u;
         }
     }
 
@@ -137,23 +167,6 @@ struct AppliedRecord {
 
 /** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
 struct NoAppliedRecord {};
-
-/**
- * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over
- *        the period each tick moves over (MoveLimit), and that period. The tick bounds the move by
- *        the move box, formed where the rate or the period is set.
- */
-template<size_t N, typename T>
-struct RateLimit {
-    MoveLimit<N, T> limit{};      ///< The limits on the command's rate, in u's units per second, and on one tick's move at the period (default unbounded)
-    T               period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
-
-    /** @brief Unbounded, at no period. */
-    constexpr RateLimit() = default;
-
-    /** @brief The rate box @p rate per second over the period @p Ts [s]. */
-    constexpr RateLimit(const Bounds<N, T>& rate, T Ts) : limit(rate, Ts), period(Ts) {}
-};
 
 /**
  * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID

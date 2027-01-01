@@ -38,19 +38,19 @@ namespace detail {
  * addition N's entry would. Any other entry of x_t is a product that rounds at K·x_t's
  * resolution either way.
  */
-template<size_t NX, size_t NU, size_t NW, typename T, size_t C = 1>
+template<size_t NX, size_t NU, size_t NW, typename T>
 struct TargetFold {
-    Matrix<NX, NW, T>     own{};   ///< S: x_t's entries on the plant's states that are w's own
-    Matrix<NU, NW, T>     gain{};  ///< N = T_u + K·(T_x − S)
-    Matrix<NU * C, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask, per cap (rows c·NU …) of its own terms
+    Matrix<NX, NW, T> own{};   ///< S: x_t's entries on the plant's states that are w's own
+    Matrix<NU, NW, T> gain{};  ///< N = T_u + K·(T_x − S)
+    Matrix<NU, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a StateLimits' state and its outer terms: k_s times what the target adds to the state's reference
 };
 
-/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with each of @p demand's caps' own outer terms. */
-template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t NXI, typename T, size_t C>
-[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<NXI, T, C>& demand) {
+/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with @p demand's state and outer terms. */
+template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t NXI, typename T>
+[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<NXI, T>& demand) {
     static_assert(NT >= NXL + NU, "The target is on the law's model, then u.");
-    constexpr size_t                  NX = NXI - (NK - NXL); // the terms are on the plant's states, then the integrators, K's last NK − NXL columns
-    TargetFold<NX, NU, NM + NZ, T, C> f{};
+    constexpr size_t               NX = NXI - (NK - NXL); // the terms are on the plant's states, then the integrators, K's last NK − NXL columns
+    TargetFold<NX, NU, NM + NZ, T> f{};
     for (size_t w = 0; w < NM + NZ; ++w) {
         const auto entry = [&](size_t i) { return (w < NM) ? Td(i, w) : Tr(i, w - NM); };
         for (size_t j = 0; j < NU; ++j) {
@@ -64,10 +64,8 @@ template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size
             }
             for (size_t j = 0; j < NU; ++j) {
                 f.gain(j, w) += K(j, i) * x_t;
-                for (size_t c = 0; c < C; ++c) {
-                    if (i < NX && demand.state < NXI && demand.own(c, i)) {
-                        f.outer((c * NU) + j, w) += K(j, i) * x_t;
-                    }
+                if (i < NX && demand.state < NX && (demand.outer(i) || i == demand.state)) {
+                    f.outer(j, w) += K(j, i) * x_t;
                 }
             }
         }
@@ -184,12 +182,12 @@ struct LqMatrices {
     }(); ///< The target per unit y_ref
     static constexpr bool kFeedforward = holds_any(kTargetR); ///< y_ref moves the target: false where the design fixes the integrators' reference weight at 0
     static constexpr auto kTargetFold = [] {
-        if constexpr (Design::kTarget && Design::ND == 0) {
+        if constexpr (Design::kTarget) {
             return target_fold<Design::NXL>(kK, design.target.target_d, design.target.target_y_ref, design.limits.demand);
         } else {
             return TargetFold<0, 0, 0, T>{};
         }
-    }(); ///< The target's maps folded for a law no filter reads the target of (TargetFold; empty otherwise)
+    }(); ///< The target's maps folded on [d̂; d; y_ref] (TargetFold; empty without a target)
     static constexpr auto kTargetOwn = kTargetFold.own;   ///< The target's entries that are y_ref or d itself
     static constexpr auto kTargetGain = kTargetFold.gain; ///< The rest of the target, as a gain on [d; y_ref]
     static constexpr auto kTargetOuter = [] {
@@ -198,7 +196,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, decltype(kTargetFold.outer)::cols(), T>{};
         }
-    }(); ///< What of that gain a demand limit's outer terms ask (empty where nothing)
+    }(); ///< What the target adds to the reference of a StateLimits' state, times k_s (empty where nothing)
     static constexpr auto kTargetOffset = [] {
         if constexpr (Design::kTarget && Design::kPoint) {
             return Matrix<decltype(kTargetD)::rows(), 1, T>(design.target.offset);
@@ -212,20 +210,20 @@ struct LqMatrices {
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< y_ref at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
+    }(); ///< y_ref at the operating point, where the target is under a filter's d̂ (SteadyStateTargetResult::reference; empty otherwise)
 
     // the limits
-    static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
-    static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
+    static constexpr auto kDemand = design.limits.demand;                        ///< The limit on the reference of a state (off without a StateLimits)
+    static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What that limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr auto kDemandBox = [] {
         if constexpr (Design::kPoint) {
             return demand_box_about(kDemand, design.operating_point.x);
         } else {
             return kDemand.lim;
         }
-    }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
+    }(); ///< That limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
     static constexpr auto kActuatorBox = design.limits.actuator;            ///< The box on u (unbounded without an ActuatorLimits)
-    static constexpr auto kIntegralBox = design.limits.integral;            ///< The box on the integrators (unbounded without an IntegralAction's limits)
+    static constexpr auto kIntegralBox = design.limits.integral;            ///< The range of the integrators' share of u (unbounded without an IntegralLimits)
     static constexpr auto kDisturbanceBox = design.limits.disturbance;      ///< The box on d̂ (unbounded without a DisturbanceLimits)
     static constexpr bool kActuatorLimited = bounds_anything(kActuatorBox); ///< The design bounds u: an ActuatorLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
@@ -234,7 +232,7 @@ struct LqMatrices {
         } else {
             return false;
         }
-    }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
+    }(); ///< The design bounds its integrators' share of u: an IntegralLimits that bounds something
     static constexpr bool kDisturbanceLimited = bounds_anything(kDisturbanceBox); ///< The design bounds d̂: a DisturbanceLimits that bounds something
 
     // the scalars
@@ -251,9 +249,10 @@ struct LqMatrices {
         } else {
             return T{0};
         }
-    }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
+    }(); ///< [s] The integrators' tracking time, AntiWindup::tracking_time (0 without integrators)
     static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
-    static constexpr auto kRate = RateLimit(design.limits.actuator_rate, design.Ts);       ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
+    static constexpr T    kPeriod = design.Ts;                                             ///< [s] The law's period
+    static constexpr auto kRate = MoveLimit(design.limits.actuator_rate, kPeriod);         ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return detail::fade_decay(design.Ts, design.fade_time);
@@ -281,7 +280,7 @@ struct LqMatrices {
     /**
      * @brief The reference at the point (point_reference): what a law takes off y_ref, the
      *        integrators' on the measured state or a target's (none with a disturbance model, whose
-     *        target holds it for its anchor: kTargetReference).
+     *        target holds it: kTargetReference).
      */
     static constexpr auto kPointR = [] {
         if constexpr (Design::kPointReference && Design::kIntegral && !Design::kEstimated) {
@@ -321,7 +320,7 @@ struct LqMatrices {
  * K, the integrated outputs and their feedthrough, and the target's maps hold no entry that is
  * exactly 0 in the design, so a term the design does not have (a delay state's column, a decoupled
  * axis) is no code and no storage under any floating-point flags. A limit it leaves out (an
- * ActuatorLimits, an IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is none either.
+ * ActuatorLimits, an IntegralLimits, a DisturbanceLimits, a StateLimits) is none either.
  *
  * As constants nothing of it takes RAM, and an entry of exactly 1 needs no multiply. As members,
  * set_gains replaces the values within the structure and set_limits moves the limits the design
@@ -340,7 +339,7 @@ struct LqStore : LqMatrices<Res, T> {
     static constexpr Checked checked = Checked::where_declared;                   ///< The design was checked where the Law is declared: valid() is true
     static constexpr bool    feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
     static constexpr bool    actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
-    static constexpr bool    integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
+    static constexpr bool    integral_limited = Matrices::kIntegralLimited;       ///< The range of the integrators' share of u is held
     static constexpr bool    disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
     // the gain and the integrators
@@ -366,9 +365,9 @@ struct LqStore : LqMatrices<Res, T> {
     using TargetR = OnDesign<Matrices::kTargetR, Where>;     ///< The target per unit y_ref
     using TargetOwn = ConstMatrix<Matrices::kTargetOwn>;     ///< A folded target's entries that are y_ref or d itself (TargetFold), on constants
     using TargetGain = ConstMatrix<Matrices::kTargetGain>;   ///< The rest of a folded target, a gain on [d; y_ref]
-    using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a demand limit's outer terms ask
+    using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a StateLimits' reference takes
 
-    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, y_ref at the point, constants of the type, an entry at 0 no code. */
+    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it is under a filter's d̂, y_ref at the point, constants of the type, an entry at 0 no code. */
     struct TargetPointStore {
         using Offset = ConstMatrix<Matrices::kTargetOffset>;       ///< The target's offset about the point
         using Reference = ConstMatrix<Matrices::kTargetReference>; ///< The target's y_ref at the point
@@ -376,12 +375,12 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using TargetOffset = damp::conditional_t<constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
 
-    // the demand limit
-    /** @brief The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off). */
+    // the limit on a state's reference
+    /** @brief The limit on the reference of a state: a member on ::Tunable where the design gives one, else a constant (off). */
     template<size_t N, typename U>
     using Demand = damp::conditional_t<
         constant || Matrices::kDemand.state == DemandTerms<N, U>::none,
-        ConstDemand<Matrices::kDemand, Matrices::kDemandBox, Matrices::kDemandGains>, DemandTerms<N, U, Matrices::kDemand.count>>;
+        ConstDemand<Matrices::kDemand, Matrices::kDemandBox, Matrices::kDemandGains>, DemandTerms<N, U>>;
 
     // the operating point
     template<size_t N, typename U>
@@ -396,6 +395,8 @@ struct LqStore : LqMatrices<Res, T> {
     using PointMap = Matrix<R, C, U>; ///< The reference's map of y, which moves y_ref at the point (nothing moves it on constants)
 
     // the scalars
+    template<typename>
+    using Period = TypeConstant<Matrices::kPeriod>; ///< The law's period: the design's on every store, as set_gains(res) refuses another
     template<typename U>
     using IntegratorStep = damp::conditional_t<constant, TypeConstant<Matrices::kIntegratorStep>, HeldValue<U>>; ///< The integrators' per-sample gain: a constant, or a member set_gains(res) replaces
     template<typename U>
@@ -411,11 +412,11 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using ActuatorBox = damp::conditional_t<constant, TypeConstant<Matrices::kActuatorBox>, HeldValue<Bounds<N, U>>>; ///< The box on u: a constant, or a member set_limits moves
     template<size_t N, typename U>
-    using IntegralBox = damp::conditional_t<constant, TypeConstant<Matrices::kIntegralBox>, HeldValue<Bounds<N, U>>>; ///< The box on the integrators
+    using IntegralBox = damp::conditional_t<constant, TypeConstant<Matrices::kIntegralBox>, HeldValue<Bounds<N, U>>>; ///< The range of the integrators' share of u
     template<size_t N, typename U>
     using DisturbanceBox = damp::conditional_t<constant, TypeConstant<Matrices::kDisturbanceBox>, HeldValue<Bounds<N, U>>>; ///< The box on d̂
     template<size_t N, typename U>
-    using RateBox = damp::conditional_t<constant, TypeConstant<Matrices::kRate>, HeldValue<RateLimit<N, U>>>; ///< The move limit: its rate per second, its move at T_s, and T_s
+    using RateBox = damp::conditional_t<constant, TypeConstant<Matrices::kRate>, HeldValue<MoveLimit<N, U>>>; ///< The move limit: its rate per second, and its move at T_s
 };
 
 } // namespace detail
