@@ -121,7 +121,7 @@ The filter of an offset-free MPC holds its estimate as a deviation from the last
 
 A law in RAM also has its initial value in flash, on every row. The tick that switches copies 1484 bytes in this case, 371 words. It factors nothing and divides by nothing, unless a `set_limits` has moved a limit, and its stack is under 130 bytes per frame. With a disturbance model the switch adds the products that move [x̂; d̂], and the table 36 bytes for each point. The other ticks compare p with the boundaries. When the QP's matrices of an MPC's `Law` become constants (#487), a law can read the regime in place, and the RAM falls to what `set_limits` and the solver write.
 
-**Every feature of `design::mpc`** goes in a table, since each regime is a whole design: a `Preview`, a planned trajectory, an `IntegerInputs`, a `HoldSteps`, and an `InvariantSet`. A set makes the plan feasible under its own design alone, and a switch may leave the state outside the next one.
+**Every feature of `design::mpc`** goes in a table, since each regime is a whole design: a `Preview`, a planned trajectory, an `IntegerInputs`, a `HoldSteps`, and an `InvariantSet`. A set makes the plan feasible under its own design alone, and a switch may leave the state outside the next one. An explicit MPC is refused: its regions replace the QP, and its law holds them as one constant of the type.
 
 ### Not yet
 

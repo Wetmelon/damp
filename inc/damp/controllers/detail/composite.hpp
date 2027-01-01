@@ -933,6 +933,10 @@ private:
 template<typename R>
 concept cascade_design = requires(const R& r) { R::parts; r.outer; r.inner; r.inner_ticks; };
 
+/** @brief An explicit MPC's design, which holds the online one it solves. */
+template<typename R>
+concept explicit_design = requires(const R& r) { r.regions; r.mpc.mpc; };
+
 /** @brief The law's design @p r that holds the operating point its reference is about: a composite's law's, a cascade's outer law's, a table's first, a Smith predictor's PID, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& point_design(const R& r) {
@@ -940,6 +944,8 @@ template<typename R>
         return point_design(r.law);
     } else if constexpr (cascade_design<R>) {
         return point_design(r.outer);
+    } else if constexpr (explicit_design<R>) {
+        return r.mpc;
     } else if constexpr (requires { r.designs[0]; }) {
         return point_design(r.designs[0]);
     } else if constexpr (requires { r.pid; }) {
@@ -954,6 +960,8 @@ template<typename R>
 inline constexpr size_t references_of = [] {
     if constexpr (requires { R::kReferences; }) {
         return R::kReferences;
+    } else if constexpr (explicit_design<R>) {
+        return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().mpc)>>;
     } else if constexpr (requires(const R& r) { r.designs[0]; }) {
         return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().designs[0])>>;
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
@@ -1089,6 +1097,7 @@ using ::damp::detail::commands_of;
 using ::damp::detail::design_alone;
 using ::damp::detail::design_alone_t;
 using ::damp::detail::design_type;
+using ::damp::detail::explicit_design;
 using ::damp::detail::has_actuator_map;
 using ::damp::detail::law_dense;
 using ::damp::detail::NoPart;
@@ -1101,11 +1110,13 @@ using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
 using ::damp::detail::siso_about_point;
 
-/** @brief The sample period of the design @p r: an MPC's its QP's, a filter's its model's, and a table's its designs'. */
+/** @brief The sample period of the design @p r: an MPC's its QP's, an explicit MPC's its online design's, a filter's its model's, and a table's its designs'. */
 template<typename R>
 [[nodiscard]] constexpr auto law_period(const R& r) {
     if constexpr (requires { r.Ts; }) {
         return r.Ts;
+    } else if constexpr (explicit_design<R>) {
+        return law_period(r.mpc);
     } else if constexpr (requires { r.mpc.Ts; }) {
         return r.mpc.Ts;
     } else if constexpr (requires { r.sys.Ts; }) {

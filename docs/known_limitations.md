@@ -135,8 +135,14 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DARECost` (9 filter states) | 21 M | 2.4 M |
   | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs, and 40 QP iterations | 24 M | 2.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
+  | `explicit_mpc` on 4 parameters, a control horizon of 2, 7 regions (`examples/control/current_loop`) | 2.5 M | 0.31 M |
+  | The same with a control horizon of 3, 13 regions | 6.3 M | 0.75 M |
+  | `explicit_mpc` of a double integrator's tracking law on 4 parameters, a control horizon of 3, 17 regions | 8.3 M | 1.01 M |
+  | The same with a move limit and a control horizon of 2, 21 regions | 14 M | 1.7 M |
+  | The same with a move limit and a control horizon of 3, 61 regions | 62 M | 7.1 M |
+  | `explicit_mpc` with soft `OutputLimits`, a control horizon of 1, 39 regions | 44 M | 4.9 M |
 
-  - On g++, every design above fits the default but the one with an `InvariantSet`. The MPC with a disturbance model and 4 readings fits it with about 29% to spare.
+  - On g++, every design above fits the default but the one with an `InvariantSet`, the explicit MPC of 61 regions, and the one with soft limits. The MPC with a disturbance model and 4 readings fits it with about 29% to spare.
   - The cost grows with the size of the model a design works on: the plant with its delay and disturbance states.
   - Constant evaluation skips the zero entries of the model with its held inputs when it discretizes a continuous cost or noise. The DARE iterates on full matrices of the model's size, with one LU factorization per step.
   - In the MPC with a disturbance model and 2 readings, the filter's design takes about 10 M operations. The MPC samples one model for the filter and the QP. The cost over a period and the terminal DARE take most of the rest.
@@ -187,6 +193,14 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - In an MPC that runs on a filter, the bound holds on the prediction from the estimate. A load that the filter has not caught yet can carry the plant past it.
   - `set_limits` moves only the ends of the design's `OutputLimits`, `StateLimits`, and `CoupledLimits`. Another list, softness, or matrix is refused. To move a limit at run time, list it in the design. It may start unbounded.
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
+- **Explicit MPC (`design::explicit_mpc`):**
+  - The regions grow in number with the range's entries, the control horizon, and the limits: it suits a range of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.
+  - A design that succeeds has proved that its regions cover the range, wherever its QP is feasible: past all of every region's facets lies another region, the end of the range, or the edge of the QP's feasible set. The proof leaves out a piece of a facet thinner than 2.4e-7 of the range's half-width, in double. A θ there, or one that rounding puts between two regions, takes the nearest region's move, and the law reports `QPStatus::BetweenRegions`.
+  - Its law runs on the design's limits and point: `set_limits` refuses a change, and so does `set_operating_point`. It takes a held reference and Ru toward the target's input: a `Preview`, a `MeasuredPreview`, or a planned trajectory does not compile on it, and `set_input_target` refuses. `last_cost()` and `last_iterations()` read 0.
+  - The regions set what a `constexpr` design costs to compile. Up to about 17 regions on a range of 4 entries, without soft limits, fit clang's default budget and g++'s: a control horizon of 3 with limits on `u` alone. The table under [Implementation notes](#implementation-notes) gives the counts. Past a default, set `-fconstexpr-steps=8388608` on clang, and `-fconstexpr-ops-limit=67108864` on g++: both take the design of 61 regions there. A larger design runs at start-up, where its table is a member (`Law<kRes, T>::Dense`).
+  - `Law<kRes, T>` of a `constexpr` design holds its table as a constant of the type, in flash, sized on the design's own regions, facets, and hyperplanes (the 21-region design: 1.6 KB of flash in float), and what its tick reads of the QP with it, so its RAM is its filter and its memory; `::Tunable` holds the table and the QP's data in RAM, and `::Dense` the design's room.
+  - The tick takes the same time for every θ, and it grows with the regions: a dot product of the range's size plus one for each distinct hyperplane (two regions that meet share one), then a lookup for each facet of each region. The 21-region design has 44 hyperplanes and 196 facets: its `Law<kRes, float>` tick runs about 4100 instructions on a Cortex-M4F (arm-none-eabi-g++ 14, -O2), about 6100 cycles. That is an estimate, `checks/cycle_guesser.py`'s costs over the instructions an emulator ran, loops included. A search tree (Tøndel, Johansen & Bemporad, 2003) would be faster for a θ inside a region, but not at worst: a θ in no region would still take this scan, after the tree (#564).
+  - The tick keeps the hyperplanes' values on the stack, two scalars for each: 352 bytes for that design's `Law<kRes, float>`. `::Dense` keeps them for its room, `2 × NR_max × NF_max` scalars (4 KB in float for `explicit_mpc<32, 16>`), so size its room, or the task's stack, with care.
 - **MPC, coupled limits (`CoupledLimits`):**
   - The rows are linear, so a circle is a polygon. An octagon inside it gives up as much as 7.6 % of its radius, at the middle of each side.
   - The QP holds them, and no clamp follows it as one follows an `ActuatorLimits`. A tick with no plan moves the input it holds onto the hard rows, as far as the `ActuatorRateLimits` allows in a tick, and `last_qp_status()` reports it. Until then the command is past the limit.
@@ -194,12 +208,13 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The design refuses hard rows of inputs alone that no input inside the `ActuatorLimits` meets together. `set_limits()` tests each row alone, so it takes rows that conflict only with one another, and every tick's QP then reads `Infeasible`.
   - Both take an input of an `IntegerInputs` as continuous there, so a row that only values between two integers meet is accepted, and reads `Infeasible` on every tick.
   - Any `CoupledLimits` puts the slack in the QP, one variable more, also where every row is hard.
+  - An explicit MPC holds them inside its range. Past it (`QPStatus::OutsideRange`), its command is clamped only to the limits on `u` and `Δu`.
 - **MPC, integer inputs (`IntegerInputs`):**
   - The time of a tick varies with the search, and its worst case is `QPIterations` relaxations, each a whole QP of at most `10·(3n + 2m)` active-set changes for `n` variables and `m` rows: 25,600 changes for one integer input beside a valve over 4 moves, against 240 without the integer condition. A plant whose inputs are all integers can need thousands to prove the best plan, and the law then applies the best one it has found.
   - Each tick's search starts afresh: it does not reuse the last tick's plan.
   - An `ActuatorRateLimits` counts whole steps in one period, so it cannot say "one step in every five periods". A limit under one step a tick is refused. Plan with a longer `Ts`, or weigh the moves with `Rdu`.
   - The design's checks of stability and margins are those of the law without the integer condition. The loop may switch between two integers for good.
-  - It does not go with an `InvariantSet` or another QP solver.
+  - It does not go with an `InvariantSet`, another QP solver, or `design::explicit_mpc`.
 - **MPC, held moves (`HoldSteps`):**
   - The holds start again from the present on every tick, so the last tick's plan moved on by one period is in general not a plan the next tick can make. With a hard output or state limit, a tick can then be `Infeasible` where a move at every period would not be. Keep those limits soft, the default.
   - The design's check of the poles is of the loop with no limit active, as it is for any `NC < NP`.
@@ -209,7 +224,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - Each design's stability check is of its own loop. Nothing certifies the loop across switches, as with any gain schedule.
   - With an `InvariantSet`, a switch may leave the state outside the next design's set, and that tick's QP can be `Infeasible`.
   - With a disturbance model, a switch moves `d̂` onto the next model as if the plant had not changed. A plant that jumps with the variable, such as a gear shift, has its `d̂` learned again.
-  - A table runs on the default QP solver.
+  - A table runs on the default QP solver, and takes no `design::explicit_mpc`.
   - `::Tunable` and `::Dense` hold every design's QP in RAM. `Law<kTable, T>` holds them in flash, and one in RAM.
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds, or that a `CoupledLimits` reads, must have `D = 0` (`bad_weights` otherwise).
@@ -217,7 +232,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - `unconstrained_law()` is the law while no limit is active and `y_ref` is held. It leaves out a preview, an input target set at run time, and the filter, so its `x` and `d` are `x̂` and `d̂`. `to_state_space()` includes the filter.
 - **Measured disturbance (`MeasuredDisturbance`):**
   - `d` is held over each period, as the input is.
-  - An MPC holds the `d` of a tick over its horizon, unless its design has a `DisturbancePreview` and the tick gives `d` at each period. An LQ law takes no preview: it uses the steady state under the `d` it reads now.
+  - An MPC holds the `d` of a tick over its horizon, unless its design has a `DisturbancePreview` and the tick gives `d` at each period. An LQ law and an explicit MPC take no preview: they use the steady state under the `d` they read now.
   - An MPC with a preview of `d` whose moves end before a change it sees can do worse than one that holds `d`. On the damped spring of `tests/test_mpc_disturbance_preview.cpp`, `mpc<20, 6>` doubles the peak that a load step causes, and `mpc<12, 12>` halves it. Use `NC = NP`, or a `HoldSteps`.
   - A regulator holds every output at 0 under `d`, and an LQI its integrated outputs.
   - A regulator whose outputs no steady state can hold under `d` is therefore refused (`singular`), and one with more outputs than inputs does not compile. List the outputs to hold with `TrackedOutputs`, and pass `y_ref = 0`.

@@ -513,7 +513,7 @@ enum class CascadeSlot : uint8_t {
  * - an LQ law with integrators, while its `StateLimits` clamps the reference of its state;
  * - an MPC on its default solver, while an `OutputLimits`, a `StateLimits`, or a `CoupledLimits` is active in its plan.
  *
- * An LQ law without integrators and an MPC with an `IntegerInputs` or on another solver do not say it:
+ * An LQ law without integrators, an explicit MPC, and an MPC with an `IntegerInputs` or on another solver do not say it:
  * give the outer law an `ActuatorLimits` that keeps the reference where the inner law can hold it.
  *
  * @par Handing over

@@ -130,7 +130,7 @@ template<typename Plant, typename F>
     static_assert(
         kRedesigned,
         "design::adaptive(plant, design_at) takes a function that returns a design whose law takes another one while it runs, with set_gains(res): design::mpc, "
-        "state_feedback, pid, adrc, kalman, observer, mhe, or another with a set_gains. A Smith predictor has none."
+        "state_feedback, pid, adrc, kalman, observer, mhe, or another with a set_gains. An explicit MPC and a Smith predictor have none."
     );
     AdaptiveResult<detail::design_scalar_t<Design>, Design, F> out{};
     if constexpr (kEmpty && kRedesigned) {

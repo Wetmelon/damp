@@ -123,7 +123,7 @@ template<typename U, size_t NP, typename F, typename... Opts>
     using Design = detail::design_alone_t<damp::remove_cvref_t<decltype(design_fn(static_cast<P>(points[0])))>>;
     static_assert(detail::schedulable_design<Design>,
                   "design::schedule: this design has no scheduled law. The designs scheduled are design::pid, design::state_feedback, "
-                  "design::observer, design::kalman, and design::mpc.");
+                  "design::observer, design::kalman, and design::mpc. An explicit MPC's regions are one design's: schedule the design::mpc it is made from.");
     detail::schedule_options::check<Opts...>();
     static_assert(detail::schedule_switches<Design, Opts...>,
                   "design::schedule: a SwitchHysteresis is for a table of design::mpc designs, whose law switches from one to the next. The gains of this design "

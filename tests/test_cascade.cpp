@@ -8,6 +8,7 @@
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/esc.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
@@ -466,18 +467,19 @@ TEST_SUITE("Cascade") {
         CHECK(with_load.step(0.1, 0.4, 0.2, 0.05) == doctest::Approx(0.1).epsilon(0.02)); // an LQI integrates its error over the period first
     }
 
-    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, an MPC, a table, and a law with a term") {
+    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, an explicit MPC, a table, and a law with a term") {
         static constexpr auto kAdrc = design::adrc(kWinding, kTs, design::ADRCSpec{.bandwidth = 200.0, .observer_bandwidth = 400.0}, kVolts);
         static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.01}, kTs, design::InputDelay<4>{2.0 * kTs});
         static constexpr auto kOnline = design::mpc<10, 1>(kWinding, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 1e-3}, kVolts, design::TrackedOutputs{});
+        static constexpr auto kExplicit = design::explicit_mpc<8, 8>(kOnline, design::ExplicitRange{.state = Bounds{.lower = ColVec{-5.0}, .upper = ColVec{5.0}}, .input = Bounds{.lower = ColVec{-0.75}, .upper = ColVec{0.75}}, .reference = Bounds{.lower = ColVec{-5.0}, .upper = ColVec{5.0}}});
         static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::state_feedback(windings(0.0), kTs, design::LQRCost{.Q = diag(1.0 + p, 1.0), .R = diag(1.0, 1.0)}, design::IntegralAction{.integral_max = ColVec{0.01, 0.01}}, kTwoVolts); });
         static constexpr auto kFed = design::feedforward(kCurrent, 0.5);
         static constexpr auto kOnAdrc = design::cascade(kSpeed, kAdrc, design::InnerTicks{5});
         static constexpr auto kOnSmith = design::cascade(kSpeed, kSmith, design::InnerTicks{5});
-        static constexpr auto kOnMpc = design::cascade(kSpeed, kOnline, design::InnerTicks{5});
+        static constexpr auto kOnExplicit = design::cascade(kSpeed, kExplicit, design::InnerTicks{5});
         static constexpr auto kOnTable = design::cascade(design::pid(design::Parallel{.Kp = 0.5, .Ki = 1.0}, kTs), kTable, design::DrivenReferences{0});
         static constexpr auto kOnSum = design::cascade(kSpeed, kFed, design::InnerTicks{5});
-        static_assert(kOnAdrc && kOnSmith && kOnMpc && kOnTable && kOnSum);
+        static_assert(kOnAdrc && kOnSmith && kOnExplicit && kOnTable && kOnSum);
         const auto settles = [](size_t which, auto law) {
             CAPTURE(which);
             const auto held = *discretize(kAxis, kTs);
@@ -489,7 +491,7 @@ TEST_SUITE("Cascade") {
         };
         settles(0, Law<kOnAdrc, double>{});
         settles(1, Law<kOnSmith, double>{});
-        settles(2, Law<kOnMpc, double>{});
+        settles(2, Law<kOnExplicit, double>{});
         settles(3, Law<kOnSum, double>{});
         settles(4, Law<kDrive, double>{});
         Law<kOnTable, double> on_table;

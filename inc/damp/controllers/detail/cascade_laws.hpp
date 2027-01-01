@@ -49,7 +49,7 @@ concept reads_output_first = requires(const R& r) { R::parts; r.law; r.terms; } 
     }
 }();
 
-/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a composite's law's, a cascade's outer law's, a table's first, or itself. */
+/** @brief The design whose law holds the reference the law of @p r takes, and reads the measurement compared with it: a composite's law's, a cascade's outer law's, a table's first, an explicit MPC's online one, or itself. */
 template<typename R>
 [[nodiscard]] constexpr const auto& reference_design(const R& r) {
     if constexpr (reads_output_first<R>) {
@@ -58,6 +58,8 @@ template<typename R>
         return reference_design(r.law);
     } else if constexpr (cascade_design<R>) {
         return reference_design(r.outer);
+    } else if constexpr (explicit_design<R>) {
+        return r.mpc;
     } else if constexpr (requires { r.designs[0]; }) {
         return reference_design(r.designs[0]);
     } else {

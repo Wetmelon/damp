@@ -7,7 +7,7 @@
  * @file test_mpc_hold_steps.cpp
  * @brief An MPC that holds its planned moves for several periods (design::HoldSteps, #454): its commands
  *        against a dense QP with a move at every period, its QP against the full one's, the holds of a design
- *        without it, the refusals, and the integer inputs it runs beside.
+ *        without it, the refusals, and the integer inputs and explicit laws it runs beside.
  */
 
 #include <cmath>
@@ -15,6 +15,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp.hpp"
@@ -491,6 +492,26 @@ TEST_SUITE("MPC with held moves") {
             x = (0.95 * x) + (0.3 * u);
         }
         CHECK(changes > 5);
+    }
+
+    TEST_CASE("an explicit MPC of held moves is the online law's command") {
+        const auto res = design::mpc<20, 2>(kCart, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 0.01}, kInput, design::HoldSteps{4, 16});
+        const auto ex = design::explicit_mpc<32, 16>(res, design::ExplicitRange{.state = Bounds{.lower = ColVec{-2.0, -1.5}, .upper = ColVec{2.0, 1.5}}, .input = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}}});
+        REQUIRE(ex.success);
+        CHECK(ex.regions.regions > 3);
+        MPC    online{damp::as<float>(res)};
+        MPC    table{damp::as<float>(ex)};
+        Spread spread{};
+        for (int i = 0; i < 100; ++i) {
+            CAPTURE(i);
+            const ColVec<1, float> u{static_cast<float>(spread.next(1.0))};
+            const ColVec<2, float> x{static_cast<float>(spread.next(2.0)), static_cast<float>(spread.next(1.5))};
+            online.back_calculate(u);
+            table.back_calculate(u);
+            online.update(x);
+            table.update(x);
+            CHECK(table.control() == doctest::Approx(online.control()).epsilon(1e-4));
+        }
     }
 
     TEST_CASE("a constexpr design with holds deploys as every Law, through a filter too") {

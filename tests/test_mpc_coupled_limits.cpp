@@ -8,7 +8,7 @@
  * @brief An MPC with limits on combinations of its inputs, moves, and outputs (design::CoupledLimits,
  *        #454): its commands against a dense QP written from the limits' definition, against the options
  *        that bound one signal each, a current inside its circle, a budget two actuators share, a tick
- *        without a plan, the refusals, and the integer inputs and held moves beside it.
+ *        without a plan, the refusals, and the integer inputs, held moves, and explicit laws beside it.
  */
 
 #include <cmath>
@@ -16,6 +16,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/qp_solvers.hpp"
 #include "damp/design/options.hpp"
@@ -547,6 +548,40 @@ TEST_SUITE("MPC with coupled limits") {
         const ColVec<3, T> met = staged.control(T{60});
         CHECK(met(1) + met(2) <= T{1});
         CHECK(staged.last_qp_status() == QPStatus::Success);
+    }
+
+    TEST_CASE("an explicit MPC holds the coupled limits in its regions") {
+        const auto res = design::mpc<6, 1>(
+            kPlant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.5, 0.0}}, .Ey = Matrix{{0.0, 0.0}, {0.5, 0.0}}, .lower = {-0.8, -0.5}, .upper = {0.8, 0.5}}
+        );
+        REQUIRE(res.success);
+        const auto ex = design::explicit_mpc<32, 12>(res, design::ExplicitRange{
+                                                              .state = Bounds{.lower = ColVec{-1.5, -1.5}, .upper = ColVec{1.5, 1.5}},
+                                                              .input = Bounds{.lower = ColVec{-0.8, -0.8}, .upper = ColVec{0.8, 0.8}},
+                                                          });
+        CAPTURE(static_cast<int>(ex.status));
+        REQUIRE(ex.success);
+        MPC    online{res};
+        MPC    law{ex};
+        Spread spread{};
+        int    limited = 0;
+        for (int i = 0; i < 100; ++i) {
+            CAPTURE(i);
+            const ColVec<2> x{spread.next(1.5), spread.next(1.5)};
+            const ColVec<2> u{spread.next(0.8), spread.next(0.8)};
+            const auto      command = [&](auto& ctrl) {
+                ctrl.back_calculate(u);
+                ctrl.update(x);
+                return ctrl.control();
+            };
+            const ColVec<2> a = command(online);
+            const ColVec<2> b = command(law);
+            limited += (std::fabs(a(0) + a(1)) > 0.799 || online.last_slack() > 1e-6) ? 1 : 0;
+            CHECK(std::fabs(a(0) - b(0)) < 1e-6);
+            CHECK(std::fabs(a(1) - b(1)) < 1e-6);
+            CHECK(std::fabs(law.last_slack() - online.last_slack()) < 1e-6);
+        }
+        CHECK(limited > 10);
     }
 
     TEST_CASE("another solver, and the Law, ::Tunable, and ::Dense of one design, hold the same limits") {
