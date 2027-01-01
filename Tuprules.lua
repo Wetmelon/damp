@@ -111,7 +111,7 @@ if on_windows and not string.find(CXX, "clang", 1, true) then
 end
 
 LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
--- example_drive_governor --live needs Winsock (and joy optional); unused on other exes
+-- An example's --live needs Winsock (examples/live_page.hpp); unused on other exes
 if on_windows then
     LDFLAGS = LDFLAGS .. " -lws2_32"
 end

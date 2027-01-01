@@ -155,7 +155,9 @@ struct Solid {
 /** Solids that move as one. */
 struct Body {
     std::vector<Solid>        solids{};
-    std::vector<Pose<double>> track{}; ///< A pose per frame, or one alone for a body that stands still
+    std::vector<Pose<double>> track{};   ///< A pose per frame, or one alone for a body that stands still
+    std::string               outline{}; ///< A color to draw it in as a ghost: its edges alone, seen through the others
+    std::string               name{};    ///< What the legend calls it: left out, it is not there
 };
 
 /** What a tool lays down as it moves: a segment between each two points, colored by a value at its end. */
@@ -193,48 +195,48 @@ struct Scene {
     double                              scale_max{1}; ///< The value of the last color
     std::vector<Label>                  labels{};
     std::vector<Caption>                captions{};
-    SceneBox                            box{}; ///< axis-ish extents + initial camera (Z-up scene)
+    SceneBox                            box{};  ///< axis-ish extents + initial camera (Z-up scene)
+    std::string                         live{}; ///< Script that moves the bodies in place of their tracks (live_page.hpp)
 };
 
-/** Writes a page that plays the scene in real time, e.g. to plots/foo.html. */
-inline void write_animated_scene(const std::filesystem::path& path, const Scene& scene_in) {
-    namespace fs = std::filesystem;
+/** 0.01 mm, or 1e-5 of a turn: a smaller file. */
+[[nodiscard]] inline double round5(double v) { return damp::nearbyint(1e5 * v) / 1e5; }
+
+/** Appends a pose as the page reads it, seven numbers in three.js's order. */
+inline void append_pose(json& out, const Pose<double>& p) {
+    for (size_t i = 0; i < 3; ++i) {
+        out.push_back(round5(p.translation[i]));
+    }
+    for (const double v : {p.orientation.x(), p.orientation.y(), p.orientation.z(), p.orientation.w()}) {
+        out.push_back(round5(v));
+    }
+}
+
+/** The page that plays the scene in real time: empty for a scene with no frames, or whose lines are not one per style in each. */
+[[nodiscard]] inline std::string animated_scene_page(const Scene& scene_in) {
     const auto& styles = scene_in.styles;
     const auto& frames = scene_in.lines;
     const auto& box = scene_in.box;
     if (scene_in.count == 0 || !(scene_in.dt > 0.0) || (!styles.empty() && (frames.size() != scene_in.count || frames[0].size() != styles.size()))) {
-        return;
-    }
-    if (!path.parent_path().empty()) {
-        fs::create_directories(path.parent_path());
+        return {};
     }
 
     const size_t n_tr = styles.size();
     const size_t n_fr = frames.size();
 
-    // 0.01 mm and 1e-5 of a turn: a smaller file
-    const auto round5 = [](double v) { return damp::nearbyint(1e5 * v) / 1e5; };
-    const auto flat = [&round5](json& out, const Pose<double>& p) {
-        for (size_t i = 0; i < 3; ++i) {
-            out.push_back(round5(p.translation[i]));
-        }
-        for (const double v : {p.orientation.x(), p.orientation.y(), p.orientation.z(), p.orientation.w()}) { // three.js's order
-            out.push_back(round5(v));
-        }
-    };
     json bodies = json::array();
     for (const Body& b : scene_in.bodies) {
         json solids = json::array();
         for (const Solid& solid : b.solids) {
             json at = json::array();
-            flat(at, solid.at);
+            append_pose(at, solid.at);
             solids.push_back({{"box", solid.shape == Solid::Shape::box}, {"size", solid.size}, {"at", at}, {"color", solid.color}, {"glows", solid.glows}});
         }
         json track = json::array();
         for (const auto& pose : b.track) {
-            flat(track, pose);
+            append_pose(track, pose);
         }
-        bodies.push_back({{"solids", solids}, {"track", track}});
+        bodies.push_back({{"solids", solids}, {"track", track}, {"outline", b.outline}, {"name", b.name}});
     }
     json beads = json::array();
     for (const Bead& b : scene_in.beads) {
@@ -420,6 +422,8 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
     const nFrames = )"
                      + std::to_string(scene_in.count)
                      + R"(;
+    const live = )" + (scene_in.live.empty() ? "false" : "true")
+                     + R"(;
 
     const canvas = document.getElementById('c');
     const scrub = document.getElementById('scrub');
@@ -586,6 +590,14 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
       body.solids.forEach((s) => {
         // three.js's cylinder stands along y
         const geo = s.box ? new THREE.BoxGeometry(...s.size) : new THREE.CylinderGeometry(s.size[1], s.size[0], s.size[2], 40).rotateX(Math.PI / 2);
+        if (body.outline) {
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: body.outline, depthTest: false, transparent: true }));
+          edges.position.fromArray(s.at);
+          edges.quaternion.fromArray(s.at, 3);
+          edges.renderOrder = 1;
+          group.add(edges);
+          return;
+        }
         const mesh = new THREE.Mesh(geo, s.glows ? new THREE.MeshBasicMaterial({ color: s.color }) : new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.55, metalness: 0.15 }));
         mesh.position.fromArray(s.at);
         mesh.quaternion.fromArray(s.at, 3);
@@ -648,8 +660,9 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
 
     // Legend
     const leg = document.getElementById('legend');
-    traces.forEach((tr, k) => {
-      if (traces.findIndex((other) => other.name === tr.name) < k) return; // a second line of one name
+    const named = traces.concat(bodies.filter((b) => b.name).map((b) => ({ name: b.name, color: b.outline || b.solids[0].color })));
+    named.forEach((tr, k) => {
+      if (named.findIndex((other) => other.name === tr.name) < k) return; // a second one of one name
       const row = document.createElement('div');
       const i = document.createElement('i');
       i.style.borderTopColor = tr.color;
@@ -717,7 +730,7 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
     }
 
     function play() {
-      if (playing || nFrames < 2) return;
+      if (playing || (nFrames < 2 && !live)) return;
       playing = true;
       lastWall = performance.now();
     }
@@ -751,10 +764,10 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
     });
 
     show(0);
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) play();
+    if (live || !window.matchMedia('(prefers-reduced-motion: reduce)').matches) play();
 
     function loop(now) {
-      if (playing) {
+      if (playing && !live) {
         const next = time + Math.max(now - lastWall, 0) * 0.001;
         lastWall = now;
         show(next > tEnd ? 0 : next); // and again from the start
@@ -765,11 +778,23 @@ inline void write_animated_scene(const std::filesystem::path& path, const Scene&
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
+)" + scene_in.live + R"(
   </script>
 </body>
 </html>
 )";
+    return html;
+}
 
+/** Writes a page that plays the scene in real time, e.g. to plots/foo.html. */
+inline void write_animated_scene(const std::filesystem::path& path, const Scene& scene) {
+    const std::string html = animated_scene_page(scene);
+    if (html.empty()) {
+        return;
+    }
+    if (!path.parent_path().empty()) {
+        std::filesystem::create_directories(path.parent_path());
+    }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << html;
 }
