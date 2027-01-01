@@ -819,6 +819,10 @@ template<StateSpaceModel Sys>
     return s;
 }
 
+// An explicit MPC's design, defined in explicit_mpc.hpp, which MPC's constructor takes.
+template<typename Mpc, typename Regions>
+struct ExplicitMPCResult;
+
 } // namespace design
 
 /**
@@ -971,6 +975,7 @@ template<StateSpaceModel Sys>
  * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
  * | `ADMMSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
  * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
+ * | `PiecewiseAffineLaw` | a small problem must run with no iterations: `design::explicit_mpc` solves the QP offline, and `MPC law{ex}` looks up its command |
  *
  * With any of the others the law also holds both sides of every limit as rows of their own.
  *
@@ -1019,7 +1024,7 @@ template<StateSpaceModel Sys>
  * | `actuator_limits()` | the limits on `u` in force, as the design's option. On an input of an `IntegerInputs`, they are the integers inside those given | Always |
  * | `actuator_rate_limits()`, `output_limits()`, `state_limits()`, `coupled_limits()` | the limits of each other kind in force, as the design's option with its list, its rows, and its softness | the option among the design's |
  * | `disturbance_limits()` | the limits on d̂ in force | a disturbance model |
- * | `set_gains(res)` | installs another design of the same options, for a plant that changed (adaptive MPC). The limits in force, the last command, and the estimate stay | a design held in members (`::Tunable`, `::Dense`) |
+ * | `set_gains(res)` | installs another design of the same options, for a plant that changed (adaptive MPC). The limits in force, the last command, and the estimate stay | a design held in members (`::Tunable`, `::Dense`), and no explicit MPC |
  * | `set_limits(opts...)` | changes the limits given, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for another list, matrix, or softness than the design's, for limits that leave an input of an `IntegerInputs` no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force. A kind the design left out does not compile, but on `::Dense` those on `u` and d̂ do | Always |
  * | `sample_time()` | the sample time of the design | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
@@ -1030,7 +1035,7 @@ template<StateSpaceModel Sys>
  * | `state_estimate()` | the estimate of the model's state, with the delay states of an `InputDelay` after the plant's | an estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
- * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. | except on the `Law` of a design with no limits, which solves no QP, and with an `IntegerInputs` |
+ * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP, and with an `IntegerInputs` |
  * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
  * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, `refused` where it was not finite, or `rejected` by an `InnovationGate` | an estimator |
  * | `last_iterations()` | the iterations of the last solve: with an `IntegerInputs`, the relaxations of its search | Always |
@@ -1112,6 +1117,19 @@ public:
         const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>& result, const Solver& solver = Solver{}
     ) : Core(result, solver) {}
 
+    /**
+     * @brief Runs an explicit MPC (`design::explicit_mpc`): the design's law, its piecewise-affine
+     *        table in the QP solver's place, `MPC law{ex};`.
+     *
+     * A failed explicit design leaves the law invalid, and does not compile when it is
+     * constant-evaluated. A table that does not fit the law's room leaves it no region, and every
+     * tick holds its input (QPStatus::Refused).
+     */
+    template<typename Observer, typename Regions>
+        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer> && Core::kExplicit)
+    constexpr explicit MPC(const design::ExplicitMPCResult<design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>, Regions>& result)
+        : Core(with_regions_status(result), detail::explicit_policy<Solver>(result.regions)) {}
+
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
@@ -1162,6 +1180,7 @@ public:
      * design, its limits included.
      *
      * `Law<kRes, T>`, whose QP is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
+     * An explicit MPC has none, as its regions were solved for one model.
      *
      * `design::adaptive` makes the redesign for you, from the plant: `law.set_plant(plant)`.
      *
@@ -1218,6 +1237,17 @@ private:
     using Core::regime;
     using Core::take_limits;
     using Core::take_regime;
+
+    /** @brief The online design of the explicit @p result, failed where the regions were not found. */
+    template<typename Ex>
+    [[nodiscard]] static constexpr auto with_regions_status(const Ex& result) {
+        auto design = result.mpc;
+        if (!result.success && design.success) {
+            design.success = false;
+            design.status = result.status;
+        }
+        return design;
+    }
 
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.

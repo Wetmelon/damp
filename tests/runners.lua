@@ -2,13 +2,17 @@
 -- for clang-tests/ (make clang-tests), release-checks/flags/ (make flag-matrix) and
 -- release-checks/lto/ (make lto-check). @p root is the repository from the including Tupfile.
 
+-- The stack Linux gives a program, on Windows too: clang's linker reserves 1 MB there and g++'s 2 MB, and a
+-- test that designs an explicit MPC of 176 regions at run time holds more than 1 MB by value.
+local STACK = string.find(tup.getconfig('TUP_PLATFORM'), 'win', 1, true) == 1 and ' -Wl,--stack,8388608' or ''
+
 -- Build <build>/<exe>.exe from @p groups, each { sources, flags of its own }.
 function test_runner(cxx, flags, groups, build, exe)
     local objs = {}
     for _, group in ipairs(groups) do
         objs += tup.foreach_rule(group[1], cxx..' -c %f '..flags..' '..group[2]..' -o %o', build..'/'..exe..'/%B.o')
     end
-    tup.rule(objs, cxx..' '..flags..' '..LDFLAGS..' -static %f -o %o', build..'/'..exe..'.exe')
+    tup.rule(objs, cxx..' '..flags..' '..LDFLAGS..STACK..' -static %f -o %o', build..'/'..exe..'.exe')
 end
 
 function suite_includes(root)
