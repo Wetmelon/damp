@@ -59,17 +59,19 @@ else
     WARNINGS = WARNINGS_COMMON .. " " .. WARNINGS_GCC
 end
 
--- Tune for the host (-mtune=native), never target it (-march=native): on an AVX-512 host
+-- Nothing here reads the processor that builds. Not -mtune=native: under -ffast-math the order of the
+-- instructions decides the rounding, so a test could pass here and fail on another processor, or in a
+-- user's build, which has the default tuning (#874). And not -march=native: on an AVX-512 host
 -- (znver4), g++ 14 (xPack MinGW) under -O3 -march=native stores structs passed by value
 -- with 64-byte-aligned vmovdqa64 onto a stack Windows x64 only aligns to 16 bytes. The
 -- process dies (0xC0000005) whenever ASLR leaves the slot misaligned: the adaptive ODE
--- tests hit it. Clang is clean either way; -mtune keeps the host scheduling without that instruction selection.
-CXXFLAGS_COMMON = "-O3 -std=c++20 -mtune=native -ffunction-sections -fdata-sections "
+-- tests hit it. Clang is clean.
+CXXFLAGS_COMMON = "-O3 -std=c++20 -ffunction-sections -fdata-sections "
 -- Test runners build at -O1 (with -ffast-math in the test Tupfiles): keeps GCC's dataflow
 -- warnings (-Wuninitialized, -Wnull-dereference) and cuts test compile time in half (#166).
 -- -O3 codegen stays covered by test_v3.exe (-O3 -ffast-math -march=x86-64-v3), examples/,
 -- checks/two_file_law and checks/codegen/ (-O2, -O3, -Os).
-TEST_CXXFLAGS_COMMON = "-O1 -std=c++20 -mtune=native -ffunction-sections -fdata-sections "
+TEST_CXXFLAGS_COMMON = "-O1 -std=c++20 -ffunction-sections -fdata-sections "
 -- clang: raise fold-expression nesting (default 2048). Matrix copy historically
 -- used an index_sequence fold over Rows*Cols; large fixed-N LU copies exceed that.
 CXXFLAGS_CLANG = "-fbracket-depth=16384 "
@@ -110,7 +112,7 @@ if on_windows and not string.find(CXX, "clang", 1, true) then
     V3_FLAGS = V3_FLAGS .. " -Wa,-muse-unaligned-vector-move"
 end
 
-LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
+LDFLAGS = "-O3 -ffunction-sections -fdata-sections -Wl,--gc-sections"
 -- An example's --live needs Winsock (examples/live_page.hpp); unused on other exes
 if on_windows then
     LDFLAGS = LDFLAGS .. " -lws2_32"
