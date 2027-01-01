@@ -63,6 +63,8 @@ namespace kind {
 
 struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control command
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
+struct ActuatorCurve {};         ///< ActuatorCurve: what an actuator gives at each of its commands
+struct DeadZone {};              ///< DeadZone: the commands around 0 at which an actuator does nothing
 struct IntegralLimits {};        ///< IntegralLimits: bounds on the integral's share of the command
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
@@ -775,15 +777,15 @@ consteval bool refuse_known_option() {
     if constexpr (damp::is_same_v<K, kind::ActuatorLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, and "
-            "relay_test, not of this design; a repetitive controller is clamped with the law it adds to, "
+            "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
+            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a repetitive controller runs under design::augment's, "
             "and a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, and adrc, not of this design; "
-            "a repetitive controller is clamped with the law it adds to (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, series, augment, feedforward, and actuator_map, not of this design; "
+            "a repetitive controller runs under design::augment's (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         static_assert(
@@ -863,8 +865,8 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "Require checks the margins of a law's loop on the plant it is designed on: an option of design::state_feedback, mpc, pid, smith_predictor, lead, lag, "
-            "lead_lag, and adrc, not of this design. In a cascade, give it to each law's own design "
-            "(option_of_kinds<the option given, kind::...> names the kinds this design takes)."
+            "lead_lag, and adrc, not of this design. Give it to a composite's own law, and where design::series puts a filter in that loop, give the law's design "
+            "MeasurementFilter{filter} beside it (option_of_kinds<the option given, kind::...> names the kinds this design takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
         static_assert(

@@ -110,8 +110,10 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      */
     margins_not_met,
     /**
-     * @brief A design::MeasurementFilter does not fit its loop: it is not stable, or it blocks DC or leads, which no
-     *        dead time stands for on an FOPDT.
+     * @brief A filter does not fit its place in the loop: it is not stable, or its gain at DC is not 1
+     *        ahead of a law (design::prefilter), where it would scale the setpoint, or not above 0 after
+     *        one (design::series), where a constant command would not reach the plant, or it is a
+     *        design::MeasurementFilter that blocks DC or leads, which no dead time stands for on an FOPDT.
      */
     bad_filter,
 };
@@ -286,7 +288,7 @@ inline void margins_not_met() noexcept {
     refuse_failed_design();
 }
 
-/** @brief Refused: a MeasurementFilter is not stable, or it blocks DC or leads. */
+/** @brief Refused: a filter is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint, or not above 0 after one, or a MeasurementFilter blocks DC or leads. */
 inline void bad_filter() noexcept {
     refuse_failed_design();
 }
