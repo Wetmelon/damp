@@ -24,14 +24,14 @@ namespace design {
  * @struct SteppedSineSpec
  * @brief Sets a stepped sine's table of frequencies, its amplitude, and how many periods of each it runs.
  *
- * At each frequency of `frequencies_hz`, in the order of the table, the generator runs
+ * At each frequency of `frequencies`, in the order of the table, the generator runs
  * `settle_cycles` periods while the plant's transient dies out, then `cycles_per_freq` periods to
  * measure, at the same amplitude. `design::frequency_response_estimator` takes the same spec, so its
  * points are the generator's frequencies: it discards the settling periods and averages the measured
  * ones in `blocks` blocks.
  *
  * The number of frequencies and the scalar come from the braces:
- * `SteppedSineSpec{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5}` is a
+ * `SteppedSineSpec{.frequencies = {10.0, 20.0, 40.0}, .amplitude = 0.5}` is a
  * `SteppedSineSpec<3, double>`.
  *
  * @tparam NFreq Number of frequencies (≥ 1)
@@ -39,25 +39,25 @@ namespace design {
  */
 template<size_t NFreq, typename T = double>
 struct SteppedSineSpec {
-    static_assert(NFreq >= 1, "SteppedSineSpec lists at least one frequency: SteppedSineSpec{.frequencies_hz = {10.0, 20.0}}.");
+    static_assert(NFreq >= 1, "SteppedSineSpec lists at least one frequency: SteppedSineSpec{.frequencies = {10.0, 20.0}}.");
 
-    T                        frequencies_hz[NFreq]{}; ///< The frequencies in the order they run [Hz], each finite, > 0, and below the Nyquist frequency 1/(2·Ts)
-    damp::type_identity_t<T> amplitude{T{1}};         ///< Peak of the sine [units of u], finite and ≥ 0 (default 1)
-    size_t                   cycles_per_freq{10};     ///< Periods measured at each frequency, after the settling ones, ≥ 1 (default 10)
-    size_t                   settle_cycles{0};        ///< Periods run first at each frequency, while the plant's transient dies out, which an estimator discards (default 0)
-    size_t                   blocks{1};               ///< Blocks an estimator averages the measured periods in, ≥ 1 and dividing cycles_per_freq; two or more measure the coherence (default 1)
-    damp::type_identity_t<T> phase_rad{T{0}};         ///< Phase each frequency starts at [rad], finite (default 0)
+    T                        frequencies[NFreq]{}; ///< The frequencies in the order they run [Hz], each finite, > 0, and below the Nyquist frequency 1/(2·Ts)
+    damp::type_identity_t<T> amplitude{T{1}};      ///< Peak of the sine [units of u], finite and ≥ 0 (default 1)
+    size_t                   cycles_per_freq{10};  ///< Periods measured at each frequency, after the settling ones, ≥ 1 (default 10)
+    size_t                   settle_cycles{0};     ///< Periods run first at each frequency, while the plant's transient dies out, which an estimator discards (default 0)
+    size_t                   blocks{1};            ///< Blocks an estimator averages the measured periods in, ≥ 1 and dividing cycles_per_freq; two or more measure the coherence (default 1)
+    damp::type_identity_t<T> phase{T{0}};          ///< Phase each frequency starts at [deg], finite (default 0)
 
     /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
-        if (!damp::finite_non_negative(amplitude) || !damp::isfinite(phase_rad)) {
+        if (!damp::finite_non_negative(amplitude) || !damp::isfinite(phase)) {
             return false;
         }
         if (cycles_per_freq == 0 || blocks == 0 || cycles_per_freq % blocks != 0) {
             return false;
         }
         for (size_t i = 0; i < NFreq; ++i) {
-            if (!damp::finite_positive(frequencies_hz[i])) {
+            if (!damp::finite_positive(frequencies[i])) {
                 return false;
             }
         }
@@ -72,10 +72,10 @@ struct SteppedSineSpec {
             .cycles_per_freq = cycles_per_freq,
             .settle_cycles = settle_cycles,
             .blocks = blocks,
-            .phase_rad = static_cast<U>(phase_rad),
+            .phase = static_cast<U>(phase),
         };
         for (size_t i = 0; i < NFreq; ++i) {
-            out.frequencies_hz[i] = static_cast<U>(frequencies_hz[i]);
+            out.frequencies[i] = static_cast<U>(frequencies[i]);
         }
         return out;
     }
@@ -104,7 +104,7 @@ template<size_t NFreq, typename T>
     const T                                block_cycles = static_cast<T>(spec.cycles_per_freq / spec.blocks);
     damp::array<SteppedSineSamples, NFreq> out{};
     for (size_t i = 0; i < NFreq; ++i) {
-        const T f = spec.frequencies_hz[i];
+        const T f = spec.frequencies[i];
         if (!(T{2} * f * Ts < T{1})) {
             return damp::nullopt;
         }
@@ -159,7 +159,9 @@ struct [[nodiscard]] SteppedSineResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ *
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();
@@ -175,7 +177,7 @@ struct [[nodiscard]] SteppedSineResult {
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: a frequency is not finite and positive or is not below the Nyquist frequency
  *   1/(2·Ts), `amplitude` is negative or not finite, `cycles_per_freq` or `blocks` is 0, `blocks`
- *   does not divide `cycles_per_freq`, or `phase_rad` is not finite.
+ *   does not divide `cycles_per_freq`, or `phase` is not finite.
  *
  * @par Algorithm
  * At each frequency @f$f_i@f$ the signal is @f$u(t) = A \sin(2\pi f_i t + \varphi)@f$, its time counted
@@ -199,17 +201,19 @@ stepped_sine(const SteppedSineSpec<NFreq, T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a stepped sine, which runs a sine at one frequency after another from a table.
  *
  * Call `step()` once per tick: it returns the sine's value, and 0 once the last frequency is over.
- * `frequency_index()` and `frequency_hz()` say which frequency the next sample has. A
+ * `frequency_index()` and `frequency()` say which frequency the next sample has. A
  * `FrequencyResponseEstimator` designed from the same spec and `Ts` moves through the same table in
  * step with it, when it is given each sample.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ *
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();
@@ -231,10 +235,13 @@ public:
         : SteppedSine(damp::as<T>(result)) {}
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
-    constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : spec_(design.spec), samples_(design.samples), Ts_(design.Ts), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : samples_(result.samples), amplitude_(result.spec.amplitude), phase_(damp::deg2rad(result.spec.phase)), Ts_(result.Ts), valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed result does not compile
+        }
+        for (size_t i = 0; i < NFreq; ++i) {
+            frequencies_[i] = result.spec.frequencies[i];
         }
         if (valid_) {
             start_frequency(0);
@@ -248,9 +255,9 @@ public:
         }
 
         // The tone is evaluated at t = k·Ts from a sample count k, not a running sum of Ts.
-        const T f = spec_.frequencies_hz[index_];
+        const T f = frequencies_[index_];
         const T t = static_cast<T>(k_) * Ts_;
-        const T out = spec_.amplitude * damp::sin((T{2} * damp::numbers::pi_v<T> * f * t) + spec_.phase_rad);
+        const T out = amplitude_ * damp::sin((T{2} * damp::numbers::pi_v<T> * f * t) + phase_);
 
         ++k_;
         if (k_ >= samples_[index_]) {
@@ -280,15 +287,15 @@ public:
     [[nodiscard]] constexpr size_t frequency_index() const { return index_; }
 
     /** @brief Returns the active frequency [Hz]; 0 once done() and for a failed design. */
-    [[nodiscard]] constexpr T frequency_hz() const {
+    [[nodiscard]] constexpr T frequency() const {
         if (!valid_ || finished_ || index_ >= NFreq) {
             return T{0};
         }
-        return spec_.frequencies_hz[index_];
+        return frequencies_[index_];
     }
 
     /** @brief Returns the sine's amplitude [units of u], the same at every frequency. */
-    [[nodiscard]] constexpr T amplitude() const { return spec_.amplitude; }
+    [[nodiscard]] constexpr T amplitude() const { return amplitude_; }
 
 private:
     constexpr void start_frequency(size_t i) {
@@ -297,13 +304,15 @@ private:
         finished_ = false;
     }
 
-    design::SteppedSineSpec<NFreq, T> spec_{};          ///< The frequencies, the amplitude, and the periods run at each
-    damp::array<size_t, NFreq>        samples_{};       ///< Samples run at each frequency
-    T                                 Ts_{T{0}};        ///< [s] The period of step()
-    size_t                            k_{0};            ///< Samples emitted at the active frequency
-    size_t                            index_{0};        ///< The frequency running
-    bool                              valid_{false};    ///< Built from a successful design
-    bool                              finished_{false}; ///< Every frequency has run
+    damp::array<T, NFreq>      frequencies_{};   ///< [Hz] The frequencies, in the order they run
+    damp::array<size_t, NFreq> samples_{};       ///< Samples run at each frequency
+    T                          amplitude_{T{0}}; ///< Peak of the sine [units of u]
+    T                          phase_{T{0}};     ///< [rad] Phase each frequency starts at
+    T                          Ts_{T{0}};        ///< [s] The period of step()
+    size_t                     k_{0};            ///< Samples emitted at the active frequency
+    size_t                     index_{0};        ///< The frequency running
+    bool                       valid_{false};    ///< Built from a successful design
+    bool                       finished_{false}; ///< Every frequency has run
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
