@@ -263,6 +263,19 @@ TEST_SUITE("MHE redesign") {
         CHECK(worst_untold > 0.1);
     }
 
+    TEST_CASE("design::adaptive makes the redesign from the plant") {
+        static constexpr auto kLoop = design::adaptive(axis_at(1.0), [](const auto& plant) { return design::mhe<kNH>(plant, kTs, noise_at(1.0)); });
+        Law<kLoop, double>    estimator;
+        MHE                   by_hand{plain(1.0)};
+        run(estimator, 1, 10, 0.0);
+        run(by_hand, 1, 10, 0.0);
+        REQUIRE(estimator.set_plant(axis_at(1.7)));
+        REQUIRE(by_hand.set_gains(plain(1.7)));
+        run(estimator, 11, 30, 0.0);
+        run(by_hand, 11, 30, 0.0);
+        CHECK(within_ulps(ColVec(estimator.state()), ColVec(by_hand.state()), 64.0, 1.0));
+    }
+
     TEST_CASE("a redesign goes in under constant evaluation, on ::Dense and ::Tunable") {
         static constexpr auto kRes = design::mhe<2>(axis_at(1.0), kTs, noise_at(1.0));
         constexpr auto        ends = [](auto estimator) {
