@@ -72,7 +72,7 @@ TOKENS = re.compile(
     r"|(?<![\w:])(?:::)?(?:damp::)?(?P<design>design::detail::)"
     r"|(?<![\w:])(?:::)?(?:damp::)?(?P<other>(?!damp::|design::)\w+)::detail::"
 )
-USING = re.compile(r"\busing\s+::damp::detail::(\w+)\s*;")
+USING = re.compile(r"\busing\s+::damp::detail::(operator\s*\W{1,2}|\w+)\s*;")
 
 
 def blank(match: re.Match[str]) -> str:

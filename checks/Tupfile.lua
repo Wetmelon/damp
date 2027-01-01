@@ -11,8 +11,8 @@ end
 
 -- One-level globs (tup does not expand **). List only directories that exist in
 -- *this* tree — tup.glob hard-errors on a missing dir (pcall cannot catch it),
--- and this public tree is deliberately sparse (no motor/power packs; kinematics is
--- pose.hpp only). When adding a pack directory, append it here.
+-- and this public tree is deliberately sparse (no power pack, and motor/ is the FOC slice).
+-- When adding a pack directory, append it here.
 local damp_dirs = {
     '../inc/damp',
     '../inc/damp/analysis',
@@ -20,6 +20,7 @@ local damp_dirs = {
     '../inc/damp/design',
     '../inc/damp/encoder',
     '../inc/damp/estimation',
+    '../inc/damp/identification',
     '../inc/damp/filters',
     '../inc/damp/kinematics',
     '../inc/damp/math',
@@ -91,6 +92,28 @@ tup.rule(
 )
 
 -- ---------------------------------------------------------------------------
+-- Refusals (#108): each case in refusals/ is one misuse a design refuses at compile time. It must
+-- fail to compile with the text its first line names, and compile with -DFIXED, the misuse
+-- corrected (tools/refusal_check.sh). Syntax only, a case per rule: a few seconds in parallel.
+-- make clang-tests runs them with clang too (clang-tests/Tupfile.lua).
+-- ---------------------------------------------------------------------------
+
+tup.foreach_rule(
+    { 'refusals/*.cpp', extra_inputs = { '../tools/refusal_check.sh' } },
+    'sh ../tools/refusal_check.sh "' .. CXX .. '" %o %f ' .. CXXFLAGS .. ' -I../inc',
+    'build/refusals/%B.ok'
+)
+
+-- ---------------------------------------------------------------------------
+-- Default budget (#577): designs that fit g++'s default -fconstexpr-ops-limit, compiled without the
+-- one CXXFLAGS gives. Clang counts its steps otherwise, and these are past its default.
+-- ---------------------------------------------------------------------------
+
+if not string.find(CXX, 'clang', 1, true) then
+    tup.foreach_rule('default_budget/*.cpp', CXX .. ' -std=c++20 -I../inc ' .. WARNINGS .. ' -c %f -o %o', 'build/default_budget/%B.o')
+end
+
+-- ---------------------------------------------------------------------------
 -- Asm dumps (arm-none-eabi, Cortex-M7) — cycle inspection via cycle_guesser.py
 -- Skipped (and passing) without arm-none-eabi-g++ on PATH: tools/arm_asm_dump.sh.
 -- ---------------------------------------------------------------------------
@@ -124,7 +147,10 @@ tup.rule(
 -- The estimate fence in each runtime's generated code (#174, #333), which tools/fence_check.py reads
 -- for make: g++'s last RTL dump (an empty asm leaves no trace in its assembly) and clang's assembly
 -- with line numbers. For x86-64-v3, where g++ once carried an estimate twice, on an x86-64 host, and
--- for a Cortex-M7. A missing compiler's dump is empty or says "skipped", and make names it.
+-- for a Cortex-M7, with the codegen budget's newest clang there (codegen/rules.lua). TI's compilers
+-- are in release-checks/codegen/. A missing compiler's dump is empty or says "skipped", and make
+-- names it.
+tup.include('codegen/rules.lua')
 local fence_flags = '-std=c++20 -O3 -ffast-math -march=x86-64-v3 -I../inc'
 local host_x86 = tup.getconfig('TUP_ARCH') == 'x86_64'
 
@@ -133,6 +159,7 @@ tup.rule(
     'sh ../tools/fence_dump.sh arm-none-eabi-g++ %o %f ' .. asm_cxxflags .. ' ' .. asm_includes,
     { 'build/fence_m7.rtl', '^build/fence_m7\\.s$' }
 )
+fence_rule(CODEGEN_CLANG, CODEGEN_M7, '..')
 if host_x86 then
     tup.rule(
         'fence/fence.cpp',
@@ -186,15 +213,17 @@ end
 -- Two files that each name their design kRes (#774): law_twins/twins.cpp holds a design per family
 -- that deploys as a Law, and is built twice, with other numbers, then linked and run, at -O0 and at
 -- -Os. make fails when a law ticks with the other file's design, which g++ 14 gave it until a design's
--- name in its Law held its numbers (detail::named).
+-- name in its Law held its numbers (detail::named). At -O0 the file has more sections than a plain
+-- COFF object holds, 32768.
 -- ---------------------------------------------------------------------------
 
+local big_obj = string.find(tup.getconfig('TUP_PLATFORM'), 'win', 1, true) and '-Wa,-mbig-obj ' or ''
 for _, opt in ipairs({ 'O0', 'Os' }) do
     local twins = 'build/law_twins_' .. opt
     for file = 0, 1 do
         tup.rule(
             'law_twins/twins.cpp',
-            CXX .. ' -std=c++20 -' .. opt .. ' -ffunction-sections -fdata-sections ' .. (string.find(CXX, 'clang', 1, true) and CXXFLAGS_CLANG or CXXFLAGS_GCC)
+            CXX .. ' -std=c++20 -' .. opt .. ' -ffunction-sections -fdata-sections ' .. big_obj .. (string.find(CXX, 'clang', 1, true) and CXXFLAGS_CLANG or CXXFLAGS_GCC)
                 .. '-DTWIN=' .. file .. ' -I../inc ' .. WARNINGS .. ' -c %f -o %o',
             twins .. '_' .. file .. '.o'
         )

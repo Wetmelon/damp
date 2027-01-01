@@ -11,6 +11,8 @@ Fails (exit 1) if any of the following appear in inc/damp/**/*.hpp:
     @retval / @tparam) or on ///< member one-liners — use Unicode there;
     LaTeX is fine in the detailed description body
   - a /** doc block right after another: the first documents nothing
+  - a public @brief that opens with a noun and a colon ("The … of …: …"), not
+    with its verb (AGENTS.md, "A brief's voice")
 
 Also requires every header to contain exactly one @file tag.
 
@@ -25,6 +27,12 @@ Math placement
   One-liners that feed REFERENCE / IDE hover (@brief, @param, @return, @retval,
   @tparam, ///< …): Unicode (α, ≤, Kᵢ, L_g h, …). Detailed description blocks
   may use @f$...@f$ / @f[...@f].
+
+Public briefs
+  Checked: @file's, and every declaration's outside `detail` (a folder or a
+  namespace) and outside a class's private and protected parts. Left alone: an
+  enumerator's, which names a condition, and a deduction guide's, which opens
+  with the call it serves (`TrackedOutputs{0, 2}: NZ from the indices`).
 
 Usage (from repo root):
   python3 tools/doxygen_style_check.py
@@ -53,6 +61,22 @@ ONE_LINE_TAG = re.compile(r"@(?:brief|param|return|retval|tparam)\b")
 MEMBER_ONE_LINE = re.compile(r"///(?:/)?<")  # ///< or ////<
 LATEX_INLINE = re.compile(r"@f[\$\[]")
 DOC_OPEN = re.compile(r"^\s*/\*\*(?![<*])")
+
+# What decides whether a brief is public: its doc block, access labels, and braces, past the comments
+# and literals that may hold a brace themselves.
+SCOPE = re.compile(
+    r"(?P<doc>/\*\*(?![*/]).*?\*/)|//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|(?<!\w)'(?:\\.|[^'\\\n])*'"
+    r"|\b(?P<access>public|protected|private)\s*:(?!:)|(?P<mark>[{};])",
+    re.S,
+)
+NAMESPACE = re.compile(r"\bnamespace\s+([\w:]+)\s*$")
+RECORD = re.compile(r"\b(class|struct|union|enum)\s+(?:class\s+)?(?:\[\[\w+\]\]\s*)?[\w:]+\s*(?:<.*>)?\s*(?:final\s*)?(?::[^:].*)?$", re.S)
+INTO_DETAIL = re.compile(r"\s*namespace\s+(?:\w+::)*detail\b")
+GUIDE = re.compile(r"[^;]*?\b([A-Z]\w*)\s*\([^;]*\)\s*->\s*\1\b")
+BRIEF = re.compile(r"@brief\s+(.*?)(?=\n[\s*]*(?:\n|@(?!(?:p|c|ref)\s))|\s*\*/)", re.S)
+ASIDE = re.compile(r"`[^`]*`|\([^()]*\)|\[[^\[\]]*\]")
+# A verb in the third person, by its s (not -ss, -is, or -us: Loss, This, Continuous), and the nouns that look like one.
+VERB = re.compile(r"(?!(?:As|Axes|Dynamics|Errors|Gains|Inputs|Its|Outputs|Poles|Results|States|Terms|Zeros) )[A-Z][a-z]*[a-hj-rtv-z]s\s")
 
 # Math-symbol shapes (no spaces, no sentence punctuation):
 #   v, x, A, R0, x1, i_q, v_d, ω (single Greek)
@@ -113,6 +137,41 @@ def block_open_after(line: str, in_block: bool) -> bool:
     return in_block
 
 
+def public_briefs(text: str):
+    """Yield (line, text) of each public @brief in @p text (see "Public briefs" above)."""
+    scopes: list[bool] = []  # per open brace: whether what it holds is public
+    head, last = "", 0  # the code since the last brace or semicolon, and where the scan is
+    for m in SCOPE.finditer(text):
+        head += text[last : m.start()]
+        last = m.end()
+        if m.group("doc"):
+            brief = BRIEF.search(m.group())
+            if brief and all(scopes) and not INTO_DETAIL.match(text, last) and not GUIDE.match(text, last):
+                yield text.count("\n", 0, m.start() + brief.start()) + 1, " ".join(re.sub(r"\n\s*\*", " ", brief.group(1)).split())
+        elif m.group("access"):
+            if scopes:
+                scopes[-1] = m.group("access") == "public"
+            head = ""
+        elif m.group("mark"):
+            if m.group() == "{":
+                namespace, record = NAMESPACE.search(head), RECORD.search(head)
+                if namespace:
+                    scopes.append("detail" not in namespace.group(1).split("::"))
+                else:
+                    scopes.append(record is not None and record.group(1) in ("struct", "union"))
+            elif m.group() == "}" and scopes:
+                scopes.pop()
+            head = ""
+
+
+def opens_with_a_noun(brief: str) -> bool:
+    """Whether the first sentence of @p brief has a colon, outside code and parentheses, and no verb first."""
+    bare, asides = brief, 1
+    while asides:
+        bare, asides = ASIDE.subn("", bare)
+    return VERB.match(brief) is None and re.search(r"(?<!:):(?:\s|$)", re.split(r"\.\s", bare)[0]) is not None
+
+
 def check_file(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     rel = path.relative_to(ROOT).as_posix()
@@ -157,6 +216,11 @@ def check_file(path: Path) -> list[str]:
                     f"{rel}:{i}: editorial **bold** (use for math symbols only, "
                     f"not emphasis; saw **{inner}**)"
                 )
+
+    if "detail" not in path.relative_to(WET).parts:
+        for line, brief in public_briefs(text):
+            if opens_with_a_noun(brief):
+                issues.append(f"{rel}:{line}: open a public @brief with its verb, not a noun and a colon: {brief[:60]}")
 
     return issues
 

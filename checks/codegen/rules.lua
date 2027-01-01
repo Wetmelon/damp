@@ -1,14 +1,16 @@
 -- The codegen budget's compilers, cores and the one rule that compiles a reference tick (#307),
 -- shared by checks/codegen/Tupfile.lua (every make) and release-checks/codegen/Tupfile.lua (make
--- codegen-release-check), which include it.
+-- codegen-release-check), which include it. The estimate fence's dumps on the same compilers too
+-- (#493), which checks/Tupfile.lua and release-checks/codegen/Tupfile.lua build.
 
 -- The ticks are built as firmware is: fast-math, no exceptions or RTTI, a section per function.
 local common = '-std=c++20 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections'
 
+CODEGEN_M7 = { name = 'm7', flags = '-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16' }
 CODEGEN_CORES = {
     { name = 'm33', flags = '-mcpu=cortex-m33 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16' },
     { name = 'm4f', flags = '-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16' },
-    { name = 'm7', flags = '-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16' },
+    CODEGEN_M7,
 }
 
 local function config_or(key, default)
@@ -50,6 +52,11 @@ function codegen_every_make(source, build, core)
     return not codegen_is_point(source) or (build.compiler == CODEGEN_GCC and build.level == 'O2' and core.name == 'm7')
 end
 
+-- The include flags; @p root is the repository from the including Tupfile's directory.
+local function includes(root)
+    return ' -I' .. root .. '/checks -I' .. root .. '/inc -isystem' .. root .. '/libs -isystem' .. root .. '/libs/etl/include'
+end
+
 -- Compile and disassemble @p source to build/<role>-<level>-<core>/<tick>.asm; @p root is the
 -- repository from the including Tupfile's directory.
 function codegen_rule(source, compiler, level, core, root)
@@ -57,8 +64,19 @@ function codegen_rule(source, compiler, level, core, root)
     tup.foreach_rule(
         source,
         'sh ' .. root .. '/tools/arm_asm_dump.sh ' .. compiler.driver .. '--mangled %f %o -' .. level .. ' ' .. core.flags
-            .. ' ' .. common .. ' ' .. compiler.flags .. ' -I' .. root .. '/checks -I' .. root .. '/inc -isystem' .. root .. '/libs -isystem'
-            .. root .. '/libs/etl/include',
+            .. ' ' .. common .. ' ' .. compiler.flags .. includes(root),
         { build .. '/%B.asm', '^' .. build .. '/.*\\.(o|rsp)$' }
+    )
+end
+
+-- The assembly of checks/fence/fence.cpp by @p compiler, a clang, to build/fence_<role>_<core>.s, for
+-- tools/fence_check.py.
+function fence_rule(compiler, core, root)
+    local out = 'build/fence_' .. compiler.role .. '_' .. core.name
+    tup.rule(
+        root .. '/checks/fence/fence.cpp',
+        'sh ' .. root .. '/tools/arm_asm_dump.sh ' .. compiler.driver .. '--asm %f %o -O3 ' .. core.flags
+            .. ' ' .. common .. ' ' .. compiler.flags .. includes(root),
+        { out .. '.s', '^' .. out .. '\\.rsp$' }
     )
 end

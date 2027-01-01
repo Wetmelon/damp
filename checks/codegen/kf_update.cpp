@@ -8,7 +8,7 @@
 
 #include "balancer.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"
 
 namespace {
 

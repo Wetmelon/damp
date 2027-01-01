@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"
 #include "damp/matrix/colvec.hpp"
 
 using KF = damp::KalmanFilter<damp::ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>;

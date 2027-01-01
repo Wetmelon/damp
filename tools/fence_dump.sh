@@ -13,5 +13,5 @@ command -v "$CXX" >/dev/null 2>&1 || {
     echo "skipped: no $CXX on PATH" >"$OUT"
     exit 0
 }
-"$CXX" "$@" -S -fdump-rtl-final="$OUT" -o "${OUT%.rtl}.s"
+sh "$(dirname "$0")/no_abi_note.sh" "$CXX" "$@" -S -fdump-rtl-final="$OUT" -o "${OUT%.rtl}.s"
 rm -f "${OUT%.rtl}.s"

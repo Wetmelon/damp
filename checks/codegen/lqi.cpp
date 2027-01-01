@@ -4,11 +4,12 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Reference tick (#307): the balancer's LQI on the measured state, with its three delay states and
-// a DemandLimit on the lean that the position, its speed and the integrator ask for (#300), as
+// a StateLimits on the lean that the position, its speed and the integrator ask for (#300), as
 // Law<kRes, float>, stepped about a reference point.
 
-#include "balancer.hpp"
 #include "damp/controllers/lqi.hpp"
+
+#include "balancer.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -18,7 +19,7 @@ using namespace damp::design;
 
 constexpr auto kLqi = state_feedback(
     codegen::kBalancerPosition, codegen::kTs, codegen::kCost, InputDelay<3>{codegen::kDelay}, IntegralAction{.Q = 20.0},
-    DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
+    StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
 );
 
 } // namespace
