@@ -7,7 +7,8 @@
 
 /**
  * @file fopdt.hpp
- * @brief The first-order-plus-dead-time model: what a step test fits and design::pid tunes on
+ * @brief Models a plant as a first-order lag plus a dead time: what a step test fits and
+ *        design::pid tunes on.
  *
  * `design::fit_fopdt` fits one to a recorded step, and `FirstOrderPlantEstimator::model()` gives one
  * online. `design::pid` tunes a PID on it with SIMC or AMIGO.
@@ -31,7 +32,7 @@ template<typename T = double>
 struct FOPDT {
     static_assert(damp::is_floating_point_v<T>, "FOPDT's numbers are floating-point: FOPDT{.K = 2.0, .L = 0.5, .tau = 3.0}.");
     T                        K{};   ///< Static gain K, finite and nonzero (< 0 for a reverse-acting plant)
-    damp::type_identity_t<T> L{};   ///< Dead time L [s], ≥ 0 (AMIGO requires L > 0)
+    damp::type_identity_t<T> L{};   ///< Dead time L [s], ≥ 0: the plant's own, without the loop's hold or delay
     damp::type_identity_t<T> tau{}; ///< Time constant τ [s], > 0
 };
 
