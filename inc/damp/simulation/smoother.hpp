@@ -19,7 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
@@ -67,16 +67,16 @@ struct SmoothingStep {
 template<typename F>
 concept linear_filter = requires(const F& f) {
     f.model().A;
-    f.process_noise_covariance();
+    f.measurement_noise(); // of the model's own reading, which a filter on a nonlinear model has none of
 };
 
 /** @brief A filter that draws sigma points: UnscentedKalmanFilter. */
 template<typename F>
-concept unscented_filter = requires(const F& f) { f.params(); };
+concept unscented_filter = requires(const F& f) { f.sigma_points(); };
 
 /** @brief The lower-triangular factor of W Wᵀ + E Eᵀ, W read in full. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] Matrix<N, N, T> factor_of(Matrix<N, N, T> W, Matrix<N, M, T> E) {
+Matrix<N, N, T> factor_of(Matrix<N, N, T> W, Matrix<N, M, T> E) {
     detail::triangularize<detail::FactorShape::dense>(W, E);
     return W;
 }
@@ -92,9 +92,48 @@ template<size_t N, typename T>
     return damp::isfinite(pivot) && damp::isfinite(row) && pivot > (static_cast<T>(4 * N) * damp::numeric_limits<T>::epsilon() * damp::sqrt(row));
 }
 
-/** @brief X with X L = D for a lower-triangular L; a column whose pivot is not usable_pivot() is 0, the direction L does not span. */
+/**
+ * @brief The lower-triangular factor @p L with each column whose pivot is not usable_pivot() turned into the columns
+ *        after it, so that such a column is 0, and the columns of @p D turned with those of L
+ *
+ * A state known exactly (a delay state, whose row is 0) leaves its column a pivot of 0, but the column may
+ * still hold variance of the states after it: this folds them in with one Givens rotation per later column.
+ * L Lᵀ, D Dᵀ, and D Lᵀ stay as they were, and the divisions below, which skip the column, then lose nothing.
+ */
+template<size_t N, size_t R, typename T>
+void fold_null_columns(Matrix<N, N, T>& L, Matrix<R, N, T>& D) {
+    for (size_t j = 0; j < N; ++j) {
+        if (usable_pivot(L, j)) {
+            continue;
+        }
+        L(j, j) = T{0};
+        for (size_t i = j + 1; i < N; ++i) {
+            const T r = damp::sqrt((L(i, i) * L(i, i)) + (L(i, j) * L(i, j)));
+            if (!(r > T{0})) {
+                continue;
+            }
+            const T    c = L(i, i) / r;
+            const T    s = L(i, j) / r;
+            const auto turn = [c, s](T& kept, T& folded) {
+                const T a = kept;
+                kept = (c * a) + (s * folded);
+                folded = (c * folded) - (s * a);
+            };
+            for (size_t row = i + 1; row < N; ++row) {
+                turn(L(row, i), L(row, j));
+            }
+            for (size_t row = 0; row < R; ++row) {
+                turn(D(row, i), D(row, j));
+            }
+            L(i, i) = r;
+            L(i, j) = T{0};
+        }
+    }
+}
+
+/** @brief X with X L = D for a lower-triangular L of fold_null_columns(); a column whose pivot is not usable_pivot() is 0, the direction L does not span. */
 template<size_t R, size_t N, typename T>
-[[nodiscard]] Matrix<R, N, T> divide_by_lower(const Matrix<R, N, T>& D, const Matrix<N, N, T>& L) {
+Matrix<R, N, T> divide_by_lower(const Matrix<R, N, T>& D, const Matrix<N, N, T>& L) {
     Matrix<R, N, T> X{};
     for (size_t jj = N; jj-- > 0;) {
         if (!usable_pivot(L, jj)) {
@@ -113,7 +152,7 @@ template<size_t R, size_t N, typename T>
 
 /** @brief X with X Lᵀ = B for a lower-triangular L, guarded as divide_by_lower(). */
 template<size_t R, size_t N, typename T>
-[[nodiscard]] Matrix<R, N, T> divide_by_upper(const Matrix<R, N, T>& B, const Matrix<N, N, T>& L) {
+Matrix<R, N, T> divide_by_upper(const Matrix<R, N, T>& B, const Matrix<N, N, T>& L) {
     Matrix<R, N, T> X{};
     for (size_t j = 0; j < N; ++j) {
         if (!usable_pivot(L, j)) {
@@ -132,7 +171,7 @@ template<size_t R, size_t N, typename T>
 
 /** @brief One step of @p filter's model from @p x with the input @p u: f(x, u) on a discrete model, else the filter's RK4 step. */
 template<typename Filter, size_t NX, size_t NU, typename T>
-[[nodiscard]] ColVec<NX, T> model_step(const Filter& filter, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
+ColVec<NX, T> model_step(const Filter& filter, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
     if constexpr (Filter::discrete) {
         return ColVec<NX, T>(filter.model()(x, u));
     } else {
@@ -147,6 +186,7 @@ template<typename Filter, size_t NX, size_t NU, typename T>
  * On a continuous model S̃ is the factor of P + Γ Γᵀ, Γ Γᵀ = Q_c·Ts/2, and the filter's predicted covariance is
  * D Dᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ, with D Dᵀ = Φ̄ (P + Γ Γᵀ) Φ̄ᵀ, so W Wᵀ = Φ̄ Γ Γᵀ Φ̄ᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ. On a
  * discrete model S̃ is P's own factor and all of Q_d comes after the step, Γ Γᵀ = Q_d: W Wᵀ = E Eᵀ + w·m mᵀ + Q_d.
+ * Where S̃ is singular, the part of D that Φ̄ cannot carry, its columns fold_null_columns() leaves, is in W too.
  * The cross-covariance of the step is P Φ̄ᵀ, Särkkä's C. The points, γ, and the centre's weight are the
  * filter's own (UnscentedKalmanFilter::weights()).
  */
@@ -166,7 +206,7 @@ template<typename Filter, size_t NX, size_t NU, typename T>
     const auto                phi = [&](const ColVec<NX, T>& xi) { return model_step(filter, xi, u); };
     const ColVec<NX, T>       center = phi(x);
     Matrix<NX, NX, T>         D{};
-    Matrix<NX, 3 * NX + 1, T> E{}; // [Φ̄Γ, E, √w·m, Γ], Φ̄Γ left 0 on a discrete model
+    Matrix<NX, 4 * NX + 1, T> E{}; // [Φ̄Γ, E, √w·m, Γ, the rest of D], Φ̄Γ left 0 on a discrete model
     ColVec<NX, T>             m{};
     for (size_t j = 0; j < NX; ++j) {
         ColVec<NX, T> along{};
@@ -181,6 +221,7 @@ template<typename Filter, size_t NX, size_t NU, typename T>
             m[i] += E(i, NX + j) / gamma;
         }
     }
+    fold_null_columns(drawn, D);
     step.Phi = divide_by_lower(D, drawn);
     const Matrix<NX, NX, T> PhiGamma = step.Phi * Gamma;
     const T                 root = damp::sqrt(w.center);
@@ -189,6 +230,7 @@ template<typename Filter, size_t NX, size_t NU, typename T>
             E(i, j) = Filter::discrete ? T{0} : PhiGamma(i, j);
             E(i, NX + j) -= w.about_mean ? (m[i] / gamma) : T{0};
             E(i, (2 * NX) + 1 + j) = Gamma(i, j);
+            E(i, (3 * NX) + 1 + j) = usable_pivot(drawn, j) ? T{0} : D(i, j);
         }
         E(i, 2 * NX) = root * m[i];
     }
@@ -206,15 +248,15 @@ template<typename Filter, size_t NX, size_t NU, typename T>
         // P_p = A P Aᵀ + G Q Gᵀ
         const auto& sys = filter.model();
         step.Phi = sys.A;
-        step.W = factor_of(Matrix<NX, NX, T>{}, detail::process_noise_factor(sys.G, filter.process_noise_covariance()));
+        step.W = factor_of(Matrix<NX, NX, T>{}, detail::process_noise_factor(sys.G, filter.process_noise()));
         return true;
     } else {
         // Γ Γᵀ = Q_d all after the step on a discrete model, else Q_c·Ts/2 on each side of it
         const Matrix<NX, NX, T> Gamma = [&] {
             if constexpr (Filter::discrete) {
-                return Matrix<NX, NX, T>(detail::process_noise_factor(Matrix<NX, NX, T>::identity(), filter.process_noise_covariance()));
+                return Matrix<NX, NX, T>(detail::process_noise_factor(Matrix<NX, NX, T>::identity(), filter.process_noise()));
             } else {
-                return Matrix<NX, NX, T>(detail::half_step_noise_factor(filter.process_noise_density(), filter.sample_time()));
+                return Matrix<NX, NX, T>(detail::half_step_noise_factor(filter.process_noise(), filter.sample_time()));
             }
         }();
         if constexpr (!unscented_filter<Filter>) {
@@ -238,14 +280,18 @@ template<typename Filter, size_t NX, size_t NU, typename T>
 /**
  * @brief One step back: the smoothed estimate and factor at k from those at k + 1
  *
- * G = P_f Φᵀ P_p⁻¹ by two triangular divisions by S_p, then the smoothed covariance in Joseph's form,
+ * G = P_f Φᵀ P_p⁻¹ by two triangular divisions by S_p, its null columns folded away first (a state known
+ * exactly, so that P_p is singular), then the smoothed covariance in Joseph's form,
  * (I − GΦ) P_f (I − GΦ)ᵀ + G W Wᵀ Gᵀ + G P_s Gᵀ, which equals the textbook P_f + G (P_s − P_p) Gᵀ when
  * P_p = Φ P_f Φᵀ + W Wᵀ and is a sum of squares: its factor is that of the three blocks side by side.
  */
 template<size_t NX, typename T>
 void smooth_back(const SmoothingStep<NX, T>& s, const ColVec<NX, T>& x_next, const Matrix<NX, NX, T>& S_next, ColVec<NX, T>& x, Matrix<NX, NX, T>& S) {
     const Matrix<NX, NX, T> B = s.S_f * Matrix<NX, NX, T>(s.Phi * s.S_f).t(); // P_f Φᵀ
-    const Matrix<NX, NX, T> G = divide_by_lower(divide_by_upper(B, s.S_p), s.S_p);
+    Matrix<NX, NX, T>       S_p = s.S_p;
+    Matrix<0, NX, T>        none{};
+    fold_null_columns(S_p, none);
+    const Matrix<NX, NX, T> G = divide_by_lower(divide_by_upper(B, S_p), S_p);
     x = s.x_f + ColVec<NX, T>(G * ColVec<NX, T>(x_next - s.x_p));
     const Matrix<NX, NX, T> I_GPhi = Matrix<NX, NX, T>::identity() - Matrix<NX, NX, T>(G * s.Phi);
     const Matrix<NX, NX, T> GW = G * s.W;
@@ -293,7 +339,7 @@ template<typename Filter, size_t NU, typename T, typename Readings, size_t NX>
 
 /** @brief The backward pass: the smoothed estimates and covariances from the forward pass's @p steps, at the period @p Ts. */
 template<size_t NX, typename T>
-[[nodiscard]] SmoothingResult<NX, T> smooth_backward(const std::vector<SmoothingStep<NX, T>>& steps, T Ts) {
+SmoothingResult<NX, T> smooth_backward(const std::vector<SmoothingStep<NX, T>>& steps, T Ts) {
     const size_t           N = steps.size();
     SmoothingResult<NX, T> out{};
     out.t.resize(N);
@@ -338,7 +384,7 @@ template<size_t NX, typename T>
  *
  * @code
  * // y[k] and u[k] read from a log at kTs; the angle is read on each step
- * ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = Qc}, x0, P0};
+ * ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
  * const auto smoothed = sim::smooth(ekf, u, [&](auto& f, size_t k) { f.update(angle, y[k], r); });
  * (void)sim::write_csv("pendulum_smoothed.csv", smoothed, {.x = {"theta", "omega"}});
  * @endcode

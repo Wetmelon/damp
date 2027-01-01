@@ -39,10 +39,12 @@ namespace analysis {
  *
  * @return DC gain matrix, or nullopt if A is singular at the evaluation point
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NY, NU, T>> dcgain(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::outputs, Sys::inputs, typename Sys::scalar>> dcgain(
+    const Sys& sys
 ) noexcept {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -77,10 +79,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return ‖G‖₂, or damp::nullopt if the Gramian solve fails or
  *         the continuous norm is infinite (D != 0).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<T> norm_h2(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<typename Sys::scalar> norm_h2(
+    const Sys& sys
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -89,7 +94,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // Nonzero feedthrough: infinite in continuous time, finite (DᵀD term) in discrete.
     T d_sumsq = T{0};
     for (size_t i = 0; i < NY; ++i) {
-        for (size_t j = 0; j < NU; ++j) {
+        for (size_t j = 0; j < Sys::inputs; ++j) {
             d_sumsq += sys.D(i, j) * sys.D(i, j);
         }
     }
@@ -119,13 +124,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 /**
  * @brief Holds the H∞ norm of a stable model, its peak gain over frequency, and the frequency of the peak.
  *
- * The true norm lies in [gain, (1 + 2·tol)·gain], and σ̄(G) equals @c gain at @c frequency.
+ * The true norm lies in [gain, (1 + 2·tol)·gain], and σ̄(G) equals @c gain at @c omega.
  */
 template<typename T = double>
 struct [[nodiscard]] HinfNormResult {
-    T    gain{0};        ///< ‖G‖∞ to the relative tolerance (a lower bound attained at frequency)
-    T    frequency{0};   ///< [rad/s] Where σ̄(G) peaks; the largest finite T when the peak is σ̄(D), approached as ω → ∞ (MATLAB®'s Inf)
-    bool success{false}; ///< false: A not stable, an eigenvalue or Cholesky solve failed, or the iteration cap was reached
+    T    gain{0};        ///< ‖G‖∞ to the relative tolerance (a lower bound attained at omega)
+    T    omega{0};       ///< [rad/s] Where σ̄(G) peaks; the largest finite T when the peak is σ̄(D), approached as ω → ∞ (MATLAB®'s Inf)
+    bool success{false}; ///< false: A not stable, an eigenvalue or Cholesky solve failed, a pole nearer the boundary than the scalar resolves, or the iteration cap was reached
 };
 
 namespace detail {
@@ -257,6 +262,48 @@ template<size_t N, typename T, typename SigmaAt>
 }
 
 /**
+ * @brief The largest σ̄ within the crossings' resolution, 4·√ε·max|λ|, of each crossing, by golden-section searches.
+ *
+ * One lightly damped mode is one peak over such a bracket, however narrow.
+ */
+template<size_t N, typename T, typename SigmaAt>
+[[nodiscard]] constexpr HinfPeak<T> narrow_peak(const damp::array<T, N>& crossing, size_t count, const SigmaAt& sigma_at) {
+    constexpr size_t max_sections = 80;
+    const T          ratio = (damp::sqrt(T{5}) - T{1}) / T{2};
+    const T          reach = T{4} * damp::sqrt(eps<T>()) * crossing[count - 1]; // the crossings ascend
+    HinfPeak<T>      best{};
+    for (size_t k = 0; k < count; ++k) {
+        T lo = damp::max(crossing[k] - reach, T{0});
+        T hi = crossing[k] + reach;
+        T w1 = hi - (ratio * (hi - lo));
+        T w2 = lo + (ratio * (hi - lo));
+        T s1 = sigma_at(w1);
+        T s2 = sigma_at(w2);
+        for (size_t it = 0; it < max_sections && hi - lo > T{4} * eps<T>() * hi; ++it) {
+            if (s1 > s2) {
+                hi = w2;
+                w2 = w1;
+                s2 = s1;
+                w1 = hi - (ratio * (hi - lo));
+                s1 = sigma_at(w1);
+            } else {
+                lo = w1;
+                w1 = w2;
+                s1 = s2;
+                w2 = lo + (ratio * (hi - lo));
+                s2 = sigma_at(w2);
+            }
+        }
+        const T s = damp::max(s1, s2);
+        if (s > best.gain) {
+            best.gain = s;
+            best.omega = (s1 > s2) ? w1 : w2;
+        }
+    }
+    return best;
+}
+
+/**
  * @brief Bruinsma–Steinbuch peak search on a stable continuous realization (A, B, C, D)
  *
  * @p sigma_at(ω) returns σ̄ at the continuous frequency ω and @p sigma_infinity its limit
@@ -269,8 +316,10 @@ template<size_t N, typename T, typename SigmaAt>
  * at the midpoint of each pair of neighbours, and the largest value is the new gain. The
  * axis test is wide: an eigenvalue taken for a crossing only adds a midpoint, and a
  * midpoint inside an interval where σ̄ > γ still lies inside it. So a pass whose midpoints
- * do not beat γ also certifies the bound (in exact arithmetic), and stops the search at the
- * numerical floor where the computed crossings no longer separate.
+ * do not beat γ also certifies the bound in exact arithmetic. In the scalar's, a peak narrower
+ * than the crossings' own error (√ε of the largest |λ|, as the two of a pair meet) can stand
+ * between them unseen, so such a pass first looks for one about each crossing (narrow_peak), and
+ * ends the search where that finds none.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
 [[nodiscard]] constexpr HinfPeak<T> hinf_peak(
@@ -296,7 +345,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
         if (!H) {
             return peak;
         }
-        const auto eig = mat::compute_eigenvalues(*H);
+        const auto eig = mat::eigenvalues(*H);
         if (!eig.success) {
             return peak;
         }
@@ -307,7 +356,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
             peak.converged = true;
             return peak;
         }
-        const HinfPeak<T> best = best_midpoint(crossing, count, sigma_at);
+        HinfPeak<T> best = best_midpoint(crossing, count, sigma_at);
+        if (!(best.gain > gamma)) {
+            const HinfPeak<T> narrow = narrow_peak(crossing, count, sigma_at);
+            best = (narrow.gain > best.gain) ? narrow : best;
+        }
         if (best.gain > peak.gain) {
             peak.gain = best.gain;
             peak.omega = best.omega;
@@ -322,8 +375,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
 }
 
 /** @brief norm_hinf of a stable continuous model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-[[nodiscard]] constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+template<StateSpaceModel Sys, typename Eig, typename SigmaAtS>
+constexpr HinfNormResult<typename Sys::scalar> hinf_continuous(const Sys& sys, const Eig& eig, const SigmaAtS& sigma_at_s, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     damp::array<T, NX> seeds{};
     for (size_t i = 0; i < NX; ++i) {
@@ -332,15 +387,19 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     const auto peak = hinf_peak(
         sys.A, sys.B, sys.C, sys.D, seeds, [&](T w) { return sigma_at_s(Cplx{T{0}, w}); }, largest_singular_value(sys.D), tol
     );
-    return {.gain = peak.gain, .frequency = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega, .success = peak.converged};
+    return {.gain = peak.gain, .omega = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega, .success = peak.converged};
 }
 
 /**
  * @brief norm_hinf of a stable discrete model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s, by the
  *        bilinear map to the continuous model with the same values on the boundary
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
-[[nodiscard]] constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+template<StateSpaceModel Sys, typename Eig, typename SigmaAtS>
+constexpr HinfNormResult<typename Sys::scalar> hinf_discrete(const Sys& sys, const Eig& eig, const SigmaAtS& sigma_at_s, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     //! Bilinear map to the continuous equivalent, by solves with A + I.
     const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();
@@ -369,7 +428,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     },
         sigma_at_s(Cplx{T{-1}, T{0}}), tol
     );
-    return {.gain = peak.gain, .frequency = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts, .success = peak.converged};
+    return {.gain = peak.gain, .omega = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts, .success = peak.converged};
 }
 
 } // namespace detail
@@ -398,7 +457,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * An unstable or marginally stable A (Re λ ≥ 0, or |λ| ≥ 1 for a discrete system) has no
  * H∞ norm: @c success = false, as norm_h2() returns nullopt. So does a @p tol that is not
- * positive.
+ * positive, and a peak so sharp that the scalar cannot evaluate G on it, a damping ratio near
+ * 1e-5 in float: compute that one in double.
  *
  * @note Compare with MATLAB®'s [ninf, fpeak] = hinfnorm(sys, tol) / norm(sys, Inf);
  *       matlab::hinfnorm is the alias.
@@ -413,11 +473,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @param tol Relative tolerance on the norm, > 0 (default 1e-12, 1e-6 for float)
  * @return Peak gain, its frequency [rad/s], and whether it converged
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr HinfNormResult<T> norm_hinf(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    std::type_identity_t<T>                  tol = default_tol<T>()
+template<StateSpaceModel Sys>
+constexpr HinfNormResult<typename Sys::scalar> norm_hinf(
+    const Sys&           sys,
+    typename Sys::scalar tol = default_tol<typename Sys::scalar>()
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     using Cplx = damp::complex<T>;
     HinfNormResult<T> out{};
     if (!damp::finite_positive(tol) || (!sys.is_discrete() && !sys.is_continuous())) {
@@ -429,7 +491,7 @@ constexpr HinfNormResult<T> norm_hinf(
         return out;
     } else {
         const bool discrete = sys.is_discrete();
-        const auto eig = mat::compute_eigenvalues(sys.A);
+        const auto eig = mat::eigenvalues(sys.A);
         if (!eig.success) {
             return out;
         }
@@ -439,11 +501,15 @@ constexpr HinfNormResult<T> norm_hinf(
                 return out;
             }
         }
+        bool       resolved = true;
         const auto sigma_at_s = [&](Cplx s_or_z) -> T {
             const auto G = eval_frf(sys, s_or_z);
-            return G ? detail::largest_singular_value(*G) : T{0}; // nullopt only on a pole, which a stable A keeps off the boundary
+            resolved = resolved && G.has_value(); // nullopt: a pole stands on the boundary, to the scalar's resolution
+            return G ? detail::largest_singular_value(*G) : T{0};
         };
-        return discrete ? detail::hinf_discrete(sys, eig, sigma_at_s, tol) : detail::hinf_continuous(sys, eig, sigma_at_s, tol);
+        out = discrete ? detail::hinf_discrete(sys, eig, sigma_at_s, tol) : detail::hinf_continuous(sys, eig, sigma_at_s, tol);
+        out.success = out.success && resolved;
+        return out;
     }
 }
 

@@ -37,7 +37,7 @@ namespace analysis {
  */
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<damp::array<damp::complex<T>, NX>> poles(const Matrix<NX, NX, T>& A) {
-    const auto eigen = mat::compute_eigenvalues(A);
+    const auto eigen = mat::eigenvalues(A);
     if (!eigen.success) {
         return damp::nullopt;
     }
@@ -50,7 +50,7 @@ template<size_t NX, typename T = double>
 template<typename T = double>
 struct PoleInfo {
     damp::complex<T> location{};      ///< The pole, in the s-plane [rad/s]
-    T                natural_freq{};  ///< ωn = |pole| (rad/s)
+    T                omega_n{};       ///< ωn = |pole| (rad/s)
     T                damping_ratio{}; ///< ζ = -Re(pole)/|pole|
     T                time_constant{}; ///< τ = -1/Re(pole) (seconds, for stable poles)
 };
@@ -68,7 +68,7 @@ struct PoleInfo {
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<damp::array<PoleInfo<T>, NX>>
 damp(const Matrix<NX, NX, T>& A) {
-    const auto eigen = mat::compute_eigenvalues(A);
+    const auto eigen = mat::eigenvalues(A);
     if (!eigen.success) {
         return damp::nullopt;
     }
@@ -121,7 +121,7 @@ void append_poly_roots(const damp::array<T, N>& c, size_t m, std::vector<damp::c
         for (size_t j = 0; j < M; ++j) {
             companion(M - 1, j) = -c[j] / c[M];
         }
-        const auto eig = mat::compute_eigenvalues(companion);
+        const auto eig = mat::eigenvalues(companion);
         if (!eig.success) {
             return;
         }
@@ -180,7 +180,7 @@ template<size_t Nnum, size_t Nden, typename T>
 template<size_t NX, typename T>
 [[nodiscard]] PoleZeroMap<T> pzmap(const Matrix<NX, NX, T>& A) {
     PoleZeroMap<T> r;
-    const auto     eig = mat::compute_eigenvalues(A);
+    const auto     eig = mat::eigenvalues(A);
     if (!eig.success) {
         return r;
     }
@@ -199,8 +199,9 @@ template<size_t NX, typename T>
  *
  * @note Compare with MATLAB®'s pzmap(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] PoleZeroMap<T> pzmap(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] PoleZeroMap<typename Sys::scalar> pzmap(const Sys& sys) {
+    using T = Sys::scalar;
     PoleZeroMap<T> r = pzmap(sys.A);
     const auto     z = transmission_zeros(sys);
     if (z.success) {
@@ -276,8 +277,10 @@ template<typename T>
  * @brief The closed-loop A of the SISO plant @p sys under u = −k y, A − k/(1 + kD)·B C, or nullopt where 1 + kD is lost to
  *        round-off: a closed-loop pole at infinity, from the direct feedthrough
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> closed_loop_a(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T k) {
+template<SISOModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> closed_loop_a(const Sys& sys, typename Sys::scalar k) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const T d = sys.D(0, 0);
     // 1 + k·D is dimensionless: "zero" means lost to round-off in that sum.
     const T den = T{1} + k * d;
@@ -310,18 +313,19 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  *
  * @note Compare with MATLAB®'s r = rlocus(sys, k).
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-RootLocusResult<T> rlocus(
-    const StateSpace<NX, 1, 1, T, NW, NV>& sys,
-    const std::vector<T>&                  gains
+template<SISOModel Sys>
+RootLocusResult<typename Sys::scalar> rlocus(
+    const Sys&                               sys,
+    const std::vector<typename Sys::scalar>& gains
 ) {
+    using T = Sys::scalar;
     RootLocusResult<T> result;
     result.gains.reserve(gains.size());
     result.poles.reserve(gains.size());
 
     // Open-loop poles
     {
-        const auto eig = mat::compute_eigenvalues(sys.A);
+        const auto eig = mat::eigenvalues(sys.A);
         if (eig.success) {
             result.open_loop_poles.assign(eig.values.begin(), eig.values.end());
         }
