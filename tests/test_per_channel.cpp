@@ -16,12 +16,14 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/actuator_map.hpp"
+#include "damp/controllers/adaptive.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/feedforward.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/per_channel.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/sum.hpp"
@@ -845,6 +847,31 @@ TEST_SUITE("Per channel") {
             const ColVec<2, T> c = all.step(wanted<T>(k), x);
             CHECK((std::abs(c(0)) <= T{1} && c(1) <= static_cast<T>(0.8)));
         }
+
+        static constexpr auto kDesignAt = [](const auto& plant) {
+            using S = damp::remove_cvref_t<decltype(plant.A(0, 0))>;
+            const auto law = design::state_feedback(plant, static_cast<S>(kTs), damp::as<S>(kCost), design::IntegralAction{.Q = damp::as<S>(diag(20.0, 20.0))});
+            return design::series(law, damp::as<S>(per_channel(kNotch, Through{})), design::ActuatorLimits{.lower = {S{-1}, S{-1}}, .upper = {S{1}, S{1}}});
+        };
+        static constexpr auto kAdaptive = design::adaptive(kPair, kDesignAt);
+        Law<kAdaptive, T>     adaptive;
+        CHECK(adaptive.valid());
+        StateSpace moved = damp::as<T>(kPair);
+        moved.B(0, 0) = T{2};
+        CHECK(adaptive.set_plant(moved));
+        const auto                                    again = kDesignAt(moved);
+        damp::remove_cvref_t<decltype(Series{again})> fresh{again};
+        const ColVec<2, T>                            u = adaptive.step(ColVec<2, T>{T{1}, T{0}}, ColVec<2, T>{});
+        const ColVec<2, T>                            v = fresh.step(ColVec<2, T>{T{1}, T{0}}, ColVec<2, T>{});
+        CHECK(static_cast<double>(std::abs(u(0) - v(0))) < 1e3 * static_cast<double>(eps<T>()));
+
+        static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::state_feedback(kPair, kTs, design::LQRCost{.Q = diag(4.0 + p, 2.0), .R = diag(1.0, 1.0)}, kIntegral); });
+        static constexpr auto kOnTable = design::series(kTable, per_channel(kNotch, Through{}), kBox);
+        static_assert(kOnTable.success);
+        Law<kOnTable, T> scheduled;
+        CHECK(scheduled.law().set_schedule(static_cast<T>(0.5)));
+        const ColVec<2, T> w = scheduled.step(ColVec<2, T>{T{1}, T{1}}, ColVec<2, T>{});
+        CHECK((w(0) > T{0} && w(1) > T{0}));
     }
 
     TEST_CASE("a feedforward's block is its tick, and close_loop takes it") {

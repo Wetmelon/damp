@@ -15,6 +15,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/anti_windup.hpp"
@@ -394,6 +395,12 @@ TEST_SUITE("Series") {
             static_cast<void>(on_outside.step(T{1}, T{0}, T{0}));
         }
         CHECK(damp::abs(on_inside.outer().i_term()) < T{1}); // held against the series' clamp, 80 unheld
+
+        static constexpr auto kTable = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, kTs); });
+        static constexpr auto kOnTable = design::series(kTable, kNotch, kOne);
+        Law<kOnTable, T>      scheduled;
+        CHECK(scheduled.law().set_schedule(static_cast<T>(0.5)));
+        CHECK(scheduled.step(static_cast<T>(0.1), T{0}) > T{0});
     }
 }
 

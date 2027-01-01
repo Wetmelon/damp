@@ -10,6 +10,7 @@ Which law depends on the plant and on what you want from it:
 | Several states to feed back, inputs that move the same outputs, or an unstable plant such as a pendulum | An LQ law, with a Kalman filter where only some outputs are measured | [State feedback](topic.state-feedback.html) |
 | Limits on outputs or states that the law must plan around | MPC, which solves a QP each tick | [MPC](topic.model-predictive-control.html) |
 | Two loops, one inside the other, or a law with a filter, a feedforward, or an actuator map | A cascade, or another stage around the law, as one `Law` | [Cascade control](topic.cascade-control.html) |
+| A plant that a payload, a speed, or a temperature moves far from one model | A schedule of designs, or a design made again while the loop runs | [Adaptive control](topic.adaptive-control.html) |
 | A loop to check, or to refuse where it is not robust | Its margins on the plant, and a `Require` on the design | [Stability margins](topic.stability-margins.html) |
 | A plant you model poorly, under a bounded disturbance | Sliding mode | [Nonlinear control](topic.nonlinear-control.html) |
 | A measured quantity to maximize or minimize | Extremum seeking | [Nonlinear control](topic.nonlinear-control.html) |

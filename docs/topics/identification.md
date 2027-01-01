@@ -14,4 +14,4 @@ Each measurement has its model and its design:
 
 [relay_autotune](examples/control/relay_autotune/) retunes a heater's PI from a relay test at commissioning, with the call and the margins its compile-time design used. [resonance_notch](examples/estimation/resonance_notch/) finds an axis's resonance and notches it.
 
-Online, while the loop runs, `RLS` fits any linear regression. `FirstOrderPlantEstimator` gives a first-order plant's gain and time constant, with `model()` the same `FOPDT` for `design::pid`. `ParameterDriftMonitor` says when the plant has moved from its model, and `AdaptationGate` decides whether a new estimate is safe to apply.
+Online, while the loop runs, `RLS` fits any linear regression. The estimators of [Adaptive control](topic.adaptive-control.html) feed a law that is designed again: `design::parameter_estimator` finds the masses and the frictions of a model you wrote, and `FirstOrderPlantEstimator` gives a first-order plant's gain and time constant, with `model()` the same `FOPDT` for `design::pid`. `ParameterDriftMonitor` says when the plant has moved from its model, and `AdaptationGate` decides whether a new estimate is safe to apply.

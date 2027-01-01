@@ -55,6 +55,7 @@
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
@@ -115,6 +116,13 @@ inline constexpr auto kCascaded = design::cascade(
 using CascadePI = Law<kCascaded, float>::Dense;
 using SwitchedPI = SwitchedController<PI, PI, PI, float>;
 
+/** @brief A table of PIs over one scheduling variable (design::schedule) and its spellings. */
+struct kScheduledPi {
+    static constexpr auto table = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, 0.01); });
+    using Law = damp::Law<table, float>;          ///< The table in flash
+    using Dense = damp::Law<table, float>::Dense; ///< The table in RAM
+};
+
 /** @brief A cascade's handover: track(u, r, y_outer, y_inner), as its step takes both readings. */
 template<typename C, typename T>
 concept CascadeTracking = requires(C c, T u, T r, T y_outer, T y_inner) { c.track(u, r, y_outer, y_inner); };
@@ -159,6 +167,7 @@ static_assert(SISOLaw<STSMCController<float>, float>);
 static_assert(SISOLaw<SmithPredictor<16, float>, float>);
 static_assert(SISOLaw<SmithPredictor<16, float, SMCController<float>>, float>);
 static_assert(SISOLaw<SwitchedPI, float>);
+static_assert(SISOLaw<kScheduledPi::Law, float> && SISOLaw<kScheduledPi::Dense, float>); // a table of PIs (design::schedule, #93)
 
 // Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
@@ -615,7 +624,7 @@ static_assert(ticks_at_compile_time<kPid, kPidRaw, kIpd, kPiLoop, kPidPoint, kPi
 static_assert(ticks_at_compile_time<kPr, kPrFaded, kLeadLag, kLeadLagFaded, kRepetitive>);
 static_assert(ticks_at_compile_time<kSmc, kStsmc, kAdrc, kAdrc1, kAdrcSlewed, kEsc, kSmith>);
 static_assert(ticks_at_compile_time<kChain, kChainNested, kPrefiltered, kPrefilteredPoint, kSeries, kSeriesPoint>);
-static_assert(ticks_at_compile_time<kSum, kSumPoint, kForward, kForwardPoint, kMapped, kMappedPoint>);
+static_assert(ticks_at_compile_time<kSum, kSumPoint, kForward, kForwardPoint, kMapped, kMappedPoint, kScheduledPi::table>);
 
 /** @brief Whether each composite and wrapper built from a design in @p T, `Series law{res}`, is deduced to run in it. */
 template<typename T>
@@ -629,6 +638,7 @@ inline constexpr bool deduced_in = detail::laws_run_in<
     decltype(ActuatorMap{damp::as<T>(kMapped)}),
     decltype(SmithPredictor{damp::as<T>(kSmith)}),
     decltype(SmithPredictor{PIController{damp::as<T>(kPiLoop)}, damp::as<T>(kSmith)}),
+    decltype(Scheduled{damp::as<T>(kScheduledPi::table)}),
     decltype(SwitchedController{PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}})>;
 static_assert(deduced_in<float> && deduced_in<double>);
 
@@ -1043,7 +1053,7 @@ static_assert(has_no_status<kPrefiltered> && has_no_status<kSeries> && has_no_st
 static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
 static_assert(redesign_retunes<kPr> && redesign_retunes<kPrFaded> && redesign_retunes<kLeadLag> && redesign_retunes<kLeadLagFaded> && redesign_retunes<kRepetitive>);
 static_assert(redesign_retunes<kSmc> && redesign_retunes<kStsmc> && redesign_retunes<kEsc> && redesign_retunes<kAdrc> && redesign_retunes<kAdrc1>);
-static_assert(redesign_retunes<kChain> && redesign_retunes<kChainNested>);
+static_assert(redesign_retunes<kChain> && redesign_retunes<kChainNested> && redesign_retunes<kScheduledPi::table>);
 static_assert(!Redesignable<Law<kSmith, float>::Tunable, result_t<kSmith>> && Redesignable<primary_t<Law<kSmith, float>::Tunable>, damp::remove_cvref_t<decltype(kSmith.pid)>>); // through its primary
 static_assert(FilterOfRetunable<Law<kMpcDistSpring, float>::Tunable> && FilterOfRetunable<Law<kMpcDistSpring, float>::Dense> && !FilterOfRetunable<Law<kMpcDistSpring, float>>);
 
