@@ -10,7 +10,7 @@
 #include "damp/backend.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -215,7 +215,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> half = Qc * (0.5 * Ts);
         const Matrix<2, 2> P_expected = (Phi * (P0 + half) * Phi.transpose()) + half;
 
-        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, x0, P0};
+        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         REQUIRE(ekf.valid());
         ekf.predict(u);
 
@@ -233,9 +233,9 @@ TEST_SUITE("Extended Kalman Filter") {
         const Oscillator                         osc{};
         const double                             Ts = 0.05;
         const Matrix<2, 2>                       Qc = Matrix<2, 2>::diagonal({0.0, 0.3}); // noise on the rate only: singular
-        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, ColVec<2>{}, Matrix<2, 2>::zeros()};
+        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, design::InitialCovariance{.P0 = Matrix<2, 2>::zeros()}};
         ekf.predict(ColVec{0.0});
-        const auto exact = design::discretize_process_noise(osc.A, Matrix<2, 2>::identity(), Qc, Ts);
+        const auto exact = design::detail::noise_per_step(osc.A, Matrix<2, 2>::identity(), Qc, Ts);
         REQUIRE(exact);
         // The trapezoid's leading error; the next term is about (Ts/2)·‖A‖ = 0.1 of it.
         const Matrix<2, 2> A2 = osc.A * osc.A;
@@ -266,7 +266,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> P_expected = rk4_covariance(Matrix<2, 2>{{0.0, 1.0}, {2.0 * 9.81 / static_cast<double>(gap), 0.0}}, Ts, P0);
         const auto         p10 = [&]<typename Model>(const Model& model) {
             const float                        unit = model.per_metre;
-            ExtendedKalmanFilter<Model, float> ekf{model, static_cast<float>(Ts), {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{gap * unit, 0.0F}, P0.as<float>() * (unit * unit)};
+            ExtendedKalmanFilter<Model, float> ekf{model, static_cast<float>(Ts), {.Q = Matrix<2, 2, float>{}}, design::InitialEstimate{gap * unit, 0.0F}, design::InitialCovariance{.P0 = P0.as<float>() * (unit * unit)}};
             ekf.predict(ColVec<1, float>{});
             return static_cast<double>(ekf.covariance()(1, 0) / (unit * unit)) / P_expected(1, 0);
         };
@@ -281,14 +281,14 @@ TEST_SUITE("Extended Kalman Filter") {
         SUBCASE("documented pendulum, P₀ = 1e6·I at θ = 0") {
             const Matrix<2, 2>                     P0 = Matrix<2, 2>::identity() * 1e6;
             const Matrix<2, 2>                     P_expected = rk4_covariance(Matrix{{0.0, 1.0}, {9.81, -0.5}}, 0.01, P0);
-            ExtendedKalmanFilter<PendulumF, float> ekf{PendulumF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
+            ExtendedKalmanFilter<PendulumF, float> ekf{PendulumF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, design::InitialCovariance{.P0 = P0.as<float>()}};
             ekf.predict(ColVec<1, float>{});
             CHECK(static_cast<double>(ekf.covariance()(1, 0)) / P_expected(1, 0) == doctest::Approx(1.0).epsilon(1e-2));
         }
         SUBCASE("gyro bias with std(b) = 1e-5 rad/s at b = 0, ω = 3 rad/s") {
             const Matrix                              P0{{1e-4, 0.0}, {0.0, 1e-10}};
             const Matrix<2, 2>                        P_expected = rk4_covariance(Matrix{{0.0, -1.0}, {0.0, 0.0}}, 0.01, P0);
-            ExtendedKalmanFilter<HeadingBiasF, float> ekf{HeadingBiasF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
+            ExtendedKalmanFilter<HeadingBiasF, float> ekf{HeadingBiasF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, design::InitialCovariance{.P0 = P0.as<float>()}};
             ekf.predict(ColVec{3.0F});
             CHECK(static_cast<double>(ekf.covariance()(0, 1)) / P_expected(0, 1) == doctest::Approx(1.0).epsilon(1e-2)); // −Ts·P₁₁: the ∂θ̇/∂b column
         }
@@ -303,8 +303,8 @@ TEST_SUITE("Extended Kalman Filter") {
         const ColVec       x0{2.5, 4.5};
         const Matrix<1, 1> R{1e-4};
 
-        ExtendedKalmanFilter<Stationary, double> analytic{Stationary{}, 0.01, {.Q = Qc}, x0};
-        ExtendedKalmanFilter<Stationary, double> numeric{Stationary{}, 0.01, {.Q = Qc}, x0};
+        ExtendedKalmanFilter<Stationary, double> analytic{Stationary{}, 0.01, {.Q = Qc}, design::InitialEstimate{x0}};
+        ExtendedKalmanFilter<Stationary, double> numeric{Stationary{}, 0.01, {.Q = Qc}, design::InitialEstimate{x0}};
 
         const ColVec y{5.0}; // true point (3, 4)
         for (int k = 0; k < 50; ++k) {
@@ -350,7 +350,7 @@ TEST_SUITE("Extended Kalman Filter") {
     }
 
     TEST_CASE("predict-only grows covariance; update shrinks it") {
-        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
+        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialCovariance{.P0 = Matrix<2, 2>::identity() * 0.1}};
 
         const double p0 = ekf.covariance()(0, 0);
         ekf.predict(kNoInput);
@@ -366,12 +366,12 @@ TEST_SUITE("Extended Kalman Filter") {
     TEST_CASE("update returns false on singular innovation covariance") {
         // R = 0 and a measurement that sees nothing makes S = C P Cᵀ + R = 0,
         // not positive definite; the update must fail gracefully (false), not crash.
-        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
+        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}, design::InitialCovariance{.P0 = Matrix<2, 2>::zeros()}};
         ekf.predict(kNoInput);
         ekf.update(Blind{}, ColVec{1.0}, 0.0);
         CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(ekf.state()[0] == 0.0); // the estimate is unchanged
-        ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        CHECK(ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(ekf.last_status() == UpdateStatus::ok);
     }
 
@@ -382,7 +382,7 @@ TEST_SUITE("Extended Kalman Filter") {
         // clamping between scalar updates can. Here state[0] is physically bounded to
         // [0, 1] (e.g. a duty cycle / SoC) and must never leave that box even
         // though a noisy measurement pushes the raw estimate past 1.
-        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 0.1}, ColVec{0.5, 0.5}};
+        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 0.1}, design::InitialEstimate{0.5, 0.5}};
         const Matrix<1, 1>                       R{1e-2};
 
         for (int k = 0; k < 200; ++k) {
@@ -394,7 +394,7 @@ TEST_SUITE("Extended Kalman Filter") {
             REQUIRE(ekf.last_status() == UpdateStatus::ok);
             ColVec<2> x = ekf.state();
             x[0] = damp::clamp(x[0], 0.0, 1.0);
-            ekf.set_state(x);
+            CHECK(ekf.set_state(x));
 
             // The clamped estimate is what the second scalar update sees.
             CHECK(ekf.state()[0] <= 1.0 + 1e-12);
@@ -408,11 +408,11 @@ TEST_SUITE("Extended Kalman Filter") {
 
     TEST_CASE("set_state / reset") {
         ExtendedKalmanFilter<Stationary, double> ekf{};
-        ekf.set_state(ColVec{1.5, -2.0});
+        CHECK(ekf.set_state(ColVec{1.5, -2.0}));
         CHECK(ekf.state()[0] == doctest::Approx(1.5));
         CHECK(ekf.state()[1] == doctest::Approx(-2.0));
 
-        ekf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0);
+        CHECK(ekf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0));
         CHECK(ekf.state()[1] == doctest::Approx(7.0));
         CHECK(ekf.covariance()(0, 0) == doctest::Approx(3.0));
         CHECK(ekf.covariance()(1, 1) == doctest::Approx(3.0));
@@ -429,7 +429,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const design::KalmanNoise<2, 0, T> noise{.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)};
         const ColVec<2, T>                 x0{T{1}, static_cast<T>(0.5)};
         const Matrix<2, 2, T>              P0{{T{4}, T{1}}, {T{1}, T{2}}};
-        ExtendedKalmanFilter<Drift, T>     ekf{Drift{}, Ts, noise, x0, P0};
+        ExtendedKalmanFilter<Drift, T>     ekf{Drift{}, Ts, noise, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const Matrix<2, 2, T>              S0 = ekf.covariance_factor();
         const auto                         run = [&](auto& f) {
             for (int k = 0; k < 10; ++k) {
@@ -446,7 +446,7 @@ TEST_SUITE("Extended Kalman Filter") {
         CHECK(ekf.covariance_factor() == S0);
         CHECK(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.nis() == T{0});
-        ekf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()); // elsewhere: the start stays
+        CHECK(ekf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity())); // elsewhere: the start stays
         run(ekf);
         ekf.reset();
         CHECK(ekf.state() == x0);
@@ -460,9 +460,9 @@ TEST_SUITE("Extended Kalman Filter") {
         CHECK(plain.covariance() == Matrix<2, 2, T>::identity());
 
         //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
-        ExtendedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
+        ExtendedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}}};
         CHECK_FALSE(unsure.valid());
-        unsure.reset(x0, P0);
+        CHECK(unsure.reset(x0, P0));
         CHECK(unsure.valid());
         unsure.reset();
         CHECK_FALSE(unsure.valid());
@@ -472,7 +472,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> Qc = Matrix<2, 2>::identity() * 1e-2;
         const ColVec       x0{1.0, 2.0};
         for (const double Ts : {0.0, -0.1, runtime_nan(), runtime_inf()}) {
-            ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.Q = Qc}, x0};
+            ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.Q = Qc}, design::InitialEstimate{x0}};
             CHECK_FALSE(ekf.valid());
             CHECK(ekf.sample_time() == 0.0);
             ekf.predict(kNoInput);
@@ -483,16 +483,16 @@ TEST_SUITE("Extended Kalman Filter") {
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.state()[0] == 1.0);
         }
-        ExtendedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, x0};
+        ExtendedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, design::InitialEstimate{x0}};
         CHECK_FALSE(indefinite_noise.valid());
-        ExtendedKalmanFilter<ConstantVelocity, double> nan_noise{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * runtime_nan()}, x0};
+        ExtendedKalmanFilter<ConstantVelocity, double> nan_noise{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * runtime_nan()}, design::InitialEstimate{x0}};
         CHECK_FALSE(nan_noise.valid());
 
         // A P₀ that is not a covariance: the identity, not valid until a reset with one that is.
-        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Qc}, x0, Matrix{{1.0, 2.0}, {2.0, 1.0}}};
+        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = Matrix{{1.0, 2.0}, {2.0, 1.0}}}};
         CHECK_FALSE(ekf.valid());
         CHECK(ekf.covariance()(0, 0) == 1.0);
-        ekf.reset(x0, Matrix<2, 2>::identity());
+        CHECK(ekf.reset(x0, Matrix<2, 2>::identity()));
         CHECK(ekf.valid());
         ekf.predict(kNoInput);
         CHECK(ekf.state()[0] == doctest::Approx(1.2)); // p + v·Ts

@@ -27,7 +27,7 @@
  *
  * The sigma points are @f$ \hat x @f$ and @f$ \hat x \pm \gamma s_j @f$, @f$ s_j @f$ the columns
  * of the lower-triangular factor S of the covariance, P = S Sᵀ, which the filter carries as
- * ExtendedKalmanFilter and KalmanFilter do (estimation/sqrt_covariance.hpp): it never forms P.
+ * ExtendedKalmanFilter and KalmanFilter do (estimation/detail/sqrt_covariance.hpp): it never forms P.
  * The scaling parameters follow the standard @f$(\alpha,\beta,\kappa)@f$ parameterization of the
  * scaled unscented transform.
  *
@@ -44,8 +44,10 @@
 #include "damp/backend.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
@@ -53,22 +55,48 @@
 
 namespace damp {
 
+namespace design {
+
 /**
+ * @struct SigmaPoints
  * @brief Sets where an UnscentedKalmanFilter's sigma points lie, and how they are weighted.
  *
- * The points lie at @f$\sqrt{n + \lambda}@f$ times the columns of the covariance's factor, with n the
- * states and @f$\lambda = \alpha^2 (n + \kappa) - n@f$.
+ * The points lie at the estimate and at @f$\sqrt{n + \lambda}@f$ times the columns of the covariance's factor on
+ * each side of it, with n the states and @f$\lambda = \alpha^2 (n + \kappa) - n@f$. Each field left out has its
+ * default. The defaults suit a Gaussian. Widen `.alpha` where the nonlinearity should be sampled further from the
+ * estimate.
+ *
+ * If one of the three is not finite, or α²·(n + κ) is not positive, the points lie at √n times the columns.
+ *
+ * @code
+ * UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, design::SigmaPoints{.alpha = 1.0}};
+ * @endcode
+ *
+ * @note Compare with the Alpha, Beta, and Kappa of MATLAB®'s unscentedKalmanFilter, whose Alpha is 10⁻³ by default.
+ * @see "The scaled unscented transformation" (Julier, 2002), ACC
+ *
+ * @tparam T The scalar, which the filter converts to its own
  */
-template<typename T = float>
-struct UnscentedParams {
+template<typename T = double>
+struct SigmaPoints {
+    using option_kind = kind::SigmaPoints; ///< Design option kind
     /**
-     * @brief Spread α of the sigma points, 0.5 by default in float and 10⁻³ in double. In float 10⁻³ would
-     * leave n + λ near 10⁻⁶·n, and lose the points' differences to rounding.
+     * @brief Spread α of the points about the estimate. Left out, it is 0.5 on a filter in float and 10⁻³ on one in
+     *        double: in float 10⁻³ would leave n + λ near 10⁻⁶·n, and lose the points' differences to rounding.
      */
-    T alpha{damp::is_same_v<T, float> ? T{0.5} : static_cast<T>(1e-3)};
-    T beta{static_cast<T>(2)};  ///< Weight β of what is known of the prior's distribution (default 2, for a Gaussian)
-    T kappa{static_cast<T>(0)}; ///< Second spread κ, usually 0 or 3 − n (default 0)
+    T alpha{damp::numeric_limits<T>::max()}; // left out: the mark detail::end_left_out reads
+    T beta{static_cast<T>(2)};               ///< Weight β of what is known of the prior's distribution (default 2, for a Gaussian)
+    T kappa{static_cast<T>(0)};              ///< Second spread κ, usually 0 or 3 − n (default 0)
 };
+
+} // namespace design
+
+namespace detail {
+
+/** @brief The options an UnscentedKalmanFilter takes after its model, its Ts, and its noise: where it starts, and its sigma points. */
+using unscented_kalman_filter_options = option_set<kind::InitialEstimate, kind::InitialCovariance, kind::SigmaPoints>;
+
+} // namespace detail
 
 /**
  * @brief Runs an unscented Kalman filter, which estimates the state of a nonlinear model from sigma points,
@@ -93,7 +121,7 @@ struct UnscentedParams {
  * constexpr Matrix kQc{{0.0F, 0.0F}, {0.0F, 0.1F}}; // a density on θ̈ [(rad/s²)²·s]
  * constexpr ColVec kX0{0.5F, 0.0F};                 // the estimate it starts from
  * constexpr Matrix kP0{{0.1F, 0.0F}, {0.0F, 0.1F}};  // and its covariance
- * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = kQc}, kX0, kP0};
+ * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = kQc}, design::InitialEstimate{kX0}, design::InitialCovariance{.P0 = kP0}};
  *
  * // Each tick: the sensor's sin θ, a law on the estimate, then the prediction with its command
  * float tick(float sin_read) {
@@ -126,28 +154,29 @@ struct UnscentedParams {
  * (DiscreteDynamics), or is wrapped as `DiscreteModel{f, kTs}`. The filter is then built without a sample time,
  * as the model gives it, and `predict` carries each sigma point by one evaluation of f:
  * @f$P \leftarrow \mathrm{UT}_f(\hat x, P) + Q_d@f$. Q is then a covariance per step, as `design::kalman`
- * takes one on a discrete plant, and `process_noise_covariance()` returns it.
+ * takes one on a discrete plant, and `process_noise()` returns it.
  *
- * @par Sigma points
- * The constructor's last argument, an `UnscentedParams`, sets where the points lie and how they are weighted.
- * `alpha` is their spread about the estimate, 0.5 by default in float and 10⁻³ in double. Such a small spread
- * loses its differences to rounding in float. `beta` is 2 by default, which suits a Gaussian, and `kappa`, a
- * second spread, is 0. If one of them is not finite, or α²·(NX + κ) is not positive, the points lie at √NX times
- * the columns of the covariance's factor.
+ * @par Constructor options
+ * What follows the noise are options, in any order, at most one of each kind. Each one left out has its default.
+ * - `InitialEstimate`: the estimate the filter starts from, one entry per state. Left out, 0.
+ * - `InitialCovariance`: the covariance of that estimate's error, NX × NX. Left out, the identity.
+ * - `SigmaPoints`: where the points lie and how they are weighted, `SigmaPoints{.alpha = 1.0}`. Left out, α is 0.5
+ *   in float and 10⁻³ in double, β is 2, and κ is 0. `sigma_points()` returns the values in force.
  *
  * @par Innovation, gating, and timing
  * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S its innovation
  * covariance, and `log_likelihood()` its Gaussian log-likelihood. An update given an InnovationGate,
  * `update(h, y, R, {.max_nis = 11.34F})`, rejects a reading whose NIS passes it (`rejected`, nothing changed),
  * for a GNSS or an encoder glitch. `predict(u, dt)` steps over a dt of its own, for readings that arrive with
- * their time stamps, and `set_process_noise(Q)` replaces Q at run time. `step(h, y, R, u)` is `predict(u)` and
- * one update, for a filter with one reading.
+ * their time stamps, and `set_process_noise(Q)` replaces Q at run time, which `process_noise()` returns. `step(h, y, R, u)` is `predict(u)` and
+ * one update, for a filter with one reading, and takes the gate last: `step(h, y, R, u, {.max_nis = 11.34F})`.
  *
  * @par Restart
- * `reset()` returns the filter to the estimate x0 and the covariance P0 it was constructed with, as
+ * `reset()` returns the filter to the InitialEstimate and the InitialCovariance it was constructed with, as
  * MATLAB®'s `reset` and the Reset port of Simulink®'s Kalman Filter block do, and forgets the last input,
- * status, and NIS. `reset(x0, P0)` restarts it from another estimate and covariance, and `set_state(x)` moves
- * the estimate alone.
+ * status, and NIS. `reset(x0)` restarts it from another estimate with that P0, `reset(x0, P0)` with another
+ * covariance too, and `set_state(x)` moves the estimate alone. Each returns false, with nothing changed, for a
+ * value that is not finite or a P0 that is not a covariance.
  *
  * @par Refusals
  * An update is refused, with the estimate and the covariance unchanged, for a gate whose threshold is not
@@ -156,8 +185,14 @@ struct UnscentedParams {
  * covariance. `last_status()` says so, and the filter runs on. An R with a zero variance is a perfect
  * measurement.
  *
- * `valid()` is false for a filter whose Ts is not finite and positive, or whose Q or P₀ is not positive
- * semidefinite and finite. None of these compiles when constant-evaluated. It also becomes false when f is not
+ * An R given to an update should be positive definite, but for a reading with no noise of its own, whose row is
+ * 0. One that is singular because the readings' noises depend on each other, such as V·Vᵀ with fewer columns
+ * than readings, is indefinite to rounding about once in a hundred, and that update is refused. Raise each
+ * variance of such an R by 1e-4 of itself in `float`, or by 1e-12 in `double`: an update does not do it, as it
+ * would cost every tick code.
+ *
+ * `valid()` is false for a filter whose Ts is not finite and positive, whose Q or P₀ is not positive
+ * semidefinite and finite, or whose x₀ is not finite. None of these compiles when constant-evaluated. It also becomes false when f is not
  * finite at a sigma point in `predict`. The estimate then stays as it was, `predict` changes nothing and every
  * update is refused, until a `reset()` or a `reset(x0, P0)`.
  *
@@ -231,7 +266,7 @@ struct UnscentedKalmanFilter {
 
     using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise, NX × NX: a density on ẋ, or a covariance per step on a discrete model; no measurement (each reading brings its R)
 
-    /** @brief Holds the sigma points' spread and the centre's weight that `predict` and `update` use, from the params(). */
+    /** @brief Holds the sigma points' spread and the centre's weight that `predict` and `update` use, from the sigma_points(). */
     struct [[nodiscard]] Weights {
         T    gamma{T{1}};      ///< γ = √(n + λ): the points lie at x̂ ± γ·sⱼ, sⱼ the covariance factor's columns
         T    center{T{0}};     ///< The weight of the centre's second-difference term: β − α², or W₀ᶜ when about_mean
@@ -267,7 +302,7 @@ private:
         const H& h; ///< The reading's function
 
         template<size_t N>
-        [[nodiscard]] constexpr ColVec<N, T> operator()(const ColVec<N, T>& a, const ColVec<N, T>& b) const {
+        constexpr ColVec<N, T> operator()(const ColVec<N, T>& a, const ColVec<N, T>& b) const {
             return h.residual(a, b);
         }
     };
@@ -280,15 +315,15 @@ private:
     Matrix<NX, NX, T>        Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
     Matrix<NX, NX, T>        Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
     T                        Ts_{};                          ///< Sample time [s]
-    UnscentedParams<T>       p_{};                           ///< Unscented transform tuning
+    design::SigmaPoints<T>   p_{sigma_points_of()};          ///< Where the sigma points lie and their weights, in force
     ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
     UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
     bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
-    bool                     covariance_valid_{true};        ///< P₀ factored, and every predict since carried
+    bool                     covariance_valid_{true};        ///< The start, at construction or the last reset(x0, P0), was one, and every predict since carried
     ColVec<NX, T>            x0_{};                          ///< The estimate it was constructed with, which reset() returns to
     Matrix<NX, NX, T>        S0_{};                          ///< The factor of the covariance it was constructed with, S₀ S₀ᵀ = P₀, which reset() returns to
-    bool                     start_valid_{true};             ///< P₀ factored at construction: what valid() returns to on reset()
+    bool                     start_valid_{true};             ///< The start at construction was finite, with a P₀ that factored: what valid() returns to on reset()
 
     // the scaled transform's constants, which compute_weights() takes from p_
     T    gamma_{T{1}};            ///< γ = √(n + λ): the sigma points' spread along each column of S
@@ -305,72 +340,51 @@ public:
     constexpr UnscentedKalmanFilter() { compute_weights(); }
 
     /**
-     * @brief Constructs the filter from its model, its sample time, its process noise, and the initial estimate.
+     * @brief Constructs the filter from its model, its sample time, its process noise, and its options.
      *
-     * A Ts that is not finite and positive, or a Q or a P0 that is not positive semidefinite and finite, does
-     * not compile when constant-evaluated. At run time `valid()` is false and the filter changes nothing.
+     * A Ts that is not finite and positive, a Q or a P0 that is not positive semidefinite and finite, or an x0 that is
+     * not finite does not compile when constant-evaluated. At run time `valid()` is false and the filter changes nothing.
      *
-     * @param model     The model ẋ = f(x, u), a callable.
-     * @param Ts        Sample time that `predict` integrates over [s], > 0.
-     * @param noise     The process noise, a KalmanNoise with Q alone: a density on ẋ, NX × NX, positive semidefinite.
-     * @param x0        Initial estimate (default: 0).
-     * @param P0        Initial covariance, positive semidefinite (default: the identity).
-     * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
+     * @param model The model ẋ = f(x, u), a callable.
+     * @param Ts    Sample time that `predict` integrates over [s], > 0.
+     * @param noise The process noise, a KalmanNoise with Q alone: a density on ẋ, NX × NX, positive semidefinite.
+     * @param opts  The start and the sigma points, in any order, at most one of each kind: an InitialEstimate (left out, 0), an InitialCovariance (left out, the identity), and a SigmaPoints. See Constructor options.
      */
-    constexpr UnscentedKalmanFilter(
-        const Model&              model,
-        T                         Ts,
-        const Noise&              noise,
-        const ColVec<NX, T>&      x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
-        const UnscentedParams<T>& unscented = UnscentedParams<T>{}
-    )
+    template<typename... Opts>
         requires(!discrete)
+    constexpr UnscentedKalmanFilter(const Model& model, T Ts, const Noise& noise, const Opts&... opts)
         : model_(model),
-          x_(x0),
           Qc_(noise.Q),
           Ts_(damp::finite_positive(Ts) ? Ts : T{0}),
-          p_(unscented),
           model_valid_(detail::continuous_filter_usable(Ts, noise.Q)) {
         if (model_valid_) {
             Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
-        start_at(P0);
-        compute_weights();
+        take_options(opts...);
     }
 
     /**
-     * @brief Constructs the filter from a discrete model, its process noise, and the initial estimate.
+     * @brief Constructs the filter from a discrete model, its process noise, and its options.
      *
-     * The sample time is the model's `sample_time()`. One that is not finite and positive, or a Q or a P0 that is
-     * not positive semidefinite and finite, does not compile when constant-evaluated. At run time `valid()` is
-     * false and the filter changes nothing.
+     * The sample time is the model's `sample_time()`. One that is not finite and positive, a Q or a P0 that is
+     * not positive semidefinite and finite, or an x0 that is not finite does not compile when constant-evaluated. At run
+     * time `valid()` is false and the filter changes nothing.
      *
-     * @param model     The model xₖ₊₁ = f(xₖ, uₖ), a callable with a member sample_time().
-     * @param noise     The process noise, a KalmanNoise with Q alone: a covariance per step, NX × NX, positive semidefinite.
-     * @param x0        Initial estimate (default: 0).
-     * @param P0        Initial covariance, positive semidefinite (default: the identity).
-     * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
+     * @param model The model xₖ₊₁ = f(xₖ, uₖ), a callable with a member sample_time().
+     * @param noise The process noise, a KalmanNoise with Q alone: a covariance per step, NX × NX, positive semidefinite.
+     * @param opts  The options, as the form above takes them.
      */
-    constexpr UnscentedKalmanFilter(
-        const Model&              model,
-        const Noise&              noise,
-        const ColVec<NX, T>&      x0 = ColVec<NX, T>{},
-        const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
-        const UnscentedParams<T>& unscented = UnscentedParams<T>{}
-    )
+    template<typename... Opts>
         requires discrete
+    constexpr UnscentedKalmanFilter(const Model& model, const Noise& noise, const Opts&... opts)
         : model_(model),
-          x_(x0),
           Qc_(noise.Q),
           Ts_(damp::finite_positive(static_cast<T>(model.sample_time())) ? static_cast<T>(model.sample_time()) : T{0}),
-          p_(unscented),
           model_valid_(detail::continuous_filter_usable(static_cast<T>(model.sample_time()), noise.Q)) {
         if (model_valid_) {
             Gamma_ = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), noise.Q);
         }
-        start_at(P0);
-        compute_weights();
+        take_options(opts...);
     }
 
     /**
@@ -380,6 +394,20 @@ public:
         requires discrete
     constexpr UnscentedKalmanFilter(const Model& /*model*/, T /*Ts*/, const Noise& /*noise*/, const Rest&... /*rest*/) {
         static_assert(!discrete, "A discrete model gives its own sample time: UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}, without Ts.");
+    }
+
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires(!discrete)
+    constexpr UnscentedKalmanFilter(const Model& /*model*/, T /*Ts*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
+    }
+
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires discrete
+    constexpr UnscentedKalmanFilter(const Model& /*model*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -428,7 +456,7 @@ public:
      *
      * @param h Callable h(x, u) that returns the predicted reading, with an optional `residual(y, y_hat)` for a reading that wraps.
      * @param y The reading, NY entries.
-     * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
+     * @param R Covariance of the reading's noise, positive definite. A row with no variance is taken too, as a perfect measurement.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
@@ -444,12 +472,12 @@ public:
      *
      * @param h    Callable h(x, u) that returns the predicted reading, as `update(h, y, R)` takes it.
      * @param y    The reading, NY entries.
-     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param R    Covariance of the reading's noise, positive definite, as an update takes it.
      * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const InnovationGate<T>& gate) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const design::InnovationGate<T>& gate) {
         correct(h, y, R, gate);
     }
 
@@ -461,7 +489,7 @@ public:
      *
      * @param h The function that predicts the reading, as `update(h, y, R)` takes it.
      * @param y The reading taken now.
-     * @param R Covariance of the reading's noise, positive semidefinite.
+     * @param R Covariance of the reading's noise, positive definite, as an update takes it.
      * @param u The input applied over the period before the reading.
      * @return The estimate, as `state()` gives it.
      */
@@ -470,6 +498,29 @@ public:
     constexpr const ColVec<NX, T>& step(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u) {
         predict(u);
         update(h, y, R);
+        return state();
+    }
+
+    /**
+     * @brief Runs one tick with one reading behind a gate: `predict(u)`, then the update unless the reading's NIS
+     *        passes the gate's threshold.
+     *
+     * When the gate rejects the reading the prediction stands, and `last_status()` is `rejected`.
+     *
+     * @param h    The function that predicts the reading, as `update(h, y, R)` takes it.
+     * @param y    The reading taken now.
+     * @param R    Covariance of the reading's noise, positive definite, as an update takes it.
+     * @param u    The input applied over the period before the reading.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(h, y, R, gate)` takes it.
+     * @return The estimate, as `state()` gives it.
+     */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, const design::InnovationGate<T>& gate
+    ) {
+        predict(u);
+        update(h, y, R, gate);
         return state();
     }
 
@@ -482,20 +533,42 @@ public:
         return state();
     }
 
+    /** @brief Runs one tick over a step of `dt` with the reading behind a gate: `predict(u, dt)`, then `update(h, y, R, gate)`. */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt, const design::InnovationGate<T>& gate
+    ) {
+        predict(u, dt);
+        update(h, y, R, gate);
+        return state();
+    }
+
     // ---- state --------------------------------------------------------------------------
 
     /** @brief Returns the estimate of the state. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
 
-    /** @brief Overwrites the estimate, to clamp it or to wrap an angle between updates, with the covariance and the last input kept. */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
+    /**
+     * @brief Overwrites the estimate, to clamp it or to wrap an angle between updates, with the covariance and the last input kept.
+     *
+     * @param x The estimate.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
+     */
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x) {
+        if (!detail::entries_finite(x)) {
+            return false;
+        }
+        x_ = x;
+        return true;
+    }
 
     /**
      * @brief Restarts the filter from the estimate and the covariance it was constructed with, and forgets the
      *        last input, the last status, and the last reading's NIS.
      *
      * The filter holds that start, x₀ and the factor of P₀, NX + NX² scalars, so the restart factors nothing.
-     * A filter whose P₀ did not factor is not `valid()` again after it. `reset(x0, P0)` restarts it elsewhere.
+     * A filter whose start was refused is not `valid()` again after it. `reset(x0, P0)` restarts it elsewhere.
      */
     constexpr void reset() {
         x_ = x0_;
@@ -505,20 +578,45 @@ public:
     }
 
     /**
+     * @brief Restarts the filter from an estimate, with the covariance it was constructed with.
+     *
+     * What is forgotten and what is kept are as in `reset(x0, P0)`.
+     *
+     * @param x0 The estimate.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and on a filter built with a start that was refused: give it one, `reset(x0, P0)`.
+     */
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0) {
+        if (!start_valid_ || !set_state(x0)) {
+            return false;
+        }
+        S_ = Matrix<NX, NX, T>(S0_);
+        covariance_valid_ = true;
+        forget();
+        return true;
+    }
+
+    /**
      * @brief Restarts the filter from an estimate and its covariance, with the model, the noise, and the sigma
      *        points' parameters kept.
      *
-     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A
-     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
-     * `valid()` is false until a reset with a good one.
+     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A filter
+     * that was not `valid()` for the start it was built with, or after a `predict` it refused, is valid after it.
      *
      * @param x0 The estimate.
      * @param P0 Its covariance, positive semidefinite; it may be singular.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
-        x_ = x0;
-        start_covariance(P0);
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+        Matrix<NX, NX, T> S{};
+        if (!detail::factor_covariance(P0, S) || !set_state(x0)) {
+            return false;
+        }
+        S_ = S;
+        covariance_valid_ = true;
         forget();
+        return true;
     }
 
     // ---- covariance and status ----------------------------------------------------------
@@ -542,26 +640,16 @@ public:
 
     // ---- model and noise ----------------------------------------------------------------
 
-    /** @brief Returns the process-noise density on ẋ, as given. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const
-        requires(!discrete)
-    {
-        return Qc_;
-    }
-    /** @brief Returns the process-noise covariance per step of a discrete model, as given. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_covariance() const
-        requires discrete
-    {
-        return Qc_;
-    }
+    /** @brief Returns the process noise Q, as given: a density on ẋ, or the covariance per step of a discrete model. */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise() const { return Qc_; }
     /** @brief Returns the model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ). */
     [[nodiscard]] constexpr const Model& model() const { return model_; }
-    /** @brief Returns the spread and the weights of the sigma points, as given. */
-    [[nodiscard]] constexpr const UnscentedParams<T>& params() const { return p_; }
+    /** @brief Returns the spread and the weights of the sigma points, as given, with the defaults of those left out. */
+    [[nodiscard]] constexpr const design::SigmaPoints<T>& sigma_points() const { return p_; }
     /** @brief Returns the sample time that `predict` integrates over [s], or 0 when the one given was not finite and positive. */
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
 
-    /** @brief Returns the sigma points' spread and the centre's weight, as the filter took them from its params(). */
+    /** @brief Returns the sigma points' spread and the centre's weight, as the filter took them from its sigma_points(). */
     constexpr Weights weights() const { return {.gamma = gamma_, .center = center_weight_, .about_mean = about_mean_}; }
 
     /**
@@ -571,7 +659,7 @@ public:
      * nothing changed. The estimate, the covariance, and `valid()` are kept.
      *
      * @param Q The noise as the constructor takes it, NX × NX, positive semidefinite: a density on ẋ, or a covariance per step on a discrete model.
-     * @return true when the density was taken.
+     * @return true when the noise was taken.
      */
     [[nodiscard]] constexpr bool set_process_noise(const Matrix<NX, NX, T>& Q) {
         bool taken = false;
@@ -589,19 +677,38 @@ public:
 private:
     // ---- construction -------------------------------------------------------------------
 
-    /** @brief S ← the factor of @p P0, and whether it factored: the identity when it does not, which does not compile when constant-evaluated. */
-    constexpr void start_covariance(const Matrix<NX, NX, T>& P0) {
-        Matrix<NX, NX, T> S{};
-        covariance_valid_ = detail::start_factor(P0, S);
-        S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
+    /**
+     * @brief The constructor's options: x̂ and S ← the start among them, held for reset(), and whether it is one, and the sigma points. A start
+     *        that is not finite, or whose P₀ does not factor (S is then the identity), does not compile when constant-evaluated.
+     */
+    template<typename... Opts>
+    constexpr void take_options(const Opts&... opts) {
+        if constexpr (detail::check_filter_options<detail::unscented_kalman_filter_options, NX, Opts...>()) {
+            const ColVec<NX, T> x0 = detail::initial_estimate<NX, T>(opts...);
+            Matrix<NX, NX, T>   S{};
+            const bool          factored = detail::start_factor(detail::initial_covariance<NX, T>(opts...), S);
+            covariance_valid_ = detail::start_finite(x0) && factored;
+            x_ = ColVec<NX, T>(x0); // temporaries: a copy into a constinit member is not a constant expression
+            S_ = Matrix<NX, NX, T>(S);
+            x0_ = ColVec<NX, T>(x0);
+            S0_ = Matrix<NX, NX, T>(S);
+            start_valid_ = covariance_valid_;
+            p_ = sigma_points_of(opts...);
+        }
+        compute_weights();
     }
 
-    /** @brief The constructor's start: S from @p P0 (start_covariance), then the estimate and S held as the start reset() returns to. */
-    constexpr void start_at(const Matrix<NX, NX, T>& P0) {
-        start_covariance(P0);
-        x0_ = ColVec<NX, T>(x_);
-        S0_ = Matrix<NX, NX, T>(S_);
-        start_valid_ = covariance_valid_;
+    /** @brief The SigmaPoints among @p opts in the filter's scalar, those of its fields left out at their defaults. */
+    template<typename... Opts>
+    [[nodiscard]] static constexpr design::SigmaPoints<T> sigma_points_of(const Opts&... opts) {
+        const auto given = detail::option<design::kind::SigmaPoints>(design::SigmaPoints<T>{}, opts...);
+        using U = damp::remove_cvref_t<decltype(given.alpha)>;
+        const T alpha = damp::is_same_v<T, float> ? T{0.5} : static_cast<T>(1e-3);
+        return {
+            .alpha = detail::end_left_out(given.alpha, damp::numeric_limits<U>::max()) ? alpha : static_cast<T>(given.alpha),
+            .beta = static_cast<T>(given.beta),
+            .kappa = static_cast<T>(given.kappa),
+        };
     }
 
     /** @brief Forget the last input, the last status, and the last reading's NIS. */
@@ -685,7 +792,13 @@ private:
             last_status_ = UpdateStatus::refused;
             return;
         }
-        const auto noise = detail::reading_noise_factor(R);
+        if constexpr (ResidualMeasurement<H, NY, T>) {
+            if (!detail::entries_finite(y)) { // here, as h's residual may give a finite innovation for a NaN
+                last_status_ = UpdateStatus::refused;
+                return;
+            }
+        }
+        const auto noise = detail::tick_noise_factor(R);
         if (!noise.valid) {
             last_status_ = UpdateStatus::refused; // R is not a covariance
             return;
@@ -802,78 +915,26 @@ private:
     }
 };
 
-/** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}}`. */
-template<typename Model>
-UnscentedKalmanFilter(
-    const Model&,
-    typename detail::model_shape<Model>::scalar,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
-
-/** @brief Deduce the filter from its model, with the initial estimate: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0}`. */
-template<typename Model>
-UnscentedKalmanFilter(
-    const Model&,
-    typename detail::model_shape<Model>::scalar,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
-
-/** @brief Deduce the filter from its model, with the initial estimate and covariance: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0, P0}`. */
-template<typename Model>
-UnscentedKalmanFilter(
-    const Model&,
-    typename detail::model_shape<Model>::scalar,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
-
-/** @brief Deduce the filter from its model, with the initial estimate, covariance, and transform tuning. */
-template<typename Model>
-UnscentedKalmanFilter(
-    const Model&,
-    typename detail::model_shape<Model>::scalar,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
+/**
+ * @brief Deduce the filter from its model, a struct or a captureless lambda, whatever options follow the noise:
+ *        `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, design::InitialEstimate{x0}}`.
+ */
+template<typename Model, typename... Opts>
+UnscentedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const typename UnscentedKalmanFilter<Model>::Noise&, const Opts&...) -> UnscentedKalmanFilter<Model>;
 
 /** @brief Deduce the filter from a discrete model, which gives its sample time: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}`. */
-template<typename Model>
+template<typename Model, typename... Opts>
     requires detail::declares_sample_time<Model>
-UnscentedKalmanFilter(const Model&, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
+UnscentedKalmanFilter(const Model&, const typename UnscentedKalmanFilter<Model>::Noise&, const Opts&...) -> UnscentedKalmanFilter<Model>;
+
+/** @brief Refuses a process noise that is not NX × NX in the model's scalar: deduced, for the constructor to say so. */
+template<typename Model, typename... Rest>
+UnscentedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...)
     -> UnscentedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from a discrete model, with the initial estimate: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}, x0}`. */
-template<typename Model>
+/** @brief Refuses the same beside a discrete model. */
+template<typename Model, typename... Rest>
     requires detail::declares_sample_time<Model>
-UnscentedKalmanFilter(
-    const Model&,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
-
-/** @brief Deduce the filter from a discrete model, with the initial estimate and covariance: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0}`. */
-template<typename Model>
-    requires detail::declares_sample_time<Model>
-UnscentedKalmanFilter(
-    const Model&,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
-
-/** @brief Deduce the filter from a discrete model, with the initial estimate, covariance, and transform tuning. */
-template<typename Model>
-    requires detail::declares_sample_time<Model>
-UnscentedKalmanFilter(
-    const Model&,
-    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
-    const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
-) -> UnscentedKalmanFilter<Model>;
+UnscentedKalmanFilter(const Model&, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...) -> UnscentedKalmanFilter<Model>;
 
 } // namespace damp
