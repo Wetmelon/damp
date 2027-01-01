@@ -7,8 +7,8 @@
 
 /**
  * @file differentiator.hpp
- * @brief Levant's robust exact differentiator: the derivative of a noisy or
- *        quantized signal without a linear low-pass filter chain.
+ * @brief Differentiates a noisy or quantized signal without a linear low-pass filter chain:
+ *        Levant's robust exact differentiator.
  *
  * A first-order sliding-mode (super-twisting) differentiator. Fed a measured
  * signal f(t), it produces a denoised estimate of f and its derivative ḟ.
@@ -51,9 +51,10 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
-#include "damp/law.hpp"                        // IWYU pragma: export
-#include "damp/math/math.hpp"                  // damp::sqrt, damp::abs, damp::sgn
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/math/math.hpp"                // damp::sqrt, damp::abs, damp::sgn
 
 namespace damp {
 
@@ -79,7 +80,7 @@ struct ExactDifferentiatorSpec {
     }
 };
 
-/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
+/** @brief Holds the design of an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
 template<typename T = double>
 struct [[nodiscard]] ExactDifferentiatorResult {
     ExactDifferentiatorSpec<T> gains{}; ///< Second-derivative bound L and gains λ₀, λ₁
@@ -196,6 +197,14 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto exact_differentiator(const ExactDifferentiatorSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return exact_differentiator(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /**
@@ -208,9 +217,11 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 3e5}, kTs); // |acceleration| ≤ 3·10⁵ counts/s²
+ * // |acceleration| ≤ 3·10⁵ counts/s²
+ * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 3e5}, kTs);
  * static constinit Law<kRate, float> rate;
- * // each tick, from the encoder's count, which does not wrap: const float counts_per_s = rate.step(static_cast<float>(count));
+ * // each tick, from the encoder's count, which does not wrap:
+ * // const float counts_per_s = rate.step(static_cast<float>(count));
  * @endcode
  *
  * Use it for a speed from an encoder's quantized position, or for the rate in a sliding variable
@@ -245,11 +256,11 @@ public:
         : ExactDifferentiator(damp::as<T>(result)) {}
 
     /** @brief Constructs the differentiator from its design. A failed one does not compile when constant-evaluated. */
-    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status)) {
+    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(result.success, result.status)) {
         if constexpr (kHeld) {
-            const auto set = detail::differentiator_set<Store::Set::checked>(design.gains, design.Ts);
-            valid_ = detail::design_runs(design.success, design.status, set.has_value()); // not one whose bound or period is 0 in this scalar
+            const auto set = detail::differentiator_set<Store::Set::checked>(result.gains, result.Ts);
+            valid_ = detail::design_runs(result.success, result.status, set.has_value()); // not one whose bound or period is 0 in this scalar
             if (set) {
                 k_.set = *set;
             }
@@ -326,15 +337,23 @@ public:
     /** @brief Returns what the last step did with its sample: taken, or refused and both estimates held. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
+    /** @brief Restarts both estimates from 0, and clears the last status. */
+    constexpr void reset() { static_cast<void>(reset(T{0})); } // 0 is finite
+
     /**
-     * @brief Restarts the estimates from a known value and derivative, each 0 when left out, and clears the last status.
+     * @brief Restarts the estimates from a known value and derivative, and clears the last status.
      * @param value0      Estimate of the signal to start from, such as its first measurement.
-     * @param derivative0 Estimate of its derivative to start from.
+     * @param derivative0 Estimate of its derivative to start from (default: 0).
+     * @return True when it restarted. False, with nothing changed, for one that is not finite.
      */
-    constexpr void reset(T value0 = T{0}, T derivative0 = T{0}) {
+    [[nodiscard]] constexpr bool reset(T value0, T derivative0 = T{0}) {
+        if (!damp::isfinite(value0) || !damp::isfinite(derivative0)) {
+            return false;
+        }
         z0_ = value0;
         z1_ = derivative0;
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
 private:

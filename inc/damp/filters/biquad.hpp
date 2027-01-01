@@ -15,6 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
@@ -160,7 +161,7 @@ struct [[nodiscard]] SecondOrderSectionsResult {
         return out;
     }
 
-    /** @brief The filter as a discrete state-space block: the sections in series, two states each. */
+    /** @brief Returns the filter as a discrete state-space block: the sections in series, two states each. */
     [[nodiscard]] constexpr StateSpace<2 * NS, 1, 1, T> to_state_space() const {
         auto out = chain<NS - 1>();
         out.Ts = Ts;
@@ -214,7 +215,7 @@ template<typename U>
 }
 
 /**
- * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ * @brief The coefficients of the design @p result in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive.
  *
  * The sums are the design's, b_dc and a_dc, and so is 1 − a2, each rounded to T once: a section designed in
  * double keeps its gain at DC in float, which its taps rounded to float do not, and one designed in float keeps
@@ -222,23 +223,23 @@ template<typename U>
  * 1 − a1 + a2 = 2·(2 − (1 − a2)) − a_dc that the set holds (within_half).
  */
 template<typename T, Checked C = Checked::at_run_time, typename U>
-[[nodiscard]] constexpr damp::optional<BiquadSet<T, C>> biquad_set(const design::BiquadResult<U>& design) {
-    const auto            margins = section_margins(design.a1, design.a2);
-    const auto            sums = kept_sums(design);
+[[nodiscard]] constexpr damp::optional<BiquadSet<T, C>> biquad_set(const design::BiquadResult<U>& result) {
+    const auto            margins = section_margins(result.a1, result.a2);
+    const auto            sums = kept_sums(result);
     const BiquadSet<T, C> set{
-        .b0 = static_cast<T>(design.b0),
-        .b2 = static_cast<T>(design.b2),
+        .b0 = static_cast<T>(result.b0),
+        .b2 = static_cast<T>(result.b2),
         .b_dc = static_cast<T>(sums.b),
         .a_dc = static_cast<T>(sums.a),
-        .one_minus_a2 = static_cast<T>(kept_one_minus_a2(design)),
-        .Ts = static_cast<T>(design.Ts)
+        .one_minus_a2 = static_cast<T>(kept_one_minus_a2(result)),
+        .Ts = static_cast<T>(result.Ts)
     };
     const U nyquist = assoc_barrier(U{2} * assoc_barrier(U{2} - static_cast<U>(assoc_barrier(set.one_minus_a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
-    // the taps the kept sums stand for: a2 = ±Inf would keep the design's finite 1 − a2
-    const bool taps = damp::isfinite(design.b1) && damp::isfinite(design.a1) && damp::isfinite(design.a2);
+    // the taps the kept sums stand for: a2 = ±Inf would keep the result's finite 1 − a2
+    const bool taps = damp::isfinite(result.b1) && damp::isfinite(result.a1) && damp::isfinite(result.a2);
     const bool finite = taps && damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc)
                      && damp::isfinite(set.a_dc) && damp::isfinite(set.one_minus_a2);
-    const bool runs = damp::as<T>(design).success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
+    const bool runs = damp::as<T>(result).success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -290,7 +291,8 @@ struct ConstantSection {
  * }
  *
  * // Taps of your own, [b, a] = butter(2, 0.1) in MATLAB® or SciPy, with a[0] = 1: the sums are left out
- * static constinit Biquad<float> mine{{.b0 = 0.0200834f, .b1 = 0.0401667f, .b2 = 0.0200834f, .a1 = -1.5610181f, .a2 = 0.6413515f, .Ts = 1e-3f}};
+ * static constinit Biquad<float> mine{
+ *     {.b0 = 0.0200834f, .b1 = 0.0401667f, .b2 = 0.0200834f, .a1 = -1.5610181f, .a2 = 0.6413515f, .Ts = 1e-3f}};
  * @endcode
  *
  * A design fills the sums at z = 1 and 1 − a2 of its `BiquadResult`, and the section runs on them: it keeps
@@ -396,23 +398,23 @@ public:
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr Biquad() = default;
 
-    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-    {
-        construct(result);
-    }
-
     /**
      * @brief Constructs the filter from its design.
      *
      * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
      * outputs 0 and is not valid().
      */
-    constexpr Biquad(const design::BiquadResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr Biquad(const design::BiquadResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
     {
-        construct(c);
+        construct(result);
+    }
+
+    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    {
+        construct(result);
     }
 
     /**
@@ -484,6 +486,24 @@ public:
         dy1_ = {};
     }
 
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
+        reset();
+        x1_ = x;
+        y1_ = x * detail::dc_gain(k_->b_dc, k_->a_dc);
+        return true;
+    }
+
     /** @brief Returns the last output, y[n−1] of the delay line. */
     [[nodiscard]] constexpr T last_output() const { return y1_; }
 
@@ -524,14 +544,14 @@ public:
      *
      * Use it for a notch that follows a resonance.
      *
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for a failed design, one whose poles this
      *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::BiquadResult<U>& c) {
-        const auto set = detail::biquad_set<T, Store::Set::checked>(c);
+    [[nodiscard]] constexpr bool set_gains(const design::BiquadResult<U>& result) {
+        const auto set = detail::biquad_set<T, Store::Set::checked>(result);
         if (set) {
             s1_ += (k_.set.one_minus_a2 - set->one_minus_a2) * dy1_; // a₂·Δy[n−1] on the new a₂: the delay line kept
             k_.set = *set;
@@ -548,11 +568,11 @@ private:
 
     /** @brief Installs the design @p c, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
     template<typename U>
-    constexpr void construct(const design::BiquadResult<U>& c) {
+    constexpr void construct(const design::BiquadResult<U>& result) {
         if constexpr (kHeld) {
-            static_cast<void>(detail::design_runs(c.success, c.status, set_gains(c))); // a refused design leaves the default coefficients: the output is 0
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves the default coefficients: the output is 0
         } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
+            static_cast<void>(detail::design_runs(result.success, result.status));
         }
     }
 
@@ -561,8 +581,7 @@ private:
     /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
     [[nodiscard]] constexpr T rise(T x1, T dx) const {
         return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx);
-    }
-};
+    }};
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>
@@ -654,14 +673,6 @@ public:
     /** @brief Constructs a cascade with no design: it outputs 0 and is not valid() until every section has a design. */
     constexpr BiquadCascade() = default;
 
-    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-    {
-        construct(result);
-    }
-
     /**
      * @brief Constructs the cascade from its design.
      *
@@ -669,6 +680,14 @@ public:
      * outputs 0 and is not valid().
      */
     constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, T>& result) { // NOLINT(google-explicit-constructor): assign-from-design
+        construct(result);
+    }
+
+    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    {
         construct(result);
     }
 
@@ -724,6 +743,24 @@ public:
         }
     }
 
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
+        [&]<size_t... I>(damp::index_sequence<I...> /*sections*/) {
+            ((static_cast<void>(section<I>().reset(x)), x = section<I>().last_output()), ...); // each rests on the output of the one before it
+        }(damp::make_index_sequence<NSections>{});
+        return true;
+    }
+
     // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns true when every section runs a design, false when default-constructed or built from a design it refused. */
@@ -776,19 +813,19 @@ public:
      * @brief Installs the coefficients of one section and keeps its delay line.
      *
      * @param i The section, from 0.
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for an i past the last section, a Ts
      *         other than that of the other sections, or a design that Biquad::set_gains refuses.
      */
-    [[nodiscard]] constexpr bool set_section(size_t i, const design::BiquadResult<T>& c)
+    [[nodiscard]] constexpr bool set_section(size_t i, const design::BiquadResult<T>& result)
         requires kHeld
     {
         for (size_t j = 0; j < NSections; ++j) {
-            if (j != i && sections_[j].valid() && sections_[j].sample_time() != c.Ts) {
+            if (j != i && sections_[j].valid() && sections_[j].sample_time() != result.Ts) {
                 return false;
             }
         }
-        return i < NSections && sections_[i].set_gains(c);
+        return i < NSections && sections_[i].set_gains(result);
     }
 
     // ---- sections -----------------------------------------------------------------------

@@ -16,6 +16,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/biquad.hpp"              // IWYU pragma: export
 #include "damp/filters/first_order_section.hpp" // IWYU pragma: export
@@ -1239,6 +1240,13 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass(const CutoffSpec<T>
     return detail::butterworth_sections<N, detail::Pass::high>(spec.cutoff, Ts);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<size_t N, typename T = double>
+constexpr auto highpass(const CutoffSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return highpass<N>(spec, T{0});
+}
+
 namespace detail {
 
 /** @brief p(x)·(x² + c₁x + c₂), or p(x)·(x + c₁) for c₂ = 0, highest power first: @p p holds the product so far and zeros after it. */
@@ -1391,6 +1399,13 @@ constexpr BiquadResult<T> peaking(const EqualizerSpec<T>& spec, T Ts) {
     return detail::bilinear_section({.low = h.low, .mid = alpha * A, .high = h.high}, {.low = h.low, .mid = alpha / A, .high = h.high}, Ts);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = float>
+constexpr auto peaking(const EqualizerSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return peaking(spec, T{0});
+}
+
 /**
  * @brief Designs a low shelf from its corner, its gain, and its Q, which `Biquad` runs.
  *
@@ -1443,6 +1458,13 @@ constexpr BiquadResult<T> lowshelf(const EqualizerSpec<T>& spec, T Ts) {
     return detail::bilinear_section({.low = A * A * h.low, .mid = A * mid, .high = A * h.high}, {.low = h.low, .mid = mid, .high = A * h.high}, Ts);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = float>
+constexpr auto lowshelf(const EqualizerSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return lowshelf(spec, T{0});
+}
+
 /**
  * @brief Designs a high shelf from its corner, its gain, and its Q, which `Biquad` runs.
  *
@@ -1493,6 +1515,13 @@ constexpr BiquadResult<T> highshelf(const EqualizerSpec<T>& spec, T Ts) {
     const auto h = detail::bilinear_basis(fc, Ts);
     const T    mid = damp::sqrt(A) * h.mid / Q;
     return detail::bilinear_section({.low = A * h.low, .mid = A * mid, .high = A * A * h.high}, {.low = A * h.low, .mid = mid, .high = h.high}, Ts);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = float>
+constexpr auto highshelf(const EqualizerSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return highshelf(spec, T{0});
 }
 } // namespace design
 

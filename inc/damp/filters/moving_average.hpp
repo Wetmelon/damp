@@ -28,15 +28,15 @@ namespace damp {
  * that, so `comb_notch_window(2 * f_line, Ts)` removes the ripple and keeps the average.
  *
  * @tparam T Scalar type
- * @param f_notch_hz The lowest frequency to remove [Hz]
+ * @param notch_frequency The lowest frequency to remove [Hz]
  * @param Ts         The sample time [s]
- * @return The window N, 1 or more; 0 where f_notch_hz or Ts is not finite and positive, f_notch_hz·Ts is
+ * @return The window N, 1 or more; 0 where notch_frequency or Ts is not finite and positive, notch_frequency·Ts is
  *         not below 1, or N would be 2³¹ or more.
  */
 template<typename T>
-[[nodiscard]] constexpr size_t comb_notch_window(T f_notch_hz, T Ts) {
-    const T cycles = f_notch_hz * Ts; // f_notch / fs
-    if (!damp::finite_positive(f_notch_hz) || !damp::finite_positive(Ts) || !(cycles > T{0}) || !(cycles < T{1})) {
+[[nodiscard]] constexpr size_t comb_notch_window(T notch_frequency, T Ts) {
+    const T cycles = notch_frequency * Ts; // f_notch / fs
+    if (!damp::finite_positive(notch_frequency) || !damp::finite_positive(Ts) || !(cycles > T{0}) || !(cycles < T{1})) {
         return 0;
     }
     const T n = (T{1} / cycles) + static_cast<T>(0.5);
