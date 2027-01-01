@@ -1,6 +1,6 @@
 # Migrating to 0.6
 
-Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs, and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [migrating_0.5.md](migrating_0.5.md).
+Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs, and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [the 0.5 notes](https://github.com/Wetmelon/damp/blob/v0.7.1/docs/migrating_0.5.md).
 
 Check these first. The code compiles as before and **behaves differently**:
 

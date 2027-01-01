@@ -119,7 +119,7 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 - [REFERENCE.md](../REFERENCE.md): every public name, and [design_calls.md](design_calls.md): the options each design takes.
 - [Known limitations](known_limitations.md) and [known issues](known_issues.md), compiler bugs included.
 - [API stability](stability.md): what a version number promises, from 1.0 on.
-- Upgrading: [from 0.7](migrating_0.8.md), [from 0.6](migrating_0.7.md), [from 0.5](migrating_0.6.md), [from 0.4](migrating_0.5.md), and [from 0.3](migrating_0.4.md).
+- Upgrading: [from 0.7](migrating_0.8.md), [from 0.6](migrating_0.7.md), and [from 0.5](migrating_0.6.md). The notes for older versions are in [the 0.7.1 docs](https://github.com/Wetmelon/damp/tree/v0.7.1/docs).
 
 ## Build setup
 
