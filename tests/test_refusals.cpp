@@ -47,6 +47,7 @@
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/estimation/late_readings.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
 #include "damp/estimation/ukf.hpp"
@@ -440,13 +441,19 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::sum_takes_law<decltype(cascade(pi, pi))>);                                                                                                               // a term goes on one of its laws
     }
 
-    TEST_CASE("a composite runs in one scalar: its laws run in it") {
+    TEST_CASE("a composite runs in one scalar: its laws run in it, and its sensors read it") {
         using damp::PIController;
         CHECK(damp::detail::laws_run_in<float, PIController<float>, PIController<float>>);
         CHECK(damp::detail::laws_run_in<double, PIController<double>>);
         CHECK(!damp::detail::laws_run_in<float, PIController<float>, PIController<double>>);
         CHECK(!damp::detail::laws_run_in<float, PIController<double>, PIController<double>>); // alike, but not in the T given
         CHECK(!damp::detail::laws_run_in<double, PIController<float>>);
+
+        constexpr auto in_float = [](const damp::ColVec<2, float>& x, const damp::ColVec<1, float>& /*u*/) { return damp::ColVec{x[0]}; };
+        constexpr auto in_double = [](const damp::ColVec<2, double>& x, const damp::ColVec<1, double>& /*u*/) { return damp::ColVec{x[0]}; };
+        CHECK(damp::detail::readings_in<float, decltype(in_float)>);
+        CHECK(damp::detail::readings_in<double, decltype(in_double)>);
+        CHECK(!damp::detail::readings_in<float, decltype(in_float), decltype(in_double)>);
     }
 
     TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, no CoupledLimits, and no IntegerInputs, and an MPC takes no Handover") {
