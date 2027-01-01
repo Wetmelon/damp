@@ -277,7 +277,8 @@ using IntegerSearch = BranchWorkspace<(2 * NB) + 2, NV, NI, T>;
  * It stands where detail::TickSolver does on another MPC, and keeps the factor and which variables are
  * integers from one tick to the next. Its x holds exact integers on those: the solver's are within its
  * tolerance of them. Where the search stopped with no integer point, they are the root relaxation's,
- * rounded. The law keeps the room for the search (IntegerSearch) beside it, so sizeof counts it.
+ * rounded. The law keeps the room for the search (IntegerSearch) beside it, so sizeof counts it, and a
+ * table of designs (design::schedule) holds the factors alone.
  *
  * The tolerance is √ε, above what a float relaxation leaves on a variable that no row pins, since a
  * smaller one splits on the roundoff. Twice NB subproblems and two more have room to wait: a search

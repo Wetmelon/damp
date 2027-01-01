@@ -1163,6 +1163,8 @@ public:
      *
      * `Law<kRes, T>`, whose QP is a constant of the type, has no `set_gains`: use its `::Tunable` or its `::Dense`.
      *
+     * `design::adaptive` makes the redesign for you, from the plant: `law.set_plant(plant)`.
+     *
      * A design about an operating point takes one at rest. To linearize a plant along its motion, at a point that is
      * not, design about no point, and give the constant that the linearization leaves,
      * @f$ f(x_0, u_0) - A x_0 - B u_0 @f$, as the `.Bd` of a `MeasuredDisturbance` that each tick takes as 1.
@@ -1207,13 +1209,15 @@ public:
 
 private:
     friend Forms;
-    friend struct detail::Access; // the limits as it holds them, actuator_move(), regime()
+    friend struct detail::Access; // the limits as it holds them, actuator_move(), regime(), take_regime(), refit_filter()
 
     using Core::actuator_move;
     using Core::holds_limit;
     using Core::limits;
+    using Core::refit_filter;
     using Core::regime;
     using Core::take_limits;
+    using Core::take_regime;
 
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.

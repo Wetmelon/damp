@@ -140,7 +140,7 @@ enum class Changes : uint8_t {
 /** @brief Where an MPC holds what it takes of its design, in members: its ::Dense, and on the design's rows its ::Tunable. */
 template<typename T>
 struct MpcMembers {
-    static constexpr bool constant = false; ///< Members: set_limits and set_operating_point rewrite them
+    static constexpr bool constant = false; ///< Members: set_limits, set_operating_point, and a table's switch rewrite them
 
     template<typename Artifacts, Changes>
     using QpData = MemberQp<Artifacts>; ///< The QP
@@ -1287,10 +1287,10 @@ public:
         return true;
     }
 
-    // ---- what it takes of its design ----------------------------------------------------
+    // ---- a table's designs --------------------------------------------------------------
 
     /**
-     * @brief What the law takes of its design, which the Law of a `constexpr` design reads its constants from (mpc_regime): the
+     * @brief What the law takes of its design, for a table that switches designs (design::schedule): the
      *        QP with its solver prepared, the target's maps, the scales, and the point. The limits in
      *        force, the memory, and the filter's model and gain are not in it.
      */
@@ -1307,6 +1307,53 @@ public:
     /** @brief The regime of the design the law was built from. */
     [[nodiscard]] constexpr Regime regime() const { return {point_, art(), qp_, target_, y_r_, inv_scale_u_, inv_scale_y_}; }
 
+    /**
+     * @brief Put the regime @p next in force, the design of a law of this type with this one's limits,
+     *        period, and lists of outputs, states, and integer inputs (schedule_family::same_rest)
+     *
+     * It is a copy: nothing is condensed or factored. The memory is absolute and stays: the input
+     * applied, from which the next move starts, the measured state with its delay states, the filter's
+     * estimate (which refit_filter has moved onto the next model where it holds a d̂), an input target
+     * set, and the solver's last active set, a hint for the next solve. So do the limits in force: where
+     * a set_limits moved them, the new QP's rows are written from them.
+     */
+    constexpr void take_regime(const Regime& next) {
+        const Limits lim = limits();
+        point_ = next.point;
+        art_ = QpData{next.art};
+        static_cast<void>(limits_into(art_, lim, point_)); // never refused: boxes this law already held, and with an invariant set the design's own
+        if constexpr (requires { qp_.take(next.qp); }) {
+            qp_.take(next.qp);
+        } else {
+            qp_ = next.qp; // no warm start to keep
+        }
+        target_ = next.target;
+        y_r_ = next.y_r;
+        inv_scale_u_ = next.inv_scale_u;
+        inv_scale_y_ = next.inv_scale_y;
+        if constexpr (estimated && kPoint) {
+            static_cast<void>(estimator.set_operating_point(operating_point())); // finite: a design's
+        }
+    }
+
+    /**
+     * @brief Ahead of take_regime(@p next) and of the filter's next model @p model: the filter's estimate
+     *        moved so that the next model predicts the same motion under the input applied, as the loop's
+     *        plant did not change with the design (FixedGainObserver::refit, whose @p inverse is the
+     *        next model's)
+     */
+    template<typename Model, typename Inverse>
+    constexpr void refit_filter(const Regime& next, const Model& model, const Inverse& inverse)
+        requires(ND > 0)
+    {
+        if constexpr (kPoint) {
+            const design::OperatingPoint<NX, NU, NY, T> at{detail::leading<NX>(next.point.value().x), next.point.value().u, next.point.value().y};
+            detail::Access::refit(estimator, model, filter_input(), inverse, at);
+        } else {
+            detail::Access::refit(estimator, model, filter_input(), inverse);
+        }
+    }
+
     // ---- a redesign ---------------------------------------------------------------------
 
     /** @brief The law takes a redesign whose QP is a @p QP (set_gains): its data are members, and the QP is of its shape, with u rows or without them where it holds none. */
@@ -1317,8 +1364,8 @@ public:
      * @brief Put the design @p result in force on a law that runs, its memory and its limits kept
      *        (MPC::set_gains): false, nothing changed, for one it does not take
      *
-     * The filter takes its design as its own set_gains(res) does, its estimate kept. The solver keeps its
-     * last active set.
+     * The filter takes its design as its own set_gains(res) does, its estimate kept: a table's switch moves it
+     * (refit_filter), as there the model jumps and the plant does not. The solver keeps its last active set.
      */
     template<typename Observer>
         requires(!Slots::constant)
