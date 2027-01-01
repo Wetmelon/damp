@@ -7,7 +7,8 @@
 
 /**
  * @file minreal.hpp
- * @brief Minimal realization: removes the uncontrollable and unobservable modes of a model
+ * @brief Removes the uncontrollable and unobservable modes of a model, which leaves its minimal
+ *        realization.
  *
  * Removes dynamics that do not appear in the input–output map by projecting
  * onto the controllable-and-observable (Kalman) subspace. Continuous and
@@ -83,24 +84,26 @@ namespace design {
  * matching rows of `B` and columns of `C`, are the minimal realization, and the states after them are
  * zero. @ref extract gives the model at its own size.
  *
+ * @tparam Sys The model's type, a `StateSpace`, as `MinimalRealizationResult<StateSpace<2, 1, 1>>` for two states, one input, and one output
+ *
  * @note Compare with MATLAB®'s minreal(sys) output (reduced @c ss).
  * @see minreal()
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] MinimalRealizationResult {
-    StateSpace<NX, NU, NY, T, NW, NV> system{};                            ///< The reduced model in its leading `order` states, zero in the others
-    size_t                            order{0};                            ///< Number of states kept: the dimension of the controllable and observable subspace
-    size_t                            eliminated{0};                       ///< Number of states removed, NX − order
-    bool                              success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
+    Sys          system{};                            ///< The reduced model in its leading `order` states, zero in the others
+    size_t       order{0};                            ///< Number of states kept: the dimension of the controllable and observable subspace
+    size_t       eliminated{0};                       ///< Number of states removed, NX − order
+    bool         success{false};                      ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
-    constexpr MinimalRealizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr MinimalRealizationResult<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 
     /**
@@ -110,34 +113,34 @@ struct [[nodiscard]] MinimalRealizationResult {
      * @return The reduced model, or an empty optional when the reduction failed or `order` is not NR
      */
     template<size_t NR>
-    [[nodiscard]] constexpr damp::optional<StateSpace<NR, NU, NY, T, NW, NV>> extract() const {
-        static_assert(NR > 0 && NR <= NX, "minreal extract: require 0 < NR <= NX");
+    [[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, NR>> extract() const {
+        static_assert(NR > 0 && NR <= Sys::states, "minreal extract: require 0 < NR <= Sys::states");
         if (!success || order != NR) {
             return damp::nullopt;
         }
-        if constexpr (NR == NX) {
+        if constexpr (NR == Sys::states) {
             return system;
         } else {
-            StateSpace<NR, NU, NY, T, NW, NV> out{};
+            detail::resized_model<Sys, NR> out{};
             for (size_t i = 0; i < NR; ++i) {
                 for (size_t j = 0; j < NR; ++j) {
                     out.A(i, j) = system.A(i, j);
                 }
-                for (size_t j = 0; j < NU; ++j) {
+                for (size_t j = 0; j < Sys::inputs; ++j) {
                     out.B(i, j) = system.B(i, j);
                 }
             }
-            for (size_t i = 0; i < NY; ++i) {
+            for (size_t i = 0; i < Sys::outputs; ++i) {
                 for (size_t j = 0; j < NR; ++j) {
                     out.C(i, j) = system.C(i, j);
                 }
-                for (size_t j = 0; j < NU; ++j) {
+                for (size_t j = 0; j < Sys::inputs; ++j) {
                     out.D(i, j) = system.D(i, j);
                 }
             }
-            if constexpr (NW > 0) {
+            if constexpr (Sys::process_noises > 0) {
                 for (size_t i = 0; i < NR; ++i) {
-                    for (size_t j = 0; j < NW; ++j) {
+                    for (size_t j = 0; j < Sys::process_noises; ++j) {
                         out.G(i, j) = system.G(i, j);
                     }
                 }
@@ -263,8 +266,12 @@ constexpr Matrix<N, N, T> restrict_A(
  * @brief [B G], each block divided by its Frobenius norm (when nonzero): the inputs the
  *        controllable staircase runs on. Scaling a block leaves its range unchanged.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr Matrix<NX, NU + NW, T> input_blocks(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr Matrix<Sys::states, Sys::inputs + Sys::process_noises, typename Sys::scalar> input_blocks(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     if constexpr (NW == 0) {
         return sys.B;
     } else {
@@ -306,9 +313,10 @@ constexpr Matrix<NY, N, T> restrict_C(
 }
 
 /** @brief A realization without states: the feedthrough D and H of @p sys alone, every state removed. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> feedthrough_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    MinimalRealizationResult<NX, NU, NY, T, NW, NV> out{.system = StateSpace<NX, NU, NY, T, NW, NV>{.D = sys.D, .H = sys.H, .Ts = sys.Ts}, .eliminated = NX};
+template<StateSpaceModel Sys>
+constexpr MinimalRealizationResult<Sys> feedthrough_only(const Sys& sys) {
+    constexpr size_t              NX = Sys::states;
+    MinimalRealizationResult<Sys> out{.system = Sys{.D = sys.D, .H = sys.H, .Ts = sys.Ts}, .eliminated = NX};
     return set_status(out, DesignStatus::ok);
 }
 
@@ -319,8 +327,11 @@ constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> feedthrough_only(const
  * (A_c, C_c) = (U_cᵀ·A·U_c, C·U_c) in the leading n coordinates; the dual staircase on
  * (A_cᵀ, C_cᵀ) stays inside them because the padding is zero.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto observable_part(const StateSpace<NX, NU, NY, T, NW, NV>& bal, const Matrix<NX, NX, T>& Uc, size_t n, T tol) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr auto observable_part(const Sys& bal, const Matrix<Sys::states, Sys::states, typename Sys::scalar>& Uc, size_t n, typename Sys::scalar tol) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     const Matrix<NX, NX, T> Ac_pad = restrict_A(bal.A, Uc, n);
     const Matrix<NY, NX, T> Cc_pad = restrict_C(bal.C, Uc, n);
     return stability::detail::controllable_subspace(Matrix<NX, NX, T>(Ac_pad.transpose()), Matrix<NX, NY, T>(Cc_pad.transpose()), tol);
@@ -331,15 +342,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *        leading @p n columns of @p Tbasis, A_r = Tᵀ·A·T, B_r = Tᵀ·B, C_r = C·T, and G_r = Tᵀ·G,
  *        with the feedthrough of @p sys
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> projected_realization(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const StateSpace<NX, NU, NY, T, NW, NV>& bal,
-    const Matrix<NX, NX, T>&                 Tbasis,
-    size_t                                   n
+template<StateSpaceModel Sys>
+constexpr MinimalRealizationResult<Sys> projected_realization(
+    const Sys&                                                    sys,
+    const Sys&                                                    bal,
+    const Matrix<Sys::states, Sys::states, typename Sys::scalar>& Tbasis,
+    size_t                                                        n
 ) {
-    MinimalRealizationResult<NX, NU, NY, T, NW, NV> out{
-        .system = StateSpace<NX, NU, NY, T, NW, NV>{
+    MinimalRealizationResult<Sys> out{
+        .system = Sys{
             .A = restrict_A(bal.A, Tbasis, n),
             .B = mul_basis_cols_t(Tbasis, n, bal.B),
             .C = restrict_C(bal.C, Tbasis, n),
@@ -348,9 +359,9 @@ constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> projected_realization(
             .Ts = sys.Ts,
         },
         .order = n,
-        .eliminated = NX - n,
+        .eliminated = Sys::states - n,
     };
-    if constexpr (NW > 0) {
+    if constexpr (Sys::process_noises > 0) {
         out.system.G = mul_basis_cols_t(Tbasis, n, bal.G);
     }
     return set_status(out, DesignStatus::ok);
@@ -437,10 +448,12 @@ template<size_t Nz, size_t Np, typename T>
  * @see "Linear Systems" (Kailath, 1980), §6.4: the Kalman decomposition
  * @see "Linear System Theory and Design" (Chen, 3rd ed.), §6.4–6.5
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV>
-minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>())) {
-    using Result = MinimalRealizationResult<NX, NU, NY, T, NW, NV>;
+template<StateSpaceModel Sys>
+constexpr MinimalRealizationResult<Sys>
+minreal(const Sys& sys, typename Sys::scalar tol = damp::sqrt(eps<typename Sys::scalar>())) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    using Result = MinimalRealizationResult<Sys>;
     if constexpr (NX == 0) {
         Result out{.system = sys};
         return detail::set_status(out, DesignStatus::ok);
@@ -450,7 +463,7 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
     }
 
     // --- Balance the states: the staircases and the projection run on D⁻¹AD, D⁻¹B, CD, D⁻¹G --
-    const StateSpace<NX, NU, NY, T, NW, NV> bal = balance_states(sys).sys;
+    const Sys bal = balance_states(sys).sys;
 
     // --- Controllable subspace (staircase) of (A, [B G]) ------------------------
     const auto cs = stability::detail::controllable_subspace(bal.A, detail::input_blocks(bal), tol);

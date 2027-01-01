@@ -306,7 +306,11 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
             design::OperatingPoint bad = kHeldMoved;
             bad.y(0) = damp::test::runtime_inf<double>();
             CHECK_FALSE(moved.set_operating_point(bad));
-            CHECK(moved.point.y(0) == static_cast<T>(kHeldMoved.y(0))); // nothing changed
+            typename decltype(moved)::Preview rest{};
+            for (auto& y : rest) {
+                y(0) = static_cast<T>(kHeldMoved.y(0));
+            }
+            CHECK(within_ulps(moved.step(rest).x, at.step(rest).x, T{64}, T{1})); // nothing changed
         };
         inverse(OutputInverse{damp::as<T>(kInverse)}, kInverseMoved);
         inverse(typename Law<kInverse, T>::Tunable{}, kInverseMoved);

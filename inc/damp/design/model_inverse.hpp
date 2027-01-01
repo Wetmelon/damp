@@ -7,8 +7,9 @@
 
 /**
  * @file model_inverse.hpp
- * @brief Feedforward from the model's inverse: design::state_feedforward → StateFeedforward (u* from a
- *        state reference) and design::output_inverse → OutputInverse (x* and u* from an output reference)
+ * @brief Designs and runs a feedforward from the model's inverse: design::state_feedforward →
+ *        StateFeedforward (u* from a state reference) and design::output_inverse → OutputInverse
+ *        (x* and u* from an output reference).
  *
  * Both run on a discrete model x⁺ = A·x + B·u. StateFeedforward takes a state reference and returns
  * the input that moves the model along it, u*ₖ = B⁺(x*ₖ₊₁ − A·x*ₖ). OutputInverse takes the
@@ -41,9 +42,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
+#include "damp/design/detail/model_inverse_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/detail/target_design.hpp"
-#include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
@@ -53,82 +53,14 @@
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
-#include "damp/math/complex.hpp"
-#include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/decomposition.hpp"
-#include "damp/matrix/eigen.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/point_plant.hpp"
-#include "damp/systems/state_space.hpp"
-
-namespace damp {
-namespace detail {
-
-/** @brief Which of the model inverses' optional members an Off stands in for (Off, maybe). */
-enum class InverseSlot : uint8_t {
-    inverse_offset,  ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*
-    inverse_tracked, ///< OutputInverseResult::tracked_outputs (an inverse about no point)
-};
-
-} // namespace detail
-
-namespace design {
-namespace detail {
-
-using ::damp::detail::InverseSlot;
-
-} // namespace detail
-} // namespace design
-} // namespace damp
 
 namespace damp {
 
-namespace detail {
-
-/**
- * @brief The plant behind a model inverse about an operating point: what places the plant's point
- *        on the inverse's model (set_operating_point), the last parameter of
- *        design::StateFeedforwardResult and design::OutputInverseResult about a point (`false`
- *        about none)
- */
-struct InversePlant {
-    size_t states{0};       ///< The plant's states
-    size_t inputs{0};       ///< The plant's inputs
-    size_t input_delays{0}; ///< Input delay states per input
-    size_t outputs{0};      ///< The plant's outputs
-
-    /** @brief Whether two points are of the same plant. */
-    [[nodiscard]] friend constexpr bool operator==(const InversePlant&, const InversePlant&) = default;
-};
-
-/** @brief Whether @p About, the point parameter of a model inverse's design or store, names a plant: an InversePlant about a point, `false` about none. */
-template<auto About>
-inline constexpr bool inverse_about_point = damp::is_same_v<damp::remove_cvref_t<decltype(About)>, InversePlant>;
-
-/** @brief Whether the point parameters @p A and @p B agree: both about no point, or about a point of the same plant. */
-template<auto A, auto B>
-[[nodiscard]] consteval bool same_inverse_about() {
-    if constexpr (inverse_about_point<A> && inverse_about_point<B>) {
-        return A == B;
-    } else {
-        return !inverse_about_point<A> && !inverse_about_point<B>;
-    }
-}
-
-} // namespace detail
-
 namespace design {
-
-namespace detail {
-
-using ::damp::detail::inverse_about_point;
-using ::damp::detail::InversePlant;
-
-} // namespace detail
 
 // ---- State reference → input ------------------------------------------------------------
 
@@ -166,8 +98,9 @@ struct [[nodiscard]] StateFeedforwardResult {
     DesignStatus      status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /**
-     * @brief The operating point on the feedforward's model, present only about a point: x_op, each
-     *        delay state at u_op, and u_op (no y: it reads none), so x* and u* are absolute.
+     * @brief Holds the operating point on the feedforward's model, present only about a point:
+     *        x_op, each delay state at u_op, and u_op (no y: it reads none), so x* and u* are
+     *        absolute.
      */
     [[no_unique_address]] Point operating_point{};
 
@@ -180,123 +113,6 @@ struct [[nodiscard]] StateFeedforwardResult {
         return detail::convert<T, U>(*this);
     }
 };
-
-namespace detail {
-
-/** @brief The options design::state_feedforward takes: an InputDelay, on its sampled form, and an OperatingPoint. */
-using state_feedforward_options = option_set<kind::InputDelay, kind::OperatingPoint>;
-
-/**
- * @brief The options design::output_inverse takes: the controlled outputs, a TrackedOutputs (left
- *        out: every output), an InputDelay on its sampled form, and an OperatingPoint.
- */
-using output_inverse_options = option_set<kind::TrackedOutputs, kind::InputDelay, kind::OperatingPoint>;
-
-/**
- * @brief True when the columns of @p M can be inverted with digits to spare: κ = σ_max/σ_min at most
- *        1/√ε (2900 in float, 6.7·10⁷ in double), each column scaled to unit length first
- *
- * An inverse amplifies the relative rounding of what it multiplies by κ, so at 1/√ε half the
- * digits of u* are noise; past it, two inputs act so nearly alike that u* is mostly their
- * difference. The scaling takes the inputs' units out: a torque in mN·m beside a force in kN is
- * not ill-conditioned for that.
- *
- * The singular values do not depend on the order of the inputs, and the diagonal of an unpivoted
- * QR does. For `B = [b₀, b₀ + 10⁻⁴·b₂, b₂]` with `σ₃/σ₁ = 10⁻¹⁷`, every `|R(j, j)|` clears its
- * threshold and `B⁺` has entries of `2·10¹⁶`. With the same columns ordered as
- * `[b₀, b₂, b₀ + 10⁻⁴·b₂]`, the last one shows the rank loss.
- */
-template<size_t R, size_t C, typename T>
-[[nodiscard]] constexpr bool well_conditioned_columns(const Matrix<R, C, T>& M) {
-    Matrix<R, C, T> unit{};
-    for (size_t c = 0; c < C; ++c) {
-        const T norm = mat::detail::scaled_norm2<T>(R, [&](size_t i) { return damp::abs(M(i, c)); });
-        for (size_t i = 0; i < R && norm > T{0}; ++i) {
-            unit(i, c) = M(i, c) / norm;
-        }
-    }
-    return mat::rank(unit, damp::sqrt(eps<T>())) == C;
-}
-
-/**
- * @brief state_feedforward on the discrete model @p model (the plant's states, then any delay
- *        states): B⁺ = R⁻¹Qᵀ from the QR of B, and B⁺(A − I)
- * @return refused with DesignStatus::singular when B loses rank or nearly does (well_conditioned_columns)
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateFeedforwardResult<NX, NU, T> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
-    using Result = StateFeedforwardResult<NX, NU, T>;
-    if (!well_conditioned_columns(model.B)) {
-        return refused<Result>(DesignStatus::singular); // an input does nothing, or almost nothing, the others cannot
-    }
-    const auto qr = mat::qr_decompose(model.B);
-    const auto B_pinv = mat::solve(qr.R.upper_triangle(), Matrix<NU, NX, T>(qr.Q.transpose()));
-    if (!B_pinv) {
-        return refused<Result>(DesignStatus::singular);
-    }
-    Result out{};
-    out.B_pinv = B_pinv.value();
-    out.drift = out.B_pinv * (model.A - Matrix<NX, NX, T>::identity());
-    return set_status(out, DesignStatus::ok);
-}
-
-/**
- * @brief design::state_feedforward once its call compiles: the options checked, the model
- *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), then
- *        the feedforward on it
- */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto feedforward_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
-    state_feedforward_options::check<Opts...>();
-    constexpr size_t NXM = NX + delay_states<Delay, NU, NY>; // the model's states
-    static_assert(NU <= NXM, "state_feedforward: more inputs than states cannot have a full-column-rank B.");
-    constexpr bool kFits = check_delays<D, Opts...>();
-    using Result = StateFeedforwardResult<NXM, NU, T>;
-    (static_cast<void>(opts), ...);
-    if constexpr (!kFits) {
-        static_cast<void>(sys);
-        static_cast<void>(Ts);
-        static_cast<void>(delay);
-        return Result{}; // the message says why: nothing further
-    } else {
-        const auto m = sampled_model(sys, Ts, D, delay);
-        if (m.status != DesignStatus::ok) {
-            return refused<Result>(m.status);
-        }
-        return feedforward_on(m.law);
-    }
-}
-
-/**
- * @brief The feedforward @p res about the point @p plant carries or an OperatingPoint among @p opts
- *        gives (point_of): the point on its model (each delay state at u_op, filter_point), which
- *        its runtime works about, so x* and u* are absolute; refused with a linearization's status
- *        (model_status), and with invalid_parameter for a point that is not finite. Itself without
- *        a point.
- */
-template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr auto feedforward_about(const P& plant, const StateFeedforwardResult<NX, NU, T>& res, const Opts&... opts) {
-    static_cast<void>(check_point<P, Opts...>());
-    const auto point = point_of(plant, opts...);
-    if constexpr (has_point<decltype(point)>) {
-        using Given = damp::remove_cvref_t<decltype(point)>;
-        using Out = StateFeedforwardResult<
-            NX, NU, T, InversePlant{.states = Given::states, .inputs = NU, .input_delays = input_delay_states<decltype(delays_of(opts...))>, .outputs = Given::outputs}>;
-        Out out{res.B_pinv, res.drift, res.success, res.status};
-        out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
-        out.operating_point.u = point.u;
-        if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
-            return refused<Out>(model);
-        }
-        return (out.success && !point_finite(point)) ? refused<Out>(DesignStatus::invalid_parameter) : out;
-    } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
-        return refused<StateFeedforwardResult<NX, NU, T>>(model);
-    } else {
-        return res;
-    }
-}
-
-} // namespace detail
 
 /**
  * @brief Designs plant-inversion feedforward for a discrete model, computing the input that drives
@@ -454,8 +270,9 @@ struct [[nodiscard]] OutputInverseResult {
     size_t                  unstable_zeros{0}; ///< Number of zeros outside the unit circle, solved over the preview
 
     /**
-     * @brief Largest error of an output of C·x* + D·u* when a unit step in the reference enters at the
-     *        end of the preview: 0 without unstable zeros, above 1 an error larger than the step.
+     * @brief Gives the largest error of an output of C·x* + D·u* when a unit step in the reference
+     *        enters at the end of the preview: 0 without unstable zeros, above 1 an error larger
+     *        than the step.
      */
     T output_miss{0};
 
@@ -463,14 +280,15 @@ struct [[nodiscard]] OutputInverseResult {
     DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /**
-     * @brief The operating point on the inverse's model, present only about a point: x_op, each delay
-     *        state at u_op, u_op, and y_op on the controlled outputs, so y*, x*, and u* are absolute.
+     * @brief Holds the operating point on the inverse's model, present only about a point: x_op,
+     *        each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x*, and u*
+     *        are absolute.
      */
     [[no_unique_address]] Point operating_point{};
 
     /**
-     * @brief The controlled outputs' indices among the plant's, in order, present only about a point:
-     *        where set_operating_point reads y_op in a plant's point.
+     * @brief Lists the controlled outputs' indices among the plant's, in order, present only about
+     *        a point: where set_operating_point reads y_op in a plant's point.
      */
     [[no_unique_address]] Tracked tracked_outputs{};
 
@@ -483,669 +301,6 @@ struct [[nodiscard]] OutputInverseResult {
         return detail::convert<T, U>(*this);
     }
 };
-
-namespace detail {
-
-/** @brief |M| entry by entry: the size of each term a product of absolute values bounds. */
-template<size_t R, size_t C, typename T>
-constexpr Matrix<R, C, T> entrywise_abs(const Matrix<R, C, T>& M) {
-    Matrix<R, C, T> out{};
-    for (size_t i = 0; i < R; ++i) {
-        for (size_t j = 0; j < C; ++j) {
-            out(i, j) = damp::abs(M(i, j));
-        }
-    }
-    return out;
-}
-
-/** @brief A·M summed over the inner indices [@p j0, @p j1) only, for an M whose other rows are zero. */
-template<size_t R, size_t K, size_t C, typename T>
-constexpr Matrix<R, C, T> partial_product(const Matrix<R, K, T>& A, const Matrix<K, C, T>& M, size_t j0, size_t j1) {
-    Matrix<R, C, T> out{};
-    for (size_t i = 0; i < R; ++i) {
-        for (size_t c = 0; c < C; ++c) {
-            T sum = T{0};
-            for (size_t j = j0; j < j1; ++j) {
-                sum += A(i, j) * M(j, c);
-            }
-            out(i, c) = sum;
-        }
-    }
-    return out;
-}
-
-/** @brief The relative degree of each controlled output and the decoupling matrix: output i at sample k + rᵢ is C*ᵢ·xₖ + D*ᵢ·uₖ. */
-template<size_t NX, size_t NU, typename T>
-struct Decoupling {
-    damp::array<size_t, NU> r{};                            ///< rᵢ per controlled output
-    Matrix<NU, NU, T>       D{};                            ///< D*: row i is Cᵢ·A^(rᵢ−1)·B (Dᵢ when rᵢ = 0)
-    Matrix<NU, NX, T>       C{};                            ///< C*: row i is Cᵢ·A^rᵢ
-    DesignStatus            status{DesignStatus::singular}; ///< ok, or singular
-};
-
-/**
- * @brief Whether the decoupling matrix @p D keeps its rank, or nearly does (well_conditioned_columns),
- *        once each row is scaled to a unit peak, so that no output's units decide it
- */
-template<size_t NU, typename T>
-[[nodiscard]] constexpr bool unit_rows_full_rank(const Matrix<NU, NU, T>& D) {
-    Matrix<NU, NU, T> unit_rows = D;
-    for (size_t i = 0; i < NU; ++i) {
-        T peak = T{0};
-        for (size_t c = 0; c < NU; ++c) {
-            peak = damp::max(peak, damp::abs(D(i, c)));
-        }
-        for (size_t c = 0; c < NU; ++c) {
-            unit_rows(i, c) = D(i, c) / peak;
-        }
-    }
-    return well_conditioned_columns(unit_rows); // singular values: an unpivoted QR's verdict depends on the column order
-}
-
-/**
- * @brief The first nonzero Markov parameter of each controlled output, and the decoupling matrix
- *
- * A Markov row m = Cᵢ·A^(j−1)·B counts as zero when every entry is within 16(j + 1)·n·ε of the
- * same product taken in absolute values, |Cᵢ|·|A|^(j−1)·|B|. That bound does not change when
- * the states are rescaled, so the relative degree does not depend on their units. An output no
- * input reaches within n samples is refused, and so is a decoupling matrix that loses rank, or
- * nearly does (well_conditioned_columns), once its rows are scaled to unit size.
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr Decoupling<NX, NU, T> decoupling(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NU, NX, T>& Cz,
-    const Matrix<NU, NU, T>& Dz
-) {
-    Decoupling<NX, NU, T>   out{};
-    const Matrix<NX, NX, T> A_abs = entrywise_abs(A);
-    const Matrix<NX, NU, T> B_abs = entrywise_abs(B);
-    for (size_t i = 0; i < NU; ++i) {
-        bool direct = false;
-        for (size_t c = 0; c < NU; ++c) {
-            direct = direct || (Dz(i, c) != T{0});
-        }
-        if (direct) {
-            out.r[i] = 0;
-            mat::block<1, NU>(out.D, i, 0) = mat::block<1, NU>(Dz, i, 0);
-            mat::block<1, NX>(out.C, i, 0) = mat::block<1, NX>(Cz, i, 0);
-            continue;
-        }
-        Matrix<1, NX, T> row = mat::block<1, NX>(Cz, i, 0);
-        Matrix<1, NX, T> row_abs = entrywise_abs(row);
-        bool             found = false;
-        for (size_t j = 1; j <= NX && !found; ++j) {
-            const Matrix<1, NU, T> m = row * B;
-            const Matrix<1, NU, T> bound = row_abs * B_abs;
-            const T                tol = T{16} * static_cast<T>((j + 1) * NX) * eps<T>();
-            for (size_t c = 0; c < NU; ++c) {
-                found = found || (damp::abs(m(0, c)) > tol * bound(0, c));
-            }
-            if (found) {
-                out.r[i] = j;
-                mat::block<1, NU>(out.D, i, 0) = m;
-                mat::block<1, NX>(out.C, i, 0) = row * A;
-            } else {
-                row = row * A;
-                row_abs = row_abs * A_abs;
-            }
-        }
-        if (!found) {
-            return out; // no input reaches this output: singular
-        }
-    }
-    if (unit_rows_full_rank(out.D)) {
-        out.status = DesignStatus::ok;
-    }
-    return out;
-}
-
-/** @brief A real Schur form of the balanced matrix, eigenvalues inside the unit circle first: A = V·T·V⁻¹, V = D·Z. */
-template<size_t NX, typename T>
-struct DiskSchur {
-    Matrix<NX, NX, T>    T_form{};                            ///< Quasi-triangular T: |λ| < 1 in the leading `stable` rows
-    Matrix<NX, NX, T>    Z{};                                 ///< Orthogonal Schur vectors of the balanced matrix
-    damp::array<int, NX> e{};                                 ///< Balancing exponents: D = diag(2^e)
-    size_t               stable{0};                           ///< Eigenvalues with |λ| < 1, counting a pair as two
-    damp::array<T, NX>   wr{};                                ///< Real parts of the eigenvalues, in no order
-    damp::array<T, NX>   wi{};                                ///< Their imaginary parts
-    DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle), or not_converged
-
-    /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
-    constexpr Matrix<NX, NX, T> basis() const { return mat::detail::balanced_basis(Z, e); }
-
-    /** @brief V⁻¹ = Zᵀ·D⁻¹, exact: Z is orthogonal and D a diagonal of powers of two. */
-    constexpr Matrix<NX, NX, T> inverse_basis() const {
-        Matrix<NX, NX, T> out{};
-        for (size_t i = 0; i < NX; ++i) {
-            for (size_t j = 0; j < NX; ++j) {
-                out(j, i) = mat::detail::scale_by_pow2(Z(i, j), -e[i]);
-            }
-        }
-        return out;
-    }
-
-    /** @brief V⁻¹·M = Zᵀ·D⁻¹·M: from the model's coordinates to Schur coordinates. */
-    template<size_t NC>
-    constexpr Matrix<NX, NC, T> to_schur(const Matrix<NX, NC, T>& M) const {
-        Matrix<NX, NC, T> scaled = M;
-        for (size_t i = 0; i < NX; ++i) {
-            for (size_t c = 0; c < NC; ++c) {
-                scaled(i, c) = mat::detail::scale_by_pow2(M(i, c), -e[i]);
-            }
-        }
-        return Z.transpose() * scaled;
-    }
-};
-
-/**
- * @brief The real Schur form of @p A with the eigenvalues inside the unit circle leading
- *
- * Balanced first (mat::detail::real_schur: a permutation and powers of two, exact), so the
- * split does not depend on the units of the states or their overall scale. An eigenvalue within √ε of the unit circle has neither a causal nor an anticausal
- * bounded solution and is refused as DesignStatus::singular.
- *
- * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.6 (ordered Schur form)
- */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr DiskSchur<NX, T> disk_ordered_schur(const Matrix<NX, NX, T>& A) {
-    DiskSchur<NX, T> out{};
-    const auto       rs = mat::detail::real_schur(A);
-    if (!rs.success) {
-        return out; // not_converged
-    }
-    out.e = rs.e;
-    out.T_form = rs.T_form;
-    out.Z = rs.Z;
-    out.wr = rs.wr;
-    out.wi = rs.wi;
-    const T band = damp::sqrt(eps<T>());
-    size_t  inside = 0;
-    for (size_t i = 0; i < NX; ++i) {
-        const T modulus = damp::hypot(out.wr[i], out.wi[i]);
-        if (damp::abs(modulus - T{1}) <= band) {
-            out.status = DesignStatus::singular; // a zero on the unit circle: no bounded inverse
-            return out;
-        }
-        if (modulus < T{1}) {
-            ++inside;
-        }
-    }
-    out.stable = mat::detail::reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
-    if (out.stable == inside) {
-        out.status = DesignStatus::ok;
-    }
-    return out;
-}
-
-/**
- * @brief Solve (T₂₂ − σI)·X₂ = X₂ in place on the rows from @p first on of a real Schur form, by
- *        back substitution over its 1×1 and 2×2 diagonal blocks
- *
- * The rows above @p first are not read or written. A 2×2 block is solved by Cramer's rule; the
- * form is standardized, so its determinant |λ − σ|² is that of a complex pair. False when a
- * diagonal block is singular.
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool trailing_solve(const Matrix<NX, NX, T>& Tf, size_t first, T shift, Matrix<NX, NU, T>& X) {
-    size_t end = NX; // rows [end, NX) are solved
-    while (end > first) {
-        const bool   pair = (end - first >= 2) && mat::detail::schur_subdiagonal(Tf, end - 2);
-        const size_t top = pair ? end - 2 : end - 1;
-        for (size_t c = 0; c < NU; ++c) {
-            for (size_t i = top; i < end; ++i) {
-                for (size_t j = end; j < NX; ++j) {
-                    X(i, c) -= Tf(i, j) * X(j, c);
-                }
-            }
-        }
-        if (pair) {
-            const T a = Tf(top, top) - shift;
-            const T b = Tf(top, top + 1);
-            const T c2 = Tf(top + 1, top);
-            const T d = Tf(top + 1, top + 1) - shift;
-            const T det = (a * d) - (b * c2);
-            if (!(damp::abs(det) > T{0})) {
-                return false;
-            }
-            for (size_t c = 0; c < NU; ++c) {
-                const T r0 = X(top, c);
-                const T r1 = X(top + 1, c);
-                X(top, c) = ((d * r0) - (b * r1)) / det;
-                X(top + 1, c) = ((a * r1) - (c2 * r0)) / det;
-            }
-        } else {
-            const T a = Tf(top, top) - shift;
-            if (!(damp::abs(a) > T{0})) {
-                return false;
-            }
-            for (size_t c = 0; c < NU; ++c) {
-                X(top, c) = X(top, c) / a;
-            }
-        }
-        end = top;
-    }
-    return true;
-}
-
-/**
- * @brief The anticausal part of the inverse in Schur coordinates: ζ₂ per unit y*ₖ₊ₗ, one NX × NU
- *        block per preview sample (rows below `stable` only)
- *
- * The unstable block T₂₂ runs backwards: ζ₂,ₖ = −Σⱼ T₂₂^−(j+1)·B₂·ŷₖ₊ⱼ with ŷᵢ,ₖ₊ⱼ = y*ᵢ,ₖ₊ⱼ₊rᵢ.
- * The terms the preview holds are exact; past it the reference is held at its last sample,
- * whose geometric tail is −T₂₂^−j₀·(T₂₂ − I)⁻¹·B₂ with j₀ = NP − 1 − rᵢ. Each power is a back
- * substitution on T₂₂ alone (trailing_solve), so no inverse is formed and the stable rows cost
- * nothing. nullopt if a diagonal block is singular.
- */
-template<size_t NP, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr damp::optional<damp::array<Matrix<NX, NU, T>, NP>> anticausal_preview(
-    const DiskSchur<NX, T>&        sch,
-    const Matrix<NX, NU, T>&       B_schur,
-    const damp::array<size_t, NU>& r
-) {
-    Matrix<NX, NU, T> power{}; // T₂₂^−(j+1)·B₂
-    for (size_t row = sch.stable; row < NX; ++row) {
-        for (size_t c = 0; c < NU; ++c) {
-            power(row, c) = B_schur(row, c);
-        }
-    }
-    Matrix<NX, NU, T> tail = power; // T₂₂^−j·(T₂₂ − I)⁻¹·B₂
-    if (!trailing_solve(sch.T_form, sch.stable, T{0}, power) || !trailing_solve(sch.T_form, sch.stable, T{1}, tail)) {
-        return damp::nullopt;
-    }
-    damp::array<Matrix<NX, NU, T>, NP> coeff{};
-    for (size_t j = 0; j < NP; ++j) {
-        for (size_t i = 0; i < NU; ++i) {
-            const size_t j0 = NP - 1 - r[i];
-            for (size_t row = sch.stable; row < NX; ++row) {
-                if (j < j0) {
-                    coeff[j + r[i]](row, i) -= power(row, i);
-                } else if (j == j0) {
-                    coeff[NP - 1](row, i) -= tail(row, i);
-                }
-            }
-        }
-        if (!trailing_solve(sch.T_form, sch.stable, T{0}, power) || !trailing_solve(sch.T_form, sch.stable, T{0}, tail)) {
-            return damp::nullopt;
-        }
-    }
-    return coeff;
-}
-
-/**
- * @brief The steady-state certificate: [X_h; U_h] solves the target system
- *        [A − I, B; C_z, D_z]·[X_h; U_h] = [0; I] with a normwise backward error below √ε
- *
- * Per unit output, the residual r of column c is checked against ‖M‖·‖z_c‖ + 1 (∞-norms, M the
- * target matrix, z_c the column). An entrywise test of the state rows would compare roundoff with
- * roundoff on a plant with an integrator, whose steady state leaves whole terms exactly zero. The
- * output rows C_z·X_h + D_z·U_h = I are also checked entry by entry, against √ε·(sᵢ + 1) with sᵢ
- * the largest entry of row i of |C_z||X_h| + |D_z||U_h|: a large ‖A‖ in the normwise bound would
- * otherwise pass an output that misses its reference at rest by percents.
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool holds_steady_state(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NU, NX, T>& Cz,
-    const Matrix<NU, NU, T>& Dz,
-    const Matrix<NX, NU, T>& x_hold,
-    const Matrix<NU, NU, T>& u_hold
-) {
-    Matrix<NX + NU, NX + NU, T> M{};
-    mat::block<NX, NX>(M, 0, 0) = A - Matrix<NX, NX, T>::identity();
-    mat::block<NX, NU>(M, 0, NX) = B;
-    mat::block<NU, NX>(M, NX, 0) = Cz;
-    mat::block<NU, NU>(M, NX, NX) = Dz;
-    Matrix<NX + NU, NU, T> z{};
-    mat::block<NX, NU>(z, 0, 0) = x_hold;
-    mat::block<NU, NU>(z, NX, 0) = u_hold;
-    Matrix<NX + NU, NU, T> residual = M * z;
-    for (size_t i = 0; i < NU; ++i) {
-        residual(NX + i, i) -= T{1};
-    }
-    T M_norm = T{0};
-    for (size_t i = 0; i < NX + NU; ++i) {
-        T row = T{0};
-        for (size_t j = 0; j < NX + NU; ++j) {
-            row += damp::abs(M(i, j));
-        }
-        M_norm = damp::max(M_norm, row);
-    }
-    const T tol = damp::sqrt(eps<T>());
-    for (size_t c = 0; c < NU; ++c) {
-        T z_norm = T{0};
-        T r_norm = T{0};
-        for (size_t i = 0; i < NX + NU; ++i) {
-            z_norm = damp::max(z_norm, damp::abs(z(i, c)));
-            r_norm = damp::max(r_norm, damp::abs(residual(i, c)));
-        }
-        if (!(r_norm <= tol * ((M_norm * z_norm) + T{1}))) {
-            return false;
-        }
-    }
-    const Matrix<NU, NU, T> out_scale = (entrywise_abs(Cz) * entrywise_abs(x_hold)) + (entrywise_abs(Dz) * entrywise_abs(u_hold));
-    for (size_t i = 0; i < NU; ++i) {
-        T row_scale = T{0};
-        for (size_t c = 0; c < NU; ++c) {
-            row_scale = damp::max(row_scale, out_scale(i, c));
-        }
-        for (size_t c = 0; c < NU; ++c) {
-            if (!(damp::abs(residual(NX + i, c)) <= tol * (row_scale + T{1}))) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-/**
- * @brief OutputInverseResult::output_miss: what the outputs miss a unit step by that the preview
- *        does not show until it enters at its end
- *
- * Until then x* holds the old steady state, and then it moves by @p entry, the last columns of
- * X_p, a jump the model does not make. The error the jump leaves runs on A_z, and
- * Cᵢ·A_z^rᵢ = 0, so output i misses by Cᵢ·A^s·entry at the rᵢ samples s = 0 … rᵢ − 1 after the
- * step enters and by nothing at any other: the miss of C·x* itself, not a bound on it. The sum
- * along the row is for every reference stepping at once, by at most 1 each.
- *
- * That miss depends on the units of the states, and is nearly 0 where the jump runs along the
- * zeros' own direction, which no output shows: the plant then misses, since it cannot follow x*.
- * So the result is at least what a plant of one output misses by under any input that starts when
- * the step enters. Its output error e must cancel the share of the zero z past the preview,
- * Σⱼ z^−(j+1)·eⱼ = −z^−m/(z − 1) with m = @p ahead, and |eⱼ| ≤ E keeps the left side within
- * E/(|z| − 1), so E ≥ |z|^−m·(|z| − 1)/|z − 1|, which is |z|^−m for a real zero above 1.
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr T preview_miss(
-    const Matrix<NX, NX, T>&       A,
-    const Matrix<NU, NX, T>&       Cz,
-    const damp::array<size_t, NU>& r,
-    const DiskSchur<NX, T>&        sch,
-    const Matrix<NX, NU, T>&       entry,
-    size_t                         ahead
-) {
-    T miss = T{0};
-    for (size_t i = 0; i < NX; ++i) {
-        const T modulus = damp::hypot(sch.wr[i], sch.wi[i]);
-        if (modulus > T{1}) {
-            miss = damp::max(miss, damp::pow(T{1} / modulus, ahead) * (modulus - T{1}) / damp::hypot(sch.wr[i] - T{1}, sch.wi[i]));
-        }
-    }
-    for (size_t i = 0; i < NU; ++i) {
-        Matrix<1, NX, T> row = mat::block<1, NX>(Cz, i, 0); // Cᵢ·A^s
-        for (size_t s = 0; s < r[i]; ++s) {
-            const Matrix<1, NU, T> per_input = entrywise_abs(Matrix<1, NU, T>(row * entry));
-            T                      sum = T{0};
-            for (size_t c = 0; c < NU; ++c) {
-                sum += per_input(0, c);
-            }
-            miss = damp::max(miss, sum);
-            row = row * A;
-        }
-    }
-    return miss;
-}
-
-/** @brief The inverse's maps on one preview step l, per unit y*ₖ₊ₗ (assemble_inverse). */
-template<size_t NX, size_t NU, typename T>
-struct PreviewStep {
-    Matrix<NX, NU, T> Gs{};                           ///< The causal part's state s, in the model's coordinates
-    Matrix<NX, NU, T> Gx{};                           ///< The state x*
-    Matrix<NU, NU, T> Gu{};                           ///< The input u*
-    DesignStatus      status{DesignStatus::singular}; ///< ok, or singular: D* gives no input for the outputs whose relative degree is l
-};
-
-/**
- * @brief The inverse's maps on preview step @p l, per unit y*ₖ₊ₗ: ζ₂'s @p anti, with only unstable
- *        rows, and ζ₁'s input, with only stable ones, B₁ on the outputs whose relative degree is l
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr PreviewStep<NX, NU, T> preview_step(
-    size_t                       l,
-    const Decoupling<NX, NU, T>& dec,
-    const Matrix<NU, NX, T>&     K_dec,
-    const DiskSchur<NX, T>&      sch,
-    const Matrix<NX, NX, T>&     V,
-    const Matrix<NX, NU, T>&     B_schur,
-    const Matrix<NX, NU, T>&     anti
-) {
-    PreviewStep<NX, NU, T> out{};
-    const size_t           s = sch.stable;
-    Matrix<NU, NU, T>      lead{}; // ŷ per unit y*ₖ₊ₗ: the outputs whose relative degree is l
-    bool                   leads = false;
-    for (size_t i = 0; i < NU; ++i) {
-        if (dec.r[i] == l) {
-            lead(i, i) = T{1};
-            leads = true;
-        }
-    }
-    Matrix<NX, NU, T> causal = partial_product(sch.T_form, anti, s, NX); // T₁₂·ζ₂ (+ T₂₂·ζ₂ below s, dropped)
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t c = 0; c < NU; ++c) {
-            causal(i, c) = (i < s) ? causal(i, c) + (B_schur(i, c) * lead(c, c)) : T{0};
-        }
-    }
-    out.Gs = partial_product(V, causal, 0, s);
-    out.Gx = partial_product(V, anti, s, NX);
-    out.Gu = -(K_dec * out.Gx);
-    if (leads) {
-        const auto lead_u = mat::lu_solve(dec.D, lead);
-        if (!lead_u) {
-            return out;
-        }
-        out.Gu += lead_u.value();
-    }
-    out.status = DesignStatus::ok;
-    return out;
-}
-
-/**
- * @brief The runtime maps of the inverse from its parts, in the model's coordinates and on the
- *        preview's steps, certified on the steady state
- *
- * The causal part runs ζ₁ ← T₁₁·ζ₁ + T₁₂·ζ₂ + B₁·ŷ; in the model's coordinates its state is
- * s = V·[ζ₁; 0] with S = V·blkdiag(T₁₁, 0)·V⁻¹. Taking s about its value at rest, Σ·y*ₖ with
- * Σ = (I − S)⁻¹·Σₗ Sₗ, leaves a state driven by the steps y*ₖ₊ₗ − y*ₖ alone.
- */
-template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
-    const StateSpace<NX, NU, NY, T, NW, NV>&  sys,
-    const Matrix<NU, NX, T>&                  Cz,
-    const Matrix<NU, NU, T>&                  Dz,
-    const Decoupling<NX, NU, T>&              dec,
-    const Matrix<NU, NX, T>&                  K_dec,
-    const DiskSchur<NX, T>&                   sch,
-    const Matrix<NX, NU, T>&                  B_schur,
-    const damp::array<Matrix<NX, NU, T>, NP>& anti
-) {
-    using Result = OutputInverseResult<NX, NU, NP, T>;
-    Result                  out{};
-    const size_t            s = sch.stable;
-    const Matrix<NX, NX, T> V = sch.basis();
-    Matrix<NX, NX, T>       T_lead{}; // blkdiag(T₁₁, 0)
-    for (size_t i = 0; i < s; ++i) {
-        for (size_t j = 0; j < s; ++j) {
-            T_lead(i, j) = sch.T_form(i, j);
-        }
-    }
-    out.zero_dynamics = partial_product(V, partial_product(T_lead, sch.inverse_basis(), 0, s), 0, s);
-    Matrix<NX, NU, T> Gs_sum{};
-    Matrix<NX, NU, T> Gx_sum{};
-    Matrix<NU, NU, T> Gu_sum{};
-    for (size_t l = 0; l < NP; ++l) {
-        const PreviewStep<NX, NU, T> step = preview_step(l, dec, K_dec, sch, V, B_schur, anti[l]);
-        if (step.status != DesignStatus::ok) {
-            return refused<Result>(DesignStatus::singular);
-        }
-        Gs_sum += step.Gs;
-        Gx_sum += step.Gx;
-        Gu_sum += step.Gu;
-        if (l > 0) {
-            mat::block<NX, NU>(out.x_preview, 0, NU * (l - 1)) = step.Gx;
-            mat::block<NU, NU>(out.u_preview, 0, NU * (l - 1)) = step.Gu;
-            mat::block<NX, NU>(out.zero_preview, 0, NU * (l - 1)) = step.Gs;
-        }
-    }
-    const auto rest = mat::lu_solve(Matrix<NX, NX, T>(Matrix<NX, NX, T>::identity() - out.zero_dynamics), Gs_sum); // Σ
-    if (!rest) {
-        return refused<Result>(DesignStatus::singular);
-    }
-    out.x_hold = Gx_sum + rest.value();
-    out.u_hold = Gu_sum - (K_dec * rest.value());
-    out.u_zero = -K_dec;
-    const Matrix<NX, NU, T> first = mat::block<NX, NU>(out.zero_preview, 0, 0);
-    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - rest.value(); // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
-    size_t r_max = 0;
-    for (size_t i = 0; i < NU; ++i) {
-        out.relative_degree[i] = dec.r[i];
-        r_max = damp::max(r_max, dec.r[i]);
-    }
-    out.unstable_zeros = NX - sch.stable;
-    if (out.unstable_zeros > 0) {
-        out.output_miss = preview_miss(sys.A, Cz, dec.r, sch, Matrix<NX, NU, T>(mat::block<NX, NU>(out.x_preview, 0, NU * (NP - 2))), NP - 1 - r_max);
-    }
-    if (!holds_steady_state(sys.A, sys.B, Cz, Dz, out.x_hold, out.u_hold)) {
-        return refused<Result>(DesignStatus::not_converged);
-    }
-    return set_status(out, DesignStatus::ok);
-}
-
-/**
- * @brief output_inverse on the discrete model @p model (the plant's states, then any delay states)
- *        for the controlled outputs @p rows (checked: in range, each once)
- */
-template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
-    using Result = OutputInverseResult<NX, NU, NP, T>;
-    Matrix<NU, NX, T> Cz{};
-    Matrix<NU, NU, T> Dz{};
-    for (size_t i = 0; i < NU; ++i) {
-        mat::block<1, NX>(Cz, i, 0) = mat::block<1, NX>(model.C, rows[i], 0);
-        mat::block<1, NU>(Dz, i, 0) = mat::block<1, NU>(model.D, rows[i], 0);
-    }
-
-    //! The decoupling structure, then the inverse dynamics A_z and its input B·D*⁻¹.
-    const auto dec = decoupling(model.A, model.B, Cz, Dz);
-    if (dec.status != DesignStatus::ok) {
-        return refused<Result>(dec.status);
-    }
-    size_t r_max = 0;
-    for (size_t i = 0; i < NU; ++i) {
-        r_max = damp::max(r_max, dec.r[i]);
-    }
-    if (r_max + 1 > NP) {
-        return refused<Result>(DesignStatus::invalid_parameter); // the preview does not reach the inputs' effect
-    }
-    const auto K_dec = mat::lu_solve(dec.D, dec.C);                          // D*⁻¹·C*
-    const auto Bz_t = mat::lu_solve(dec.D.transpose(), model.B.transpose()); // (B·D*⁻¹)ᵀ
-    if (!K_dec || !Bz_t) {
-        return refused<Result>(DesignStatus::singular);
-    }
-    //! A − B·D*⁻¹C* cancels whole entries to roundoff; balancing would scale that noise up to the
-    //! size of the real entries and spread the exponents over decades, so it is zeroed first, by
-    //! the entrywise bound of the product (as decoupling() bounds C*·B).
-    Matrix<NX, NX, T>       Az = model.A - (model.B * K_dec.value());
-    const Matrix<NX, NX, T> Az_bound = entrywise_abs(model.A) + (entrywise_abs(model.B) * entrywise_abs(K_dec.value()));
-    const T                 cancel_tol = T{16} * static_cast<T>(NX) * eps<T>();
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t j = 0; j < NX; ++j) {
-            if (damp::abs(Az(i, j)) <= cancel_tol * Az_bound(i, j)) {
-                Az(i, j) = T{0};
-            }
-        }
-    }
-    const auto sch = disk_ordered_schur(Az);
-    if (sch.status != DesignStatus::ok) {
-        return refused<Result>(sch.status);
-    }
-    const Matrix<NX, NU, T> B_schur = sch.to_schur(Matrix<NX, NU, T>(Bz_t->transpose()));
-    const auto              anti = anticausal_preview<NP>(sch, B_schur, dec.r);
-    if (!anti) {
-        return refused<Result>(DesignStatus::singular);
-    }
-    return assemble_inverse<NP>(model, Cz, Dz, dec, K_dec.value(), sch, B_schur, anti.value());
-}
-
-/**
- * @brief design::output_inverse once its call compiles: the options checked, the model
- *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), the
- *        controlled outputs a TrackedOutputs lists (every output without one), then the inverse
- */
-template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
-[[nodiscard]] constexpr auto inverse_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
-    output_inverse_options::check<Opts...>();
-    constexpr size_t NZ = outputs_listed<option_t<kind::TrackedOutputs, TrackedOutputs<0>, Opts...>>; // 0: every output
-    constexpr bool   kSquare = ((NZ == 0) ? NY : NZ) == NU;
-    static_assert(
-        kSquare,
-        "output_inverse inverts as many controlled outputs as the model has inputs: TrackedOutputs{{i, ...}}, one per input, or none on a model with as many outputs as inputs."
-    );
-    constexpr bool kFits = check_delays<D, Opts...>() && kSquare;
-    using Result = OutputInverseResult<NX + delay_states<Delay, NU, NY>, NU, NP, T>;
-    if constexpr (!kFits) {
-        static_cast<void>(sys);
-        static_cast<void>(Ts);
-        static_cast<void>(delay);
-        (static_cast<void>(opts), ...);
-        return Result{}; // the message says why: nothing further
-    } else {
-        const auto m = sampled_model(sys, Ts, D, delay);
-        if (m.status != DesignStatus::ok) {
-            return refused<Result>(m.status);
-        }
-        const auto rows = selected_outputs<NY>(listed_outputs(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)));
-        if (!rows) {
-            return refused<Result>(DesignStatus::bad_index_lists);
-        }
-        return inverse_on<NP>(m.law, *rows);
-    }
-}
-
-/**
- * @brief The inverse @p res about the point @p plant carries or an OperatingPoint among @p opts gives
- *        (point_of): the point on its model (filter_point) with y_op on the controlled outputs,
- *        which its runtime works about, so y*, x*, and u* are absolute; refused with a
- *        linearization's status (model_status), and with invalid_parameter for a point that is
- *        not finite. Itself without a point.
- */
-template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typename T>
-[[nodiscard]] constexpr auto inverse_about(const P& plant, const OutputInverseResult<NX, NU, NP, T>& res, const Opts&... opts) {
-    static_cast<void>(check_point<P, Opts...>());
-    const auto point = point_of(plant, opts...);
-    if constexpr (has_point<decltype(point)>) {
-        using Given = damp::remove_cvref_t<decltype(point)>;
-        using Out = OutputInverseResult<
-            NX, NU, NP, T, InversePlant{.states = Given::states, .inputs = NU, .input_delays = input_delay_states<decltype(delays_of(opts...))>, .outputs = Given::outputs}>;
-        Out out{
-            res.x_hold, res.u_hold, res.x_preview, res.u_preview, res.zero_dynamics, res.zero_preview,
-            res.u_zero, res.relative_degree, res.unstable_zeros, res.output_miss, res.success, res.status
-        };
-        const auto held = held_selector<plant_outputs<P>, T>(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)); // the controlled outputs, as a map of y
-        if constexpr (damp::remove_cvref_t<decltype(held)>::rows() == NU) {
-            out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
-            out.operating_point.u = point.u;
-            out.operating_point.y = ColVec<NU, T>(held * point.y);
-            if (const auto rows = selected_outputs<plant_outputs<P>>(listed_outputs(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)))) {
-                for (size_t i = 0; i < NU; ++i) {
-                    out.tracked_outputs[i] = (*rows)[i]; // the plant's output held in row i
-                }
-            }
-        }
-        if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
-            return refused<Out>(model);
-        }
-        return (out.success && !point_finite(point)) ? refused<Out>(DesignStatus::invalid_parameter) : out;
-    } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
-        return refused<OutputInverseResult<NX, NU, NP, T>>(model);
-    } else {
-        return res;
-    }
-}
-
-} // namespace detail
 
 /**
  * @brief Designs a stable preview-based inverse of a discrete model, computing the state and input
@@ -1225,8 +380,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   for a zero outside the unit circle is not refused: the design succeeds at any `output_miss`.
  *   Above 1, the trajectory misses a step by more than the step itself, so check it beside
  *   `success`.
- * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
- *   certificate.
+ * - `not_converged`: the Schur form does not converge, a map overflows, or the inverse fails its
+ *   steady-state certificate.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). A reference held at `y_op` would return the point, where the
  *   model moves.
@@ -1249,6 +404,13 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * of relative degree three or more fast. They have one bounded solution, which runs backward from
  * the future: the preview supplies `NP − rᵢ` of its terms exactly, and the reference held at its
  * last sample supplies the rest.
+ *
+ * At a fast sample time the zeros lie close to 1, and what tells them apart is far smaller than 1.
+ * The Schur form is therefore taken of @f$ A_z - I @f$ with the eigenvalues at 0 set apart, the
+ * steady state is solved on the model, and with every zero inside the unit circle the runtime's
+ * transition matrix is @f$ A_z @f$ itself. The result is then as accurate as the model's own
+ * entries allow. A zero outside the unit circle that is many times faster than the other zeros
+ * costs digits: at 20 times, up to 4 % in `float`.
  *
  * A step that enters at the end of the preview therefore moves `x*` at once, which the model does
  * not do. Output `i` of the trajectory misses the reference at the `rᵢ` samples from there, then
@@ -1489,6 +651,9 @@ struct OutputInverseStore : OutputInverseMatrices<Res, T> {
  * }
  * @endcode
  *
+ * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. An LQ law or
+ * an MPC designed with the same `InputDelay` takes the whole of it as its `x_ref`.
+ *
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `x*`
  * and `u*` are absolute.
  *
@@ -1512,23 +677,23 @@ template<size_t NX, size_t NU, typename T = float, typename Store = detail::Held
 struct StateFeedforward {
     using Command = detail::command_t<NU, T>; ///< What control returns: a number on a plant with one input, else a ColVec<NU, T>
 
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    /** @brief Holds the operating point as the store does: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
         [[no_unique_address]] Store::PointU u{}; ///< u_op
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
+private:
     // ---- members ------------------------------------------------------------------------
 
     // The differences from the point are formed before a map multiplies them (detail::formed), so no
     // term is rounded at the point's size but the input returned.
 
-    [[no_unique_address]] Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
-    [[no_unique_address]] Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
-    [[no_unique_address]] Point         point{};  ///< The operating point x* and u* are absolute about (a design that took one)
+    [[no_unique_address]] Store::B_pinv B_pinv_{}; ///< B⁺: u* per unit state step
+    [[no_unique_address]] Store::drift  drift_{};  ///< B⁺(A − I): u* per unit state
+    [[no_unique_address]] Point         point_{};  ///< The operating point x* and u* are absolute about (a design that took one)
 
-private:
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law. */
     [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false};
 
@@ -1584,9 +749,9 @@ public:
      *         absolute about an operating point
      */
     [[nodiscard]] constexpr Command control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
-        ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * about_point(x_ref)));
+        ColVec<NU, T> u((B_pinv_ * ColVec<NX, T>(x_ref_next - x_ref)) - (drift_ * about_point(x_ref)));
         if constexpr (Store::point) {
-            u = detail::plus_column(detail::formed(u), point.u); // the deviation's input, then u_op: u* absolute, rounded once
+            u = detail::plus_column(detail::formed(u), point_.u); // the deviation's input, then u_op: u* absolute, rounded once
         }
         if constexpr (NU == 1) {
             return u(0);
@@ -1632,7 +797,7 @@ public:
         requires(Store::point)
     {
         constexpr detail::InversePlant plant = Store::about;
-        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point_.x))), detail::dense_of(point_.u), {}};
     }
 
     /**
@@ -1661,8 +826,8 @@ public:
         if (!valid_ || !detail::point_finite(design::OperatingPoint<NX, NU, 0, T>{on_model.x, on_model.u, {}})) { // y is not read
             return false;
         }
-        point.x = on_model.x;
-        point.u = on_model.u;
+        point_.x = on_model.x;
+        point_.u = on_model.u;
         return true;
     }
 
@@ -1684,11 +849,11 @@ private:
     constexpr void install(const design::StateFeedforwardResult<NX, NU, U, OP>& result)
         requires(!Store::constant)
     {
-        B_pinv = typename Store::B_pinv(damp::as<T>(result.B_pinv));
-        drift = typename Store::drift(damp::as<T>(result.drift));
+        B_pinv_ = typename Store::B_pinv(damp::as<T>(result.B_pinv));
+        drift_ = typename Store::drift(damp::as<T>(result.drift));
         if constexpr (Store::point) {
-            point.x = damp::as<T>(result.operating_point.x);
-            point.u = damp::as<T>(result.operating_point.u);
+            point_.x = damp::as<T>(result.operating_point.x);
+            point_.u = damp::as<T>(result.operating_point.u);
         }
     }
 
@@ -1697,7 +862,7 @@ private:
     /** @brief @p x_ref about the operating point: less x_op, formed before B⁺(A − I) multiplies it (detail::formed); @p x_ref itself (no copy) without a point. */
     [[nodiscard]] constexpr decltype(auto) about_point(const ColVec<NX, T>& x_ref) const {
         if constexpr (Store::point) {
-            return detail::formed(detail::minus_column(x_ref, point.x));
+            return detail::formed(detail::minus_column(x_ref, point_.x));
         } else {
             return (x_ref);
         }
@@ -1747,10 +912,9 @@ struct TargetPoint {
  * (`OutputInverseResult::output_miss`).
  *
  * @par Input delay
- * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. A law's
- * `x_ref` is the plant's, so give it the leading entries of `p.x`. The law puts `u_ref` in its own
- * delay states. That is exact at a steady state and not in a transient, where the inputs on their
- * way are not `u*`.
+ * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. An LQ law or
+ * an MPC designed with the same `InputDelay` takes the whole `p.x` as its `x_ref`, so it follows the
+ * trajectory exactly in a transient too.
  *
  * @par Operating point
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `y*`,
@@ -1784,9 +948,9 @@ struct OutputInverse {
     static constexpr size_t ND = NU * (NP - 1);     ///< Preview steps, stacked
     using Preview = damp::array<ColVec<NU, T>, NP>; ///< y*ₖ … y*ₖ₊NP₋₁: preview[0] is now
 
-    /** @brief No controlled outputs kept: a `constexpr` design's Law has no set_operating_point. */
+    /** @brief Keeps no controlled outputs: a `constexpr` design's Law has no set_operating_point. */
     struct NoTracked {};
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    /** @brief Holds the operating point as the store does: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
         [[no_unique_address]] Store::PointU u{}; ///< u_op
@@ -1797,19 +961,19 @@ struct OutputInverse {
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
+private:
     // ---- members ------------------------------------------------------------------------
 
-    [[no_unique_address]] Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
-    [[no_unique_address]] Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
-    [[no_unique_address]] Store::x_preview     x_preview{};           ///< x* per unit preview step
-    [[no_unique_address]] Store::u_preview     u_preview{};           ///< u* per unit preview step
-    [[no_unique_address]] Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
-    [[no_unique_address]] Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
-    [[no_unique_address]] Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
-    [[no_unique_address]] Point                point{};               ///< The operating point y*, x*, and u* are absolute about (a design that took one)
-    ColVec<NX, T>                              zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
+    [[no_unique_address]] Store::x_hold        x_hold_{};              ///< x* per unit y*ₖ
+    [[no_unique_address]] Store::u_hold        u_hold_{};              ///< u* per unit y*ₖ
+    [[no_unique_address]] Store::x_preview     x_preview_{};           ///< x* per unit preview step
+    [[no_unique_address]] Store::u_preview     u_preview_{};           ///< u* per unit preview step
+    [[no_unique_address]] Store::zero_dynamics zero_dynamics_{};       ///< The stable zero dynamics
+    [[no_unique_address]] Store::zero_preview  zero_preview_{};        ///< Their input per unit preview step
+    [[no_unique_address]] Store::u_zero        u_zero_{};              ///< u* per unit zero-dynamics state
+    [[no_unique_address]] Point                point_{};               ///< The operating point y*, x*, and u* are absolute about (a design that took one)
+    ColVec<NX, T>                              zero_dynamics_state_{}; ///< The stable zero dynamics' state (0 at rest)
 
-private:
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law. */
     [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false};
 
@@ -1873,21 +1037,21 @@ public:
         TargetPoint<NX, NU, T> p{};
         if constexpr (Store::point) {
             // the reference now less the controlled outputs' y_op, formed before the maps multiply it
-            const ColVec<NU, T> now = detail::formed(detail::minus_column(y_ref[0], point.y));
-            p.x = ColVec<NX, T>((x_hold * now) + (x_preview * steps) + zero_dynamics_state);
-            p.u = ColVec<NU, T>((u_hold * now) + (u_preview * steps) + (u_zero * zero_dynamics_state));
-            p.x = detail::plus_column(detail::formed(p.x), point.x); // the deviation's trajectory, then the point: x* and u* absolute, rounded once
-            p.u = detail::plus_column(detail::formed(p.u), point.u);
+            const ColVec<NU, T> now = detail::formed(detail::minus_column(y_ref[0], point_.y));
+            p.x = ColVec<NX, T>((x_hold_ * now) + (x_preview_ * steps) + zero_dynamics_state_);
+            p.u = ColVec<NU, T>((u_hold_ * now) + (u_preview_ * steps) + (u_zero_ * zero_dynamics_state_));
+            p.x = detail::plus_column(detail::formed(p.x), point_.x); // the deviation's trajectory, then the point: x* and u* absolute, rounded once
+            p.u = detail::plus_column(detail::formed(p.u), point_.u);
         } else {
-            p.x = ColVec<NX, T>((x_hold * y_ref[0]) + (x_preview * steps) + zero_dynamics_state);
-            p.u = ColVec<NU, T>((u_hold * y_ref[0]) + (u_preview * steps) + (u_zero * zero_dynamics_state));
+            p.x = ColVec<NX, T>((x_hold_ * y_ref[0]) + (x_preview_ * steps) + zero_dynamics_state_);
+            p.u = ColVec<NU, T>((u_hold_ * y_ref[0]) + (u_preview_ * steps) + (u_zero_ * zero_dynamics_state_));
         }
-        zero_dynamics_state = ColVec<NX, T>((zero_dynamics * zero_dynamics_state) + (zero_preview * steps));
+        zero_dynamics_state_ = ColVec<NX, T>((zero_dynamics_ * zero_dynamics_state_) + (zero_preview_ * steps));
         return p;
     }
 
     /** @brief Returns the zero dynamics to rest. */
-    constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
+    constexpr void reset() { zero_dynamics_state_ = ColVec<NX, T>{}; }
 
     // ---- gains --------------------------------------------------------------------------
 
@@ -1927,7 +1091,7 @@ public:
         requires(Store::point)
     {
         constexpr detail::InversePlant plant = Store::about;
-        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point_.x))), detail::dense_of(point_.u), {}};
     }
 
     /**
@@ -1958,10 +1122,10 @@ public:
         if (!valid_ || !detail::point_finite(on_model)) {
             return false;
         }
-        point.x = on_model.x;
-        point.u = on_model.u;
+        point_.x = on_model.x;
+        point_.u = on_model.u;
         for (size_t i = 0; i < NU; ++i) {
-            point.y(i) = on_model.y(point.tracked_outputs[i]); // the controlled outputs' y_op
+            point_.y(i) = on_model.y(point_.tracked_outputs[i]); // the controlled outputs' y_op
         }
         return true;
     }
@@ -1988,18 +1152,18 @@ private:
     constexpr void install(const design::OutputInverseResult<NX, NU, NP, U, OP>& result)
         requires(!Store::constant)
     {
-        x_hold = typename Store::x_hold(damp::as<T>(result.x_hold));
-        u_hold = typename Store::u_hold(damp::as<T>(result.u_hold));
-        x_preview = typename Store::x_preview(damp::as<T>(result.x_preview));
-        u_preview = typename Store::u_preview(damp::as<T>(result.u_preview));
-        zero_dynamics = typename Store::zero_dynamics(damp::as<T>(result.zero_dynamics));
-        zero_preview = typename Store::zero_preview(damp::as<T>(result.zero_preview));
-        u_zero = typename Store::u_zero(damp::as<T>(result.u_zero));
+        x_hold_ = typename Store::x_hold(damp::as<T>(result.x_hold));
+        u_hold_ = typename Store::u_hold(damp::as<T>(result.u_hold));
+        x_preview_ = typename Store::x_preview(damp::as<T>(result.x_preview));
+        u_preview_ = typename Store::u_preview(damp::as<T>(result.u_preview));
+        zero_dynamics_ = typename Store::zero_dynamics(damp::as<T>(result.zero_dynamics));
+        zero_preview_ = typename Store::zero_preview(damp::as<T>(result.zero_preview));
+        u_zero_ = typename Store::u_zero(damp::as<T>(result.u_zero));
         if constexpr (Store::point) {
-            point.x = damp::as<T>(result.operating_point.x);
-            point.u = damp::as<T>(result.operating_point.u);
-            point.y = damp::as<T>(result.operating_point.y);
-            point.tracked_outputs = result.tracked_outputs;
+            point_.x = damp::as<T>(result.operating_point.x);
+            point_.u = damp::as<T>(result.operating_point.u);
+            point_.y = damp::as<T>(result.operating_point.y);
+            point_.tracked_outputs = result.tracked_outputs;
         }
     }
 };
