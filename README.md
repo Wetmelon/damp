@@ -1,6 +1,6 @@
 # Damp
 
-Compile-time controls for embedded C++. Header-only, C++20.
+Design MIMO controllers and estimators in the same C++ that runs them. Compile-time, header-only, C++20.
 
 v0.7.1 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.6](docs/migrating_0.7.md) · BSL-1.0 ([LICENSE](LICENSE))
 
@@ -32,6 +32,16 @@ float  u = pendulum.step(x); // one input: the command is a number
 
 The compiler solves the discrete Riccati equation, and `Law<result, float>` holds the gain's nonzeros as constants of its type. The tick is then only the multiply-adds that those terms need, in flash, with no constructor to run. A failed design does not compile. That is the design-is-deploy path.
 
+## What Damp holds to
+
+1. **What you design is what you flash.** A MIMO controller or estimator goes from its model to the firmware with no gains copied by hand and no tick written twice, and the host SIL runs the same object.
+2. **Every design is `constexpr`.** The same call also runs at startup.
+3. **You pay for what you use.** An option left out costs no code and no RAM.
+4. **A `damp::` call is right on the host and on the target.** The math and the containers go through backends that a profile picks.
+5. **One set of options.** A limit, a delay, or a disturbance is the same type, under the same name, on every design that takes it.
+
+PID and the other single-loop laws follow the same rules. They make the library complete, and the MIMO laws are what it is for.
+
 ## How it's built
 
 **Design at compile time.** Every `design::` call is `constexpr`: the Riccati solvers (structure-preserving doubling, Schur), pole placement, ZOH and Van Loan discretization, the QP's matrices, the steady-state target. A result is a structural type, so it can be a template argument. The numerics favour single precision at run time and use relative tolerances, scaled `eps<T>()`, never absolute literals. A solver carries an iteration cap and reports non-convergence through `DesignStatus`.
@@ -59,10 +69,10 @@ inc/damp/
   control.hpp       # the embeddable core, exports every public header
   workbench.hpp     # host: analysis, simulation, matlab::
   math/  matrix/  systems/  design/  controllers/  estimation/
-  filters/  encoder/  toolbox/  trajectory/  simulation/  analysis/
-  motor/  kinematics/   # opt-in, not in control.hpp
+  identification/  filters/  encoder/  toolbox/  simulation/  analysis/
+  motor/  trajectory/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double
-checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget
+checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget, refusals
 examples/      # design-is-deploy demos: deploy header, sketch, host SIL, derivation
 tools/         # gen_site (the docs), option_table, gen_reference, detail_namespace_check, …
 docs/site/     # the user docs' template; make site writes docs/site/build/
@@ -97,7 +107,8 @@ What `make` checks, beyond the tests:
 
 - **The contract** (`tests/test_contract.cpp`): every SISO runtime's limits, memory against its clamp and a `back_calculate`, `set_limits` refusing a non-box, `gains()`/`set_gains()`.
 - **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3, and -Os and two clangs, for Cortex-M33, M4F, and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT, or a library call, fails. `make codegen-release-check` adds the slower builds (`release-checks/codegen/`): the ticks about an operating point on every compiler and core, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29.
-- **The estimate fence** (`checks/fence/`): the generated code of every filter update holds the fence that keeps its innovation and its correction on one estimate under fast-math.
+- **The refusals** (`checks/refusals/`): a case per kind of compile-time refusal must fail to compile with the message its first line names, and compile once the misuse is corrected (`-DFIXED`), with g++ and, under `make clang-tests`, clang. `tests/test_refusals.cpp` checks each refusal's condition.
+- **The estimate fence** (`checks/fence/`): the generated code of every filter update holds the fence that keeps its innovation and its correction on one estimate under fast-math, with GCC and Clang for a Cortex-M7 and x86-64-v3, and with TI's compilers under `make codegen-release-check`.
 - **Pay for use**, **no standard headers**, **a design shared by two files under `-flto`**, **the option matrices** against the headers, **the `detail` layering**, and the examples' SILs within their bands.
 
 A check whose tool is missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) skips itself and passes, and `make` names it on its last lines: a pass covers only what ran. `make STRICT=1` fails on a skip instead, and `make doctor` says which tools are missing and which `tup.config` key names each.

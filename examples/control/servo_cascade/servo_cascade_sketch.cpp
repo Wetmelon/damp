@@ -9,10 +9,8 @@
  *
  * Target: copy this file + servo_cascade_controller.hpp; call pwm_isr() from the 10 kHz PWM
  * interrupt and replace read_current / read_angle / write_voltage.
- * SIL: servo_cascade_sil.cpp (same laws).
+ * SIL: servo_cascade_sil.cpp (same law).
  */
-
-#include <cstddef>
 
 #include "damp/control.hpp"
 #include "servo_cascade_controller.hpp"
@@ -27,11 +25,7 @@ using namespace damp::examples_servo_cascade;
 #endif
 
 // The two designs in float, their gains and limits constants of the type
-static constinit Law<current, float>  current_law;
-static constinit Law<position, float> position_law;
-
-static float  current_ref = 0.0f; // [A] the position loop's command, held between its ticks
-static size_t tick = 0;
+static constinit Law<drive, float> law; // the position loop on one tick in 10, and the current loop on each
 
 // Where the shaft should be [rad]
 static constexpr float angle_target = 0.1f;
@@ -48,11 +42,7 @@ static void write_voltage(float /*volts*/) {}
 
 // The PWM interrupt, every kTsCurrent: the position loop on every kInnerTicks-th tick first, then the current loop
 static void pwm_isr() {
-    if (tick == 0) {
-        current_ref = position_law.step(angle_target, read_angle());
-    }
-    tick = (tick + 1 == kInnerTicks) ? 0 : tick + 1;
-    write_voltage(current_law.step(current_ref, read_current()));
+    write_voltage(law.step(angle_target, read_angle(), read_current()));
 }
 
 void setup() {}

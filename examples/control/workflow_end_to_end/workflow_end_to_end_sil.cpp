@@ -49,7 +49,7 @@ int main() {
     auto feedback_path = *select(kLqgi.to_state_space(), 0, 1); // y → u
     feedback_path.C = -feedback_path.C;
     feedback_path.D = -feedback_path.D;
-    const auto loop = series(kLqgi.observer.sys, feedback_path);
+    const auto loop = series(kLqgi.estimator.sys, feedback_path);
     if (!loop) {
         fmt::print("FAIL: the plant and the law do not close a loop\n");
         return 1;
@@ -65,7 +65,7 @@ int main() {
         check(metrics.gain_margin->first >= 6.0, "the loop's gain margin is under 6 dB");
         check(metrics.phase_margin->first >= 45.0, "the loop's phase margin is under 45 deg");
     }
-    fmt::print("  disk margin: gain from {:.2f} to {:.2f} with phase +/-{:.1f} deg\n\n", disk.gain_low, disk.gain_high, disk.phase_margin_deg);
+    fmt::print("  disk margin: gain from {:.2f} to {:.2f} with phase +/-{:.1f} deg\n\n", disk.gain_low, disk.gain_high, disk.phase_margin);
     check(disk.success, "the loop is not stable, or its disk margin did not converge");
     check(disk.gain_low <= 0.5 && disk.gain_high >= 2.0, "the loop's disk margin does not hold gains from 1/2 to 2");
 

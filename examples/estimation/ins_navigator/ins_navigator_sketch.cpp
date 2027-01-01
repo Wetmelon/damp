@@ -25,7 +25,7 @@ using namespace damp::examples_ins_navigator;
 #endif
 
 // The design's navigator in float, in the ENU frame
-static constinit InsNavigator nav{kIns.as<float>(), kFrame};
+static constinit INSNavigator nav{kIns.as<float>(), kFrame};
 
 // A heading fix's variance [rad²]: update_heading's R
 static constexpr float heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
@@ -34,8 +34,8 @@ static constexpr float heading_variance = static_cast<float>(kHeadingStd * kHead
 // heading report true when a fix arrived since the last tick, here every 50 ticks (2 Hz).
 static unsigned ticks = 0;
 
-static ImuSample<float> read_imu() {
-    return ImuSample<float>{
+static IMUSample<float> read_imu() {
+    return IMUSample<float>{
         .gyro = Vec3{0.0f, 0.0f, 0.0f},      // [rad/s], body
         .accel = Vec3{0.0f, 0.0f, 9.80665f}, // specific force [m/s²], body: +g on z at rest
     };

@@ -40,8 +40,8 @@ inline constexpr double Vdc = 24.0; // [V]  DC bus
 inline constexpr double fsw = 20000.0;  // [Hz] PWM / current-loop rate
 inline constexpr double Ts = 1.0 / fsw; // [s]  control period
 
-// omega_bw ~ fsw/13 keeps the continuous design of the current loop, ω/(s + ω), close to the
-// sampled loop at fsw (current_loop_pi: Kp = ω·L, Ki = ω·R).
+// The current loop's bandwidth: its pole is at −bw as it runs at fsw (current_loop_pi). At fsw/13 the
+// wait for the PWM's register load, one Ts, still leaves the loop its margin.
 inline constexpr double bw = 2.0 * numbers::pi_v<double> * fsw / 13.0;
 
 // Plant flux linkage recovered from the datasheet Kt.
@@ -51,7 +51,7 @@ inline constexpr double Vmax = damp::motor::voltage_circle_radius(Vdc);
 // Inductance in DQ frame
 inline constexpr DirectQuadrature<double> Ldq{Ls, Ls};
 
-// Each axis's current-loop PI: design::pid of Kp = bw·L, Ki = bw·R, deployed at Ts.
+// Each axis's current-loop PI, about Kp = bw·L and Ki = bw·R, on the axis held over Ts.
 inline constexpr auto kLoopD = current_loop_pi(Ldq.d, Rs, bw, Ts);
 inline constexpr auto kLoopQ = current_loop_pi(Ldq.q, Rs, bw, Ts);
 

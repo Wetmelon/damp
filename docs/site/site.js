@@ -175,7 +175,7 @@
         const tree = document.getElementById("tree"), box = document.getElementById("qres");
         const all = (window.dampSearch || []).map(([href, name, where, about, more, known, tasks, also]) => ({
             href, name, where, about, known: known.split(" "), also: also.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
-            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
+            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" || /^(option|spec)s\.html#/.test(href) ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
             parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), lede: about.toLowerCase(), tasks: tasks.toLowerCase(),
             text: `${about} ${where} ${more} ${tasks}`.toLowerCase(),
         }));
@@ -224,6 +224,25 @@
         });
     }
 
+    // --- A link to each heading, shown on hover ----------------------------------------------------
+    for (const h of document.querySelectorAll("main :is(h2, h3, h4)[id]")) {
+        const a = document.createElement("a");
+        a.className = "anchor";
+        a.href = "#" + h.id;
+        a.setAttribute("aria-label", "Link to this section");
+        a.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            + '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+        a.title = "Copy the link to this section";
+        a.addEventListener("click", () => {  // the link is followed too, so the address bar shows it
+            const url = location.href.split("#")[0] + "#" + h.id;
+            if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => {
+                a.classList.add("copied");
+                setTimeout(() => a.classList.remove("copied"), 1200);
+            }, () => { });
+        });
+        h.prepend(a);
+    }
+
     // --- "Expand all", and an entry opened when a link names it ----------------------------------
     const ex = document.getElementById("expand");
     if (ex) ex.addEventListener("click", () => {
@@ -244,15 +263,27 @@
     });
 
     // --- The call builder: the form, one choice per group of options that exclude each other, the
-    // other options as chips, and the call they spell --------------------------------------------
+    // other options as chips, each once what it needs is chosen, and the call they spell ----------
     const data = document.getElementById("build-data");
     if (data) {
         const D = JSON.parse(data.textContent);
-        const st = { form: 0, spec: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
+        const st = { form: 0, spec: 0, pick: D.groups.map(() => ""), on: new Set(D.on || []), type: {} };
         const ctl = document.getElementById("bctl"), out = document.getElementById("bcall");
         const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
         const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
+        const needs = k => (D.needs && D.needs[k] ? D.needs[k].any : []); // for each thing it needs, the kinds that would do
+        const lacks = k => needs(k).filter(any => !any.some(chosen));
+        const mates = k => lacks(k).map(any => any.find(n => needs(n).some(back => back.includes(k)))); // what needs it in turn is chosen with it: VelocityLimit and AccelerationLimit
+        const open = k => takes(k) && mates(k).every(Boolean);
+        const title = (k, said) => open(k) ? said : takes(k) ? D.needs[k].title : "Available only with Ts: delays are discretized with the continuous plant";
+        const put = (k, on) => {
+            if (on) (D.apart || []).filter(g => g.includes(k)).flat().forEach(o => o !== k && put(o, false)); // exclude each other from rows of their own: a move's limits and its Times
+            const g = D.groups.findIndex(ks => ks.includes(k));
+            if (g >= 0) st.pick[g] = on ? k : "";
+            else if (on) st.on.add(k);
+            else st.on.delete(k);
+        };
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
         // A row: its name and hint in the first column, its choices in the second, so every row's buttons start in one column.
@@ -281,14 +312,14 @@
                     for (const k of g) { // a kind of several types offers each type: InputDisturbance, not Disturbance and then its type
                         D.kinds[k].types.forEach((t, i) => {
                             const many = D.kinds[k].types.length > 1;
-                            bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, many ? t.title : D.kinds[k].title, st.pick[gi] === k && (st.type[k] || 0) === i, off || !takes(k)));
+                            bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, title(k, many ? t.title : D.kinds[k].title), st.pick[gi] === k && (st.type[k] || 0) === i, off || !open(k)));
                         });
                     }
                     h += row(r, "pick one", set(r, "seg", bs));
                 });
                 const cs = D.chips.filter(k => D.kinds[k].row === r);
                 if (cs.length) {
-                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Available only with Ts: delays are discretized with the continuous plant", st.on.has(k) && takes(k), off || !takes(k)))));
+                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, title(k, D.kinds[k].title), st.on.has(k) && takes(k), off || !open(k)))));
                 }
             }
             ctl.innerHTML = h;
@@ -308,7 +339,9 @@
             if (act === "form") st.form = +v;
             else if (act === "spec") st.spec = +v;
             else if (act === "pick") { st.pick[+g] = v; if (t !== undefined) st.type[v] = +t; }
-            else if (act === "chip") { if (st.on.has(v)) st.on.delete(v); else st.on.add(v); }
+            else if (act === "chip") put(v, !st.on.has(v));
+            if ((act === "pick" || act === "chip") && chosen(v)) mates(v).forEach(n => put(n, true));
+            for (let k; (k = D.order.find(k => chosen(k) && lacks(k).length)); ) put(k, false); // and what needed an option taken away goes with it
             render();
             const again = ctl.querySelector(`button[data-act="${act}"][data-v="${CSS.escape(v)}"]${g !== undefined ? `[data-g="${g}"]` : ""}${k !== undefined ? `[data-k="${CSS.escape(k)}"]` : ""}${t !== undefined ? `[data-t="${t}"]` : ""}`);
             if (again) again.focus();

@@ -66,6 +66,6 @@ inline constexpr auto feedforward = design::state_feedforward(axis, Ts);
  * Continuous plant + Ts: ZOH dynamics and the Van Loan cost, then the DARE at compile time. Its
  * tick is law.step(x_ref, u_ref, x): u = u_ref − K·(x − x_ref), clamped to ±F_max.
  */
-inline constexpr auto lqr = design::state_feedback(axis, Ts, design::LQRCost{.Q = diag(1e5, 10.0), .R = 0.01}, design::ActuatorLimits{.lower = {-F_max}, .upper = {F_max}});
+inline constexpr auto lqr = design::state_feedback(axis, Ts, design::LQRCost{.Q = diag(1e5, 10.0), .R = 0.01}, design::ActuatorLimits{.lower = -F_max, .upper = F_max});
 
 } // namespace damp::examples_trajectory_feedforward

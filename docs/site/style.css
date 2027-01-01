@@ -114,6 +114,11 @@ h1.home{font:700 clamp(44px,5vw,64px)/1 "Inter Tight",sans-serif;letter-spacing:
 .note{font-size:13.5px;color:var(--mute);margin:10px 0 0}
 h2{font:600 26px/1.15 "Inter Tight",sans-serif;letter-spacing:-.02em;margin:50px 0 14px;padding-top:14px;border-top:1px solid var(--rule)}
 h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
+main :is(h2,h3,h4)[id]{position:relative}
+.anchor{position:absolute;right:100%;bottom:0;top:auto;padding-right:.4em;display:flex;align-items:center;height:1.2em;color:var(--mute);opacity:0;transition:opacity .15s}
+:is(h2,h3,h4):hover .anchor,.anchor:focus{opacity:1}
+.anchor.copied{opacity:1;color:var(--ink)}
+.anchor.copied::after{content:"Copied";position:absolute;right:100%;font:500 12px Inter,sans-serif;color:var(--mute);white-space:nowrap}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 4px}
 .links a{border:1px solid var(--rule);border-radius:6px;padding:8px 14px;text-decoration:none;font-weight:500;font-size:15px;background:var(--bg)}
 .links a:hover{border-color:var(--red)}
@@ -201,7 +206,7 @@ tbody tr:nth-child(even){background:var(--stripe)}
 :is(td,.rows summary .s) code{background:var(--steel)}  /* a chip of --soft would vanish in a panel */
 td>p{margin:0}td>p+p{margin-top:8px}
 .stack{table-layout:fixed}
-.stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}
+.stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}.stack.errs th:nth-child(2){width:30%}.stack.choose th:first-child{width:46%}.stack.choose.three th:first-child{width:38%}
 .stack td:first-child code,.stack td:is([data-l=Type],[data-l="Taken by"]) code{background:none;padding:0}  /* a column of code needs no chips: they mark code in prose */
 .stack td:first-child code{font-weight:600;font-size:14.5px;color:var(--ink)}
 .full td:first-child code{background:none;padding:0;font-weight:600;font-size:14px;color:var(--ink);white-space:nowrap}  /* the full lists: a name is never broken */
@@ -212,7 +217,7 @@ mjx-container[display]{overflow-x:auto;overflow-y:hidden;padding-block:2px 10px}
 .ex a:hover{border-color:var(--red)}
 .ex b{font:600 15px "JetBrains Mono",monospace}
 .ex p{margin:4px 0 6px;font-size:14px}
-ul.plain{padding-left:20px}ul.plain li{margin:5px 0}
+:is(ul,ol).plain{padding-left:20px}:is(ul,ol).plain li{margin:5px 0}
 ul.takers{list-style:none;padding-left:0}ul.takers>li{margin:0 0 16px}ul.takers .who{margin:0 0 4px;font-weight:600}ul.takers .how{font-weight:400;color:var(--mute);margin-left:8px}ul.takers>li>p:not(.who){margin:4px 0 4px 16px}
 .adm{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:12px 0}
 .adm>b{display:block;font-size:13px;color:var(--mute);font-weight:600}
@@ -228,7 +233,8 @@ nav.toc a:hover{color:var(--ink)}
 @media(max-width:1200px){.shell{grid-template-columns:260px minmax(0,1fr)}nav.toc{display:none}}
 @media(max-width:900px){.top .ver{display:none}}
 @media(max-width:760px){p:has(>mjx-container),li:has(>mjx-container){overflow-x:auto;overflow-y:hidden}.ctl{grid-template-columns:minmax(0,1fr);gap:4px}.ctl .opts{margin-bottom:10px}.top{padding-left:16px}.logo{display:inline-flex;align-items:center;gap:7px}.logo img{position:static;transform:none}.shell{display:block}nav.side{position:static;max-height:none;padding:12px 0 0}main{padding-top:14px}summary,.rows summary{grid-template-columns:minmax(0,1fr)}.top{flex-wrap:wrap;gap:8px 12px;padding-block:8px}.top .tabs,.top .theme,.top .dl,.top .tips,nav.side{display:none}body.menu-open .top .tabs,body.menu-open .top .theme,body.menu-open .top .dl{display:flex}body.menu-open nav.side{display:block}.tabs{order:2;width:100%;margin-left:-13px}.theme,.tips+.theme{order:3;margin-left:0}.dl{order:3;margin-left:0}.menu{display:block;margin-left:auto}h1{font-size:26px;overflow-wrap:anywhere}}
-@media(max-width:600px){table{font-size:13px}th,td{padding:6px 10px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack tr+tr{border-top:1px solid var(--rule)}.stack td{display:block;border:0;padding:2px 12px}.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute)}}
-details:target>summary{animation:flash 1.6s ease-out}  /* a link jumped here: the eye finds it */
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 10px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack tr+tr{border-top:1px solid var(--rule)}.stack td:empty{display:none}.stack td{display:block;border:0;padding:2px 12px}.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute)}}
+details:target>summary,tr:has(:target)>td{animation:flash 1.6s ease-out}  /* a link jumped here: the eye finds it */
 @keyframes flash{from{background:color-mix(in srgb,var(--red) 30%,transparent)}}
-@media(prefers-reduced-motion:reduce){summary::before{transition:none}details:target>summary{animation:none}}
+@media(prefers-reduced-motion:reduce){summary::before{transition:none}details:target>summary,tr:has(:target)>td{animation:none}}
+td code.spell{white-space:nowrap;font-variant-ligatures:none}  /* a member's spelling on one line, and != as two characters */

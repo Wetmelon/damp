@@ -31,4 +31,3 @@ Open a file in a browser after generation. Shared Plotly JS: `js/plotly.min.js`.
 | `eskf_3d.html` | [`../estimation/eskf/`](../estimation/eskf/) |
 | `ins_navigator_3d.html` | [`../estimation/ins_navigator/`](../estimation/ins_navigator/) |
 | `encoder_velocity_*.html` | [`../estimation/encoder_velocity/`](../estimation/encoder_velocity/) |
-

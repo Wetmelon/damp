@@ -44,7 +44,7 @@ inline constexpr std::size_t kPoints = 61;       // 90 to 150 Hz
 inline constexpr design::SteppedSineSpec<kPoints, double> kTable = [] {
     design::SteppedSineSpec<kPoints, double> spec{.amplitude = kTorque, .cycles_per_freq = 20, .settle_cycles = 30, .blocks = 2};
     for (std::size_t i = 0; i < kPoints; ++i) {
-        spec.frequencies_hz[i] = kFirstHz + (static_cast<double>(i) * kStepHz);
+        spec.frequencies[i] = kFirstHz + (static_cast<double>(i) * kStepHz);
     }
     return spec;
 }();
@@ -60,13 +60,13 @@ inline constexpr auto kResponse = design::frequency_response_estimator(kTable, k
  *        wide as the resonance's half-power band, 2ζf, so that it takes the shoulders too
  *        (Q = 1/(8ζ)); a failed design when the table shows none
  */
-[[nodiscard]] inline design::BiquadResult<float> notch_for(const damp::array<FrfPoint<float>, kPoints>& table) {
+[[nodiscard]] inline design::BiquadResult<float> notch_for(const damp::array<FRFPoint<float>, kPoints>& table) {
     const auto modes = design::extract_modes<1>(table, {.min_coherence = 0.9f});
     if (!modes.success) {
         return {};
     }
     const ResonantMode<float>& mode = modes.modes[0];
-    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (8.0f * mode.zeta)}, static_cast<float>(kTs));
+    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (8.0f * mode.damping_ratio)}, static_cast<float>(kTs));
 }
 
 } // namespace damp::examples_resonance_notch

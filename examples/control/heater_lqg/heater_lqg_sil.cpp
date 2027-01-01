@@ -52,7 +52,7 @@ auto run(double sensor_std) {
     const auto       tick = [&law](double /*t*/, const ColVec<1, float>& y, Recorder& record) {
         const float p = heater_period(law, static_cast<float>(kSetpoint), y(0));
         record("setpoint", kSetpoint);
-        record("disturbance estimate d̂ [W]", law.disturbance_estimate()(0)); // at the heater's input
+        record("disturbance estimate d̂ [W]", law.disturbance_estimate()); // at the heater's input
         return p;
     };
     const FixedStepSolver solver(RK4<1>{}, 0.1);

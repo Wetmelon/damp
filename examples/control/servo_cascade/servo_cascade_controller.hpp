@@ -10,10 +10,11 @@
  * Canonical path for a cascade: design the inner law on its own model, close it on the whole plant
  * with design::close_loop, and design the outer law on that closed loop, a discrete plant at the
  * outer period. The outer law then sees what it really drives: the current reference, through the
- * current loop and the motor, to the angle. The sketch and the SIL tick the same two Laws.
+ * current loop and the motor, to the angle. design::cascade joins the two, and the sketch and the SIL
+ * tick the same Law.
  *
- *   servo_cascade_controller.hpp  — this file (nameplate, plant, the two designs)
- *   servo_cascade_sketch.cpp      — thin setup/ISR: the current loop every tick, the position loop every 10th (float deploy)
+ *   servo_cascade_controller.hpp  — this file (nameplate, plant, the two designs, and their cascade)
+ *   servo_cascade_sketch.cpp      — thin setup/ISR: one step per PWM interrupt (float deploy)
  *   servo_cascade_sil.cpp         — host SIL: the cascade on the continuous motor, checked against the closed-loop model
  *   servo_cascade_derivation.md
  */
@@ -53,7 +54,7 @@ inline constexpr auto motor = StateSpace{
 inline constexpr auto winding = StateSpace{.A = Matrix{{-R / L}}, .B = Matrix{{1.0 / L}}, .C = Matrix{{1.0}}};
 
 /** @brief The current PI: its poles placed at 3000 rad/s on the winding, the voltage clamped to the supply */
-inline constexpr auto current = design::pid(winding, kTsCurrent, design::PolePlacement{.omega = 3000.0}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}});
+inline constexpr auto current = design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = -v_max, .upper = v_max});
 
 /**
  * @brief The current loop closed on the whole motor: from the current reference to the angle, at the position loop's period
@@ -70,7 +71,7 @@ inline constexpr auto current_loop = design::close_loop(motor, current, design::
  * The cost is Bryson's rule: 0.1 rad of angle error weighs as much as the whole current. The
  * Kalman filter estimates the model's five states from the encoder, with the load torque's noise
  * on the speed and the encoder's quantization as the reading's. The integrator holds the angle
- * under a constant load. With reference_weight 0 the integrator alone takes the angle to y_ref, as
+ * under a constant load. With a setpoint weight of 0 the integrator alone takes the angle to y_ref, as
  * MATLAB®'s lqi, so a step does not overshoot. The current reference is clamped to ±i_max, and the
  * integrator holds against the clamp.
  */
@@ -78,8 +79,12 @@ inline constexpr auto position = design::state_feedback(
     current_loop,
     design::BrysonWeights{.y_max = {0.1}, .u_max = {i_max}},
     design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 0.0, 0.0), .R = kEncoderStep * kEncoderStep / 12.0},
-    design::IntegralAction{.integral_max = 0.002, .reference_weight = 0.0},
-    design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}
+    design::IntegralAction{.integral_max = 0.002},
+    design::SetpointWeights{.b = 0.0},
+    design::ActuatorLimits{.lower = -i_max, .upper = i_max}
 );
+
+/** @brief Both laws as one: a step per current-loop tick, `step(angle_ref, angle, current)`, the position law on every 10th */
+inline constexpr auto drive = design::cascade(position, current_loop);
 
 } // namespace damp::examples_servo_cascade

@@ -41,7 +41,7 @@ inline constexpr double   kHeadingStd = 0.02;     // a dual-antenna heading alon
  *
  * No sample time: each predict integrates the densities over its own dt. The priors are the
  * design's defaults (attitude 0.1 rad, velocity 1 m/s, position 10 m, gyro bias 0.01 rad/s,
- * accelerometer bias 0.1 m/s²). Deployed as InsNavigator, its scalar deduced from the result.
+ * accelerometer bias 0.1 m/s²). Deployed as INSNavigator, its scalar deduced from the result.
  */
 inline constexpr auto kIns = design::ins_eskf({
     .gyro_density = kGyroDensity,

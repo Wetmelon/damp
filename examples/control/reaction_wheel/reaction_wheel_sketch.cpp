@@ -10,7 +10,7 @@
  * Host: examples toolchain. Target: copy + reaction_wheel_controller.hpp;
  * replace the roll and gyro reads and the wheel driver.
  *
- * Closed-loop SIL: reaction_wheel_sil.cpp (the same Cascade, and every other law of the gallery).
+ * Closed-loop SIL: reaction_wheel_sil.cpp (the same cascade, and every other law of the gallery).
  */
 
 #include "damp/control.hpp"
@@ -25,9 +25,9 @@ using namespace damp::examples_reaction_wheel;
 #include "../../arduino_host.hpp"
 #endif
 
-// The angle PI's rate command into the rate PI's torque, each the design's Law in float. While the
-// rate loop's torque is clamped, the Cascade holds the angle PI's integral.
-static constinit Cascade<Law<angle_pi, float>, Law<rate_pi, float>> cascade;
+// The angle PI's rate command into the rate PI's torque, one law in float. While the rate loop's
+// torque is clamped, it holds the angle PI's integral.
+static constinit Law<cascade_pi, float> cascade;
 
 static constexpr float theta_ref = 0.0f; // [rad] upright
 

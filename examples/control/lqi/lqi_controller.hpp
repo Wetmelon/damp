@@ -54,8 +54,9 @@ inline constexpr auto lqi = design::state_feedback(
     plant,
     Ts,
     cost,
-    design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}, // on the position; no feedforward of y_ref, whose step would ask for more force than there is
-    design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}}
+    design::IntegralAction{.Q = 80.0}, // on the position
+    design::SetpointWeights{.b = 0.0}, // no feedforward of y_ref, whose step would ask for more force than there is
+    design::ActuatorLimits{.lower = -u_max, .upper = u_max}
 );
 
 } // namespace damp::examples_lqi

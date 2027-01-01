@@ -14,6 +14,7 @@ This page holds what no single header does: the shape every `design::` call shar
     - [LQ and MPC](#lq-and-mpc)
     - [Model inverses](#model-inverses)
     - [Estimators](#estimators)
+    - [Robotics](#robotics)
     - [Nonlinear models](#nonlinear-models)
   - [The designs](#the-designs)
 
@@ -33,7 +34,7 @@ u = law.step(r, y);                                            // the tick
 - The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
-  - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
+  - `mpc`: `MPCCost{.Qy, .Rdu, .Ru}`, `MPCCost{}` for its defaults, or `BrysonWeights{.y_max, .u_max, .du_max}`. A weight left out ahead of another is written `{}`.
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
@@ -56,7 +57,7 @@ u = law.step(r, y);                                            // the tick
 
 ### Refusals
 
-- What the types decide (sizes, kinds, combinations) is a compile-time `static_assert`.
+- What the types decide (sizes, kinds, combinations) is a compile-time `static_assert`, whose message says what to write instead. `checks/refusals/` holds a case per kind of refusal, which `make` compiles to check that message.
 - The rest is a `DesignStatus` in the result, with `success == (status == DesignStatus::ok)` and an `explicit operator bool()` that reads `success`.
 - [design/status.hpp](../inc/damp/design/status.hpp) says what each status means.
 - Most designs return a refused result default-built, its gains zero and its `Ts` 0; some keep what they computed.
@@ -77,7 +78,7 @@ u = law.step(r, y);                                            // the tick
 - `Law<kRes, T>::Tunable` has the same structure with its values as members, which `set_gains` and `set_limits` retune within it.
 - `Law<kRes, T>::Dense` is the family's runtime on dense members, which any design of the same shape fits.
 - A design made at start-up deploys as `Law<kRes, T>::Dense law{kRes.as<T>()};`, and its `Law` is refused, with a message that names `::Dense`.
-- An MPC and an MHE keep their QP data and limits in members on every spelling. Their `Law` has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` refuses to add one ([#227](https://github.com/Wetmelon/damp/issues/227)).
+- The `Law` of an MPC and of an MHE holds its QP's data as constants of the type, and in RAM the limits in force, which its `set_limits` moves. With an `InvariantSet`, built for the design's limits, those are constants too. The `Law` of either has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` with one does not compile ([#227](https://github.com/Wetmelon/damp/issues/227)).
 - [law.hpp](../inc/damp/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
 
 ## Option matrices
@@ -89,6 +90,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - ✓ means accepted as a trailing option, and a blank does not compile.
 - Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
+- An option that needs another does not compile without it, and a line under the matrix says what it needs. The list spells it `needs<kind::…>`, the option's kind first.
 - A column is the design whose list it is: `lead_lag` is `lead`, `lag`, and `lead_lag`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
 - An option that crosses families (`ActuatorLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
@@ -99,19 +101,30 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
-| `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
-| `InputDelay` | ✓ |  | ✓ |  |  |  |  |  |  |
-| `Handover` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `IntegralLimits` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |
+| `OptimumLimits` |  |  |  |  |  |  |  | ✓ |  |
+| `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |
+| `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |
+| `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |
+| `MeasurementFilter` | ✓ |  | ✓ |  |  |  |  |  | ✓ |
+| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  | ✓ |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 | `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |
-| `OperatingPoint` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `InitialEstimate` |  |  |  |  |  |  | ✓ |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
+| `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too.
-- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too. Its `Require` and its `MeasurementFilter` are its own and not forwarded to the primary: the first is checked on the loop it runs, and the second goes in its delayed model.
+- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it. Its `MeasurementFilter` is the filter on the reading, in the same loop, as it is on `lead`, `lag`, and `lead_lag` on a plant; those from a spec or gains alone refuse it.
+- The `OperatingPoint` of `pr`, `smc`, `stsmc`, and the lead-lag designs is the loop's, `{.x = {}, .u, .y}`: the command is `u_op` plus the law's own terms, and y_op cancels in r − y. `lead`, `lag`, `lead_lag`, and `adrc` also take the point of a `StateSpace`, or a linearization as the plant. `pid` takes none with gains given as `Parallel` or `Standard`, and an ESC finds its own.
+- `repetitive` adds its correction to a law, which has the point and the `Handover`: clamp the sum of the two, and report the clamp to both.
+- `smc` takes no `Handover`, as the offset that fades would be a disturbance to it, and `stsmc` none, as its integral holds all of the input tracked.
+- `adrc` takes no `MeasurementFilter`, as its observer filters the reading: `loop_margins(plant, res, MeasurementFilter{filter})` measures it behind one.
 
 ### LQ and MPC
 
@@ -120,8 +133,8 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | --- | --- | --- |
 | `ActuatorLimits` | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ |
+| `IntegralLimits` | ✓ |  |
 | `DisturbanceLimits` | ✓ | ✓ |
-| `DemandLimit` or `DemandLimits` | ✓ |  |
 | `IntegralAction` | ✓ |  |
 | `TrackedOutputs` | ✓ | ✓ |
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ |
@@ -133,36 +146,63 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `OutputDelay` | ✓ | ✓ |
 | `Handover` | ✓ |  |
 | `OutputLimits` |  | ✓ |
-| `StateLimits` |  | ✓ |
-| `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
+| `StateLimits` | ✓ | ✓ |
+| `CoupledLimits` |  | ✓ |
+| `DARECost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
+| `IntegerInputs` |  | ✓ |
+| `HoldSteps` |  | ✓ |
+| `DisturbancePreview` |  | ✓ |
+| `SlackWeight` |  | ✓ |
 | `QPIterations` |  | ✓ |
+| `SetpointWeights` | ✓ |  |
+| `AntiWindup` | ✓ |  |
 | `InitialEstimate` | ✓ | ✓ |
+| `InnovationGate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
+| `Require` | ✓ | ✓ |
 
 - ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles, and `ObserverGain` per call.
+- `IntegralLimits`, `SetpointWeights`, and `AntiWindup` each need `IntegralAction`.
+- `DisturbanceLimits` needs a model of an unmeasured disturbance.
+- A model of an unmeasured disturbance, `OutputDelay`, and `InitialEstimate` each need `KalmanNoise`, a pole-placed filter's error poles, or `ObserverGain`.
+- `DisturbancePreview` needs `MeasuredDisturbance`.
+- `InnovationGate` needs `KalmanNoise`.
 <!-- /option-matrix -->
 
-Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
-
-- On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
-### Closed inner loops
+### Closed inner loops and cascades
 
-<!-- option-matrix: close_loop -->
-| Option | `close_loop` |
-| --- | --- |
-| `InputDelay` | ✓ |
-| `OutputDelay` | ✓ |
-| `DrivenReferences` | ✓ |
-| `InnerOutputs` | ✓ |
-| `OuterOutputs` | ✓ |
-| `InnerTicks` | ✓ |
+<!-- option-matrix: close_loop cascade -->
+| Option | `close_loop` | `cascade` |
+| --- | --- | --- |
+| `InputDelay` | ✓ |  |
+| `OutputDelay` | ✓ |  |
+| `DrivenReferences` | ✓ | ✓ |
+| `InnerOutputs` | ✓ |  |
+| `OuterOutputs` | ✓ |  |
+| `InnerTicks` | ✓ | ✓ |
+| `Separation` |  | ✓ |
 <!-- /option-matrix -->
 
 - `close_loop(plant, inner, opts...)` takes no `Ts`: the period is the inner law's, and the model's that times the `InnerTicks`, a count.
 - The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)`, or `mpc<NP, NC>(model, cost, opts...)`.
+- `cascade(outer, inner, opts...)` takes no `Ts` either, and its `DrivenReferences` and `InnerTicks` only with the inner law's own design: with the model `close_loop` returns, `cascade(outer, model)`, the inner law, the references driven, and the ticks come from it, and either of the two does not compile. A `Separation` takes the model, as it measures both loops, and with the inner law's own design does not compile.
 - `TrackedOutputs` names the output a single-loop inner law (a PID, a PR, a lead-lag, an ADRC, a Smith predictor) reads on a plant with several. A law on the measured state takes none.
+
+### Loop margins
+
+<!-- option-matrix: loop_margins -->
+| Option | `loop_margins` |
+| --- | --- |
+| `InputDelay` | ✓ |
+| `OutputDelay` | ✓ |
+| `MeasurementFilter` | ✓ |
+<!-- /option-matrix -->
+
+- `loop_margins(plant, res, opts...)` takes no `Ts`: the period is the law's. Give it the delays the law's design took; a law on the measured state that misses an `InputDelay` does not compile.
+- `Require` is an option of the designs above (`pid` on a plant, a transfer function, an `FOPDT`, or an `Ultimate` by `AMIGO`, `lead`, `lag`, and `lead_lag` on a plant, `smith_predictor`, `state_feedback`, `adrc` on a plant, `mpc`), which return their result with its `margins` (`WithMargins`); `pid` on gains given or by `LoopShape` at an `Ultimate`, a lead-lag design from its spec, `pr`, and `adrc` without a plant refuse it at compile time.
+- `loop_margins(FOPDT{…}, res, opts...)` measures a SISO law on a step test's model, its dead time and the delays among `opts` exact, the whole periods no states.
 
 ### Model inverses
 
@@ -190,19 +230,34 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `InitialCovariance` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InitialCovariance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InnovationGate` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
+| `OrientationEstimate` or `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
 | `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
 | `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
+| `ThreePhase`, `SinglePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+
+- On `observer`, `kalman`, and `mhe`, `DisturbanceLimits` needs a model of an unmeasured disturbance.
+- On `mhe`, `InitialCovariance` needs `RecursiveArrival`.
+- `InnovationGate` needs `RecursiveArrival`.
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
+
+A filter built from its model takes options too, in its constructor, after the model and its noise (a `FixedGainObserver`'s gain, and an `ErrorStateKalmanFilter`'s noise alone). A start left out is 0 and the identity:
+
+<!-- option-matrix: kalman_filter extended_kalman_filter unscented_kalman_filter error_state_kalman_filter fixed_gain_observer -->
+| Option | `KalmanFilter` | `ExtendedKalmanFilter` | `UnscentedKalmanFilter` | `ErrorStateKalmanFilter` | `FixedGainObserver` |
+| --- | --- | --- | --- | --- | --- |
+| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ |
+| `InitialCovariance` | ✓ | ✓ | ✓ | ✓ |  |
+| `SigmaPoints` |  |  | ✓ |  |  |
+<!-- /option-matrix -->
 
 ### Nonlinear models
 
@@ -248,33 +303,35 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::repetitive`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `repetitive<MaxPeriod>(spec, kTs, opts...)` | `RepetitiveController` | [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp) |
 | [`design::smc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smc(gains, kTs, opts...)` | `SMCController` | [controllers/smc.hpp](../inc/damp/controllers/smc.hpp) |
 | [`design::stsmc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `stsmc(spec, kTs, opts...)`, `stsmc(gains, kTs, opts...)` | `STSMCController` | [controllers/stsmc.hpp](../inc/damp/controllers/stsmc.hpp) |
-| [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc(plant, kTs, ADRCGains{…}, opts...)`, `adrc<NX>(gains, kTs, opts...)` | `ADRCController` | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
+| [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc(plant, kTs, ADRCSpec{…}, opts...)`, `adrc<NX>(spec, kTs, opts...)` | `ADRC` (`StateFeedback`) | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
 | [`design::esc`, `esc_mppt`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `esc(spec, kTs, opts...)` | `ExtremumSeekingController` | [controllers/esc.hpp](../inc/damp/controllers/esc.hpp) |
 | [`design::smith_predictor`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smith_predictor(model, kTs, InputDelay<N>{θ}, primary, opts...)` | `SmithPredictor` | [controllers/smith_predictor.hpp](../inc/damp/controllers/smith_predictor.hpp) |
+| [`design::cascade`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `cascade(outer, inner, opts...)` | `Cascade` | [controllers/cascade.hpp](../inc/damp/controllers/cascade.hpp) |
 | [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::close_loop`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `close_loop(plant, inner, opts...)` | none: a `ClosedLoopModel`, the plant of an outer design | [design/close_loop.hpp](../inc/damp/design/close_loop.hpp) |
+| [`design::loop_margins`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `loop_margins(plant, res, opts...)` | none: a `LoopMarginsResult`, the margins at each plant input | [design/margins.hpp](../inc/damp/design/margins.hpp) |
 | [`design::state_feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedforward(plant, kTs, opts...)` | `StateFeedforward` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::output_inverse`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `output_inverse<NP>(plant, kTs, opts...)` | `OutputInverse` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |
 | [`design::kalman`](../REFERENCE.md#observers--estimators) | `kalman(plant, kTs, noise, opts...)` | `FixedGainObserver`, `KalmanFilter` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) |
 | [`design::mhe`](../REFERENCE.md#observers--estimators) | `mhe<NH>(plant, kTs, noise, opts...)` | `MHE` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) |
-| [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOGains{…})`, `eso<NX>(gains, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
-| [`design::rls`](../REFERENCE.md#observers--estimators) | `rls<NP>(gains, kTs, opts...)` | `RLS` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) |
-| [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(spec, kTs, opts...)` | `FirstOrderPlantEstimator` | [estimation/parameter_estimation.hpp](../inc/damp/estimation/parameter_estimation.hpp) |
+| [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOSpec{…})`, `eso<NX>(spec, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
+| [`design::rls`](../REFERENCE.md#observers--estimators) | `rls<NP>(gains, kTs, opts...)` | `RLS` | [identification/rls.hpp](../inc/damp/identification/rls.hpp) |
+| [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(spec, kTs, opts...)` | `FirstOrderPlantEstimator` | [identification/parameter_estimation.hpp](../inc/damp/identification/parameter_estimation.hpp) |
 | [`design::dob`](../REFERENCE.md#observers--estimators) | `dob<NQ>(plant, kTs, spec, opts...)` | `DOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
 | [`design::innovation_dob`](../REFERENCE.md#observers--estimators) | `innovation_dob(spec, kTs, opts...)` | `InnovationDOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
 | [`design::pll`](../REFERENCE.md#filters--signal-conditioning) | `pll(spec, kTs, opts...)` | `SinglePhasePLL`, `ThreePhasePLL`, `DSOGIPLL` | [filters/pll.hpp](../inc/damp/filters/pll.hpp) |
 | [`design::sogi_fll`](../REFERENCE.md#filters--signal-conditioning) | `sogi_fll(spec, kTs, opts...)` | `SOGIFLL` | [filters/sogi.hpp](../inc/damp/filters/sogi.hpp) |
 | [`design::exact_differentiator`](../REFERENCE.md#filters--signal-conditioning) | `exact_differentiator(spec, kTs)` | `ExactDifferentiator` | [filters/differentiator.hpp](../inc/damp/filters/differentiator.hpp) |
 | [`design::encoder_tracker`](../REFERENCE.md#embedded-helpers-controls-adjacent-utilities) | `encoder_tracker(spec, kTs, opts...)` | `EncoderTracker` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) |
-| [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) |
-| [`design::frequency_response_estimator`](../REFERENCE.md#observers--estimators) | `frequency_response_estimator(stepped_sine_spec, kTs)`, `frequency_response_estimator(multi_sine_spec, kTs)` | `FrequencyResponseEstimator` | [estimation/frequency_response.hpp](../inc/damp/estimation/frequency_response.hpp) |
+| [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [identification/relay_autotune.hpp](../inc/damp/identification/relay_autotune.hpp) |
+| [`design::frequency_response_estimator`](../REFERENCE.md#observers--estimators) | `frequency_response_estimator(stepped_sine_spec, kTs)`, `frequency_response_estimator(multi_sine_spec, kTs)` | `FrequencyResponseEstimator` | [identification/frequency_response.hpp](../inc/damp/identification/frequency_response.hpp) |
 | [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
-| [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
+| [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `INSNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
 | [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec, opts...)`, `mahony(gains, opts...)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 
-- The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter(model, kTs, noise)` and `UnscentedKalmanFilter(model, kTs, noise)` ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
+- The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter{model, kTs, {.Q = Qc}, opts...}` and `UnscentedKalmanFilter{model, kTs, {.Q = Qc}, opts...}`, with [their options](#estimators) ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
 - [matlab.hpp](../inc/damp/matlab.hpp) lists the `matlab::` aliases, host only, and the design each one calls.

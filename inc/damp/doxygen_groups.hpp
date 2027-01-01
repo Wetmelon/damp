@@ -50,15 +50,23 @@
 
 /**
  * @defgroup discrete_estimators Discrete estimators
- * @brief Discrete-time observers: FixedGainObserver, Kalman, the extended-state observer (ESO).
+ * @brief Estimates a discrete plant's state from its readings: FixedGainObserver, Kalman, and the
+ *        extended-state observer (ESO).
+ */
+
+/**
+ * @defgroup identification Identification on target
+ * @brief Test signals, a plant's frequency response and parameters measured on the machine, and relay tests.
+ *
+ * Headers under `damp/identification/`. Recursive least squares is here and not among the estimators: it
+ * estimates a plant's parameters, not its state.
  */
 
 /**
  * @defgroup trajectory Trajectory generators
  * @brief Motion profiles and path generators for multi-axis motion.
  *
- * This tree has the shared value type (`TrajectoryState`, trajectory_types.hpp). The generators
- * themselves (trapezoidal and S-curve profiles, polynomials, splines, electronic
- * cam, TOPP, input shapers, online OTG) are in the motion pack, not yet public.
+ * It has the value type that a profile is written in, `TrajectoryState` (trajectory_types.hpp): a planner of
+ * your own fills one per axis and sample.
  * Pair with toolbox actuator bridges for drive-native units.
  */
