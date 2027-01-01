@@ -15,8 +15,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/stability.hpp"
@@ -100,9 +100,10 @@ template<size_t NX, typename T>
 }
 
 /**
- * @brief The current-form gain of the placed predictor gain @p out.L: A M = L, or, on a
- *        numerically singular A, M placed on (A, C A) or else A⁺ L, with L = A M; e = eig((I − M C) A)
- *        either way (see place_filter_gain).
+ * @brief The current-form gain of the placed predictor gain @p out.L: A M = L, or, where that solve
+ *        loses the poles, as on a numerically singular A, M placed on (A, C A) or else A⁺ L, with
+ *        L = A M; e = eig((I − M C) A), certified against the request (matched_poles) in every case
+ *        (see place_filter_gain).
  */
 template<size_t NX, size_t NY, typename T>
 [[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> with_innovation_gain(
@@ -112,22 +113,27 @@ template<size_t NX, size_t NY, typename T>
     const PlacedPoles<NX, T>&   placed
 ) {
     //! eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ), so Mᵀ is a state-feedback gain for (Aᵀ, (C A)ᵀ).
-    const Matrix<NX, NX, T>           At = A.transpose();
-    const Matrix<NX, NY, T>           CAt = Matrix<NY, NX, T>(C * A).transpose();
-    damp::optional<Matrix<NX, NY, T>> M{};
+    const Matrix<NX, NX, T> At = A.transpose();
+    const Matrix<NX, NY, T> CAt = Matrix<NY, NX, T>(C * A).transpose();
+    //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
+    const auto units = reach_units(At, Matrix<NX, NY, T>(C.transpose()), pole_rate(At, placed.poles));
+    const auto pair = in_units(At, CAt, units);
+    const auto certified = [&](const Matrix<NY, NX, T>& gain) { return matched_poles(pair.A, pair.B, gain_in_units(gain, units), placed.poles, TimeDomain::discrete); };
+    bool       solved = false;
     if (solvable_for_innovation_gain(A)) {
-        M = mat::solve(A, out.L); // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
-    }
-    if (M) {
-        out.M = *M;
-        if (const auto e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(M->transpose()))) {
-            out.e = *e; // the runtime's error poles; zero when the eigenvalues do not converge
+        if (const auto M = mat::solve(A, out.L)) { // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
+            if (const auto e = certified(M->transpose())) {
+                out.M = *M;
+                out.e = *e;
+                solved = true;
+            }
         }
-    } else {
-        //! A numerically singular: place M directly, never dividing by A. A's (near) null space
-        //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
-        //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
-        const auto        direct = place_gain(At, CAt, placed, reach_units(At, Matrix<NX, NY, T>(C.transpose())));
+    }
+    if (!solved) {
+        //! A numerically singular, or near enough that the solve lost the poles: place M directly,
+        //! never dividing by A. A's (near) null space is (nearly) unobservable through C A: those
+        //! modes stay at (near) z = 0.
+        const auto        direct = place_gain(At, CAt, placed, TimeDomain::discrete, units);
         Matrix<NY, NX, T> Mt = direct.K;
         DesignStatus      status = direct.status;
         out.e = direct.e;
@@ -142,7 +148,7 @@ template<size_t NX, size_t NY, typename T>
                 const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
                 const Matrix<NY, NX, T> from_L = M_L.transpose();
                 if (solves) {
-                    if (const auto e = matched_poles(At, CAt, from_L, placed.poles)) {
+                    if (const auto e = certified(from_L)) {
                         Mt = from_L;
                         out.e = *e;
                         status = DesignStatus::ok;
@@ -207,7 +213,7 @@ template<size_t NX, size_t NY, typename T>
         return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::non_finite_model);
     }
     PlacedFilterGain<NX, NY, T> out{};
-    const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed);
+    const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed, TimeDomain::discrete);
     if (!dual.success) {
         return refused<PlacedFilterGain<NX, NY, T>>(dual.status);
     }
@@ -228,46 +234,49 @@ inline constexpr size_t filter_states = NX + delay_states<Delay, NU, NY> + ND;
  * @brief The filter's model a design on @p sys with @p spec and @p delay estimates on, as
  *        kalman_design builds it: the plant, its delay states, then the disturbance's, with the noise
  *        inputs G the Kalman design gives it (none of the noise is read here). On readings that
- *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (on_late_readings).
+ *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (model_channels).
  *        @p model is the model of @p sys with @p delay when the caller has sampled it already
  *        (sampled_model(sys, Ts, D, delay)), else null, and @p channels a disturbance model's
- *        channels on it when the caller has worked them out (disturbance_channels), else null.
+ *        channels on it when the caller has worked them out (model_channels), else null.
  */
-template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
+template<Domain D, size_t ND, StateSpaceModel Sys, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto placed_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const Sys&                          sys,
+    typename Sys::scalar                Ts,
+    const Spec&                         spec,
+    const Delay&                        delay,
+    const sampled_model_t<Sys, Delay>*  model = nullptr,
+    const channels_t<Spec, Delay, Sys>* channels = nullptr
 ) {
-    constexpr size_t                      NXK = NX + delay_states<Delay, NU, NY> + ND;
-    constexpr size_t                      NWK = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>;
-    SampledModel<NXK, NU, NY, T, NWK, NV> out{};
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     if constexpr (ND == 0) {
         static_cast<void>(spec);
         static_cast<void>(channels); // no disturbance model: no channels
-        const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
+        constexpr size_t                                                              NXE = NX + delay_states<Delay, NU, NY>;
+        constexpr size_t                                                              NWK = placed_noise_inputs<D, 0, NX, NU, NY, NW, Delay>;
+        AugmentedFilterModel<NX, NXE, NU, NY, 0, T, NW, Sys::measurement_noises, NWK> out{};
+        const auto                                                                    m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
         out.status = m.status;
         if (m.status != DesignStatus::ok) {
             return out;
         }
-        out.law = StateSpace<NXK, NU, NY, T, NWK, NV>{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = (D == Domain::plant) ? sys.Ts : Ts};
+        out.law = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = m.law.Ts};
         if constexpr (D == Domain::plant) {
-            out.law.G = m.law.G;
+            out.law.G = sys.G;
         } else {
-            out.law.G = Matrix<NXK, NWK, T>{};
+            out.law.G = Matrix<NXE, NWK, T>{};
             for (size_t i = 0; i < NWK; ++i) {
                 out.law.G(i, i) = T{1}; // the plant's, then a late reading's: kalman_sampled's
             }
         }
+        return out;
     } else {
-        const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // the model kalman_design adds its noise to
-        out.status = am.status;
-        out.law = am.law;
+        return augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // the model kalman_design adds its noise to
     }
-    return out;
 }
 
 /** @brief The index in the model of state @p c of the core [x; late readings; d]: the core skips the @p NVS input delay states after the plant's @p NX. */
@@ -282,7 +291,7 @@ template<size_t NX, size_t NVS>
  *        among them, nilpotent of order @p N, and A_vc their rows on the core, zero but on d's columns
  */
 template<size_t NX, size_t NVS, size_t NC, size_t N, size_t NK, typename T>
-[[nodiscard]] constexpr Matrix<NVS, NC, T> input_shift_gain(const Matrix<NK, NK, T>& A) {
+constexpr Matrix<NVS, NC, T> input_shift_gain(const Matrix<NK, NK, T>& A) {
     Matrix<NVS, NC, T> Gv{};
     if constexpr (NVS > 0) {
         Matrix<NVS, NVS, T> S{};
@@ -309,7 +318,7 @@ template<size_t NX, size_t NVS, size_t NC, size_t N, size_t NK, typename T>
  *        in through v = v' + G_v·c: X_c = X_cc + X_cv·G_v, the core's A or C (placed_filter_design)
  */
 template<size_t NR, size_t NX, size_t NVS, size_t NC, size_t NXR, size_t NK, typename T, typename Row>
-[[nodiscard]] constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NVS, NC, T>& Gv, Row row) {
+constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NVS, NC, T>& Gv, Row row) {
     Matrix<NR, NC, T> out{};
     for (size_t r = 0; r < NR; ++r) {
         for (size_t c = 0; c < NC; ++c) {
@@ -352,18 +361,23 @@ template<size_t NR, size_t NX, size_t NVS, size_t NC, size_t NXR, size_t NK, typ
  *         then place_filter_gain's (not_placeable for an unobservable mode, singular for a
  *         rank-deficient C)
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NP, typename Spec, typename Delay = NoDelay>
+template<Domain D, StateSpaceModel Sys, size_t NP, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto placed_filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const PlacedPoles<NP, T>&                                                placed,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const Sys&                                   sys,
+    typename Sys::scalar                         Ts,
+    const PlacedPoles<NP, typename Sys::scalar>& placed,
+    const Spec&                                  spec,
+    const Delay&                                 delay = Delay{},
+    const sampled_model_t<Sys, Delay>*           model = nullptr,
+    const channels_t<Spec, Delay, Sys>*          channels = nullptr
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    static_cast<void>(check_disturbance_count<ND, NY>());
     constexpr size_t NVS = input_delay_states<Delay> * NU;  // the input's delay states, after the plant's
     constexpr size_t NWS = output_delay_states<Delay> * NY; // a late reading's, after those
     constexpr size_t NXK = NX + NVS + NWS + ND;
@@ -371,7 +385,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     static_assert(NP == NX + ND, "The poles listed are the plant's and the disturbance's.");
     const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay, model, channels);
     using Filter = ObserverResult<
-        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = NV, .nd = ND}, T, kind::ObserverPoles>;
+        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = Sys::measurement_noises, .nd = ND}, T, kind::ObserverPoles>;
     if (!finite_poles(placed.poles)) {
         return refused<Filter>(DesignStatus::invalid_parameter);
     }
@@ -421,22 +435,27 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *         not_stabilizable for an error pole on or outside the unit circle, not_converged when
  *         the eigenvalues do not converge
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXG, typename Spec, typename Delay = NoDelay>
+template<Domain D, StateSpaceModel Sys, size_t NXG, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto given_filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Matrix<NXG, NY, T>&                                                M,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const Sys&                                             sys,
+    typename Sys::scalar                                   Ts,
+    const Matrix<NXG, Sys::outputs, typename Sys::scalar>& M,
+    const Spec&                                            spec,
+    const Delay&                                           delay = Delay{},
+    const sampled_model_t<Sys, Delay>*                     model = nullptr,
+    const channels_t<Spec, Delay, Sys>*                    channels = nullptr
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
-    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    static_cast<void>(check_disturbance_count<ND, NY>());
     constexpr size_t NXK = filter_states<NX, NU, NY, ND, Delay>;
     static_assert(NXG == NXK, "The given gain is sized to the filter's model.");
     using Filter = ObserverResult<
-        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = NV, .nd = ND}, T, kind::ObserverGain>;
+        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = Sys::measurement_noises, .nd = ND}, T, kind::ObserverGain>;
     const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay, model, channels);
     if (m.status != DesignStatus::ok) {
         return refused<Filter>(m.status);

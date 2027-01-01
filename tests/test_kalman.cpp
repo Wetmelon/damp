@@ -5,24 +5,29 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <random>
 #include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "jordan_blocks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -75,6 +80,18 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     CHECK(x[0] < 1.5);
 }
 
+TEST_CASE("A KalmanFilter copied with its type deduced is the filter it copies, its scalar and its store") {
+    static constexpr auto res = design::kalman(StateSpace{.A = Matrix{{0.9}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}, .Ts = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-2});
+    const auto            same = [](const auto& kf) {
+        KalmanFilter copy = kf; // it was a float filter whatever kf was
+        KalmanFilter braced{kf};
+        static_assert(is_same_v<decltype(copy), remove_cvref_t<decltype(kf)>> && is_same_v<decltype(braced), decltype(copy)>);
+        CHECK(copy.state() == kf.state());
+    };
+    same(KalmanFilter{res});
+    same(KalmanFilter{res.as<float>()});
+}
+
 TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and reset") {
     StateSpace<1, 1, 1, double, 1, 1> sys{};
     sys.A(0, 0) = 0.9;
@@ -88,7 +105,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     REQUIRE(result.success);
 
     FixedGainObserver sskf{result};
-    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
+    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::anchor | detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
     CHECK(sskf.valid());
     CHECK(sskf.gains()(0, 0) == doctest::Approx(result.M(0, 0)));
 
@@ -96,7 +113,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     CHECK(x[0] != 0.0);
 
     CHECK_FALSE(sskf.set_gains(Matrix{{0.0}})); // a Kalman design's S, which its NIS reads, follows its gain: set_gains(res)
-    sskf.reset(ColVec{0.0});
+    CHECK(sskf.reset(ColVec{0.0}));
     CHECK(sskf.state()[0] == 0.0);
     FixedGainObserver open_loop{result.sys, Matrix{{0.0}}}; // a gain of your own, on the same model: no correction
     open_loop.predict(ColVec{0.0});
@@ -466,11 +483,11 @@ TEST_CASE("Kalman set_state clamps the estimate to a physical bound") {
     REQUIRE(kf.state()[0] < 0.0);
 
     if (kf.state()[0] < 0.0) {
-        kf.set_state(ColVec{0.0}); // clamp to physical floor
+        CHECK(kf.set_state(ColVec{0.0})); // clamp to physical floor
     }
     CHECK(kf.state()[0] == doctest::Approx(0.0));
 
-    kf.reset(ColVec{0.7}, Matrix{{2.0}});
+    CHECK(kf.reset(ColVec{0.7}, Matrix{{2.0}}));
     CHECK(kf.state()[0] == doctest::Approx(0.7));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(2.0));
 }
@@ -507,7 +524,7 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     CHECK(P(1, 1) > 0.0);
 
     // Zero R and zero prior on the measured channel → S singular → update rejects.
-    KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, {}, Matrix<2, 2, double>::zeros()};
+    KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, design::InitialCovariance{.P0 = Matrix<2, 2, double>::zeros()}};
     kf_sing.predict(ColVec{0.0});
     CHECK(kf_sing.last_status() == UpdateStatus::ok); // no update yet
     kf_sing.update(ColVec{1.0});
@@ -549,7 +566,7 @@ TEST_CASE_TEMPLATE("KalmanFilter::innovation(): the model's own reading's, kept 
     kf.update(ColVec<1, T>{runtime_nan<T>()});
     CHECK(kf.last_status() == UpdateStatus::refused);
     CHECK(kf.innovation()[0] == kept);
-    kf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity());
+    CHECK(kf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()));
     CHECK(kf.innovation()[0] == T{0});
 }
 
@@ -657,8 +674,8 @@ TEST_CASE("KalmanResult carries MATLAB's two gains: the innovation gain M and th
     CHECK((res.L - (sys.A * res.M)).norm() <= 2.0 * damp::eps<double>() * sys.A.norm() * res.M.norm());
 
     //! The predictor's error A − L C and the current form's (I − M C) A share their poles.
-    const auto   pred = mat::compute_eigenvalues<2, double>(sys.A - (res.L * sys.C)).values;
-    const auto   curr = mat::compute_eigenvalues<2, double>((Matrix<2, 2>::identity() - (res.M * sys.C)) * sys.A).values;
+    const auto   pred = mat::eigenvalues<2, double>(sys.A - (res.L * sys.C)).values;
+    const auto   curr = mat::eigenvalues<2, double>((Matrix<2, 2>::identity() - (res.M * sys.C)) * sys.A).values;
     const double p0 = damp::min(pred[0].real(), pred[1].real());
     const double c0 = damp::min(curr[0].real(), curr[1].real());
     CHECK(p0 == doctest::Approx(c0).epsilon(1e-12));
@@ -785,9 +802,9 @@ constexpr StateSpace<2, 1, 1, double, 1, 1> make_continuous_oscillator() {
 }
 } // namespace
 
-TEST_CASE("discretize_process_noise: Van Loan against SciPy, the double integrator, and Ts → 0") {
+TEST_CASE("the noise a continuous plant's design adds per step: Van Loan against SciPy, the double integrator, and Ts → 0") {
     constexpr auto sys = make_continuous_oscillator();
-    constexpr auto Qd = design::discretize_process_noise(sys.A, sys.G, Matrix{{0.3}}, 0.1).value();
+    constexpr auto Qd = design::detail::noise_per_step(sys.A, sys.G, Matrix{{0.3}}, 0.1).value();
     static_assert(Qd(0, 1) == Qd(1, 0)); // symmetrized
 
     //! scipy.linalg.expm on [−A GQGᵀ; 0 Aᵀ]·Ts
@@ -800,33 +817,138 @@ TEST_CASE("discretize_process_noise: Van Loan against SciPy, the double integrat
     const Matrix G_di{{0.0}, {1.0}};
     const double Ts = 0.05;
     const double q = 4.0;
-    const auto   Qd_di = design::discretize_process_noise(A_di, G_di, Matrix<1, 1>{{q}}, Ts).value();
+    const auto   Qd_di = design::detail::noise_per_step(A_di, G_di, Matrix<1, 1>{{q}}, Ts).value();
     CHECK(Qd_di(0, 0) == doctest::Approx(q * Ts * Ts * Ts / 3.0).epsilon(1e-12));
     CHECK(Qd_di(0, 1) == doctest::Approx(q * Ts * Ts / 2.0).epsilon(1e-12));
     CHECK(Qd_di(1, 1) == doctest::Approx(q * Ts).epsilon(1e-12));
 
     //! Short period: Qd → G Qc Gᵀ Ts, the error first order in Ts.
     const double Ts_small = 1e-5;
-    const auto   Qd_small = design::discretize_process_noise(sys.A, sys.G, Matrix{{0.3}}, Ts_small).value();
+    const auto   Qd_small = design::detail::noise_per_step(sys.A, sys.G, Matrix{{0.3}}, Ts_small).value();
     CHECK(Qd_small(1, 1) == doctest::Approx(0.3 * Ts_small).epsilon(1e-4));
     CHECK(damp::abs(Qd_small(0, 0)) < 1e-4 * 0.3 * Ts_small);
 
     //! Float: the same construction at single precision.
-    constexpr auto Qd_f = design::discretize_process_noise(sys.A.as<float>(), sys.G.as<float>(), Matrix{{0.3f}}, 0.1f).value();
+    constexpr auto Qd_f = design::detail::noise_per_step(sys.A.as<float>(), sys.G.as<float>(), Matrix{{0.3f}}, 0.1f).value();
     CHECK(Qd_f(1, 1) == doctest::Approx(2.8361612946555551e-02).epsilon(1e-5));
 }
 
-TEST_CASE_TEMPLATE("discretize_process_noise keeps a fast stable mode", T, float, double) {
+TEST_CASE_TEMPLATE("the noise per step keeps a fast stable mode", T, float, double) {
     //! A = [[−1, 1], [0, −40]], G = Qc = I, Ts = 1. One exponential of the Van Loan block holds
     //! e^{40} and its product cancels: Qd₀₁ came out −0.0057 in double and −1048576 in float.
     //! Reference: SciPy quad_vec of ∫₀^Ts e^{At} e^{Aᵀt} dt.
     const Matrix<2, 2, T> A{{T{-1}, T{1}}, {T{0}, T{-40}}};
-    const auto            Qd = design::discretize_process_noise(A, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::identity(), T{1});
+    const auto            Qd = design::detail::noise_per_step(A, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::identity(), T{1});
     REQUIRE(Qd.has_value());
     const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-10;
     CHECK(static_cast<double>((*Qd)(0, 0)) == doctest::Approx(0.432592747514223).epsilon(tol));
     CHECK(static_cast<double>((*Qd)(0, 1)) == doctest::Approx(0.000304878048780494).epsilon(tol));
     CHECK(static_cast<double>((*Qd)(1, 1)) == doctest::Approx(0.0125).epsilon(tol));
+}
+
+namespace {
+/** @brief Whether @p got is @p want rounded to float: each entry within 2 ulps of the two states' standard deviations. */
+template<size_t N>
+bool is_rounded(const Matrix<N, N, float>& got, const Matrix<N, N>& want) {
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const double size = std::sqrt(want(i, i) * want(j, j));
+            if (!damp::isfinite(got(i, j)) || !(std::abs(static_cast<double>(got(i, j)) - want(i, j)) <= 2.0 * static_cast<double>(damp::eps<float>()) * size)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Random plants whose fastest mode is 50 to 50,000 times 1/Ts and the others slow, their states mixed, with
+ *        one noise that drives all of them: the noise per step in float is a covariance, and the one in double
+ *        rounded, without a delay and with a late reading
+ */
+template<size_t N>
+void check_fast_plants(int count) {
+    std::mt19937 gen(778);
+    const auto   uniform = [&gen] { return static_cast<double>(gen() % 100000U) / 100000.0; };
+    int          covariances = 0;
+    int          rounded = 0;
+    int          late = 0;
+    for (int k = 0; k < count; ++k) {
+        const double Ts = 0.01;
+        Matrix<N, N> modes{};
+        Matrix<N, 1> G{};
+        const Matrix V = test::diagonally_heavy<N>(gen);
+        const auto   Vi = mat::solve(V, Matrix<N, N>::identity());
+        REQUIRE(Vi.has_value());
+        for (size_t i = 0; i < N; ++i) {
+            modes(i, i) = -((i == 0) ? std::pow(10.0, 1.7 + (3.0 * uniform())) : std::pow(10.0, -2.0 + (2.0 * uniform()))) / Ts;
+            G(i, 0) = (2.0 * uniform()) - 1.0;
+        }
+        const auto A = damp::as<float>(Matrix<N, N>(V * modes * *Vi));
+        const auto Gf = damp::as<float>(G);
+        const auto Q = Matrix<1, 1, float>{{1.0F}};
+
+        const auto Qd = design::detail::noise_per_step(A, Gf, Q, static_cast<float>(Ts));
+        const auto want = design::detail::noise_per_step(damp::as<double>(A), damp::as<double>(Gf), Matrix{{1.0}}, static_cast<double>(static_cast<float>(Ts)));
+        REQUIRE(Qd.has_value());
+        REQUIRE(want.has_value());
+        covariances += damp::detail::factorable_covariance(*Qd) ? 1 : 0;
+        rounded += is_rounded(*Qd, *want) ? 1 : 0;
+
+        Matrix<1, N, float> C{};
+        C(0, N - 1) = 1.0F;
+        const StateSpace<N, 1, 1, float, 1, 1> plant{.A = A, .B = Gf, .C = C, .G = Gf, .H = Matrix<1, 1, float>{{1.0F}}};
+        const auto                             res = design::kalman(plant, static_cast<float>(Ts), design::KalmanNoise<1, 1, float>{.Q = Q, .R = Q}, design::OutputDelay<1, float>{0.004F});
+        late += damp::detail::factorable_covariance(res.Q) ? 1 : 0; // the noise per step, which the result holds
+    }
+    CHECK(covariances == count);
+    CHECK(rounded == count);
+    CHECK(late == count);
+}
+} // namespace
+
+TEST_CASE("the noise per step of a plant fast against its period is a covariance in float (#778)") {
+    check_fast_plants<2>(200);
+    check_fast_plants<3>(200);
+    check_fast_plants<4>(200);
+}
+
+TEST_CASE("a Kalman design in float on a motor whose current settles within the period (#778)") {
+    //! The speed and the current, R/L = 20,000 and 28,000 1/s, under one disturbance that moves both, on a slow
+    //! loop. The design refused each: its noise per step was no covariance.
+    const auto check = [](const Matrix<2, 2>& A, const Matrix<2, 1>& G, double Ts) {
+        const StateSpace plant{.A = A, .B = Matrix{{0.0}, {1000.0}}, .C = Matrix{{1.0, 0.0}}, .G = G, .H = Matrix{{1.0}}};
+        const auto       want = design::kalman(plant, Ts, design::KalmanNoise{.Q = 1.0, .R = 0.01});
+        const auto       res = design::kalman(plant.as<float>(), static_cast<float>(Ts), design::KalmanNoise{.Q = 1.0F, .R = 0.01F});
+        REQUIRE(want.success);
+        REQUIRE(res.status == design::DesignStatus::ok);
+        CHECK(KalmanFilter{res}.valid());
+        CHECK(res.M(0, 0) == doctest::Approx(want.M(0, 0)).epsilon(1e-4));
+        CHECK(res.M(1, 0) == doctest::Approx(want.M(1, 0)).epsilon(1e-4));
+    };
+    check(Matrix{{-0.1, 100.0}, {-70.0, -20000.0}}, Matrix{{2.0}, {-400.0}}, 0.2);
+    check(Matrix{{-2.0, 280.0}, {-100.0, -28000.0}}, Matrix{{-7.0}, {700.0}}, 0.7);
+}
+
+TEST_CASE("a Kalman design in float on two late readings of states in units far apart (#778)") {
+    //! Two lags that one noise drives, the second in a unit 100 times smaller. The first sensor reads their
+    //! difference, which the noise moves only as the lags part, or not at all, and the terms of its variance
+    //! cancelled to no digit: the design refused the plant.
+    const auto check = [](const Matrix<2, 2>& A, const Matrix<2, 2>& C, const ColVec<2, float>& late) {
+        const StateSpace plant{.A = A, .B = Matrix{{1.0}, {0.0}}, .C = C, .G = Matrix{{2.0}, {200.0}}, .H = Matrix<2, 2>::identity()};
+        const auto       want = design::kalman(plant, 0.01, design::KalmanNoise{.Q = Matrix{{1.0}}, .R = Matrix{{0.01, 0.0}, {0.0, 0.01}}}, design::OutputDelay{damp::as<double>(late)});
+        const auto       res = design::kalman(plant.as<float>(), 0.01F, design::KalmanNoise{.Q = Matrix{{1.0F}}, .R = Matrix{{0.01F, 0.0F}, {0.0F, 0.01F}}}, design::OutputDelay{late});
+        REQUIRE(want.success);
+        REQUIRE(res.status == design::DesignStatus::ok);
+        CHECK(KalmanFilter{res}.valid());
+        for (size_t i = 0; i < 4; ++i) { // the noise per step, over its standard deviations
+            for (size_t j = 0; j < 4; ++j) {
+                CHECK(damp::abs(static_cast<double>(res.Q(i, j)) - want.Q(i, j)) <= 1e-4 * damp::sqrt(want.Q(i, i) * want.Q(j, j)));
+            }
+        }
+    };
+    check(Matrix{{-2.0, 0.0}, {100.0, -2.0}}, Matrix{{0.1, -0.001}, {1.0, 0.001}}, ColVec{0.004F, 0.004F});
+    check(Matrix{{-1.0, 0.0}, {0.0, -1.0}}, Matrix{{1.0, -0.01}, {1.0, 0.01}}, ColVec{0.002F, 0.007F});
 }
 
 TEST_CASE_TEMPLATE("reading_variance: a reading's variance from its noise density and its filter's noise bandwidth", T, float, double) {
@@ -903,7 +1025,7 @@ TEST_CASE("kalman(sys, Ts, noise) is the discrete design on the ZOH plant, the V
 
         const auto       zoh = discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C}, Ts, DiscretizationMethod::ZOH);
         const StateSpace sys_d{.A = zoh->A, .B = zoh->B, .C = sys.C, .D = sys.D, .G = Matrix<2, 2>::identity(), .H = sys.H, .Ts = Ts};
-        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.Q = design::discretize_process_noise(sys.A, sys.G, Qc, Ts).value(), .R = sigma2});
+        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.Q = design::detail::noise_per_step(sys.A, sys.G, Qc, Ts).value(), .R = sigma2});
         REQUIRE(by_hand.success);
         for (size_t i = 0; i < 2; ++i) {
             CHECK(res.M(i, 0) == doctest::Approx(by_hand.M(i, 0)).epsilon(1e-12));
@@ -1070,4 +1192,246 @@ TEST_CASE("a KalmanFilter closing a delayed LQR on an unstable plant holds its e
     const ColVec<2> f = filtered_regulator_run<float>();
     CHECK(f(0) == doctest::Approx(d(0)).epsilon(1e-4));
     CHECK(f(1) == doctest::Approx(f(0)).epsilon(1e-4));
+}
+
+namespace {
+
+/// |P − Q| over the entries' standard deviations: a covariance's error, whatever its states' units
+template<size_t N, typename T>
+double covariance_gap(const Matrix<N, N, T>& P, const Matrix<N, N, double>& reference) {
+    double gap = 0.0;
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const double size = std::sqrt(reference(i, i) * reference(j, j));
+            gap = damp::max(gap, std::abs(static_cast<double>(P(i, j)) - reference(i, j)) / size);
+        }
+    }
+    return gap;
+}
+
+/// |M − M′| in standard deviations of the state per one of the innovation: a gain's error, whatever the units
+template<typename Result, typename Reference>
+double gain_gap(const Result& res, const Reference& reference) {
+    const auto S = reference.sys.C * reference.P * reference.sys.C.t() + reference.sys.H * reference.R * reference.sys.H.t();
+    double     gap = 0.0;
+    for (size_t i = 0; i < res.M.rows(); ++i) {
+        for (size_t j = 0; j < res.M.cols(); ++j) {
+            gap = damp::max(gap, std::abs(static_cast<double>(res.M(i, j)) - reference.M(i, j)) * std::sqrt(S(j, j) / reference.P(i, i)));
+        }
+    }
+    return gap;
+}
+
+/// A drive and its load on a shaft at 10 kHz: motor 0.01 kg·m², load 1e-4 kg·m², 1000 N·m/rad, the motor's angle read.
+/// The model's numbers, not a discretize call: whether the DARE's P comes out indefinite hangs on their last bits.
+constexpr StateSpace kDrive{
+    .A = Matrix{
+        {0.999504268F, 9.99829281e-05F, 0.000495805114F, 1.65785288e-08F},
+        {-9.83250809F, 0.999494314F, 9.83250809F, 0.00049563928F},
+        {0.0495640896F, 1.65785241e-06F, 0.950435936F, 9.82925703e-05F},
+        {982.760071F, 0.0495639257F, -982.759949F, 0.949452937F},
+    },
+    .B = Matrix{{4.99956968e-07F}, {0.00999829266F}, {4.1518291e-09F}, {0.000165785284F}},
+    .C = Matrix{{1.0F, 0.0F, 0.0F, 0.0F}},
+    .Ts = 1e-4F,
+};
+
+/// Its noise per step: a torque of 0.01 N·m held over each period, one source on four states
+constexpr design::KalmanNoise kDriveNoise{.Q = kDrive.B * kDrive.B.t() * 1e-4F, .R = Matrix{{1e-6F}}};
+
+/// Numbers in [0, 1) for random plants, the same with every compiler
+struct Draws {
+    uint32_t state{1};
+
+    double operator()() {
+        state = (state * 1664525U) + 1013904223U;
+        return static_cast<double>(state >> 8U) / 16777216.0;
+    }
+};
+
+/// Five random modes, from 1e-4 inside the unit circle to dead in a step, in mixed states, and one noise on all of them
+template<typename T>
+struct RandomFilter {
+    StateSpace<5, 1, 1, T>       plant{};
+    design::KalmanNoise<5, 1, T> noise{.Q = Matrix<5, 5, T>{}, .R = Matrix<1, 1, T>{}};
+    Matrix<5, 1, T>              G{}; ///< The noise's one source, of variance 1: noise.Q is G Gᵀ
+};
+
+template<typename T>
+RandomFilter<T> random_filter(Draws& draw) {
+    Matrix<5, 5>    V = Matrix<5, 5>::identity() * 2.0;
+    Matrix<5, 5>    modes{};
+    ColVec<5>       g{};
+    RandomFilter<T> out{};
+    for (size_t i = 0; i < 5; ++i) {
+        for (size_t j = 0; j < 5; ++j) {
+            V(i, j) += (3.0 * draw()) - 1.5;
+        }
+        modes(i, i) = std::exp(-std::pow(10.0, (4.7 * draw()) - 4.0));
+        g(i) = (2.0 * draw()) - 1.0;
+        out.plant.C(0, i) = static_cast<T>((2.0 * draw()) - 1.0);
+    }
+    const auto inverse = mat::solve(V, Matrix<5, 5>::identity());
+    if (inverse) {
+        out.plant.A = damp::as<T>(Matrix<5, 5>(V * modes * *inverse));
+    }
+    out.plant.Ts = T{1};
+    out.G = damp::as<T>(Matrix<5, 1>(V * g));
+    out.noise.Q = out.G * out.G.t();
+    out.noise.R(0, 0) = static_cast<T>(std::pow(10.0, (10.0 * draw()) - 8.0));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("design::kalman in float: a P that rounding would leave indefinite is a covariance, and its filter runs and settles on it") {
+    // The Riccati solver's P has a variance, or a combination of states, below its rounding. It came out negative here,
+    // with the design a success and KalmanFilter{res} not valid(). Constant-evaluated, so no flag moves it.
+    static constexpr auto kRes = design::kalman(kDrive, kDriveNoise);
+    static_assert(kRes.success);
+    static_assert(detail::factorable_covariance(kRes.P));
+    static constexpr auto kDare = design::detail::solve_dare(
+        Matrix<4, 4, float>(kDrive.A.t()), Matrix<4, 1, float>(kDrive.C.t()), Matrix<4, 4, float>(kDriveNoise.Q), Matrix<1, 1, float>(kDriveNoise.R), Matrix<4, 1, float>{}, DAREMethod::Auto
+    );
+    static_assert(kDare.status == design::DesignStatus::ok);
+    static_assert(!detail::factorable_covariance(kDare.X)); // the case this test is for
+
+    static constinit Law<kRes, float>::Recursive in_flash{};
+    KalmanFilter                                 filter{kRes};
+    REQUIRE(filter.valid());
+    CHECK(in_flash.valid());
+
+    // The same design in double, on the noise's one source
+    const StateSpace<4, 1, 1, double, 1, 1> plant{
+        .A = damp::as<double>(kDrive.A),
+        .B = damp::as<double>(kDrive.B),
+        .C = damp::as<double>(kDrive.C),
+        .G = damp::as<double>(kDrive.B),
+        .H = Matrix{{1.0}},
+        .Ts = static_cast<double>(kDrive.Ts),
+    };
+    const auto exact = design::kalman(plant, design::KalmanNoise{.Q = 1e-4, .R = 1e-6});
+    REQUIRE(exact.success);
+    CHECK(covariance_gap(kRes.P, exact.P) < 5e-3);
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(static_cast<double>(kRes.M(i, 0)) == doctest::Approx(exact.M(i, 0)).epsilon(5e-3));
+    }
+
+    for (int k = 0; k < 1000; ++k) {
+        filter.predict(ColVec{0.0F});
+        filter.update(ColVec{0.0F});
+        REQUIRE(filter.last_status() == UpdateStatus::ok);
+    }
+    filter.predict(ColVec{0.0F});
+    CHECK(covariance_gap(filter.covariance(), damp::as<double>(kRes.P)) < 5e-3);
+}
+
+TEST_CASE("design::kalman in float: P and the gain keep their digits, whether or not the Riccati solver's P is a covariance (#797)") {
+    // The drive's load speed is known far better than its other states. One ulp in the model decides whether the
+    // solver's P comes out indefinite, and where it did not, that variance was 14 % off at the median.
+    Draws      draw{};
+    const auto nudged = [&](float x) {
+        const double u = draw();
+        return std::nextafter(x, (u < 1.0 / 3.0) ? -1e30F : ((u < 2.0 / 3.0) ? x : 1e30F));
+    };
+    for (int n = 0; n < 60; ++n) {
+        StateSpace<4, 1, 1, float, 1, 1> drive{.C = kDrive.C, .H = Matrix{{1.0F}}, .Ts = kDrive.Ts};
+        for (size_t i = 0; i < 4; ++i) {
+            for (size_t j = 0; j < 4; ++j) {
+                drive.A(i, j) = nudged(kDrive.A(i, j));
+            }
+            drive.G(i, 0) = nudged(kDrive.B(i, 0));
+        }
+        const auto res = design::kalman(drive, design::KalmanNoise{.Q = 1e-4F, .R = 1e-6F});
+        const auto exact = design::kalman(damp::as<double>(drive), design::KalmanNoise{.Q = 1e-4, .R = 1e-6});
+        REQUIRE(res.success);
+        REQUIRE(exact.success);
+        CHECK(covariance_gap(res.P, exact.P) < 1e-3);
+        CHECK(gain_gap(res, exact) < 1e-3);
+    }
+}
+
+TEST_CASE("design::kalman in float: an unstable mode that a late reading barely sees keeps its gain (#797)") {
+    // A - L C is far from normal here. Its powers, squared in the plant's own coordinates, lose their digits, and the
+    // gain then ran off from the solver's, which is close.
+    static constexpr StateSpace<2, 1, 1, float, 1, 1> plant{
+        .A = {{-2.68F, 2.21F}, {0.722F, 0.668F}},
+        .B = {{0.0F}, {1.0F}},
+        .C = {{0.552F, -0.322F}},
+        .G = {{0.105F}, {11.8F}}
+    };
+    constexpr float       kTs = 0.028F;
+    static constexpr auto kLate = design::kalman(plant, kTs, design::KalmanNoise{.Q = 4.04F, .R = 3.25F}, design::OutputDelay<1, float>{0.4F * kTs});
+    static_assert(kLate.success);
+    const auto exact = design::kalman(
+        damp::as<double>(plant), static_cast<double>(kTs), design::KalmanNoise{.Q = static_cast<double>(4.04F), .R = 3.25}, design::OutputDelay<1>{static_cast<double>(0.4F * kTs)}
+    );
+    const auto here = design::kalman(plant, kTs, design::KalmanNoise{.Q = 4.04F, .R = 3.25F}, design::OutputDelay<1, float>{0.4F * kTs});
+    REQUIRE(exact.success);
+    REQUIRE(here.success);
+    CHECK(gain_gap(kLate, exact) < 1e-3);
+    CHECK(gain_gap(here, exact) < 1e-3);
+    CHECK(covariance_gap(kLate.P, exact.P) < 1e-2);
+    CHECK(covariance_gap(here.P, exact.P) < 1e-2);
+}
+
+TEST_CASE("design::kalman in float: P and the gain are the double design's on random plants (#797)") {
+    // A gain that rests on a variance the solver lost was off by up to 15 standard deviations, with the design a success.
+    Draws draw{};
+    int   designs = 0;
+    int   off = 0;
+    for (int n = 0; n < 1000; ++n) {
+        const auto                             drawn = random_filter<float>(draw);
+        const StateSpace<5, 1, 1, float, 1, 1> plant{.A = drawn.plant.A, .C = drawn.plant.C, .G = drawn.G, .H = Matrix{{1.0F}}, .Ts = 1.0F};
+        const float                            R = drawn.noise.R(0, 0);
+
+        const auto res = design::kalman(plant, design::KalmanNoise{.Q = 1.0F, .R = R});
+        const auto exact = design::kalman(damp::as<double>(plant), design::KalmanNoise{.Q = 1.0, .R = static_cast<double>(R)});
+        if (!res.success || !exact.success) {
+            continue;
+        }
+        ++designs;
+        off += (damp::max(covariance_gap(res.P, exact.P), gain_gap(res, exact)) > 1e-2) ? 1 : 0;
+    }
+    CHECK(designs > 500);
+    CHECK(off * 100 < designs); // 1 or 2 of 612, by the compiler's flags, and 24 before
+}
+
+TEST_CASE_TEMPLATE("a design::kalman that succeeds gives a KalmanFilter that runs, converted to float too, on random plants", T, float, double) {
+    Draws draw{};
+    int   designs = 0;
+    int   refused = 0;
+    for (int n = 0; n < 400; ++n) {
+        const auto [plant, noise, G] = random_filter<T>(draw);
+        const auto res = design::kalman(plant, noise);
+        if (!res.success) {
+            continue;
+        }
+        ++designs;
+        refused += KalmanFilter{res}.valid() ? 0 : 1;
+        refused += KalmanFilter{res.template as<float>()}.valid() ? 0 : 1;
+    }
+    CHECK(designs > 100);
+    CHECK(refused == 0);
+}
+
+TEST_CASE_TEMPLATE("design::kalman refuses a Q its filter cannot factor: bad_weights, not a success whose KalmanFilter is not valid()", T, float, double) {
+    // Two states of small variance whose covariance is three times theirs: no covariance, but indefinite by little
+    // enough beside the first state's variance that the DARE takes it for one.
+    const T                      e = eps<T>();
+    const StateSpace<3, 1, 1, T> plant{
+        .A = Matrix<3, 3, T>::identity() * static_cast<T>(0.9),
+        .B = Matrix<3, 1, T>{{T{1}}, {T{0}}, {T{0}}},
+        .C = Matrix<1, 3, T>{{T{1}, T{1}, T{1}}},
+        .Ts = static_cast<T>(0.01),
+    };
+    Matrix<3, 3, T> Q = Matrix<3, 3, T>::diagonal({T{1}, T{85} * e, T{85} * e});
+    Q(1, 2) = Q(2, 1) = T{255} * e;
+    CHECK(design::kalman(plant, design::KalmanNoise{.Q = Q, .R = Matrix<1, 1, T>{{T{1}}}}).status == design::DesignStatus::bad_weights);
+
+    // Covariances that small are fine
+    Q(1, 2) = Q(2, 1) = T{42} * e;
+    const auto res = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = Matrix<1, 1, T>{{T{1}}}});
+    REQUIRE(res.success);
+    CHECK(KalmanFilter{res}.valid());
 }

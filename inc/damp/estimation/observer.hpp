@@ -7,9 +7,9 @@
 
 /**
  * @file observer.hpp
- * @brief The filter design call, design::observer(plant, [Ts,] spec, opts…): the FixedGainObserver
- *        on the model the options build, its gain the steady-state Kalman gain of a KalmanNoise,
- *        placed at ObserverPoles, or given as an ObserverGain
+ * @brief Designs a filter, design::observer(plant, [Ts,] spec, opts…): the FixedGainObserver on the
+ *        model the options build, its gain the steady-state Kalman gain of a KalmanNoise, placed at
+ *        ObserverPoles, or given as an ObserverGain.
  *
  * One call, the gain spec positional, the options those of every filter design (a disturbance
  * model, a measured disturbance, the delays, a box on the disturbance's estimate). design::kalman(plant,
@@ -19,16 +19,19 @@
  * @code
  * using namespace damp;
  * constexpr double     kTs = 0.01;
- * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // a cart: position and speed, position read
- * constexpr auto       kPlantD = *discretize(kPlant, kTs);                                                              // the same cart, sampled
+ * // a cart: position and speed, position read
+ * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr auto       kPlantD = *discretize(kPlant, kTs); // the same cart, sampled
  * // the steady-state Kalman gain of a noise: Q a density on the states, R each reading's variance
- * static constexpr auto kKf = design::observer(kPlant, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-4});
+ * constexpr auto kKf = design::observer(kPlant, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-4});
  * // a gain placed at the error poles, s-plane in rad/s, one per plant state and per disturbance state
- * static constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * constexpr auto kRes = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ *
  * // a gain given, checked on the model: its error dynamics Schur stable
- * static constexpr auto kGiven = design::observer(kPlantD, design::ObserverGain{.M = Matrix{{0.5}, {5.0}}});
+ * constexpr auto kGiven = design::observer(kPlantD, design::ObserverGain{.M = Matrix{{0.5}, {5.0}}});
  * // discrete plant: z-plane poles
- * static constexpr auto kResD = design::observer(kPlantD, design::ObserverPoles{0.6, 0.65});
+ * constexpr auto kResD = design::observer(kPlantD, design::ObserverPoles{0.6, 0.65});
  * static constinit Law<kRes, float> obs; // the FixedGainObserver on the design's nonzeros
  *
  * // Each tick, with the position read and the force applied over the period before it
@@ -40,6 +43,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
@@ -124,8 +128,9 @@ struct ObserverJordanPoles {
     JordanBlock<T> blocks[NB]{}; ///< The Jordan blocks; their sizes add up to the number of error poles placed
 
     /**
-     * @brief What the freedom of several readings is spent on: Separated (the default, as ObserverPoles
-     *        places), or a search for the lowest ConditionNumber or DepartureFromNormality.
+     * @brief Says what the freedom of several readings is spent on: Separated (the default, as
+     *        ObserverPoles places), or a search for the lowest ConditionNumber or
+     *        DepartureFromNormality.
      */
     JordanObjective objective{JordanObjective::Separated};
 
@@ -177,8 +182,12 @@ ObserverJordanPoles(const JordanBlock<T> (&)[NB], Rest...) -> ObserverJordanPole
  * @code
  * constexpr double kTs = 1e-4;          // control tick
  * constexpr double kTsRead = 4.0 * kTs; // reading every 4 ticks
- * constexpr auto at_reading = design::observer(axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
- * constexpr auto encoder = design::observer(axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+ * constexpr auto at_reading = design::observer(
+ *     axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
+ *
+ * constexpr auto encoder = design::observer(
+ *     axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+ *
  * static constinit Law<encoder, float> enc;
  * // each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
  * @endcode
@@ -195,8 +204,8 @@ struct ObserverGain {
     static_assert(damp::is_floating_point_v<T>, "An ObserverGain's M is a Matrix of floating-point entries, or one floating-point number.");
 
     /**
-     * @brief The innovation gain of the current form (MATLAB®'s Mx), one row per state of the filter's
-     *        model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u).
+     * @brief Gives the innovation gain of the current form (MATLAB®'s Mx), one row per state of the
+     *        filter's model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u).
      */
     Matrix<NX, NY, T> M{};
 };
@@ -250,27 +259,28 @@ inline constexpr bool placed_list = OptionOf<Spec, kind::ObserverPoles> && requi
  *        KalmanNoise is checked by its own size (noise_of), and the walk it reads by
  *        check_disturbance.
  */
-template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
+template<typename Spec, StateSpaceModel Sys, typename... Opts>
 inline constexpr bool filter_spec_sized = [] {
-    constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    constexpr size_t ND = disturbance_states_in<Sys, Opts...>;
     if constexpr (placed_list<Spec>) {
-        return damp::remove_cvref_t<Spec>::listed == NX + ND;
+        return damp::remove_cvref_t<Spec>::listed == Sys::states + ND;
     } else if constexpr (OptionOf<Spec, kind::ObserverGain>) {
-        return damp::remove_cvref_t<Spec>::states == filter_states<NX, NU, NY, ND, delays_t<Opts...>> && damp::remove_cvref_t<Spec>::readings == NY;
+        return damp::remove_cvref_t<Spec>::states == filter_states<Sys::states, Sys::inputs, Sys::outputs, ND, delays_t<Opts...>>
+            && damp::remove_cvref_t<Spec>::readings == Sys::outputs;
     } else {
         return true;
     }
 }();
 
 /** @brief The compile error of a filter spec that does not fit its model (filter_spec_sized): the count of its poles, or the size of its gain. */
-template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
+template<typename Spec, StateSpaceModel Sys, typename... Opts>
 consteval bool check_filter_spec_size() {
-    constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    constexpr size_t ND = disturbance_states_in<Sys, Opts...>;
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (placed_list<S>) {
-        return observer_pole_count<NX + ND, S::listed>();
+        return observer_pole_count<Sys::states + ND, S::listed>();
     } else if constexpr (OptionOf<S, kind::ObserverGain>) {
-        return observer_gain_size<filter_states<NX, NU, NY, ND, delays_t<Opts...>>, NY, S::states, S::readings>();
+        return observer_gain_size<filter_states<Sys::states, Sys::inputs, Sys::outputs, ND, delays_t<Opts...>>, Sys::outputs, S::states, S::readings>();
     } else {
         return true;
     }
@@ -281,15 +291,16 @@ consteval bool check_filter_spec_size() {
  *        KalmanNoise sized to the plant (noise_of), ObserverPoles' poles, or an ObserverGain's gain
  *        in the plant's scalar (observer_spec_of).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+template<StateSpaceModel Sys, typename... Opts>
 [[nodiscard]] constexpr auto filter_spec_of(const Opts&... opts) {
-    constexpr size_t kPoles = NX + disturbance_states_in<NX, NU, NY, NW, Opts...>;
+    using T = Sys::scalar;
+    constexpr size_t kPoles = Sys::states + disturbance_states_in<Sys, Opts...>;
     if constexpr (option_count<kind::ObserverPoles, Opts...> > 0) {
         return observer_spec_of<T, kPoles>(the<kind::ObserverPoles>(opts...));
     } else if constexpr (option_count<kind::ObserverGain, Opts...> > 0) {
         return observer_spec_of<T, kPoles>(the<kind::ObserverGain>(opts...));
     } else {
-        return noise_of<NX, NY, T, NW, NV>(opts...);
+        return noise_of<Sys>(opts...);
     }
 }
 
@@ -302,17 +313,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        when the caller has sampled it already (sampled_model(sys, Ts, D, delay), as a law's design
  *        has for its own), else null: the filter's design samples it. @p channels are the
  *        disturbance model's channels on it when the caller has worked them out
- *        (disturbance_channels, as design::mpc has for its QP), else null.
+ *        (model_channels, as a law's design has for its target), else null.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
+template<Domain D, StateSpaceModel Sys, typename Filter, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Filter&                                                            filter,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const Sys&                          sys,
+    typename Sys::scalar                Ts,
+    const Filter&                       filter,
+    const Spec&                         spec,
+    const Delay&                        delay,
+    const sampled_model_t<Sys, Delay>*  model = nullptr,
+    const channels_t<Spec, Delay, Sys>* channels = nullptr
 ) {
     if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
         return kalman_design<D>(sys, Ts, filter, spec, delay, model, channels);
@@ -336,9 +347,13 @@ using spec_kind_t = damp::conditional_t<
  *        design's model (filter_design), then a measured disturbance's known inputs after u
  *        (measured_filter).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename... Opts>
-[[nodiscard]] constexpr auto observer_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Filter& filter, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>();
+template<Domain D, StateSpaceModel Sys, typename Filter, typename... Opts>
+[[nodiscard]] constexpr auto observer_with(const Sys& sys, typename Sys::scalar Ts, const Filter& filter, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<Sys, Walk::unread, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     if constexpr (!kModelFits) {
@@ -363,8 +378,12 @@ using observer_spec = spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::Obs
  *        build, its scalar converted to the plant's, then designed. Anything else where the spec
  *        goes, bare braces included, does not compile (observer_spec).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr auto observer_named(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+template<Domain D, StateSpaceModel Sys, typename Spec, typename... Opts>
+[[nodiscard]] constexpr auto observer_named(const Sys& sys, typename Sys::scalar Ts, const Spec& spec, const Opts&... opts) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
     if constexpr (!observer_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -372,7 +391,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         (static_cast<void>(opts), ...);
         return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else if constexpr (OptionOf<Spec, kind::KalmanNoise>) {
-        if constexpr (check_noise_size<NX, NY, T, NW, NV, Spec>()) {
+        if constexpr (check_noise_size<Sys, Spec>()) {
             return kalman_with<D>(sys, Ts, damp::as<T>(spec), opts...);
         } else {
             static_cast<void>(sys);
@@ -380,15 +399,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             (static_cast<void>(opts), ...);
             return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
         }
-    } else if constexpr (!filter_spec_sized<Spec, NX, NU, NY, NW, Opts...>) {
-        static_cast<void>(check_filter_spec_size<Spec, NX, NU, NY, NW, Opts...>());
+    } else if constexpr (!filter_spec_sized<Spec, Sys, Opts...>) {
+        static_cast<void>(check_filter_spec_size<Spec, Sys, Opts...>());
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
         return ObserverResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = 0, .nv = 0}, T, typename Spec::option_kind>{}; // the message says why: nothing further
     } else {
-        return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<NX, NU, NY, NW, Opts...>>(spec), opts...);
+        return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<Sys, Opts...>>(spec), opts...);
     }
 }
 
@@ -465,7 +484,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
  * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among
  *   them, or a complex pole comes without its conjugate. With ObserverJordanPoles, also more blocks at a
- *   pole than readings, or a structure the plant does not admit.
+ *   pole than readings, or a structure the plant does not admit. Also when the gain misses the poles by
+ *   more than 5 % for rounding, as it can where the plant's modes are many decades apart or the readings
+ *   barely show one: leave the fast modes out of the model, or design in double.
  * - `singular`: poles on a plant whose C is rank-deficient.
  * - `not_stabilizable`: the error dynamics (I − M·C)·A of a given gain are not Schur stable on the whole
  *   model.
@@ -517,19 +538,23 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr double     kTs = 0.01;
  * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {-4.0, -0.4}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
  * // The error poles in rad/s: one per state, then one for the load that an InputDisturbance adds to u
- * constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * constexpr auto kRes = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ *
  * static constinit FixedGainObserver obs{kRes.as<float>()}; // a failed design does not compile
  *
  * // Each tick: correct with the reading, cancel the load the estimate holds, then predict with the command
  * float tick(float position, float u_nominal) {
  *     obs.update(ColVec{position});
- *     const float u = u_nominal - obs.disturbance_estimate()[0];
+ *     const float u = u_nominal - obs.disturbance_estimate();
  *     obs.predict(ColVec{u});
  *     return u;
  * }
  *
  * // The same form takes the delays: the force 22 ms late, or the reading 4 ms late
- * constexpr auto kDriven = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ * constexpr auto kDriven = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ *
  * constexpr auto kLate = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::OutputDelay{0.004});
  * @endcode
  *
@@ -540,8 +565,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @return The design, an @ref ObserverResult of the spec's kind, on the discretized plant, its delay states, and d.
  *
  * @par Options
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the d of a
- *   disturbance model other than an InputDisturbance is a state of the plant held over the period.
+ * - `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: d is a state of the plant held over the
+ *   period.
  * - `InputDelay`: the filter is on `discretize(plant, Ts, design::InputDelay<N>{θ})`: the plant, then the
  *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M is zero on their
  *   rows, as predict shifts the applied input in and the readings do not correct it, and their error poles

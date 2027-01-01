@@ -29,6 +29,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/config.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -290,8 +291,8 @@ TEST_SUITE("Disturbance models") {
         static_assert(outputs_listed<design::OutputDisturbance<2>> == 2);
         static_assert(disturbance_states<design::PlantDisturbance<>, 2, 3, 4> == 4);
         static_assert(disturbance_states<design::CustomDisturbance<5, 3, 1>, 2, 3, 4> == 1);
-        static_assert(design::detail::disturbance_states_in<5, 2, 3, 4, design::KalmanNoise<4, 3>, design::OutputDisturbance<>> == 3);
-        static_assert(design::detail::disturbance_states_in<5, 2, 3, 4, design::KalmanNoise<4, 3>> == 0);
+        static_assert(design::detail::disturbance_states_in<StateSpace<5, 2, 3, double, 4, 3>, design::KalmanNoise<4, 3>, design::OutputDisturbance<>> == 3);
+        static_assert(design::detail::disturbance_states_in<StateSpace<5, 2, 3, double, 4, 3>, design::KalmanNoise<4, 3>> == 0);
     }
 
     TEST_CASE("the controlled outputs: the listed ones, checked, or all") {
@@ -313,9 +314,9 @@ TEST_SUITE("Disturbance models") {
         static_assert(walk_fits<design::InputDisturbance<>, 2, double> && walk_fits<design::InputDisturbance<0, 2>, 2, double>);
         static_assert(!walk_fits<design::InputDisturbance<0, 1>, 2, double> && !walk_fits<design::InputDisturbance<0, 2, float>, 2, double>);
         //! A walk given where nothing reads it is checked for its size only; one where a Kalman filter reads it is required.
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::unread, design::InputDisturbance<>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read, design::InputDisturbance<0, 1>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read>()); // no disturbance model
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::unread, design::InputDisturbance<>>());
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::read, design::InputDisturbance<0, 1>>());
+        static_assert(design::detail::check_disturbance<StateSpace<2, 1, 1>, design::detail::Walk::read>()); // no disturbance model
     }
 }
 
@@ -325,7 +326,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      plain = design::kalman(kPlantD, n);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
         REQUIRE(plain.success);
-        CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = kQ, .R = kR}, n).observer.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = kQ, .R = kR}, n).estimator.M, 64.0)); // two instantiations of one design: to rounding
 
         //! a whole sample on the discrete plant: x⁺ = A x + B v(k−1)
         check_delay_states_known<2>(discretize(kPlantD, kTs, design::InputDelay{kTs}).value(), kPlantD, n);
@@ -344,8 +345,8 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
-        CHECK(gap(filt.sys.A, old.observer.sys.A) == 0.0);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
+        CHECK(gap(filt.sys.A, old.estimator.sys.A) == 0.0);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
     }
@@ -365,7 +366,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<ObserverShape{.nx = 4, .nu = 1, .ny = 1, .nw = 3, .nd = 1}, double>>); // [x; v(k−1); d]
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
         CHECK(std::abs(filt.M(2, 0)) < 1e-12 * filt.M.norm());                   // a command already sent: no gain on the delay state
@@ -381,7 +382,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto tg_c = design::detail::steady_state_target(part, design::InputDisturbance{});
         REQUIRE(filt_c.success);
         REQUIRE(tg_c.success);
-        CHECK(gap(filt_c.M, old_c.observer.M) < 1e-12);
+        CHECK(gap(filt_c.M, old_c.estimator.M) < 1e-12);
         CHECK(gap(tg_c.target_d, old_c.target.target_d) < 1e-12);
         CHECK(gap(tg_c.target_y_ref, old_c.target.target_y_ref) < 1e-12);
         CHECK(gap(tg_c.target_y_ref, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);
@@ -456,7 +457,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      tg = design::detail::steady_state_target(sys, dm);
         REQUIRE(filt.success);
         REQUIRE(tg.success);
-        CHECK(gap(filt.M, old.observer.M) < 1e-12);
+        CHECK(gap(filt.M, old.estimator.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
 
@@ -520,8 +521,8 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const detail::SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
 
         FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double> dev{res};
-        FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double>          absf{res};                                                                                                                                            // the design on [x; d] as an absolute observer
-        static_assert(std::is_same_v<decltype(FixedGainObserver{res}), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener>>>); // with its box and its NIS
+        FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double>          absf{res};                                                                                                                                                                            // the design on [x; d] as an absolute observer
+        static_assert(std::is_same_v<decltype(FixedGainObserver{res}), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener | detail::ObserverParts::anchor>>>); // with its box, its NIS, and its anchor
         ColVec x{0.05, 0.0};
         ColVec u{0.1};
         for (int k = 0; k < 40; ++k) {
@@ -535,10 +536,8 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
                 dev.update(y);
                 absf.update(y, u);
             }
-            ColVec<1> d_abs{};
-            d_abs(0) = absf.state()(2);
             CHECK((dev.state_estimate() - lead<2>(absf.state())).norm() < 1e-9);
-            CHECK((dev.disturbance_estimate() - d_abs).norm() < 1e-9);
+            CHECK(std::abs(dev.disturbance_estimate() - absf.state()(2)) < 1e-9);
             CHECK((dev.gains() - absf.gains()).norm() == 0.0);
             if (k == 15) {
                 const auto xhat = dev.state_estimate();
@@ -546,7 +545,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
                 const auto p = target.equilibrium(ColVec{0.2}, dhat);
                 dev.anchor(p.x, p.u);
                 CHECK((dev.state_estimate() - xhat).norm() < 1e-12);
-                CHECK((dev.disturbance_estimate() - dhat).norm() < 1e-12);
+                CHECK(std::abs(dev.disturbance_estimate() - dhat) < 1e-12);
                 CHECK((dev.anchor_state() - p.x).norm() == 0.0); // the anchor moved; the estimate did not
             }
             x = kPlantD.A * x + kPlantD.B * u;
@@ -590,11 +589,11 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             x = kPlantD.A * x + kPlantD.B * ColVec<1>{sent + force};
             sent = u_old;
         }
-        MESSAGE("|Δu| / max |u| = ", worst / scale, ", |d̂ − load| = ", std::abs(est.disturbance_estimate()[0] - kForce));
+        MESSAGE("|Δu| / max |u| = ", worst / scale, ", |d̂ − load| = ", std::abs(est.disturbance_estimate() - kForce));
         CHECK(worst <= 1e-12 * scale);
         CHECK(std::abs(x[0] - 0.3) < 1e-3); // offset-free under the load
-        CHECK((est.disturbance_estimate() - law.disturbance_estimate()).norm() < 1e-9);
-        CHECK(std::abs(est.disturbance_estimate()[0] - kForce) < 1e-3); // B_d = B: d̂ is the force
+        CHECK(std::abs(est.disturbance_estimate() - law.disturbance_estimate()) < 1e-9);
+        CHECK(std::abs(est.disturbance_estimate() - kForce) < 1e-3); // B_d = B: d̂ is the force
     }
 
     TEST_CASE("the target from r alone, and with a disturbance about a reference point") {
@@ -672,11 +671,11 @@ struct TextbookLaw {
 };
 
 /// The textbook law of an offset-free design result: its filter, target and gain.
-template<LqShape S, ObserverShape SK>
-    requires(S == LqShape{.nx = S.nx, .nu = SK.nu, .ny = SK.ny, .nz = S.nz, .nd = SK.nd} && SK == ObserverShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny, .nw = SK.nw, .nv = SK.nv, .nd = SK.nd})
+template<LQShape S, ObserverShape SK>
+    requires(S == LQShape{.nx = S.nx, .nu = SK.nu, .ny = SK.ny, .nz = S.nz, .nd = SK.nd} && SK == ObserverShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny, .nw = SK.nw, .nv = SK.nv, .nd = SK.nd})
 auto textbook_law(const design::StateFeedbackResult<S, double, design::KalmanResult<SK, double>>& art) {
     static_assert(SK.nx == S.nx + SK.nd, "The filter's model is the law's, then the disturbance.");
-    return TextbookLaw<SK.nx, SK.nu, SK.ny, SK.nw, SK.nv, SK.nd, S.nz>{art.observer, art.target, art.K};
+    return TextbookLaw<SK.nx, SK.nu, SK.ny, SK.nw, SK.nv, SK.nd, S.nz>{art.estimator, art.target, art.K};
 }
 
 /// The worst gap over a run, relative to the largest value seen.
