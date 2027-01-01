@@ -31,7 +31,12 @@ constexpr double kC = 0.02;     // [N·m·s/rad] shaft damping
 constexpr double kB = 1e-3;     // [N·m·s/rad] load friction
 
 constexpr StateSpace drive{
-    .A = {{-kR / kL, -kKt / kL, 0.0, 0.0}, {kKt / kJm, -kC / kJm, -kShaft / kJm, kC / kJm}, {0.0, 1.0, 0.0, -1.0}, {0.0, kC / kJl, kShaft / kJl, -(kC + kB) / kJl}},
+    .A = {
+        {-kR / kL, -kKt / kL, 0.0, 0.0},
+        {kKt / kJm, -kC / kJm, -kShaft / kJm, kC / kJm},
+        {0.0, 1.0, 0.0, -1.0},
+        {0.0, kC / kJl, kShaft / kJl, -(kC + kB) / kJl},
+    },
     .B = {{1.0 / kL}, {0.0}, {0.0}, {0.0}},
     .C = {{0.0, 0.0, 0.0, 1.0}},
 };
@@ -54,7 +59,10 @@ constexpr auto no_current = design::eliminate_states<0>(drive);
 
 // A law on those three states, which a motor encoder and a load encoder give, designed without the
 // current's pole
-static constexpr auto             kRes = design::state_feedback(*no_current, kTs, design::BrysonWeights{.x_max = {50.0, 0.01, 50.0}, .u_max = {24.0}});
+constexpr auto kRes = design::state_feedback(
+    *no_current, kTs, design::BrysonWeights{.x_max = {50.0, 0.01, 50.0}, .u_max = {24.0}}
+);
+
 static constinit Law<kRes, float> law;
 
 // Each 1 ms: the speeds and the twist in, the voltage out
@@ -85,8 +93,8 @@ TEST_CASE("Topic example: model checks and reduction") {
     CHECK((*analysis::dcgain(*no_current))(0, 0) == doctest::Approx(dc));
 
     // Eliminating the current leaves the slow pole and the shaft's resonance where they were
-    constexpr auto kept = mat::compute_eigenvalues(no_current->A);
-    constexpr auto all = mat::compute_eigenvalues(drive.A);
+    constexpr auto kept = mat::eigenvalues(no_current->A);
+    constexpr auto all = mat::eigenvalues(drive.A);
     static_assert(kept.success && all.success);
     double slow_kept = 0.0;
     double slow_all = -1e9;
@@ -114,7 +122,7 @@ TEST_CASE("Topic example: model checks and reduction") {
             closed(i, j + 1) -= sampled->B(i, 0) * kRes.K(0, j);
         }
     }
-    const auto loop = mat::compute_eigenvalues(closed);
+    const auto loop = mat::eigenvalues(closed);
     REQUIRE(loop.success);
     for (const auto& p : loop.values) {
         CHECK(damp::abs(p) < 1.0);
