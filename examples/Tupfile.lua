@@ -45,6 +45,7 @@ local product_dirs = {
     'control/trajectory_feedforward',
     'control/scheduled_speed',
     'control/scheduled_mpc',
+    'control/current_loop',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
