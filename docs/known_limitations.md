@@ -113,6 +113,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
 
 ## Implementation notes
 
+- **An ill-conditioned `mat::solve`:** `mat::solve`, `mat::lu`, and `mat::lu_solve` refuse a matrix whose pivot is lost in the rounding of the terms that formed it, 64·N·ε of them, and return an empty optional. Random matrices start to be refused at a condition number of about 1e5 in `float` (1 % at 1e5, and about 60 % at 1e6) and 1e14 in `double` (5 to 10 %). Scale the units of the unknowns first, or use `mat::pseudo_inverse`.
 - **Compile-time budget:** a `constexpr` design counts against the compiler's limit on constant evaluation.
   - `-fconstexpr-ops-limit` defaults to 2²⁵ (33,554,432) operations on g++ 14, and `-fconstexpr-steps` to 2²⁰ (1,048,576) steps on clang.
   - For the same design, clang counts about 8 times fewer steps than g++ counts operations.
