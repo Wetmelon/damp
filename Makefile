@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
-        refs docs site site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-test site-check site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ endef
 # Full build = tests, examples (built and run) and the embedded/freestanding
 # contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/) or
 # release-checks/, which only their own targets build.
-all: format build doxygen-style-check option-table-check detail-namespace-check template-bool-check
+all: format build doxygen-style-check option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check site-test
 	$(run_checks)
 
 # Run what tup built in tests/ and checks/.
@@ -161,6 +161,7 @@ release-check:
 	@$(MAKE) --no-print-directory STRICT=1 all
 	@$(MAKE) --no-print-directory STRICT=1 target-smoke clang-tests codegen-release-check lto-check
 	@$(PYTHON) tools/trig_report.py
+	@$(MAKE) --no-print-directory site-check
 	@$(MAKE) --no-print-directory STRICT=1 flag-matrix
 
 # The runners built with clang as well as the build's g++ (clang-tests/Tupfile.lua): clang
@@ -172,6 +173,7 @@ CLANG_RUNNERS = clang-tests/build/test_runner.exe clang-tests/build/test_damp_ba
 clang-tests:
 	@$(TUP) clang-tests
 	@$(call run_each,$(CLANG_RUNNERS))
+	$(call report_skips,"the refusal cases on clang:clang-tests/build/refusals/*.ok")
 
 # The filters' suites with -flto (release-checks/lto/Tupfile.lua).
 lto-check:
@@ -237,6 +239,14 @@ docs: refs
 site:
 	@$(PYTHON) tools/gen_site.py
 
+# The generator's own tests, on a small library in MrDocs' form (tools/test_gen_site.py): Python alone, about a second.
+site-test:
+	@$(PYTHON) tools/test_gen_site.py -q
+
+# The site, and a failure on any warning: before a release packs it.
+site-check: site-test
+	@$(PYTHON) tools/gen_site.py --check
+
 # The user docs to GitHub Pages (wetmelon.github.io/damp): the gh-pages branch, by hand, from main after a merge.
 site-publish: site
 	@sh tools/site_publish.sh
@@ -276,10 +286,11 @@ codegen-check:
 	@$(PYTHON) tools/codegen_budget.py
 
 # With release-checks/codegen/'s builds too: the ticks about an operating point on every compiler and
-# core, a soft-float Cortex-M3, TI's compilers for a Cortex-R5F and a C29, and the C29 math backend's
-# trig instructions.
+# core, a soft-float Cortex-M3, TI's compilers for a Cortex-R5F and a C29 (the estimate fence in their
+# code too), and the C29 math backend's trig instructions.
 codegen-release-check:
 	@$(TUP) checks/codegen release-checks/codegen
+	@$(PYTHON) tools/fence_check.py release-checks/codegen/build/fence_*.s
 	@$(PYTHON) tools/codegen_budget.py --release
 	$(call report_skips,$(SKIPPABLE) $(RELEASE_SKIPPABLE))
 
@@ -296,6 +307,14 @@ detail-namespace-check:
 # No bool template parameter (AGENTS.md, Code style): a parts enum or a two-valued enum class instead.
 template-bool-check:
 	@$(PYTHON) tools/template_bool_check.py --strict
+
+# No [[nodiscard]] on a function whose return type has it (AGENTS.md, Annotations).
+nodiscard-check:
+	@$(PYTHON) tools/nodiscard_check.py
+
+# A test constant-evaluates every public design:: and mat:: function (AGENTS.md, Tenets).
+constexpr-check:
+	@$(PYTHON) tools/constexpr_check.py
 
 # Regenerate REFERENCE*.md and fail if the committed copies are stale. For main: a PR
 # leaves REFERENCE*.md alone, so a stacked PR doesn't conflict on them.
@@ -321,7 +340,7 @@ runtime-includes-check:
 	@$(TUP) checks/build/runtime_includes.ok
 
 # No formatting, no examples, no boards; everything else make checks. Needs `tup init` on a fresh clone.
-ci: doxygen-style-check option-table-check detail-namespace-check template-bool-check
+ci: doxygen-style-check option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check site-test
 	@$(TUP) tests checks
 	$(run_checks)
 	@$(MAKE) --no-print-directory target-smoke

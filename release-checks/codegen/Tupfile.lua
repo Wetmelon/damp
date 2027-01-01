@@ -8,6 +8,9 @@
 --                                       fence goes through memory
 --   every tick                          TI's compilers at -O2, for a Cortex-R5F and a C29
 --
+-- The estimate fence in each runtime's code from TI's compilers (#493), at -O3 for the same two cores,
+-- which tools/fence_check.py reads.
+--
 -- And the C29 math backend (#489): a tick on it uses the CPU's trig instructions and calls nothing.
 --
 -- tup.config names TI's compilers (a missing one is skipped, and passes):
@@ -41,6 +44,9 @@ end
 for _, tick in ipairs({ 'lqg', 'lqg_point', 'mpc', 'mpc_point' }) do
     codegen_rule(TICKS .. tick .. '.cpp', CODEGEN_GCC, 'O2', M3_SOFT, '../..')
 end
+
+fence_rule(CODEGEN_TI_ARM, R5F, '../..')
+fence_rule(CODEGEN_TI_C29, C29, '../..')
 
 local c29clang = tup.getconfig('TI_C29_CLANG')
 if c29clang == '' then

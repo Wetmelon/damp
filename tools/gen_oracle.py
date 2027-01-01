@@ -519,9 +519,9 @@ def qr_cases():
 
 
 def qr_float_policy(c):
-    """Run float only while every |R(j, j)| clears qr_decompose's documented rank-loss floor with room.
+    """Run float only while every |R(j, j)| clears qr's documented rank-loss floor with room.
 
-    qr_decompose() stores R(j, j) = 0 (rank loss) when |R(j, j)| ≤ m·64·ε·‖aⱼ‖ (decomposition.hpp).
+    qr() stores R(j, j) = 0 (rank loss) when |R(j, j)| ≤ m·64·ε·‖aⱼ‖ (decomposition.hpp).
     """
     if not c["float_ok"]:
         return
@@ -530,7 +530,7 @@ def qr_float_policy(c):
     floor = A.shape[0] * 64 * EPS_FLOAT
     if np.min(rel) <= 4 * floor:
         c["float_ok"] = False
-        c["why"] = (f"double only: |R(j, j)| / ‖aⱼ‖ = {np.min(rel):.1g} is within 4× of qr_decompose's "
+        c["why"] = (f"double only: |R(j, j)| / ‖aⱼ‖ = {np.min(rel):.1g} is within 4× of qr's "
                     f"rank-loss floor m·64·ε_float = {floor:.1g}.")
 
 
@@ -794,7 +794,7 @@ def lyap_float_policy(c, A0, discrete):
     """Run float only while every Bartels–Stewart pivot clears lyap's documented refusal band with room.
 
     lyap() / dlyap() refuse a pivot λᵢ + λ̄ⱼ (λᵢλ̄ⱼ − 1) at or below 64·n·ε times smax
-    (smax² + 1), smax the largest entry of the Schur form (lyapunov.hpp).
+    (smax² + 1), smax the largest entry of the Schur form (lyapunov_design.hpp).
     """
     if not c["float_ok"]:
         return

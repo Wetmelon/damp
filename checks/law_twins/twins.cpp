@@ -44,18 +44,19 @@ constexpr StateSpace kSpring{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {1.0}
 constexpr Matrix     kProcess{{1e-4, 0.0}, {0.0, 1e-2}};
 constexpr auto       kCost = design::LQRCost{.Q = diag(pick(10.0, 1000.0), 1.0), .R = 0.1};
 constexpr auto       kNoise = design::KalmanNoise{.Q = kProcess, .R = pick(1e-4, 1e-2)};
-constexpr auto       kCommand = design::ActuatorLimits{.lower = {-4.0}, .upper = {pick(4.0, 3.0)}};
+constexpr auto       kCommand = design::ActuatorLimits{.lower = -4.0, .upper = pick(4.0, 3.0)};
+constexpr auto       kPi = design::pid(design::Parallel{.Kp = pick(2.0, 6.0), .Ki = 5.0}, kTs, design::ActuatorLimits{.lower = -10.0, .upper = 10.0});
 
 // ---- the laws -------------------------------------------------------------------------------
 
 namespace pid {
-static constexpr auto kRes = design::pid(design::Parallel{.Kp = pick(10.0, 1000.0), .Ki = 1.0, .Kd = 0.1}, kTs, design::DerivativeFilter{.Tf = 0.02}, design::ActuatorLimits{.lower = {-1e4}, .upper = {1e4}});
+static constexpr auto kRes = design::pid(design::Parallel{.Kp = pick(10.0, 1000.0), .Ki = 1.0, .Kd = 0.1}, kTs, design::DerivativeFilter{.Tf = 0.02}, design::ActuatorLimits{.lower = -1e4, .upper = 1e4});
 }
 namespace pr {
-static constexpr auto kRes = design::pr({.Kp = pick(0.5, 2.0), .Ki = 200.0, .w0 = 314.0, .wc = 5.0}, kFast);
+static constexpr auto kRes = design::pr({.Kp = pick(0.5, 2.0), .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, kFast);
 }
 namespace lead_lag {
-static constexpr auto kRes = design::lead_lag({.phase_max = 0.6, .wc = pick(20.0, 60.0), .dc_gain_boost = 10.0}, kFast);
+static constexpr auto kRes = design::lead_lag({.phase_boost = 35.0, .crossover = pick(20.0, 60.0), .dc_gain_boost = 10.0}, kFast);
 }
 namespace smc {
 static constexpr auto kRes = design::smc({.lambda = 10.0, .k = pick(5.0, 50.0), .b0 = 1.0}, kTs);
@@ -64,16 +65,16 @@ namespace stsmc {
 static constexpr auto kRes = design::stsmc({.disturbance_bound = pick(2.0, 40.0), .b0 = 1.0, .lambda = 5.0}, kFast);
 }
 namespace adrc {
-static constexpr auto kRes = design::adrc<2>({.wc = pick(10.0, 30.0), .wo = 50.0, .b0 = 2.0}, kFast);
+static constexpr auto kRes = design::adrc<2>({.bandwidth = pick(10.0, 30.0), .observer_bandwidth = 50.0, .b0 = 2.0}, kFast);
 }
 namespace smith {
 static constexpr auto kRes = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = pick(1.0, 0.3)});
 }
 namespace repetitive {
-static constexpr auto kRes = design::repetitive({.w0 = 314.15926, .gain = pick(0.5, 0.9)}, 1e-3, design::BinomialFilter{.half_width = 2});
+static constexpr auto kRes = design::repetitive({.frequency = 50.0, .gain = pick(0.5, 0.9)}, 1e-3, design::BinomialFilter{.half_width = 2});
 }
 namespace esc {
-static constexpr auto kRes = design::esc({.dither_amplitude = 0.05, .dither_omega = 250.0, .gain = pick(60.0, 600.0), .lp_omega = 50.0}, kFast);
+static constexpr auto kRes = design::esc({.dither_amplitude = 0.05, .dither_omega = 250.0, .gain = pick(60.0, 600.0), .lowpass_omega = 50.0}, kFast);
 }
 namespace lqr {
 static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost);
@@ -82,7 +83,7 @@ namespace lqi {
 static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, design::IntegralAction{.Q = pick(1e2, 1e3)}, kCommand);
 }
 namespace lqgi {
-static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise, design::IntegralAction{.Q = pick(1e2, 1e3)}, kCommand, design::DemandLimit{.state = 1, .outer = {0, 2}, .lower = -0.5, .upper = pick(0.5, 0.2)});
+static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise, design::IntegralAction{.Q = pick(1e2, 1e3)}, design::IntegralLimits{.lower = -2.0, .upper = pick(2.0, 1.0)});
 }
 namespace lqg_disturbance {
 static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise, design::InputDisturbance{.walk = 1e-2}, design::TrackedOutputs{}, kCommand);
@@ -100,6 +101,12 @@ namespace mpc {
 static constexpr auto kRes = design::mpc<10, 2>(kSpring, kTs, design::MPCCost{.Qy = 1.0, .Rdu = pick(1e-3, 1e-1)}, kNoise, design::InputDisturbance{.walk = 1e-2}, kCommand);
 }
 
+// ---- the composites, whose parts are laws of their own --------------------------------------
+
+namespace cascade {
+static constexpr auto kRes = design::cascade(design::pid(design::Parallel{.Kp = pick(2.0, 6.0), .Ki = 1.0}, 2.0 * kTs), kPi, design::InnerTicks{2});
+}
+
 // ---- the estimators and the filters ---------------------------------------------------------
 
 namespace kalman {
@@ -109,25 +116,25 @@ namespace observer {
 static constexpr auto kRes = design::observer(kSpring, kTs, design::ObserverPoles{pick(0.9, 0.3), 0.92});
 }
 namespace mhe {
-static constexpr auto kRes = design::mhe<4>(kSpring, kTs, kNoise, design::StateLimits{.states = {0}, .lower = {pick(-0.1, 0.0)}, .upper = {10.0}});
+static constexpr auto kRes = design::mhe<4>(kSpring, kTs, kNoise, design::StateLimits{.states = {0}, .lower = pick(-0.1, 0.0), .upper = 10.0});
 }
 namespace eso {
-static constexpr auto kRes = design::eso<2>({.wo = pick(20.0, 80.0), .b0 = 2.0}, kFast);
+static constexpr auto kRes = design::eso<2>({.bandwidth = pick(20.0, 80.0), .b0 = 2.0}, kFast);
 }
 namespace pll {
-static constexpr auto kRes = design::pll({.frequency = 50.0, .natural_frequency = pick(60.0, 200.0), .damping = 0.7}, 1e-4, design::SinglePhase{});
+static constexpr auto kRes = design::pll({.frequency = 50.0, .omega_n = pick(60.0, 200.0), .damping_ratio = 0.7}, 1e-4, design::SinglePhase{});
 }
 namespace sogi_fll {
 static constexpr auto kRes = design::sogi_fll({.frequency = pick(48.0, 53.0)}, 1e-4);
 }
 namespace tracker {
-static constexpr auto kRes = design::encoder_tracker({.natural_frequency = pick(50.0, 500.0)}, 1e-4);
+static constexpr auto kRes = design::encoder_tracker({.bandwidth = pick(50.0, 500.0)}, 1e-4);
 }
 namespace differentiator {
 static constexpr auto kRes = design::exact_differentiator({.second_derivative = pick(1.0, 500.0)}, kFast);
 }
 namespace dob {
-static constexpr auto kRes = design::dob(kSpring, kFast, design::DOBSpec{.q_bandwidth = pick(20.0, 90.0)});
+static constexpr auto kRes = design::dob(kSpring, kFast, design::DOBSpec{.bandwidth = pick(20.0, 90.0)});
 }
 namespace innovation_dob {
 static constexpr auto kRes = design::innovation_dob({.bandwidth = pick(20.0, 90.0), .leak_time = 2.0}, kFast);
@@ -244,13 +251,15 @@ TwinRun run_all() {
     TWIN_CASE(mpc_state, state);
     TWIN_CASE(mpc, loop);
 
+    TWIN_CASE(cascade, ([](auto& loops, int k) { return loops.step(wave(k), wave(k + 3), wave(k + 7)); }));
+
     TWIN_CASE(kalman, estimate);
     TWIN_CASE(observer, estimate);
     TWIN_CASE(mhe, estimate);
     TWIN_CASE(eso, ([](auto& eso, int k) { return eso.step(wave(k), wave(k + 3))[0]; }));
     TWIN_CASE(pll, ([](auto& pll, int k) { pll.step(std::cos(0.0331F * static_cast<float>(k))); return pll.frequency(); }));
     TWIN_CASE(sogi_fll, ([](auto& fll, int k) { fll.step(std::cos(0.0331F * static_cast<float>(k))); return fll.frequency(); }));
-    TWIN_CASE(tracker, ([](auto& tracker, int k) { tracker.predict(1e-4F); tracker.update(SplitReal<float>{std::floor(0.5F * static_cast<float>(k))}, 1e-4F); return tracker.omega(); }));
+    TWIN_CASE(tracker, ([](auto& tracker, int k) { tracker.predict(1e-4F); tracker.update(SplitReal<float>{std::floor(0.5F * static_cast<float>(k))}, 1e-4F); return tracker.velocity(); }));
     TWIN_CASE(differentiator, error);
     TWIN_CASE(dob, ([](auto& dob, int k) { return dob.step(wave(k), wave(k + 3)); }));
     TWIN_CASE(innovation_dob, ([](auto& dob, int k) { dob.update(0.0F, wave(k)); return dob.compensate(0.0F); }));
@@ -270,6 +279,7 @@ TwinRun run_all() {
     TWIN_CASE(low_pass, error);
     TWIN_CASE(sections, error);
     TWIN_CASE(fir, error);
+
 
     // A Kalman design's KalmanFilter, which has no ::Tunable
     add(run, "recursive", Law<kalman::kRes, float>::Recursive{}, Law<kalman::kRes, float>::Recursive{}, KalmanFilter{kalman::kRes.as<float>()}, estimate);
