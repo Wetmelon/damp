@@ -210,7 +210,7 @@
 
 /**
  * @dir power
- * @brief DC-DC converter models and duty maps, inverter modulation, dead time, timer compares, and FET losses (the power pack, opt-in).
+ * @brief DC-DC converter models and duty maps, the modulation of inverters, bridges, and three-level legs, dead time, timer compares, and FET losses (the power pack, opt-in).
  */
 
 /**

@@ -426,22 +426,6 @@ template<typename T = float>
     return (scheme == PWMScheme::SPWM) ? (v_dc * static_cast<T>(0.5)) : (v_dc * damp::numbers::inv_sqrt3_v<T>);
 }
 
-namespace detail {
-
-/**
- * @brief Adds the dead-time increment to a leg's duty, inside [0, 1]. A leg parked on a rail
- * (DPWM clamp, over-modulation) does not switch, so it has no blanking error.
- */
-template<typename T>
-[[nodiscard]] constexpr T compensate_leg(T duty, T delta) {
-    if (!(duty > T{0}) || !(duty < T{1})) {
-        return duty;
-    }
-    return damp::clamp(duty + delta, T{0}, T{1});
-}
-
-} // namespace detail
-
 /**
  * @brief Holds the measurements a three-phase stage reads, the bus voltage and the phase currents.
  * @ingroup modulation
@@ -531,7 +515,7 @@ static_assert(VoltageSourceStage<ThreePhaseVSI<double>>);
  * @brief Runs the PWM of N bipolar H-bridges on one bus, for DC and two-phase machines.
  * @ingroup modulation
  *
- * One bridge runs a brushed DC motor, and two a stepper (windings A and B) or a separately
+ * One bridge runs a brushed DC motor or a single-phase inverter, and two a stepper (windings A and B) or a separately
  * excited motor (armature and field). Each bridge applies @f$ v = (2d-1)\,V_{dc} @f$, with
  * @f$ d @f$ the duty of leg A, and the budget per bridge is @c max_modulation · V_dc.
  * Satisfies @ref VoltageSourceStage.
