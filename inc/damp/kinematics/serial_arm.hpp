@@ -711,27 +711,27 @@ constexpr SerialArmResult<N, T> serial_arm(const kinematics::DHChain<N, T>& chai
  * The base turns about the vertical, the shoulder and the elbow bend in a plane, and the last three axes, roll,
  * pitch, and roll, meet at the wrist.
  *
- * @param g The link lengths and the joints' limit
+ * @param geometry The link lengths and the joints' limit
  * @return The arm, a @ref SerialArmResult for a kinematics::SerialArm to run.
  *
  * @par Errors
  * - `invalid_parameter`: an upper arm or a forearm that is not positive, or a value that is not finite.
  */
 template<typename T>
-constexpr SerialArmResult<6, T> arm_spherical_wrist(const kinematics::SphericalWristGeometry<T>& g) {
-    if (!damp::finite_positive(g.upper_arm) || !damp::finite_positive(g.forearm)) {
+constexpr SerialArmResult<6, T> arm_spherical_wrist(const kinematics::SphericalWristGeometry<T>& geometry) {
+    if (!damp::finite_positive(geometry.upper_arm) || !damp::finite_positive(geometry.forearm)) {
         return detail::refused<SerialArmResult<6, T>>(DesignStatus::invalid_parameter);
     }
     const T                   h = damp::numbers::pi_v<T> / T{2};
-    const T                   q = g.joint_limit;
+    const T                   q = geometry.joint_limit;
     kinematics::DHChain<6, T> chain{};
     //          a            alpha   d            θ_off  lower upper
-    chain.joints[0] = {T{0}, h, g.base_height, T{0}, -q, q}; // base yaw
-    chain.joints[1] = {g.upper_arm, T{0}, T{0}, -h, -q, q};  // shoulder
-    chain.joints[2] = {T{0}, h, T{0}, T{0}, -q, q};          // elbow
-    chain.joints[3] = {T{0}, -h, g.forearm, T{0}, -q, q};    // wrist roll
-    chain.joints[4] = {T{0}, h, T{0}, T{0}, -q, q};          // wrist pitch
-    chain.joints[5] = {T{0}, T{0}, g.tool, T{0}, -q, q};     // wrist roll/flange
+    chain.joints[0] = {T{0}, h, geometry.base_height, T{0}, -q, q}; // base yaw
+    chain.joints[1] = {geometry.upper_arm, T{0}, T{0}, -h, -q, q};  // shoulder
+    chain.joints[2] = {T{0}, h, T{0}, T{0}, -q, q};                 // elbow
+    chain.joints[3] = {T{0}, -h, geometry.forearm, T{0}, -q, q};    // wrist roll
+    chain.joints[4] = {T{0}, h, T{0}, T{0}, -q, q};                 // wrist pitch
+    chain.joints[5] = {T{0}, T{0}, geometry.tool, T{0}, -q, q};     // wrist roll/flange
     return serial_arm(chain);
 }
 

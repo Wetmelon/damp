@@ -400,7 +400,7 @@ constexpr StewartResult<T> stewart(const kinematics::StewartGeometry<T>& geometr
  * to 50° that falls 24 times.
  *
  * @tparam T Scalar type
- * @param g The two circles, the half-angles, the home height, and the legs' limits
+ * @param geometry The two circles, the half-angles, the home height, and the legs' limits
  * @return The platform, a @ref StewartResult for a kinematics::StewartPlatform to run.
  *
  * @par Errors
@@ -409,14 +409,14 @@ constexpr StewartResult<T> stewart(const kinematics::StewartGeometry<T>& geometr
  * - `singular`: half-angles that add up to 60°.
  */
 template<typename T>
-constexpr StewartResult<T> stewart_symmetric(const kinematics::SymmetricStewartGeometry<T>& g) {
-    if (!damp::finite_positive(g.base_radius) || !damp::finite_positive(g.platform_radius)
-        || !damp::isfinite(g.base_half_angle) || !damp::isfinite(g.platform_half_angle)) {
+constexpr StewartResult<T> stewart_symmetric(const kinematics::SymmetricStewartGeometry<T>& geometry) {
+    if (!damp::finite_positive(geometry.base_radius) || !damp::finite_positive(geometry.platform_radius)
+        || !damp::isfinite(geometry.base_half_angle) || !damp::isfinite(geometry.platform_half_angle)) {
         return detail::refused<StewartResult<T>>(DesignStatus::invalid_parameter);
     }
     kinematics::StewartGeometry<T> rig{};
-    rig.limits = g.limits;
-    rig.home_height = g.home_height;
+    rig.limits = geometry.limits;
+    rig.home_height = geometry.home_height;
 
     const T third = T{2} * damp::numbers::pi_v<T> / T{3}; // 120°
     const T sixty = damp::numbers::pi_v<T> / T{3};        // platform rotation
@@ -426,10 +426,10 @@ constexpr StewartResult<T> stewart_symmetric(const kinematics::SymmetricStewartG
         // Each leg goes to the nearer platform pair, at cb ∓ 60°, and to its near anchor.
         for (size_t side = 0; side < 2; ++side) {
             const T turn = (side == 0) ? T{-1} : T{1};
-            const auto [s_b, c_b] = damp::sincos(cb + (turn * g.base_half_angle));
-            const auto [s_p, c_p] = damp::sincos(cb + (turn * (sixty - g.platform_half_angle)));
-            rig.base[(2 * k) + side] = Vec3<T>{g.base_radius * c_b, g.base_radius * s_b, T{0}};
-            rig.platform[(2 * k) + side] = Vec3<T>{g.platform_radius * c_p, g.platform_radius * s_p, T{0}};
+            const auto [s_b, c_b] = damp::sincos(cb + (turn * geometry.base_half_angle));
+            const auto [s_p, c_p] = damp::sincos(cb + (turn * (sixty - geometry.platform_half_angle)));
+            rig.base[(2 * k) + side] = Vec3<T>{geometry.base_radius * c_b, geometry.base_radius * s_b, T{0}};
+            rig.platform[(2 * k) + side] = Vec3<T>{geometry.platform_radius * c_p, geometry.platform_radius * s_p, T{0}};
         }
     }
 

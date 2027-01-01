@@ -299,7 +299,7 @@ template<size_t M, typename T>
  * @endcode
  *
  * @param chain The arm's geometry and joint limits, the chain of a design::serial_arm.
- * @param given The joints' walk and start, and the readings' deviations.
+ * @param noise The joints' walk and start, and the readings' deviations.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref SerialArmPoseResult with the chain, the noise, and the options' designs.
  *
@@ -317,7 +317,7 @@ template<size_t M, typename T>
  * @see "Human Joint Angle Estimation with Inertial Sensors and Validation with A Robot Arm" (El-Gohary & McNames, 2015), IEEE Trans. Biomed. Eng. 62(7)
  */
 template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto serial_arm_pose(const kinematics::DHChain<N, T>& chain, const Spec& given = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr auto serial_arm_pose(const kinematics::DHChain<N, T>& chain, const Spec& noise = Spec{}, const Opts&... opts) {
     detail::serial_arm_pose_options::check<Opts...>();
     constexpr ArmPoseParts kParts = detail::part_if(detail::option_count<kind::LinkAttitude, Opts...> > 0, ArmPoseParts::attitude)
                                   | detail::part_if(detail::option_count<kind::IMUMounts, Opts...> > 0, ArmPoseParts::mounts);
@@ -325,25 +325,25 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
     if constexpr (!detail::serial_arm_pose_spec::check<Spec>()) {
         return Result{};
     } else {
-        const ArmPoseNoise<T> noise = damp::as<T>(given);
+        const ArmPoseNoise<T> given = damp::as<T>(noise);
         if (!chain.valid()) {
             return detail::refused<Result>(DesignStatus::invalid_parameter);
         }
-        if (!detail::arm_noise_valid(noise, chain)) {
+        if (!detail::arm_noise_valid(given, chain)) {
             return detail::refused<Result>(DesignStatus::bad_weights);
         }
         Result r{};
         r.chain = chain;
         for (size_t j = 0; j < N; ++j) {
             const bool revolute = chain.joints[j].type == kinematics::JointType::revolute;
-            const T    walk = revolute ? noise.angle_walk : noise.length_walk;
-            const T    start = revolute ? noise.initial_angle_std : noise.initial_length_std;
-            const T    reading = revolute ? noise.angle_std : noise.length_std;
+            const T    walk = revolute ? given.angle_walk : given.length_walk;
+            const T    start = revolute ? given.initial_angle_std : given.initial_length_std;
+            const T    reading = revolute ? given.angle_std : given.length_std;
             r.Q[j] = walk * walk;
             r.P0[j] = start * start;
             r.R_joint[j] = reading * reading;
         }
-        r.R_position = noise.position_std * noise.position_std;
+        r.R_position = given.position_std * given.position_std;
         if constexpr (detail::has(kParts, ArmPoseParts::attitude)) {
             const LinkAttitude<T> link = damp::as<T>(detail::the<kind::LinkAttitude>(opts...));
             if (link.frame > N || !damp::finite_non_negative(link.accel_gate)) {
