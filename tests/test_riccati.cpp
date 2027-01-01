@@ -401,8 +401,8 @@ TEST_SUITE("DARE: stabilizing certificate") {
         // SDA sits at the non-stabilizing fixed point X = 0 (K = 0, closed-loop pole 2) and is
         // refused. The stabilizing solution is X = 3, which puts the pole at 1/2.
         const Matrix<1, 1> A{{2.0}}, B{{1.0}}, Q{{0.0}}, R{{1.0}};
-        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DareMethod::SDA).has_value());
-        for (const auto method : {DareMethod::Auto, DareMethod::QZ}) {
+        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DAREMethod::SDA).has_value());
+        for (const auto method : {DAREMethod::Auto, DAREMethod::QZ}) {
             const auto X = dare(A, B, Q, R, Matrix<1, 1>{}, method);
             REQUIRE(X.has_value());
             CHECK((*X)(0, 0) == doctest::Approx(3.0).epsilon(1e-14));
@@ -465,23 +465,23 @@ TEST_SUITE("DARE: R=0 (Positive Semidefinite R)") {
         CHECK(Pv(1, 1) > 0.0);
     }
 
-    TEST_CASE("DareMethod::SDA rejects R=0") {
+    TEST_CASE("DAREMethod::SDA rejects R=0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{0.0}};
 
-        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::SDA);
+        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::SDA);
         CHECK_FALSE(P.has_value());
     }
 
-    TEST_CASE("DareMethod::QZ succeeds for R=0") {
+    TEST_CASE("DAREMethod::QZ succeeds for R=0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{0.0}};
 
-        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
+        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::QZ);
         REQUIRE(P.has_value());
     }
 
@@ -491,8 +491,8 @@ TEST_SUITE("DARE: R=0 (Positive Semidefinite R)") {
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{1.0}};
 
-        auto P_sda = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::SDA);
-        auto P_qz = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
+        auto P_sda = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::SDA);
+        auto P_qz = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::QZ);
 
         REQUIRE(P_sda.has_value());
         REQUIRE(P_qz.has_value());
@@ -1166,7 +1166,7 @@ TEST_SUITE("Riccati refusals") {
     }
 
     TEST_CASE("a singular R with a cross term it does not cover is refused as bad weights") {
-        const auto sol = damp::detail::solve_dare(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{0.5}}, DareMethod::Auto);
+        const auto sol = damp::detail::solve_dare(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{0.5}}, DAREMethod::Auto);
         CHECK(sol.status == design::DesignStatus::bad_weights);
     }
 
@@ -1198,13 +1198,13 @@ TEST_SUITE("DARE: singular R and A, by QZ") {
             CHECK(static_cast<double>(Matrix<2, 2, T>(*Xs - (*X * k)).norm()) <= 1e3 * static_cast<double>(eps<T>() * Xs->norm()));
         }
         // N past what Q and R cover makes the cost indefinite.
-        CHECK(damp::detail::solve_dare(A, B, Q, R, Matrix<2, 2, T>(N * T(1.5)), DareMethod::Auto).status == design::DesignStatus::bad_weights);
+        CHECK(damp::detail::solve_dare(A, B, Q, R, Matrix<2, 2, T>(N * T(1.5)), DAREMethod::Auto).status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE_TEMPLATE("a singular R that leaves no solution is bad weights, and its well-posed neighbours solve (#494)", T, float, double) {
         const auto status = []<size_t NU>(T Ts, const Matrix<2, NU>& B, const Matrix<2, 2>& Q, const Matrix<NU, NU>& R) {
             const Matrix<2, 2, T> A{{T{1}, Ts}, {T{0}, T{1}}};
-            const auto            sol = damp::detail::solve_dare(A, damp::as<T>(B), damp::as<T>(Q), damp::as<T>(R), Matrix<2, NU, T>{}, DareMethod::Auto);
+            const auto            sol = damp::detail::solve_dare(A, damp::as<T>(B), damp::as<T>(Q), damp::as<T>(R), Matrix<2, NU, T>{}, DAREMethod::Auto);
             return sol.status;
         };
         using enum design::DesignStatus;
@@ -1229,7 +1229,7 @@ TEST_SUITE("DARE: singular R and A, by QZ") {
             CHECK(status(static_cast<T>(Ts), B, diag(1.0, 0.0), Matrix{{1e-3 * Ts * Ts}}) == ok); // R > 0
         }
         // Not stabilizable comes first.
-        CHECK(damp::detail::solve_dare(Matrix<2, 2, T>{{T{2}, T{0}}, {T{0}, T{0.5}}}, Matrix<2, 1, T>{{T{0}}, {T{0}}}, I.as<T>(), Matrix<1, 1, T>{}, Matrix<2, 1, T>{}, DareMethod::Auto).status == not_stabilizable);
+        CHECK(damp::detail::solve_dare(Matrix<2, 2, T>{{T{2}, T{0}}, {T{0}, T{0.5}}}, Matrix<2, 1, T>{{T{0}}, {T{0}}}, I.as<T>(), Matrix<1, 1, T>{}, Matrix<2, 1, T>{}, DAREMethod::Auto).status == not_stabilizable);
     }
 
     TEST_CASE("a deadbeat design at compile time: a delay chain with R = 0") {
@@ -1251,8 +1251,8 @@ TEST_SUITE("DARE: QZ with a slow closed loop") {
         const Matrix<2, 2, T> Q = Matrix<2, 2, T>::identity();
         for (const double r : {1.0, 1e-2, 1e-4}) {
             const Matrix<1, 1, T> R{{static_cast<T>(r)}};
-            const auto            qz = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::QZ);
-            const auto            sda = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::SDA);
+            const auto            qz = dare(A, B, Q, R, Matrix<2, 1, T>{}, DAREMethod::QZ);
+            const auto            sda = dare(A, B, Q, R, Matrix<2, 1, T>{}, DAREMethod::SDA);
             REQUIRE(qz.has_value());
             REQUIRE(sda.has_value());
             const T tol = std::is_same_v<T, float> ? static_cast<T>(1e-3) : static_cast<T>(1e-10);
@@ -1326,8 +1326,10 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
     using test::within_ulps;
 
     TEST_CASE("the series' cap: the first count whose remainder is under ε/2 of ‖W‖") {
-        static_assert(design::detail::van_loan_terms<float>() == 10);
-        static_assert(design::detail::van_loan_terms<double>() == 17);
+        static_assert(design::detail::series_terms<float>() == 10);
+        static_assert(design::detail::series_terms<double>() == 17);
+        static_assert(design::detail::series_terms<float>(6) == 16); // and past the first term of a chain's far end, 10
+        static_assert(design::detail::series_terms<double>(6) == 23);
     }
 
     TEST_CASE_TEMPLATE("a dense F, over several doublings", T, float, double) {
@@ -1383,6 +1385,48 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
             CHECK(within_ulps(r->Phi(1, 0), h));
             CHECK(r->Phi(0, 1) == T{0});
         }
+    }
+
+    TEST_CASE("the far end of a chain of six lags has every digit in float") {
+        // Its first term is the series' tenth, where the count that converges ‖W‖ ends: W₀₀ was 26 % off.
+        Matrix<6, 6> A{};
+        for (size_t i = 0; i < 6; ++i) {
+            A(i, i) = -0.125;
+            if (i < 5) {
+                A(i, i + 1) = 0.125;
+            }
+        }
+        const Matrix<6, 6> S = Matrix<6, 6>::diagonal({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+        const auto         W = van_loan_integral(damp::as<float>(A).t(), damp::as<float>(S), 1.0F);
+        const auto         want = van_loan_integral(Matrix<6, 6>(A.t()), S, 1.0);
+        REQUIRE(W.has_value());
+        REQUIRE(want.has_value());
+        for (size_t i = 0; i < 6; ++i) {
+            CHECK(within_ulps((*W)(i, i), static_cast<float>((*want)(i, i))));
+        }
+    }
+
+    TEST_CASE("in float, slow modes mixed with a fast one keep their digits (#778)") {
+        // Modes at 24,576 and 3 1/s and an integrator, in mixed states. Each entry of F holds the fast mode, whose
+        // rounding the fourteen doublings doubled in the slow ones: W and Phi were off by 500 and 270 ulps.
+        const Matrix V{{1.0, 1.0, 0.0}, {-1.0, 1.0, 1.0}, {0.0, 1.0, 2.0}};
+        const Matrix Vi{{1.0, -2.0, 1.0}, {2.0, 2.0, -1.0}, {-1.0, -1.0, 2.0}};
+        REQUIRE(V * Vi == Matrix<3, 3>::identity() * 3.0);
+        const Matrix<3, 3> F = V * Matrix<3, 3>::diagonal({-8192.0, -1.0, 0.0}) * Vi; // 3 times the modes, exact in float
+        const Matrix<3, 3> S = Matrix<3, 3>::diagonal({1.0, 0.25, 0.0625});
+        const auto         r = van_loan(damp::as<float>(F), damp::as<float>(S), 0.25F);
+        const auto         want = van_loan(F, S, 0.25);
+        REQUIRE(r.has_value());
+        REQUIRE(want.has_value());
+        CHECK(within_ulps(r->W, want->W.as<float>(), 1.0F));
+        CHECK(within_ulps(r->Phi, want->Phi.as<float>(), 1.0F));
+        CHECK(want->Phi(0, 0) == doctest::Approx(2.0 / 3.0 * std::exp(-0.75)).epsilon(1e-10)); // V·e^{ΛTs}·V⁻¹, the integrator's share 0 there
+    }
+
+    TEST_CASE("in float, a result past float's range is refused where double holds it") {
+        volatile float rate = 60.0F; // e^{120}/120 = 1.1e50
+        CHECK_FALSE(van_loan(Matrix<1, 1, float>{{static_cast<float>(rate)}}, Matrix<1, 1, float>{{1.0F}}, 1.0F).has_value());
+        CHECK(van_loan(Matrix<1, 1>{{static_cast<double>(rate)}}, Matrix{{1.0}}, 1.0).has_value());
     }
 
     TEST_CASE_TEMPLATE("F = 0 and S = 0", T, float, double) {
@@ -1473,6 +1517,33 @@ void check_poles(const damp::array<damp::complex<T>, N>& got, const damp::array<
 TEST_SUITE("the poles a design reports are its closed loop's") {
     // discrete_lqr and continuous_lqr report the eigenvalues their certificate computed, of A − BK with
     // the residual's K; closed_loop_poles computes them again from the K the result ships.
+
+    TEST_CASE_TEMPLATE("axes that do not couple leave exact zeros in the gain, whichever solver answers (#507)", T, float, double) {
+        const auto plant = StateSpace{
+            .A = Matrix{{0.0, 1.0, 0.0, 0.0}, {4.0, -0.4, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 9.0, -0.6}},
+            .B = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}},
+            .C = Matrix<4, 4>::identity(),
+        }
+                               .as<T>();
+        const auto I4 = Matrix<4, 4, T>::identity();
+        const auto I2 = Matrix<2, 2, T>::identity();
+        const auto decoupled = [](const Matrix<2, 4, T>& K) {
+            return K(0, 2) == T{0} && K(0, 3) == T{0} && K(1, 0) == T{0} && K(1, 1) == T{0} && K(0, 0) != T{0} && K(1, 3) != T{0};
+        };
+        const auto unweighted = design::state_feedback(plant, static_cast<T>(0.001), design::LQRCost<4, 2, T>{.Q = Matrix<4, 4, T>{}, .R = I2}); // SDA stops at X = 0, QZ answers
+        REQUIRE(unweighted.success);
+        CHECK(decoupled(unweighted.K));
+        const auto continuous = design::state_feedback(plant, design::LQRCost<4, 2, T>{.Q = I4, .R = I2});
+        REQUIRE(continuous.success);
+        CHECK(decoupled(continuous.K));
+
+        //! A weight that couples the axes couples the gain: only what nothing connects is 0.
+        auto Q = I4;
+        Q(0, 2) = Q(2, 0) = static_cast<T>(0.5);
+        const auto X = dare(discretize(plant, static_cast<T>(0.01))->A, discretize(plant, static_cast<T>(0.01))->B, Q, I2, Matrix<4, 2, T>{}, DAREMethod::QZ);
+        REQUIRE(X.has_value());
+        CHECK((*X)(1, 3) != T{0});
+    }
 
     TEST_CASE_TEMPLATE("discrete and continuous LQR, and a placed gain", T, float, double) {
         const auto A = Matrix{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, -0.98, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 20.6, 0.0}}.as<T>();
