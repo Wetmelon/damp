@@ -130,6 +130,7 @@
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 // --- Core design-is-deploy estimators ---------------------------------------
+#include "damp/estimation/delayed_ins.hpp"         // IWYU pragma: export
 #include "damp/estimation/dob.hpp"                 // IWYU pragma: export
 #include "damp/estimation/ekf.hpp"                 // IWYU pragma: export
 #include "damp/estimation/eskf.hpp"                // IWYU pragma: export
