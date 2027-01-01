@@ -38,24 +38,26 @@ namespace damp {
  * @brief A model in balanced state coordinates, and the diagonal scaling that took it there
  *
  * The scaling is x = diag(2^exponent)·x̃: powers of two, so it is exact in floating point.
+ *
+ * @tparam Sys The model's type, a `StateSpace`, as `StateScaling<StateSpace<2, 1, 1>>` for two states, one input, and one output
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] StateScaling {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};      ///< The model in the scaled state x̃
-    damp::array<int, NX>              exponent{}; ///< x_i = 2^exponent_i · x̃_i (0: state unscaled)
+    Sys                           sys{};      ///< The model in the scaled state x̃
+    damp::array<int, Sys::states> exponent{}; ///< x_i = 2^exponent_i · x̃_i (0: state unscaled)
 
-    /** @brief The scale factors 2^exponent: x = diag(scale)·x̃, so MATLAB®'s T (x̃ = T x) is diag(1 / scale). */
-    constexpr ColVec<NX, T> scale() const {
-        ColVec<NX, T> s{};
-        for (size_t i = 0; i < NX; ++i) {
-            s[i] = mat::detail::scale_by_pow2(T{1}, exponent[i]);
+    /** @brief Returns the scale factors 2^exponent: x = diag(scale)·x̃, so MATLAB®'s T (x̃ = T x) is diag(1 / scale). */
+    constexpr ColVec<Sys::states, typename Sys::scalar> scale() const {
+        ColVec<Sys::states, typename Sys::scalar> s{};
+        for (size_t i = 0; i < Sys::states; ++i) {
+            s[i] = mat::detail::scale_by_pow2(typename Sys::scalar{1}, exponent[i]);
         }
         return s;
     }
 
     template<typename U>
-    constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr StateScaling<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 };
 
@@ -83,8 +85,13 @@ struct [[nodiscard]] StateScaling {
  * @param sys  Model, continuous or discrete
  * @return The balanced model and its scaling exponents
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StateScaling<Sys> balance_states(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     //! [|A| ‖B row‖; ‖C column‖ 0], the I/O folded into one fixed index (NX): its row and
     //! column norms are those of each state's full row and column.
     Matrix<NX + 1, NX + 1, T> mag{};
@@ -95,9 +102,9 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX
         mag(i, NX) = detail::scaled_norm2<T>(NU, [&](size_t j) { return damp::abs(sys.B(i, j)); });
         mag(NX, i) = detail::scaled_norm2<T>(NY, [&](size_t k) { return damp::abs(sys.C(k, i)); });
     }
-    damp::array<int, NX + 1>            e{};
-    StateScaling<NX, NU, NY, T, NW, NV> out{.sys = sys};
-    if (!mat::detail::balance_block(mag, e)) {
+    damp::array<int, NX + 1> e{};
+    StateScaling<Sys>        out{.sys = sys};
+    if (!mat::detail::balance_block(mag, e, mat::detail::BalanceFor::matrix_result)) {
         return out; // a non-finite entry: leave the model unscaled
     }
     //! A common shift leaves D⁻¹AD unchanged; shifting the I/O index to 0 makes it a pure state scaling.
@@ -124,11 +131,13 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX
 
 /**
  * @brief A model in new state coordinates z = transform·x, and the transform that took it there
+ *
+ * @tparam Sys The model's type, a `StateSpace`, as `StateTransformResult<StateSpace<2, 1, 1>>` for two states, one input, and one output
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] StateTransformResult {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};       ///< The model in the new coordinates
-    Matrix<NX, NX, T>                 transform{}; ///< z = transform·x (MATLAB®'s T)
+    Sys                                                    sys{};       ///< The model in the new coordinates
+    Matrix<Sys::states, Sys::states, typename Sys::scalar> transform{}; ///< z = transform·x (MATLAB®'s T)
 
     bool                 success{false};                              ///< status == DesignStatus::ok
     design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why there is no such form
@@ -137,8 +146,8 @@ struct [[nodiscard]] StateTransformResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr StateTransformResult<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 };
 
@@ -262,7 +271,7 @@ template<size_t N, typename T>
  *        [σ ω; −ω σ] by scaling column k+1 of @p X by ω/b
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> modal_blocks(const Matrix<N, N, T>& S, const SchurBlocks<N>& blocks, Matrix<N, N, T>& X) {
+constexpr Matrix<N, N, T> modal_blocks(const Matrix<N, N, T>& S, const SchurBlocks<N>& blocks, Matrix<N, N, T>& X) {
     Matrix<N, N, T> Am{};
     for (size_t k = 0; k < blocks.count; ++k) {
         const size_t i = blocks.start[k];
@@ -284,6 +293,61 @@ template<size_t N, typename T>
     return Am;
 }
 
+/**
+ * @brief True when the modes @p Am and the basis @p X of the balanced @p Ab are as good as roundoff allows.
+ *
+ * @p E = X⁻¹·(A·X − X·A_modal) is what the similarity leaves over, so to first order E_ii is the
+ * error of mode i and E_ij/(λⱼ − λᵢ) that of mode j's vector along mode i's. An entry passes when it is
+ * at most √ε of the faster of its two modes, or, on an A whose modes no solve gives that well,
+ * at most 256·ε of the same product formed from magnitudes, |X⁻¹|·(|A|·|X| + |X|·|A_modal|).
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.2.2 (the condition of an eigenvalue)
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool modes_certified(
+    const Matrix<N, N, T>& Ab,
+    const Matrix<N, N, T>& X,
+    const Matrix<N, N, T>& Xinv,
+    const Matrix<N, N, T>& Am,
+    const Matrix<N, N, T>& E
+) {
+    damp::array<T, N> rate{}; // |λ|, to within √2
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            rate[i] = damp::max(rate[i], damp::abs(Am(i, j)));
+        }
+    }
+    const T tol = damp::sqrt(eps<T>());
+    bool    small = true;
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            small = small && damp::abs(E(i, j)) <= tol * damp::max(rate[i], rate[j]);
+        }
+    }
+    if (small) {
+        return true;
+    }
+    const auto magnitude = [](const Matrix<N, N, T>& M) {
+        Matrix<N, N, T> out{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                out(i, j) = damp::abs(M(i, j));
+            }
+        }
+        return out;
+    };
+    const Matrix<N, N, T> Xa = magnitude(X);
+    const Matrix<N, N, T> roundoff = magnitude(Xinv) * Matrix<N, N, T>((magnitude(Ab) * Xa) + (Xa * magnitude(Am)));
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            if (!(damp::abs(E(i, j)) <= T{256} * eps<T>() * roundoff(i, j))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace detail
 
 /**
@@ -292,7 +356,7 @@ template<size_t N, typename T>
  * A real eigenvalue λ is a 1 × 1 block; a complex pair σ ± jω is the 2 × 2 block
  * @f$ \left[\begin{smallmatrix} \sigma & \omega \\ -\omega & \sigma \end{smallmatrix}\right] @f$,
  * ω > 0. The modes come from the real Schur form of the balanced A (Francis QR, the same
- * path as mat::compute_eigenvalues), which a unit block upper-triangular similarity then
+ * path as mat::eigenvalues), which a unit block upper-triangular similarity then
  * splits into its diagonal blocks by solving one small Sylvester equation per block pair
  * (Bavely–Stewart), and a diagonal scaling brings each 2 × 2 block to the form above. With
  * x = X·z, the result is @f$ (X^{-1} A X,\; X^{-1} B,\; C X,\; D) @f$ and
@@ -300,7 +364,7 @@ template<size_t N, typename T>
  * (z = transform·x), MATLAB®'s T.
  *
  * The block structure is exact by construction, and the transform is certified by the
- * residual of A·X = X·A_modal. Close eigenvalues make X ill-conditioned, as in any modal
+ * residual of A·X = X·A_modal in balanced units, so the modes of a slow or a fast companion matrix keep their digits. Close eigenvalues make X ill-conditioned, as in any modal
  * decomposition.
  *
  * Statuses: DesignStatus::not_converged when the QR iteration does not deflate or the
@@ -315,13 +379,15 @@ template<size_t N, typename T>
  * @param sys  Model, continuous or discrete
  * @return The modal model, the transform z = transform·x, and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StateTransformResult<Sys> modal_form(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     using Status = design::DesignStatus;
-    StateTransformResult<NX, NU, NY, T, NW, NV> out{};
+    StateTransformResult<Sys> out{};
 
     //! Real Schur form of the balanced A: D⁻¹AD = Z·S·Zᵀ, D = diag(2^e).
-    const auto rs = mat::detail::real_schur(sys.A);
+    const auto rs = mat::detail::real_schur(sys.A, mat::detail::BalanceFor::balanced_units);
     if (!rs.success) {
         return detail::set_status(out, Status::not_converged);
     }
@@ -334,27 +400,33 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
         return detail::set_status(out, Status::singular); // defective: no modal form
     }
 
-    //! X = D·Z·V·W, W scaling each pair [m b; c m] to [σ ω; −ω σ] (column k+1 times ω/b).
-    Matrix<NX, NX, T>       X = mat::detail::balanced_basis(Z, e) * V;
-    const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, X);
-
-    //! Certify A·X = X·A_modal against the data's scale.
-    const Matrix<NX, NX, T> residual = (sys.A * X) - (X * Am);
-    const T                 scale = sys.A.norm() * X.norm();
-    if (!(residual.norm() <= static_cast<T>(256 * NX) * eps<T>() * scale)) {
+    //! X = D·X̃ with X̃ = Z·V·W, W scaling each pair [m b; c m] to [σ ω; −ω σ] (column k+1 times ω/b).
+    //! The solves and the certificate are on X̃ and D⁻¹AD: in A's own units the slow modes of a
+    //! companion matrix are below the roundoff of its largest entry.
+    Matrix<NX, NX, T>       Xb = Z * V;
+    const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, Xb);
+    const auto              Xb_lu = mat::lu(Xb); // once, for the four
+    if (!Xb_lu) {
+        return detail::set_status(out, Status::singular);
+    }
+    damp::array<int, NX> down{}; // D⁻¹
+    for (size_t i = 0; i < NX; ++i) {
+        down[i] = -e[i];
+    }
+    const Matrix<NX, NX, T> Ab = mat::detail::balanced(sys.A, e);
+    const auto              Xb_inv = mat::detail::lu_solved(*Xb_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
+    const auto              E = mat::detail::lu_solved(*Xb_lu, Matrix<NX, NX, T>((Ab * Xb) - (Xb * Am)));
+    const auto              Bm = mat::detail::lu_solved(*Xb_lu, mat::detail::scaled_rows(sys.B, down));
+    const auto              Gm = mat::detail::lu_solved(*Xb_lu, mat::detail::scaled_rows(sys.G, down));
+    if (!Xb_inv || !E || !Bm || !Gm) {
+        return detail::set_status(out, Status::singular);
+    }
+    if (!detail::modes_certified(Ab, Xb, *Xb_inv, Am, *E)) {
         return detail::set_status(out, Status::not_converged);
     }
-    const auto X_lu = mat::lu_decomposition(X); // once, for the three
-    if (!X_lu) {
-        return detail::set_status(out, Status::singular);
-    }
-    const auto Xinv = mat::detail::lu_solved(*X_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
-    const auto Bm = mat::detail::lu_solved(*X_lu, sys.B);
-    const auto Gm = mat::detail::lu_solved(*X_lu, sys.G);
-    if (!Xinv || !Bm || !Gm) {
-        return detail::set_status(out, Status::singular);
-    }
-    out.transform = *Xinv;
+    const Matrix<NX, NX, T> X = mat::detail::scaled_rows(Xb, e);
+    const Matrix<NX, NX, T> Xinv = mat::detail::scaled_rows(Matrix<NX, NX, T>(Xb_inv->transpose()), down).transpose(); // X̃⁻¹·D⁻¹
+    out.transform = Xinv;
     out.sys = StateSpace{
         .A = Am,
         .B = *Bm,
@@ -380,12 +452,15 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
  * @param transform  The transform T, z = T·x
  * @return The model in z, the transform, and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
-similarity_transform(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& transform) {
-    StateTransformResult<NX, NU, NY, T, NW, NV> out{};
-    const Matrix<NX, NX, T>                     Tt = transform.transpose();
-    const auto                                  Tt_lu = mat::lu_decomposition(Tt); // once, for both
+template<StateSpaceModel Sys>
+constexpr StateTransformResult<Sys>
+similarity_transform(const Sys& sys, const Matrix<Sys::states, Sys::states, typename Sys::scalar>& transform) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    StateTransformResult<Sys> out{};
+    const Matrix<NX, NX, T>   Tt = transform.transpose();
+    const auto                Tt_lu = mat::lu(Tt); // once, for both
     if (!Tt_lu) {
         return detail::set_status(out, design::DesignStatus::singular);
     }
@@ -453,8 +528,10 @@ constexpr Matrix<NX, 1, T> unit_column(size_t k) {
  * is singular to working precision, ‖A‖·‖A⁻¹‖ ≥ 1/(64·NX·ε): its inverse moments are then
  * roundoff of a mode at the origin.
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool same_inverse_moments(const StateSpace<NX, 1, 1, T, NW, NV>& a, const StateSpace<NX, 1, 1, T, NW, NV>& b) {
+template<SISOModel Sys>
+[[nodiscard]] constexpr bool same_inverse_moments(const Sys& a, const Sys& b) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const auto a_inv = mat::lu_solve(a.A, Matrix<NX, NX, T>::identity()); // for its norm: a condition estimate
     if (!a_inv) {
         return true;
@@ -487,8 +564,10 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * @brief Whether two SISO models share their first 2·NX Markov parameters C·Aᵏ·B and their first
  *        NX inverse moments C·A⁻ᵏ·B, each sequence to √ε of its size
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool same_markov(const StateSpace<NX, 1, 1, T, NW, NV>& a, const StateSpace<NX, 1, 1, T, NW, NV>& b) {
+template<SISOModel Sys>
+[[nodiscard]] constexpr bool same_markov(const Sys& a, const Sys& b) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     ColVec<NX, T> va = a.B.col(0);
     ColVec<NX, T> vb = b.B.col(0);
     T             diff{0};
@@ -529,12 +608,14 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * @param sys  SISO model, continuous or discrete
  * @return The canonical model, the transform z = transform·x, and status
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, 1, 1, T, NW, NV> controllable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    StateTransformResult<NX, 1, 1, T, NW, NV> out{};
-    ColVec<NX, T>                             Anb{};
-    const Matrix<NX, NX, T>                   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
-    const auto                                alpha = mat::lu_solve(Wc, Matrix<NX, 1, T>(Anb * T{-1}));
+template<SISOModel Sys>
+constexpr StateTransformResult<Sys> controllable_canonical_form(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    StateTransformResult<Sys> out{};
+    ColVec<NX, T>             Anb{};
+    const Matrix<NX, NX, T>   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
+    const auto                alpha = mat::lu_solve(Wc, Matrix<NX, 1, T>(Anb * T{-1}));
     if (!alpha) {
         return detail::set_status(out, design::DesignStatus::singular); // (A, b) is not controllable
     }
@@ -579,12 +660,14 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> controllable_canonical_form(
  * @param sys  SISO model, continuous or discrete
  * @return The canonical model, the transform z = transform·x, and status
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, 1, 1, T, NW, NV> observable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    StateTransformResult<NX, 1, 1, T, NW, NV> out{};
-    ColVec<NX, T>                             cAn{};
-    const Matrix<NX, NX, T>                   WoT = detail::krylov(Matrix<NX, NX, T>(sys.A.transpose()), ColVec<NX, T>(sys.C.transpose().col(0)), cAn);
-    const auto                                alpha = mat::lu_solve(WoT, Matrix<NX, 1, T>(cAn * T{-1}));
+template<SISOModel Sys>
+constexpr StateTransformResult<Sys> observable_canonical_form(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    StateTransformResult<Sys> out{};
+    ColVec<NX, T>             cAn{};
+    const Matrix<NX, NX, T>   WoT = detail::krylov(Matrix<NX, NX, T>(sys.A.transpose()), ColVec<NX, T>(sys.C.transpose().col(0)), cAn);
+    const auto                alpha = mat::lu_solve(WoT, Matrix<NX, 1, T>(cAn * T{-1}));
     if (!alpha) {
         return detail::set_status(out, design::DesignStatus::singular); // (A, c) is not observable
     }
@@ -627,12 +710,14 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> observable_canonical_form(co
  * @param sys  SISO model, continuous or discrete
  * @return The companion model, the transform z = transform·x, and status
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-constexpr StateTransformResult<NX, 1, 1, T, NW, NV> companion_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    StateTransformResult<NX, 1, 1, T, NW, NV> out{};
-    ColVec<NX, T>                             Anb{};
-    const Matrix<NX, NX, T>                   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
-    const auto                                Wc_lu = mat::lu_decomposition(Wc); // once, for the three
+template<SISOModel Sys>
+constexpr StateTransformResult<Sys> companion_form(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    StateTransformResult<Sys> out{};
+    ColVec<NX, T>             Anb{};
+    const Matrix<NX, NX, T>   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
+    const auto                Wc_lu = mat::lu(Wc); // once, for the three
     if (!Wc_lu) {
         return detail::set_status(out, design::DesignStatus::singular); // (A, b) is not controllable
     }
@@ -659,12 +744,14 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> companion_form(const StateSp
 
 /**
  * @brief A model in staircase coordinates, the orthogonal transform that took it there, and its rank
+ *
+ * @tparam Sys The model's type, a `StateSpace`, as `StaircaseFormResult<StateSpace<2, 1, 1>>` for two states, one input, and one output
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] StaircaseFormResult {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};       ///< The model in staircase coordinates
-    Matrix<NX, NX, T>                 transform{}; ///< z = transform·x, orthogonal
-    size_t                            rank{0};     ///< Controllable (observable) states: the last rank states of z
+    Sys                                                    sys{};       ///< The model in staircase coordinates
+    Matrix<Sys::states, Sys::states, typename Sys::scalar> transform{}; ///< z = transform·x, orthogonal
+    size_t                                                 rank{0};     ///< Controllable (observable) states: the last rank states of z
 
     bool                 success{false};                              ///< status == DesignStatus::ok
     design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why the staircase failed
@@ -673,8 +760,8 @@ struct [[nodiscard]] StaircaseFormResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr StaircaseFormResult<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 };
 
@@ -709,8 +796,14 @@ constexpr void reflect_cols(Matrix<R, C, T>& M, const ColVec<C, T>& v, size_t s,
 }
 
 /** @brief Applies H = I − β·v·vᵀ on states [s, NX) to the whole model as a similarity: A ← H·A·H, B ← H·B, G ← H·G, C ← C·H, Q ← Q·H. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr void reflect_model(StateSpace<NX, NU, NY, T, NW, NV>& m, Matrix<NX, NX, T>& Q, const ColVec<NX, T>& v, size_t s, T beta) {
+template<StateSpaceModel Sys>
+constexpr void reflect_model(
+    Sys&                                                    m,
+    Matrix<Sys::states, Sys::states, typename Sys::scalar>& Q,
+    const ColVec<Sys::states, typename Sys::scalar>&        v,
+    size_t                                                  s,
+    typename Sys::scalar                                    beta
+) {
     reflect_rows(m.A, v, s, beta);
     reflect_cols(m.A, v, s, beta);
     reflect_rows(m.B, v, s, beta);
@@ -751,8 +844,16 @@ template<size_t NX, typename T, size_t NS, typename Src>
  * The remainder below the new block is then at most @p tol and is set to zero, so the
  * staircase structure is exact. The reach stops when a step has rank 0.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Matrix<NX, NX, T>& Q, T tol_b, T tol_a) {
+template<StateSpaceModel Sys>
+constexpr size_t controllable_staircase(
+    Sys&                                                    m,
+    Matrix<Sys::states, Sys::states, typename Sys::scalar>& Q,
+    typename Sys::scalar                                    tol_b,
+    typename Sys::scalar                                    tol_a
+) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    using T = Sys::scalar;
     constexpr size_t NS = (NU > NX) ? NU : NX;
     size_t           p0 = 0;   // first unreached row
     size_t           prev = 0; // first column of the source block, when it lies in A
@@ -828,22 +929,27 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
  * @param sys  Model, continuous or discrete
  * @return The staircase model, the orthogonal transform z = transform·x, the controllable rank, and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    StaircaseFormResult<NX, NU, NY, T, NW, NV> out{};
-    const T                                    norm_a = sys.A.norm();
-    const T                                    norm_b = sys.B.norm();
+template<StateSpaceModel Sys>
+constexpr StaircaseFormResult<Sys> controllability_staircase(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
+    StaircaseFormResult<Sys> out{};
+    const T                  norm_a = sys.A.norm();
+    const T                  norm_b = sys.B.norm();
     if (!damp::isfinite(norm_a) || !damp::isfinite(norm_b)) {
         return detail::set_status(out, design::DesignStatus::non_finite_model);
     }
-    const T                           tol_a = static_cast<T>(NX) * eps<T>() * norm_a;
-    const T                           tol_b = static_cast<T>(NX) * eps<T>() * norm_b;
-    StateSpace<NX, NU, NY, T, NW, NV> m = sys;
-    Matrix<NX, NX, T>                 Q = Matrix<NX, NX, T>::identity();
+    const T           tol_a = static_cast<T>(NX) * eps<T>() * norm_a;
+    const T           tol_b = static_cast<T>(NX) * eps<T>() * norm_b;
+    Sys               m = sys;
+    Matrix<NX, NX, T> Q = Matrix<NX, NX, T>::identity();
     out.rank = detail::controllable_staircase(m, Q, tol_b, tol_a);
 
     //! MATLAB®'s layout: reverse the state order, uncontrollable states first, z = P·Qᵀ·x.
-    out.sys = StateSpace<NX, NU, NY, T, NW, NV>{.D = sys.D, .H = sys.H, .Ts = sys.Ts};
+    out.sys = Sys{.D = sys.D, .H = sys.H, .Ts = sys.Ts};
     for (size_t i = 0; i < NX; ++i) {
         const size_t ri = NX - 1 - i;
         for (size_t j = 0; j < NX; ++j) {
@@ -887,8 +993,14 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(c
  * @param sys  Model, continuous or discrete
  * @return The staircase model, the orthogonal transform z = transform·x, the observable rank, and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> observability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+constexpr StaircaseFormResult<Sys> observability_staircase(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    constexpr size_t NV = Sys::measurement_noises;
+    using T = Sys::scalar;
     const StateSpace<NX, NY, NU, T, NW, NV> dual{
         .A = sys.A.transpose(),
         .B = sys.C.transpose(),
@@ -897,8 +1009,8 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> observability_staircase(con
         .G = sys.G,
         .Ts = sys.Ts,
     };
-    const auto                                 d = controllability_staircase(dual);
-    StaircaseFormResult<NX, NU, NY, T, NW, NV> out{};
+    const auto               d = controllability_staircase(dual);
+    StaircaseFormResult<Sys> out{};
     out.sys = StateSpace{
         .A = d.sys.A.transpose(),
         .B = d.sys.C.transpose(),

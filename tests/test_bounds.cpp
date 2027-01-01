@@ -19,6 +19,9 @@ TEST_CASE("Bounds: default is unbounded (not a zero box)") {
     // The trap this guards: a zero-initialised box would clamp everything to 0.
     CHECK(b.saturate(ColVec{1e9, -1e9}) == ColVec{1e9, -1e9});
     CHECK(b.contains(ColVec{1e9, -1e9}));
+    // The guard on unnamed ends takes no storage (checks/refusals/bounds_unnamed.cpp)
+    static_assert(sizeof(Bounds<1, float>) == 2 * sizeof(float) && sizeof(Bounds<3>) == 6 * sizeof(double));
+    static_assert(sizeof(Bounds<0, double>) == 2 * sizeof(ColVec<0, double>)); // nor does it align a box of no channels as a double
 }
 
 TEST_CASE("Bounds: per-channel saturate and contains") {

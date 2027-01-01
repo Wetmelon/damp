@@ -19,9 +19,9 @@ using namespace damp;
  */
 TEST_SUITE("backend min/max/minmax") {
     TEST_CASE("minmax(a, b) orders the pair and is stable on ties") {
-        CHECK(damp::minmax(3, 1) == pair{1, 3});
-        CHECK(damp::minmax(1, 3) == pair{1, 3});
-        CHECK(damp::minmax(2, 2) == pair{2, 2});
+        CHECK(damp::minmax(3, 1) == damp::MinMax{1, 3});
+        CHECK(damp::minmax(1, 3) == damp::MinMax{1, 3});
+        CHECK(damp::minmax(2, 2) == damp::MinMax{2, 2});
     }
 
     TEST_CASE("minmax(initializer_list) finds the extremes") {
@@ -43,7 +43,7 @@ TEST_SUITE("backend min/max/minmax") {
     TEST_CASE("single-element lists return that element") {
         CHECK(damp::min({42}) == 42);
         CHECK(damp::max({42}) == 42);
-        CHECK(damp::minmax({42}) == pair{42, 42});
+        CHECK(damp::minmax({42}) == damp::MinMax{42, 42});
     }
 
     TEST_CASE("min/max/clamp return by value, so a temporary argument cannot dangle") {

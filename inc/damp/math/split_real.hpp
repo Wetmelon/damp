@@ -7,7 +7,7 @@
 
 /**
  * @file damp/math/split_real.hpp
- * @brief Holds a real number with an exact integer part, so its resolution is the same over any range.
+ * @brief Keeps a number that grows without bound, such as a distance, as an integer and a fraction, so that it does not lose resolution.
  *
  * `SplitReal` is `MultiTurn`'s idea in any unit: an exact count of whole units and a fraction of
  * one. An encoder counts in it, periods of a scale or turns of a shaft (`AxisPosition`,

@@ -73,8 +73,8 @@ static_assert(!ExtendedKalmanFilter<std::remove_cvref_t<decltype(kLinearLambda)>
 
 // A lambda in DiscreteModel, deduced and constant-initialized.
 constexpr float                        kTs = 0.01F;
-static constinit ExtendedKalmanFilter  kLambdaEkf{DiscreteModel{kLinearLambda, kTs}, {.Q = Matrix<2, 2, float>::identity() * 1e-6F}, ColVec{0.1F, 0.0F}};
-static constinit UnscentedKalmanFilter kLambdaUkf{DiscreteModel{kLinearLambda, kTs}, {.Q = Matrix<2, 2, float>::identity() * 1e-6F}, ColVec{0.1F, 0.0F}};
+static constinit ExtendedKalmanFilter  kLambdaEkf{DiscreteModel{kLinearLambda, kTs}, {.Q = Matrix<2, 2, float>::identity() * 1e-6F}, design::InitialEstimate{0.1F, 0.0F}};
+static constinit UnscentedKalmanFilter kLambdaUkf{DiscreteModel{kLinearLambda, kTs}, {.Q = Matrix<2, 2, float>::identity() * 1e-6F}, design::InitialEstimate{0.1F, 0.0F}};
 static_assert(std::is_same_v<decltype(kLambdaEkf), ExtendedKalmanFilter<DiscreteModel<std::remove_cvref_t<decltype(kLinearLambda)>>, float>>);
 static_assert(std::is_same_v<decltype(kLambdaUkf), UnscentedKalmanFilter<DiscreteModel<std::remove_cvref_t<decltype(kLinearLambda)>>, float>>);
 
@@ -100,10 +100,10 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
         const ColVec<2, T>    x0{static_cast<T>(0.3), static_cast<T>(-0.2)};
         const ColVec<1, T>    u{static_cast<T>(0.7)};
 
-        ExtendedKalmanFilter ekf{m, {.Q = Qd}, x0, P0};
+        ExtendedKalmanFilter ekf{m, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         REQUIRE(ekf.valid());
         CHECK(ekf.sample_time() == m.dt);
-        CHECK(ekf.process_noise_covariance() == Qd);
+        CHECK(ekf.process_noise() == Qd);
         const Expected<T> want = time_update(m, x0, P0, Qd, u);
         ekf.predict(u);
         CHECK(within_ulps(ekf.state(), want.x));
@@ -118,10 +118,10 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
         const ColVec<1, T>    u{static_cast<T>(0.7)};
 
         // α = 0.5: at the default 10⁻³ in double, the mean's second differences lose ~1/γ² ulps of x̂ to rounding.
-        UnscentedKalmanFilter ukf{m, {.Q = Qd}, x0, P0, {.alpha = T{0.5}}};
+        UnscentedKalmanFilter ukf{m, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}, design::SigmaPoints{.alpha = T{0.5}}};
         REQUIRE(ukf.valid());
         CHECK(ukf.sample_time() == m.dt);
-        CHECK(ukf.process_noise_covariance() == Qd);
+        CHECK(ukf.process_noise() == Qd);
         const Expected<T> want = time_update(m, x0, P0, Qd, u);
         ukf.predict(u);
         CHECK(within_ulps(ukf.state(), want.x, T{32}));
@@ -155,8 +155,8 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
         const auto            angle = [](const ColVec<2, T>& x, const ColVec<1, T>&) { return ColVec{x[0]}; };
         const T               R = static_cast<T>(1e-6);
 
-        ExtendedKalmanFilter  ekf{m, {.Q = Qd}, ColVec<2, T>{}, P0};
-        UnscentedKalmanFilter ukf{m, {.Q = Qd}, ColVec<2, T>{}, P0};
+        ExtendedKalmanFilter  ekf{m, {.Q = Qd}, design::InitialCovariance{.P0 = P0}};
+        UnscentedKalmanFilter ukf{m, {.Q = Qd}, design::InitialCovariance{.P0 = P0}};
         ColVec<2, T>          truth{static_cast<T>(0.6), static_cast<T>(-0.4)};
         const ColVec<1, T>    u{static_cast<T>(0.3)};
         for (int k = 0; k < 400; ++k) {
@@ -205,8 +205,8 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
         const ColVec<2, T>    x0{static_cast<T>(0.8), T{0}};
         const auto            angle = [](const ColVec<2, T>& xs, const ColVec<1, T>&) { return ColVec{xs[0]}; };
         const auto            read = [&](auto& f, size_t k) { f.update(angle, y[k], static_cast<T>(kR)); };
-        const auto            e = sim::smooth(ExtendedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, x0, P0}, u, read);
-        const auto            s = sim::smooth(UnscentedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, x0, P0}, u, read);
+        const auto            e = sim::smooth(ExtendedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, u, read);
+        const auto            s = sim::smooth(UnscentedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, u, read);
         REQUIRE(e.success);
         REQUIRE(s.success);
         const auto rms = [&](const std::vector<ColVec<2, T>>& est, size_t i) {
@@ -235,8 +235,8 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
         const ColVec<2> x0{0.3, -0.2};
         for (const double dt : {0.0, -0.01, runtime_nan()}) {
             CAPTURE(dt);
-            ExtendedKalmanFilter  ekf{LinearStep<double>{.dt = dt}, {.Q = Matrix<2, 2>::identity()}, x0};
-            UnscentedKalmanFilter ukf{LinearStep<double>{.dt = dt}, {.Q = Matrix<2, 2>::identity()}, x0};
+            ExtendedKalmanFilter  ekf{LinearStep<double>{.dt = dt}, {.Q = Matrix<2, 2>::identity()}, design::InitialEstimate{x0}};
+            UnscentedKalmanFilter ukf{LinearStep<double>{.dt = dt}, {.Q = Matrix<2, 2>::identity()}, design::InitialEstimate{x0}};
             CHECK_FALSE(ekf.valid());
             CHECK_FALSE(ukf.valid());
             CHECK(ekf.sample_time() == 0.0);
@@ -245,7 +245,7 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
             CHECK(ekf.state() == x0);
             CHECK(ukf.state() == x0);
         }
-        ExtendedKalmanFilter bad_noise{LinearStep<double>{}, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, x0};
+        ExtendedKalmanFilter bad_noise{LinearStep<double>{}, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, design::InitialEstimate{x0}};
         CHECK_FALSE(bad_noise.valid());
     }
 }

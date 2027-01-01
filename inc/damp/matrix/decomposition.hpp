@@ -18,7 +18,7 @@
  * @par Example
  * @code
  * constexpr Matrix A{{2.0, 1.0, 1.0}, {4.0, 3.0, 3.0}, {8.0, 7.0, 9.0}};
- * constexpr auto   lu = mat::lu_decomposition(A); // optional: P·A = L·U
+ * constexpr auto   lu = mat::lu(A); // optional: P·A = L·U
  * static_assert(lu.has_value());
  * constexpr auto   L = damp::get<0>(lu.value()); // unit lower triangular
  * constexpr auto   U = damp::get<1>(lu.value()); // upper triangular
@@ -94,6 +94,32 @@ template<size_t P, size_t Q, typename T>
         return binary_exponent(amax) - binary_exponent(big) + 1;
     }
     return 0;
+}
+
+/**
+ * @brief The roundoff an orthogonal reduction of an n×n matrix of Frobenius norm @p norm may leave in an entry: n²·ε·‖A‖_F
+ *
+ * The bound on the backward error of the reduction to Hessenberg form: the form computed is
+ * exactly that of A + E, ‖E‖_F of this order, so an entry below it may be zero in exact arithmetic.
+ *
+ * A derogatory A (two or more Jordan blocks at one eigenvalue) has such an entry. Its Krylov
+ * spaces stop growing at the degree of its minimal polynomial, below n, and there the subdiagonal
+ * entry of the Hessenberg form is zero: the form splits into blocks. What the reduction computes is
+ * a few n·ε·‖A‖_F at most, which a deflation test relative to the neighbors can refuse. The QR
+ * iteration then runs on the blocks as one, coupled by noise. Each sweep's own roundoff moves their
+ * eigenvalues, a cluster of radius @f$ \varepsilon^{1/m} @f$ for blocks of order m, by as much as
+ * they are apart, so the shifts never settle, and it deflates only by chance: usually soon, but on
+ * up to one such 4×4 matrix in 10⁴ in double not within 150 sweeps (#543). A second pass from the
+ * reduced form with this as an absolute deflation tolerance takes the split and is backward stable.
+ *
+ * It is for a second pass only: on a graded matrix an entry this small can carry the small
+ * eigenvalues, which the first pass keeps.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.4.3 (the error of the reduction) and §7.4.5 (an unreduced Hessenberg form has one Jordan block at each eigenvalue)
+ */
+template<typename T>
+[[nodiscard]] constexpr T reduction_roundoff(T norm, size_t n) {
+    return static_cast<T>(n * n) * eps<T>() * norm;
 }
 
 /**
@@ -203,7 +229,10 @@ namespace detail {
 
 /**
  * @brief cholesky_lower() under constant evaluation: the same recursion, the same arithmetic in the
- *        same order, read and written through the storage of @p A and @p L
+ *        same order, read and written through the storage of @p A and @p L, but for the products with
+ *        the zeros a row of @p A starts with, which L keeps
+ *
+ * The Hessian of an MHE's window is block tridiagonal, and most of its factorization is those products.
  *
  * g++'s constant evaluator inlines nothing and counts every call, and operator()'s cost a design's
  * factorizations more than the arithmetic. At run time GCC makes better code of the operator()
@@ -214,23 +243,37 @@ namespace detail {
 template<Reciprocals Recips, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower_stored(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
     using real_t = scalar_type_t<T>;
-    const T* const a = A.data();
-    T* const       lp = L.data();
+    const T* const         a = A.data();
+    T* const               lp = L.data();
+    damp::array<size_t, N> first{}; // where each row of A starts, past its leading zeros, and so L's
     for (size_t i = 0; i < N; ++i) {
         const T* const arow = a + (i * N);
         T* const       lrow = lp + (i * N);
-        for (size_t j = 0; j < i; ++j) {
+        size_t         start = 0;
+        for (; start < i && is_finite_entry(arow[start]) && arow[start] == T{0}; ++start) { // finite first: under -ffast-math, x86 reads NaN == 0 as true
+            lrow[start] = T{0};
+        }
+        first[i] = start;
+        for (size_t j = start; j < i; ++j) {
             const T* const ljrow = lp + (j * N);
             T              sum = arow[j];
-            for (size_t k = 0; k < j; ++k) {
-                sum -= lrow[k] * damp::conj(ljrow[k]);
+            for (size_t k = damp::max(start, first[j]); k < j; ++k) {
+                if constexpr (damp::is_floating_point_v<T>) { // a real entry is its own conjugate: no call
+                    sum -= lrow[k] * ljrow[k];
+                } else {
+                    sum -= lrow[k] * damp::conj(ljrow[k]);
+                }
             }
             lrow[j] = sum / ljrow[j];
         }
         T      sum = arow[i];
         real_t mag = damp::abs(arow[i]);
-        for (size_t k = 0; k < i; ++k) {
-            sum -= lrow[k] * damp::conj(lrow[k]);
+        for (size_t k = start; k < i; ++k) {
+            if constexpr (damp::is_floating_point_v<T>) {
+                sum -= lrow[k] * lrow[k];
+            } else {
+                sum -= lrow[k] * damp::conj(lrow[k]);
+            }
             const real_t l = damp::abs(lrow[k]);
             mag += l * l;
         }
@@ -362,7 +405,7 @@ constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
  * D is Hermitian with real diagonal d. A 2×2 block on rows k, k+1 keeps its off-diagonal
  * D(k+1, k) in e[k], the block's largest entry in magnitude and never zero; every other
  * entry of e is zero. (P·A·Pᵀ)(i, j) = A(perm[i], perm[j]), the convention of
- * lu_decomposition()'s pivot vector.
+ * lu()'s pivot vector.
  */
 template<size_t N, typename T>
 struct [[nodiscard]] LDLT {
@@ -670,7 +713,7 @@ struct LDLTWork {
  *
  * An entry of the active matrix that does not exceed 16·(k+1)·ε of the magnitude of the
  * k+1 terms that formed it is cancellation roundoff (the floor of `cholesky()` and
- * `lu_decomposition()`): the search counts it as zero, and one too large for the bound on L is
+ * `lu()`): the search counts it as zero, and one too large for the bound on L is
  * eliminated as zero, a perturbation within its rounding bound. A column of the active matrix
  * that is roundoff throughout makes A singular to working precision. Finiteness is tested on the
  * bit pattern, so a NaN is refused under -ffast-math. The tests compare entries to the terms that
@@ -716,7 +759,7 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
  *
  * @code
  * constexpr Matrix A{{1.0, 2.0}, {3.0, 4.0}};
- * constexpr auto   lu = mat::lu_decomposition(A);
+ * constexpr auto   lu = mat::lu(A);
  * constexpr auto   U = damp::get<1>(lu.value()); // {{3, 4}, {0, 2/3}}: row 1 of A pivots first
  * @endcode
  *
@@ -745,7 +788,7 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
  */
 template<size_t N, typename T>
 constexpr damp::optional<damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::array<size_t, N>>>
-lu_decomposition(const Matrix<N, N, T>& A) {
+lu(const Matrix<N, N, T>& A) {
     using real_t = scalar_type_t<T>;
     constexpr real_t rel = static_cast<real_t>(N) * real_t{64} * eps<T>();
     const T* const   a = A.data();
@@ -956,7 +999,7 @@ struct [[nodiscard]] QRDecomposition {
  * columns in the order [a₀, a₂, a₀ + 10⁻⁴·a₂] zero the last one.
  */
 template<typename T, size_t N, size_t M>
-constexpr QRDecomposition<T, N, M> qr_decompose(
+constexpr QRDecomposition<T, N, M> qr(
     const Matrix<N, M, T>& A,
     scalar_type_t<T>       rel_tol = static_cast<scalar_type_t<T>>(N) * scalar_type_t<T>{64} * eps<T>()
 ) {
@@ -1021,7 +1064,7 @@ constexpr QRDecomposition<T, N, M> qr_decompose(
  * @brief Holds a full QR factorization A = QR: Q square and unitary, R upper triangular.
  *
  * A = Q·R with Q an N×N unitary (orthogonal, for real T) matrix and R N×M upper-triangular.
- * Unlike `qr_decompose` (thin, N×M Q), this keeps the full unitary factor: for A of full column
+ * Unlike `qr` (thin, N×M Q), this keeps the full unitary factor: for A of full column
  * rank, its first M columns span the range of A and its last N − M columns the orthogonal
  * complement, the null space of Aᴴ.
  */
@@ -1043,7 +1086,7 @@ struct [[nodiscard]] FullQR {
  *
  * For A with full column rank M ≤ N, the first M columns of Q are an orthonormal basis of the
  * range of A and the last N − M columns an orthonormal basis of its complement: each of those is
- * orthogonal to every column of A. Use it for that complement; `qr_decompose` is cheaper when the
+ * orthogonal to every column of A. Use it for that complement; `qr` is cheaper when the
  * thin Q is enough. Takes real or `damp::complex` T, and does not iterate.
  *
  * @code

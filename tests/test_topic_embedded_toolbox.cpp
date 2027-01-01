@@ -25,7 +25,15 @@ constexpr float  kDt = static_cast<float>(kTs); // the same period, for the bloc
 // Read and validate: 4-20 mA on a 150 Ω shunt into a 12-bit ADC at 3.3 V reads 0 to 100 °C,
 // and below 3.6 mA or above 21 mA is a broken wire (NAMUR NE43)
 constexpr float        kCountsPerMilliamp = 150.0f * 4095.0f / 3300.0f;
-io::AnalogInput<float> knob{two_point_cal(4.0f * kCountsPerMilliamp, 0.0f, 20.0f * kCountsPerMilliamp, 100.0f), RangeMonitor<float>{{.valid = {.lower = 4.0f * kCountsPerMilliamp, .upper = 20.0f * kCountsPerMilliamp}, .fault = {.lower = 3.6f * kCountsPerMilliamp, .upper = 21.0f * kCountsPerMilliamp}}}};
+constexpr float        kLo = 4.0f * kCountsPerMilliamp;
+constexpr float        kHi = 20.0f * kCountsPerMilliamp;
+io::AnalogInput<float> knob{
+    two_point_cal(kLo, 0.0f, kHi, 100.0f),
+    RangeMonitor<float>{{
+        .valid = {.lower = kLo, .upper = kHi},
+        .fault = {.lower = 3.6f * kCountsPerMilliamp, .upper = 21.0f * kCountsPerMilliamp},
+    }}
+};
 
 // Decide: the switch counts once it has held for 50 ms, and a broken wire once it has for 0.1 s
 Debounce<float>     run_switch{0.05f};
@@ -35,8 +43,10 @@ OnDelayTimer<float> wire_fault_for{0.1f};
 SlewLimiter<float> setpoint_ramp{2.0f};
 
 // The law: a PI on the temperature, its duty cycle within [0, 1]
-constinit PIDController pid{design::pid(design::Parallel{.Kp = 0.08, .Ki = 0.02}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}})
-                                .as<float>()};
+constinit PIDController pid{
+    design::pid(design::Parallel{.Kp = 0.08, .Ki = 0.02}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}})
+        .as<float>()
+};
 
 float heater_duty(uint16_t adc_counts, bool switch_pin, float temp_c) { // each tick
     const float knob_c = knob.step(static_cast<float>(adc_counts));

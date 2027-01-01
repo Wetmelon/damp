@@ -19,8 +19,15 @@
  * | Member | Who reads it |
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
+ * | `limit_disturbance(...)` | an LQ law and an MPC clamping their filter's d̂ into the law's box (FixedGainObserver) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
- * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
+ * | `regime(...)` | an MPC's Law, on what the runtime takes of the design |
+ * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
+ * | `active_row(first, last)` | an MPC, on the rows its warm-started solver had active in the last solve |
+ * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
+ * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
+ * | `actuator_move()` | the composites, on a law's move limit |
+ * | `reference_cut()` | Cascade, on an inner law that a limit inside it kept from its reference: an LQ law with integrators, an MPC, or a cascade |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
  * Each is a forward, so reading through Access costs nothing.
@@ -42,25 +49,72 @@ struct Access {
         filter.anchor_from_point(args...);
     }
 
-    /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
+    /** @brief Clamps a filter's disturbance estimate into the box of the law that runs it (FixedGainObserver::limit_disturbance). */
+    template<typename F, typename Box>
+    static constexpr void limit_disturbance(F& filter, const Box& lim) {
+        filter.limit_disturbance(lim);
+    }
+
+    /** @brief Returns what an MPC takes of its design, which a `constexpr` design's Law holds as constants (MPCCore::regime). */
     template<typename L>
-    static constexpr bool holds_actuator_limit = [] {
-        if constexpr (requires { L::holds_actuator_limit; }) {
-            return static_cast<bool>(L::holds_actuator_limit);
+    [[nodiscard]] static constexpr auto regime(const L& law) {
+        return law.regime();
+    }
+
+    /** @brief Gives a warm-started solver what another has prepared, its last active set kept (WarmStartActiveSetSolver::On::take_prepared). */
+    template<typename S>
+    static constexpr void take_prepared(S& solver, const S& other) {
+        solver.take_prepared(other);
+    }
+
+    /** @brief Whether the solver @p S says which rows its last solve had active, active_row(first, last). */
+    template<typename S>
+    static constexpr bool has_active_rows = requires(const S& solver) { solver.active_row(0U, 0U); };
+
+    /** @brief Whether one of the rows from @p first up to @p last was active in the last solve of a solver that says it (has_active_rows). */
+    template<typename S>
+    [[nodiscard]] static constexpr bool active_row(const S& solver, size_t first, size_t last) {
+        return solver.active_row(first, last);
+    }
+
+    /** @brief Whether the law @p L holds a limit of the option kind @p Kind: its holds_limit<Kind>, or true for a law that does not say. */
+    template<typename L, typename Kind>
+    static constexpr bool holds_limit = [] {
+        if constexpr (requires { L::template holds_limit<Kind>; }) {
+            return static_cast<bool>(L::template holds_limit<Kind>);
         } else {
             return true;
         }
     }();
 
-    /** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say. */
+    /** @brief Whether the law @p L gives its limits as it stores them, limits(). */
     template<typename L>
-    static constexpr bool holds_move_limit = [] {
-        if constexpr (requires { L::holds_move_limit; }) {
-            return static_cast<bool>(L::holds_move_limit);
+    static constexpr bool has_limits = requires(const L& law) { law.limits(); };
+
+    /** @brief Returns the limits in force of a law that has them (has_limits), in their storage: every kind, those it does not hold unbounded. */
+    template<typename L>
+        requires has_limits<L>
+    [[nodiscard]] static constexpr auto limits(const L& law) {
+        return law.limits();
+    }
+
+    /** @brief Puts a whole storage of limits in force on a law; false, nothing changed, where it refuses them. */
+    template<typename L, typename Limits>
+    [[nodiscard]] static constexpr bool take_limits(L& law, const Limits& lim) {
+        return law.take_limits(lim);
+    }
+
+    /** @brief Whether what the limit option @p o holds beside its box, a list, a softness, or rows, is what the law's design has: its same_rows(o), or true for a law whose limits are boxes alone. */
+    template<typename L, typename Option>
+    [[nodiscard]] static constexpr bool same_rows(const L& law, const Option& o) {
+        if constexpr (requires { law.same_rows(o); }) {
+            return law.same_rows(o);
         } else {
+            static_cast<void>(law);
+            static_cast<void>(o);
             return true;
         }
-    }();
+    }
 
     /** @brief Whether the law @p L gives the box on one tick's move, actuator_move(). */
     template<typename L>
@@ -70,6 +124,16 @@ struct Access {
     template<typename L>
     [[nodiscard]] static constexpr auto actuator_move(const L& law) {
         return law.actuator_move();
+    }
+
+    /** @brief Whether the law @p L says that a limit inside it kept it from its reference, reference_cut(): a Cascade, or an LQ law or an MPC with a limit on a state or an output that it can tell. */
+    template<typename L>
+    static constexpr bool has_reference_cut = requires(const L& law) { law.reference_cut(); };
+
+    /** @brief Returns whether a limit inside the law kept it from its reference (has_reference_cut). */
+    template<typename L>
+    [[nodiscard]] static constexpr bool reference_cut(const L& law) {
+        return law.reference_cut();
     }
 
     /** @brief Returns a SmithPredictor's model pole a. */
@@ -116,3 +180,9 @@ struct Access {
 };
 
 } // namespace damp::detail
+
+namespace damp::design::detail {
+
+using ::damp::detail::Access; // a sum's block reads its law's result through it
+
+} // namespace damp::design::detail

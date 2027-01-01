@@ -53,8 +53,8 @@ TEST_SUITE("etl_backend") {
     TEST_CASE("binary min/max/minmax on the ETL backend") {
         CHECK(damp::min(2, 9) == 2);
         CHECK(damp::max(2, 9) == 9);
-        CHECK(damp::minmax(9, 2) == damp::pair<int, int>{2, 9});
-        CHECK(damp::minmax(2, 9) == damp::pair<int, int>{2, 9});
+        CHECK(damp::minmax(9, 2) == damp::MinMax<int>{2, 9});
+        CHECK(damp::minmax(2, 9) == damp::MinMax<int>{2, 9});
     }
 
     // The reason this suite exists: ETL's min/max/minmax are binary-only and
@@ -76,7 +76,7 @@ TEST_SUITE("etl_backend") {
 
         // single-element lists
         CHECK(damp::min({42}) == 42);
-        CHECK(damp::minmax({42}) == damp::pair<int, int>{42, 42});
+        CHECK(damp::minmax({42}) == damp::MinMax<int>{42, 42});
     }
 }
 

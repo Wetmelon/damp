@@ -7,21 +7,22 @@
 
 /**
  * @file concepts.hpp
- * @brief Names the shapes Damp's runtimes follow: the tick every controller, estimator, and signal source has.
+ * @brief Lists the functions that every controller, estimator, and signal source has, as C++ concepts, for code
+ *        of yours that takes any of them.
  *
  * First-principles roles, by signal signature (reference r, measurement y,
  * command u, state x — reference-first argument order everywhere):
  *
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
- * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
+ * | SISOController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
+ * | SISOLaw                  | SISOController + `actuator_limits()` (and `set_limits(opts...)` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
- * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
+ * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0)`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
- * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator  |
+ * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator |
  *
  * Naming convention the concepts encode: estimators say `predict` (time update)
  * and `update` (measurement update), an LQ or MPC law says `control` for its command, and `step`
@@ -67,7 +68,7 @@
 namespace damp {
 
 /**
- * @brief Scalar output-feedback controller: u = step(r, y), fixed rate.
+ * @brief Computes a scalar command from a reference and a reading, at a fixed rate: u = step(r, y).
  *
  * One call is one complete tick. Sample time comes from the design result the
  * runtime was built from, never a constructor or step() argument; this is the
@@ -88,57 +89,71 @@ namespace damp {
  * SwitchedController, SmithPredictor) passes a clamp on to the law it holds.
  */
 template<typename C, typename T>
-concept SisoController = damp::is_floating_point_v<T> && requires(C c, T r, T y, T u_sat, T u_ff) {
+concept SISOController = damp::is_floating_point_v<T> && requires(C c, T r, T y, T u_sat, T u_ff) {
     { c.step(r, y) } -> damp::convertible_to<T>;
     c.back_calculate(u_sat, u_ff);
     c.reset();
 };
 
 /**
- * @brief A law whose limits are read with limits(): every law's, a `constexpr` design's
- *        Law<kRes, T>'s too, whose limits are constants of the type
+ * @brief Reads the limits on a law's command with actuator_limits(), as the design's option
+ *        `ActuatorLimits`: every law does, a `constexpr` design's Law<kRes, T> too, whose limits
+ *        are constants of the type.
  */
 template<typename C>
-concept ReadsLimits = requires(const C& held) { held.limits(); };
+concept ReadsLimits = requires(const C& held) { held.actuator_limits(); };
 
 /**
- * @brief A law whose run-time limits are read with limits() and set with set_limits(lim)
+ * @brief Changes a law's limits at run time with set_limits(opts...), which takes the design's
+ *        options, and reads them with a getter per kind, `actuator_limits()` and the others it has.
  *
- * set_limits refuses limits that are not a box (an end NaN or ±Inf, a lower end above its upper
- * one): it returns false and changes nothing. A public limit member can't refuse, which is why every
- * law holds its limits behind the pair. A `constexpr` design's Law<kRes, T> reads them
- * and has no set_limits: its limits are constants of the type, as its gains are.
+ * set_limits changes the kinds given, keeps the others, and refuses limits that are not a box (an end
+ * NaN or ±Inf, a lower end above its upper one): it returns false and changes nothing. A public limit
+ * member can't refuse, which is why every law holds its limits behind the pair. A `constexpr`
+ * design's Law<kRes, T> reads them and has no set_limits: its limits are constants of the type, as
+ * its gains are.
  */
 template<typename C>
 concept HoldsLimits = ReadsLimits<C> && requires(C c, const C& held) {
-    { c.set_limits(held.limits()) } -> damp::convertible_to<bool>;
+    { c.set_limits(held.actuator_limits()) } -> damp::convertible_to<bool>;
 };
 
 /**
- * @brief A SISO law that hands over without a bump: track(u, r, y) in place of step(r, y) while
- *        another source drives the plant, u the input it applies
+ * @brief Hands a SISO law over without a bump: track(u, r, y) runs in place of step(r, y) while
+ *        another source drives the plant, u the input it applies.
  *
  * No mode flag: the law tracks for as long as the caller calls track, and the next step(r, y) at
  * that r and y starts from u. A law with nothing to preload keeps its memory current.
  */
 template<typename C, typename T>
-concept SisoTracking = requires(C c, T u, T r, T y) { c.track(u, r, y); };
+concept SISOTracking = requires(C c, T u, T r, T y) { c.track(u, r, y); };
 
-/** @brief A law that reports the command its last tick returned: last_command(). */
+/** @brief Reports the command that a law's last tick returned: last_command(). */
 template<typename C, typename T>
 concept ReportsCommand = requires(const C& c) {
     { c.last_command() } -> damp::convertible_to<T>;
 };
 
-/** @brief A law that says whether it runs: valid() is false when it was built from a design it refuses. */
+/** @brief Says whether a law runs: valid() is false when it was built from a design it refuses. */
 template<typename C>
 concept ReportsValidity = requires(const C& c) {
     { c.valid() } -> damp::convertible_to<bool>;
 };
 
 /**
- * @brief The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports
- *        its command, and says whether it runs
+ * @brief Reports what the last measurement update of an estimator, or of a law that runs on one,
+ *        did: last_status().
+ *
+ * An UpdateStatus: the reading taken, or refused or rejected with the estimate left as predicted. It is
+ * the one place an outcome is read: an estimator's update returns nothing. A law tests none of its
+ * arguments, so one without a filter has no last_status().
+ */
+template<typename E>
+concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
+
+/**
+ * @brief Meets the whole SISO runtime contract: a SISOController that reads its limits, tracks,
+ *        reports its command, and says whether it runs.
  *
  * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
  * (HoldsLimits), and its Law reads them as constants of the type. tests/test_contract.cpp checks
@@ -148,32 +163,27 @@ concept ReportsValidity = requires(const C& c) {
  * no limits.
  */
 template<typename C, typename T>
-concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
+concept SISOLaw = SISOController<C, T> && ReadsLimits<C> && SISOTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
 
 /**
- * @brief An estimator that reports what its last measurement update did: last_status()
- *
- * An UpdateStatus: taken, or refused with the estimate unchanged. It is the one place an update's
- * outcome is read: every update returns nothing, and a step(y, u) that ran one leaves it there too.
- */
-template<typename E>
-concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
-
-/**
- * @brief An estimator restarted from an estimate and its covariance: reset(x0, P0), the covariance
- *        checked as at construction (valid() false until one that is a covariance)
+ * @brief Restarts an estimator from an estimate and its covariance: reset(x0, P0) returns a bool,
+ *        false with nothing changed for an estimate that is not finite or a P₀ that is not a
+ *        covariance.
  */
 template<typename E, size_t NX, typename T>
-concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) { e.reset(x0, P0); };
+concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+    requires damp::is_same_v<decltype(e.reset(x0, P0)), bool>;
+};
 
 /**
- * @brief The recursive filter contract: KalmanFilter's surface
+ * @brief Meets the recursive filter contract: it predicts, updates, restarts, and reports itself as
+ *        KalmanFilter does.
  *
  * The filter says whether it runs (valid(): false for a failed design, or a model, noise, or P₀
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
- * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or returns to its
- * start with reset(). Its measurement update returns nothing, and last_status() says
+ * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or reset(x0) with the P₀
+ * of its start, each a bool, or returns to its start with reset(). Its measurement update returns nothing, and last_status() says
  * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *
@@ -182,15 +192,17 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * takes the error transition F and the step's dt; tests/test_contract.cpp lists each estimator and its gaps.
  */
 template<typename E, size_t NX, size_t NU, typename T>
-concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NU, T>& u) {
+concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NX, T>& x0, const ColVec<NU, T>& u) {
     { ce.state() } -> damp::convertible_to<ColVec<NX, T>>;
     { ce.covariance() } -> damp::convertible_to<Matrix<NX, NX, T>>;
     requires damp::is_same_v<decltype(e.predict(u)), void>;
+    requires damp::is_same_v<decltype(e.reset(x0)), bool>;
     e.reset();
 };
 
 /**
- * @brief Shared lifecycle of an LQ or MPC runtime: measurement, time update, applied input.
+ * @brief Runs the lifecycle that LQ and MPC runtimes share: the measurement, the time update, and
+ *        the applied input.
  *
  * This is the state-management surface, not the full law. control() and step() take different
  * references per design (none for a regulator, y_ref for tracking / integral / MPC), so they are
@@ -209,8 +221,9 @@ concept FeedbackRuntime = requires(C c, const ColVec<NIn, T>& m, const ColVec<NU
 };
 
 /**
- * @brief An LQ or MPC law that holds outputs at y_ref: control(y_ref), step(y_ref, m), and track(u, y_ref, m) in
- *        place of step while another source drives the plant (u the input applied).
+ * @brief Holds outputs at y_ref, as an LQ or MPC law does: control(y_ref), step(y_ref, m), and
+ *        track(u, y_ref, m) in place of step while another source drives the plant (u the input
+ *        applied).
  *
  * LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, and LQG/MPC with a disturbance model. A regulator
  * (LQR/LQG/MPC with no tracked outputs or disturbance model) is FeedbackRuntime only: control(),
@@ -224,7 +237,7 @@ concept FeedbackLaw = FeedbackRuntime<C, NU, NIn, T> && requires(C c, const ColV
 };
 
 /**
- * @brief State estimator: x̂ = step(y, u) — the fused per-tick form.
+ * @brief Estimates a plant's state, one call per tick: x̂ = step(y, u).
  *
  * step() runs the complete filter tick (time update with the applied input
  * u, measurement update with y) and returns the estimate, x̂ in the units the readings and inputs
@@ -243,7 +256,7 @@ concept StateEstimator = requires(E e, const ColVec<NY, T>& y, const ColVec<NU, 
 };
 
 /**
- * @brief Self-clocked signal source: u = step(), finished when done().
+ * @brief Generates a signal on its own clock: u = step() each tick, finished when done().
  *
  * The excitation generators' shape; also the natural fit for trajectory
  * playback and test stimuli.
@@ -256,7 +269,8 @@ concept SignalSource = damp::is_floating_point_v<T> && requires(S s) {
 };
 
 /**
- * @brief Online grey-box parameter estimator: physical parameters + gating.
+ * @brief Estimates physical parameters of a model of known structure online (a grey box), and says
+ *        when to trust them.
  *
  * parameters() reports the identified physical quantities (gains, time
  * constants, inertias — physical units, not regression coefficients);

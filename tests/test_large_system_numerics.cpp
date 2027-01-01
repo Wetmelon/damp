@@ -37,7 +37,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
             {0.0, 0.0, 0.0, 4.0}
         };
 
-        auto result = compute_eigenvalues(D);
+        auto result = mat::eigenvalues(D);
         CHECK(result.success);
 
         // Extract eigenvalues and sort
@@ -57,7 +57,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
     TEST_CASE("4x4 identity matrix") {
         auto I = Matrix<4, 4, double>::identity();
 
-        auto result = compute_eigenvalues(I);
+        auto result = mat::eigenvalues(I);
         CHECK(result.success);
 
         for (size_t i = 0; i < 4; ++i) {
@@ -75,7 +75,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
             {0.2, 0.3, 0.1, 1.0}
         };
 
-        auto result = compute_eigenvalues(A);
+        auto result = mat::eigenvalues(A);
         CHECK(result.success);
 
         // All eigenvalues should be positive (SPD)
@@ -102,7 +102,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
             {0.0, 0.0, 2.0, 0.0}
         };
 
-        auto result = compute_eigenvalues(A);
+        auto result = mat::eigenvalues(A);
         CHECK(result.success);
 
         // Should have complex conjugate pairs: ±i and ±2i
@@ -132,7 +132,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
             {0.0, 0.0, (M + m) * g / (M * L), 0.0}
         };
 
-        auto result = compute_eigenvalues(A);
+        auto result = mat::eigenvalues(A);
         CHECK(result.success);
 
         // Cart-pole at upright has one positive real eigenvalue (unstable)
@@ -159,7 +159,7 @@ TEST_SUITE("4x4 Eigenvalue Computation") {
             {0.0, 0.0, 0.0, 4.0}
         };
 
-        constexpr auto result = compute_eigenvalues(D);
+        constexpr auto result = mat::eigenvalues(D);
         static_assert(result.success, "4x4 eigenvalue computation should converge");
 
         // Verify at compile time that eigenvalues sum to trace (1+2+3+4=10)
@@ -255,7 +255,7 @@ TEST_SUITE("4x4 DARE and LQR") {
         }
 
         // Verify P is positive definite (all eigenvalues > 0)
-        auto P_eigen = compute_eigenvalues(P);
+        auto P_eigen = mat::eigenvalues(P);
         CHECK(P_eigen.success);
         for (size_t i = 0; i < 4; ++i) {
             CHECK(P_eigen.values[i].real() > 0.0);

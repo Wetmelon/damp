@@ -159,7 +159,8 @@ template<typename T, typename Src>
  * The clamp keeps 1/d normal: under -freciprocal-math x/d becomes x·(1/d), and 1/amax is
  * subnormal past 1/min (flushed to zero under flush-to-zero) and overflows for subnormal
  * amax. The divisor is a run-time value because a constant scale s lets -fassociative-math
- * rewrite (x·s)² as x²·s², and g++ folds an s² below the subnormal range to 0. The result
+ * rewrite (x·s)² as x²·s², and g++ folds an s² below the subnormal range to 0. The quotient is
+ * opaque, since g++ 17 rewrites (x/d)² as x²/d², whose squares overflow (#690). The result
  * is accurate to rounding for normal input; subnormal input keeps the precision it carries.
  *
  * A magnitude that is not finite (damp::isfinite, on its bits) is returned as the norm, so a
@@ -200,7 +201,7 @@ template<typename R, typename Mag>
     const R     d = damp::clamp(amax, lo, R{1} / lo);
     R           ssq = R{0};
     for (size_t k = 0; k < n; ++k) {
-        const R a = mag(k) / d;
+        const R a = opaque_value(mag(k) / d);
         ssq += a * a;
     }
     return d * damp::sqrt(ssq);
@@ -437,6 +438,7 @@ namespace mat::detail {
 
 using ::damp::detail::binary_exponent;
 using ::damp::detail::norm2;
+using ::damp::detail::opaque_value;
 using ::damp::detail::scaled_norm2;
 using ::damp::detail::unfilled;
 
@@ -503,17 +505,21 @@ template<typename T>
  * | A * s, A / s, A + s, A - s | a scalar on every entry |
  * | A += B, A -= B, A *= s, A /= s | the arithmetic in place; `+=` and `-=` also take a scalar |
  * | A == B, A != B | whether every entry is equal |
- * | A.t(), A.transpose() | the transpose: a view of A, or a copy |
+ * | A.t(), A.transpose(), A.conjugate_transpose() | the transpose: a view of A, or a copy; and the conjugate transpose Aᴴ, a copy |
  * | A.as<U>() | a copy in the scalar U: the one way to change precision |
  * | Matrix<R, C>::identity(), zeros(), constant(v) | the identity, all zeros, and every entry v |
- * | A.block<R, C>(i, j), A.row(i), A.col(j), A.diagonal() | views that read and write A in place |
- * | A.norm(), A.trace(), A.sum(), A.mean() | the Frobenius norm, the sum of the diagonal, the sum of every entry, and their mean |
+ * | A.block<R, C>(i, j), A.row(i), A.col(j), A.head<N>(), A.tail<N>(), A.diagonal() | views that read and write A in place |
+ * | A.upper_triangle(), A.lower_triangle() | read-only views of a triangle, the entries on the other side of the diagonal read as 0 |
+ * | A.row_vector(i), A.col_vector(j), A.reshape<R, C>() | copies: a row, a column, and the same entries in another shape, row by row |
+ * | A.norm(), A.trace(), A.sum(), A.mean(), A.dot(B) | the Frobenius norm, the sum of the diagonal, the sum of every entry, their mean, and the sum of the products of A's and B's entries |
+ * | A.data(), A.begin(), A.end(), A.fill(v) | the entries in row order, as an array, and every entry set to v |
+ * | rows(), cols() | the number of rows and of columns |
  *
  * @tparam Rows Number of rows
  * @tparam Cols Number of columns
  * @tparam T    Scalar, double by default: `float`, `double`, or `damp::complex` of one of them. A
  *              matrix is not a scalar: for a matrix of blocks, use one matrix and its
- *              `block<R, C>(i, j)` views; for a table on several axes, `Lut1D`, `Lut2D`, or `Lut3D`.
+ *              `block<R, C>(i, j)` views; for a table on several axes, `LUT1D`, `LUT2D`, or `LUT3D`.
  */
 template<size_t Rows, size_t Cols, typename T = double>
 struct [[nodiscard]] Matrix {
@@ -523,7 +529,7 @@ struct [[nodiscard]] Matrix {
         is_matrix_element_v<T>,
         "Matrix element type must be float, double, or damp::complex<float|double> "
         "(not nested Matrix or other types — use flat Matrix + block views, "
-        "or Lut1D/Lut2D/Lut3D for multi-parameter lookup tables)"
+        "or LUT1D/LUT2D/LUT3D for multi-parameter lookup tables)"
     );
 
 protected:
@@ -665,9 +671,10 @@ public:
     static constexpr Matrix identity()
         requires(Rows == Cols)
     {
-        Matrix result{};
+        Matrix   result{};
+        T* const entry = result.data(); // not data_[…]: see rows_elements()
         for (size_t r = 0; r < Rows; ++r) {
-            result.data_[(r * Cols) + r] = T{1};
+            entry[(r * Cols) + r] = T{1};
         }
         return result;
     }
@@ -683,9 +690,11 @@ public:
     static constexpr Matrix diagonal(const damp::array<T, Rows>& diag)
         requires(Rows == Cols)
     {
-        Matrix result{};
+        Matrix         result{};
+        T* const       entry = result.data(); // not data_[…]: see rows_elements()
+        const T* const given = diag.data();
         for (size_t r = 0; r < Rows; ++r) {
-            result.data_[(r * Cols) + r] = diag[r];
+            entry[(r * Cols) + r] = given[r];
         }
         return result;
     }
@@ -1293,16 +1302,23 @@ protected:
     /** @brief A value as an element: the implicit conversion, so -Wconversion still sees a lossy one. */
     [[nodiscard]] static constexpr T element(T value) { return value; }
 
-    /** @brief Elements of a literal's rows: Rows rows of Cols entries each, the shape in their types. */
+    /**
+     * @brief Elements of a literal's rows: Rows rows of Cols entries each, the shape in their types
+     *
+     * Written through a pointer, as identity(), diagonal(), and diag(a, b, …) are, not through the array's
+     * operator[]: libstdc++'s asks whether it is constant-evaluated before it checks the index, and GCC 17's
+     * trunk crashes on a constexpr aggregate in a template, a StateSpace, whose member's initializer asks
+     * that (#693, docs/known_issues.md).
+     */
     template<size_t... Ns>
     [[nodiscard]] static constexpr damp::array<T, Rows * Cols> rows_elements(const T (&... rows)[Ns]) {
         damp::array<T, Rows * Cols> out{};
-        size_t                      r = 0;
+        T*                          entry = out.data();
         const auto                  put = [&](const T(&row)[Cols]) {
             for (size_t c = 0; c < Cols; ++c) {
-                out[(r * Cols) + c] = row[c];
+                *entry = row[c];
+                ++entry;
             }
-            ++r;
         };
         (put(rows), ...);
         return out;

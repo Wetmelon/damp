@@ -133,4 +133,28 @@ TEST_SUITE("Logic & timing blocks") {
         Counter<int> d{std::numeric_limits<int>::min()};
         CHECK(d(false, true) == std::numeric_limits<int>::min());
     }
+
+    TEST_CASE("every logic block ticks in a constant expression") {
+        static_assert([] {
+            RisingEdge  rising;
+            FallingEdge falling;
+            return !rising(false) && rising(true) && !falling(true) && falling(false);
+        }());
+        static_assert([] {
+            Latch<> latch;
+            Toggle  toggle;
+            return latch(true, true) && !latch(false, true) && toggle(true) && toggle(false) && !toggle(true);
+        }());
+        static_assert([] {
+            OnDelayTimer<int>  on{2};
+            OffDelayTimer<int> off{2};
+            PulseTimer<int>    pulse{2};
+            Debounce<int>      debounce{2};
+            return !on(true, 1) && on(true, 1) && off(true, 1) && off(false, 1) && !off(false, 1) && pulse(true, 1) && !pulse(true, 1) && !debounce(true, 1) && debounce(true, 1);
+        }());
+        static_assert([] {
+            Counter<int> counter;
+            return counter(true, false) == 1 && counter(false, true) == 0;
+        }());
+    }
 }

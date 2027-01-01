@@ -7,8 +7,8 @@
 
 /**
  * @file backend.hpp
- * @brief Standard-library backend: the small set of `std`-replacement types the
- *        embeddable core needs, aliased into `damp`.
+ * @brief Gives the embeddable core its small set of `std`-replacement types, aliased into `damp`
+ *        from the standard library or from ETL.
  *
  * The core does not hard-depend on the C++ standard library. It uses vocabulary
  * types, type traits, limits, and concepts — `array`, `optional`, `tuple`/`pair`,
@@ -204,7 +204,7 @@ public:
         : value_(static_cast<T>(damp::forward<U>(value))),
           engaged_(true) {}
 
-    /** @brief T built in place from @p args, as std::optional's in_place constructor: no temporary T to copy. */
+    /** @brief Constructs the T in place from @p args, as std::optional's in_place constructor does, with no temporary T to copy. */
     template<typename... Args>
         requires(is_constructible_v<T, Args&&...>)
     constexpr explicit optional(in_place_t /*tag*/, Args&&... args)
@@ -372,7 +372,7 @@ template<typename T>
 }
 
 /**
- * @brief x clamped to [lo, hi], by value: min(max(lo, x), hi).
+ * @brief Clamps @p x to [lo, hi], by value: min(max(lo, x), hi).
  *
  * Branch-free (a VMAXNM/VMINNM pair on FPv5 under -ffast-math) and with no precondition: for
  * lo > hi, where std::clamp's behavior is undefined and etl::clamp returns lo below it, this
@@ -385,9 +385,9 @@ template<typename T>
 }
 
 /**
- * @brief The end of an interval a clamp took a value to (damp::clamp_with_side): none, the lower
- *        end (the value came up to lo), or the upper end (it came down to hi). Its value is the
- *        side's sign: lower −1, upper +1.
+ * @brief Names the end of an interval that a clamp took a value to (damp::clamp_with_side): none,
+ *        the lower end (the value came up to lo), or the upper end (it came down to hi). Its value
+ *        is the side's sign: lower −1, upper +1.
  */
 enum class ClampSide : int8_t {
     lower = -1, ///< x was below lo: the value came up to the lower end
@@ -396,11 +396,13 @@ enum class ClampSide : int8_t {
 };
 
 /**
- * @brief The side clamps took @p x to, read off what they made of it, `v`: upper where v is below
- *        x (it came down to an upper end), lower where above, none where they are equal (v is x
- *        itself where nothing bound). One comparison of the operands, the rule damp::clamp_with_side
- *        reads one clamp's side by and a law a chain of clamps' (detail::SisoCommand::emit_with_side).
- *        A NaN gives one of the three, whichever the comparison gave.
+ * @brief Returns the side that clamps took @p x to, read off what they made of it, `v`: upper where
+ *        v is below x (it came down to an upper end), lower where above, none where they are equal
+ *        (v is x itself where nothing bound).
+ *
+ * One comparison of the operands, the rule damp::clamp_with_side reads one clamp's side by and a
+ * law a chain of clamps' (detail::SisoCommand::emit_with_side). A NaN gives one of the three,
+ * whichever the comparison gave.
  */
 template<typename T>
 [[nodiscard]] constexpr ClampSide clamp_side(const T& v, const T& x) {
@@ -442,6 +444,20 @@ template<typename T>
 }
 
 /**
+ * @brief Holds the least and the greatest value, as minmax returns them, under a pair's names
+ *
+ * A struct of its own, as g++ for Arm prints a -Wpsabi note where a function returns a std::pair of two floats (#829).
+ */
+template<typename T>
+struct MinMax {
+    T first{};  ///< The least
+    T second{}; ///< The greatest
+
+    /** @brief Returns whether both ends are the same. */
+    [[nodiscard]] constexpr bool operator==(const MinMax&) const = default;
+};
+
+/**
  * @brief Ordered {min, max} pair returned by value.
  *
  * Unlike std::minmax (which returns a pair of *references* to its arguments and
@@ -449,8 +465,8 @@ template<typename T>
  * this returns by value and is backend-agnostic. Ties return {a, b}.
  */
 template<typename T>
-[[nodiscard]] constexpr pair<T, T> minmax(const T& a, const T& b) {
-    return b < a ? pair<T, T>{b, a} : pair<T, T>{a, b};
+[[nodiscard]] constexpr MinMax<T> minmax(const T& a, const T& b) {
+    return b < a ? MinMax<T>{b, a} : MinMax<T>{a, b};
 }
 
 /**
@@ -462,7 +478,7 @@ template<typename T>
  * as in the standard).
  */
 template<typename T>
-[[nodiscard]] constexpr pair<T, T> minmax(std::initializer_list<T> values) {
+[[nodiscard]] constexpr MinMax<T> minmax(std::initializer_list<T> values) {
     T lo = *values.begin();
     T hi = *values.begin();
     for (const T& v : values) {

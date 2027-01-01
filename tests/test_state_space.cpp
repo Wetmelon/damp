@@ -568,7 +568,7 @@ TEST_CASE("mix of y into u is G/(1-G)") {
         .C = {{1.0}, {1.0}},
         .D = {{0.0}, {0.0}},
     };
-    constexpr damp::array<SsFeed<double>, 1> ff{SsFeed<double>{0, 1.0}};
+    constexpr damp::array<SSFeed<double>, 1> ff{SSFeed<double>{0, 1.0}};
     constexpr auto                           mixed = *mix(P, 0, 1.0, ff);
     constexpr auto                           Gid = *select(mixed, 0, 0);
     static_assert(Gid.A(0, 0) == 0.0);
@@ -580,7 +580,7 @@ TEST_CASE("mix of y into u is G/(1-G)") {
 TEST_CASE("mix gives the exact output map of the measurement noise through the loop") {
     //! y = x + 0.5·v + n, v = u + 0.4·y: y = … + (1 + 0.5·0.4/(1 − 0.4·0.5))·n = … + 1.25·n.
     const StateSpace<1, 1, 1, double, 0, 1> P{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}, .D = {{0.5}}, .H = {{1.0}}};
-    const auto                              mixed = mix(P, 0, 1.0, damp::array<SsFeed<double>, 1>{SsFeed<double>{0, 0.4}});
+    const auto                              mixed = mix(P, 0, 1.0, damp::array<SSFeed<double>, 1>{SSFeed<double>{0, 0.4}});
     REQUIRE(mixed.has_value());
     CHECK(mixed->H(0, 0) == doctest::Approx(1.25));
     CHECK(mixed->D(0, 0) == doctest::Approx(0.625));
@@ -593,7 +593,7 @@ TEST_CASE("mix_outputs with one measurement-noise input starts H from zero") {
         .C = {{1.0, 0.0}, {0.0, 1.0}},
         .H = {{0.5}, {0.25}},
     };
-    const auto y = mix_outputs(P, damp::array<SsFeed<double>, 1>{SsFeed<double>{1, 2.0}});
+    const auto y = mix_outputs(P, damp::array<SSFeed<double>, 1>{SSFeed<double>{1, 2.0}});
     REQUIRE(y.has_value());
     CHECK(y->H(0, 0) == 0.5); // 2·0.25, not 1 + 2·0.25
     CHECK(y->C(0, 1) == 2.0);
@@ -634,9 +634,9 @@ TEST_CASE("ss_gain / mix_outputs are constexpr") {
         .C = {{1.0}, {4.0}},
         .D = {{0.0}, {0.0}},
     };
-    constexpr damp::array<SsFeed<double>, 2> terms{
-        SsFeed<double>{0, 1.0},
-        SsFeed<double>{1, -0.25},
+    constexpr damp::array<SSFeed<double>, 2> terms{
+        SSFeed<double>{0, 1.0},
+        SSFeed<double>{1, -0.25},
     };
     constexpr auto y = *mix_outputs(P, terms);
     CHECK(y.C(0, 0) == doctest::Approx(0.0));
@@ -674,6 +674,20 @@ constexpr auto kAGivesTheScalarInALambda = [](auto scalar) {
 };
 static_assert(kAGivesTheScalarInALambda(0.0f) && kAGivesTheScalarInALambda(0.0));
 } // namespace
+
+TEST_CASE("a function on a model reads its sizes and scalar from its type") {
+    using Plant = StateSpace<3, 2, 1, float, 4, 1>;
+    static_assert(Plant::states == 3 && Plant::inputs == 2 && Plant::outputs == 1);
+    static_assert(Plant::process_noises == 4 && Plant::measurement_noises == 1 && damp::is_same_v<Plant::scalar, float>);
+    static_assert(StateSpaceModel<Plant> && !SISOModel<Plant> && SISOModel<StateSpace<3, 1, 1>>);
+    static_assert(!StateSpaceModel<damp::optional<Plant>> && !StateSpaceModel<Matrix<3, 3>>); // checked, then dereferenced
+    static_assert(damp::is_same_v<damp::detail::model_as<Plant, double>, decltype(Plant{}.as<double>())>);
+
+    // Two models connect only on one scalar, and where the signals between them have one size
+    static_assert(requires(StateSpace<1, 1, 2> a, StateSpace<3, 2, 1> b) { series(a, b); });
+    static_assert(![](auto a, auto b) { return requires { series(a, b); }; }(StateSpace<1, 1, 2>{}, StateSpace<3, 1, 1>{}));
+    static_assert(![](auto a, auto b) { return requires { series(a, b); }; }(StateSpace<1, 1, 1>{}, StateSpace<1, 1, 1, float>{}));
+}
 
 TEST_CASE("StateSpace deduces its sizes and scalar from braces") {
     constexpr StateSpace first_order{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
@@ -870,6 +884,6 @@ TEST_CASE("sample-time match is relative") {
 TEST_CASE("mix accepts a high but finite algebraic-loop gain") {
     // v = u + y with D = 1 − 1e-10: 1 − D is small but not lost to roundoff.
     const StateSpace P{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}, .D = {{1.0 - 1e-13}}};
-    const auto       m = mix(P, 0, 1.0, damp::array<SsFeed<double>, 1>{SsFeed<double>{0, 1.0}});
+    const auto       m = mix(P, 0, 1.0, damp::array<SSFeed<double>, 1>{SSFeed<double>{0, 1.0}});
     CHECK(m.has_value());
 }

@@ -86,25 +86,44 @@ constexpr T abs(T x) {
     return MathBackend<T>::abs(x);
 }
 
+namespace detail {
+
+/**
+ * @brief √(x² + y²) with no guard on the squares, for values whose squares stay in range: a unit
+ *        vector's parts, a rotation's entries, or volts, amps, and readings.
+ *
+ * Two multiplies, an addition, and a square root, with no division and no branch. A part past √max
+ * (1.8e19 in float) overflows, and a result below about 3e-16 in float loses digits, then reads 0.
+ */
+template<typename T>
+[[nodiscard]] constexpr T plain_hypot(T x, T y) {
+    return damp::sqrt((x * x) + (y * y));
+}
+
+} // namespace detail
+
 /**
  * @brief Returns √(x² + y²), the length of the vector (x, y), without overflow in the squares.
  *
  * Scales by the larger magnitude before squaring, so it stays finite where x² or y² would
  * overflow, and is exact on the axes. The same body runs at compile time and at run time, on
- * `damp::sqrt` and `damp::abs`.
+ * `damp::sqrt` and `damp::abs`. The scaling costs a division: where the squares are known to stay
+ * in range, `sqrt((x * x) + (y * y))` is cheaper.
  *
  * @note Compare with MATLAB®'s hypot(x, y).
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
 constexpr T hypot(T x, T y) {
+    // Do not take √(x² + y²) where it is in range and this form otherwise, as norm2 does: g++ 16.2 at -O3 -ffast-math
+    // -march=x86-64-v3 then gives a wrong complex SVD, unless with -fno-tree-slp-vectorize (#692).
     const T ax = damp::abs(x);
     const T ay = damp::abs(y);
     const auto [lo, hi] = damp::minmax(ax, ay);
     if (hi == T{0}) {
         return T{0};
     }
-    const T r = lo / hi;
+    const T r = detail::opaque_value(lo / hi); // or g++ 17 under -ffast-math squares lo and hi first, which overflows (#690)
     return hi * damp::sqrt(T{1} + (r * r));
 }
 
@@ -272,8 +291,8 @@ constexpr SinCos<T> sincos(T x) {
         const auto sc = detail::sincos(x);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos(x);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos(x); // a struct of the two, or a backend's pair
+    return {s, c};
 }
 
 /**
@@ -299,8 +318,8 @@ constexpr SinCos<T> sincos_turns(T t) {
         const auto sc = detail::sincos_turns(t);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos_turns(t);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos_turns(t);
+    return {s, c};
 }
 
 /**
@@ -550,7 +569,7 @@ namespace detail {
  *        the smallest normal number in magnitude, so 1/x is finite (at most 2¹²⁶ in float)
  *
  * The test a law's set_gains and its design share where they form a reciprocal once for the tick
- * (ADRC's 1/b₀, a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf, or subnormal
+ * (a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf, or subnormal
  * is refused where it is set. It forms no quotient, so constant evaluation, where an overflowing
  * one does not compile, refuses it too.
  */
@@ -718,6 +737,7 @@ constexpr T deg2rad(T deg) {
  * holds the remainder; the result then falls back to the exact remainder of x
  * and stays in [min, max), but x itself no longer resolves the angle. An empty
  * interval (max ≤ min), or one whose width is not finite or is subnormal, returns min.
+ * An x that is not finite is returned as it is, so a check after the wrap still sees it.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -727,6 +747,9 @@ constexpr T wrap(T x, T min, T max) noexcept {
     const T range = max - min;
     if (!damp::isfinite(range) || !(range >= damp::numeric_limits<T>::min())) {
         return min;
+    }
+    if (!damp::isfinite(x)) { // the comparisons below may fold a NaN into the interval under -ffast-math (#689)
+        return x;
     }
     const T midpoint = min + (range / T{2});
     const T per_range = T{1} / range; // a constant where the bounds are: without fast-math the compiler keeps a division as one
@@ -819,7 +842,7 @@ template<typename T>
 /**
  * @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|: x·f(x) is a
  *        first-order lag's step over a period, 1 − e^{−ω·Ts}, to working precision (design::pid's
- *        sampled placement, the DOB's and the PLL's per-sample gains)
+ *        placement, the DOB's per-sample gains, sampled_pole_pair)
  */
 template<typename T>
 [[nodiscard]] constexpr T one_minus_exp_neg_over_x(T x) {
@@ -838,13 +861,53 @@ template<typename T>
     return (T{1} - damp::exp(-x)) / x;
 }
 
+/** @brief A pair of s-plane poles sampled at a period, z₁ and z₂, as a loop's gains read them, each formed without the cancellation near z = 1 (sampled_pole_pair). */
+template<typename T>
+struct SampledPolePair {
+    T decay{}; ///< 1 − z₁z₂
+    T reach{}; ///< (1 − z₁)(1 − z₂)
+};
+
+/**
+ * @brief The roots of s² + 2ζω s + ω² at z = e^{s·Ts}: what a PI on a first-order plant sampled by a
+ *        zero-order hold, and a PLL or an encoder tracker, whose phase integrates, place their loop by
+ *
+ * A PI, its integral the backward-Euler one of the runtimes, closes the plant b/(z − a) with
+ * b·Kp = decay − (1 − a) and b·Kᵢ·Ts = reach, and a phase that integrates is a = 1. nullopt for an
+ * ω, a ζ, or a Ts that is not finite and positive, and for a pair whose damped frequency is at or
+ * above the Nyquist frequency, which no sampled loop has.
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<SampledPolePair<T>> sampled_pole_pair(T omega, T zeta, T Ts) {
+    const T x = omega * Ts;
+    const T damped = zeta * x;
+    if (!damp::finite_positive(omega) || !damp::finite_positive(zeta) || !damp::finite_positive(Ts) || !damp::finite_positive(x) || !damp::finite_positive(damped)) {
+        return damp::nullopt;
+    }
+    const auto step = [](T y) { return y * one_minus_exp_neg_over_x(y); }; // 1 − e^{−y}
+    const T    decay = step(T{2} * damped);
+    if (zeta < T{1}) {
+        const T turn = x * damp::sqrt((T{1} - zeta) * (T{1} + zeta));
+        if (!(turn < damp::numbers::pi_v<T>)) {
+            return damp::nullopt;
+        }
+        const T gone = step(damped);
+        const T half = damp::sin(turn / T{2});
+        return SampledPolePair<T>{.decay = decay, .reach = (gone * gone) + (T{4} * (T{1} - gone) * half * half)};
+    }
+    const T fast = zeta + damp::sqrt((zeta - T{1}) * (zeta + T{1})); // the poles at −ω·fast and −ω/fast
+    return SampledPolePair<T>{.decay = decay, .reach = step(x * fast) * step(x / fast)};
+}
+
 } // namespace detail
 
-/** @brief A first-order lag's step under the designs' own detail: design::pid and design::innovation_dob take it, as the InnovationDOB's set_gains does. */
+/** @brief A first-order lag's step, all_finite, and invertible under the designs' own detail: the designs call them as the runtimes' set_gains do. */
 namespace design::detail {
 
 using ::damp::detail::all_finite;
+using ::damp::detail::invertible; // design::adrc refuses a b₀ as a law refuses a divisor
 using ::damp::detail::one_minus_exp_neg_over_x;
+using ::damp::detail::sampled_pole_pair;
 
 } // namespace design::detail
 

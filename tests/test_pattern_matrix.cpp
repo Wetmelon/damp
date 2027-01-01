@@ -5,19 +5,21 @@
 
 // PatternMatrix: zeros and ones known at compile time, the other entries runtime values. Every product
 // has to be the dense one to rounding, and a filter on it (ESKF, KalmanFilter, EKF) has to be the filter on the
-// dense Jacobians.
+// dense Jacobians. So does a filter on a ConstMatrix, whose entries are all known.
 
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/geometry.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
@@ -25,6 +27,7 @@
 #include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -47,6 +50,9 @@ Matrix<N, N> spd(double seed) {
     Matrix<N, N> s = a * a.transpose();
     for (size_t i = 0; i < N; ++i) {
         s(i, i) += 1.0;
+        for (size_t j = 0; j < i; ++j) {
+            s(i, j) = s(j, i); // A·Aᵀ's two triangles differ in a last bit where multiply-adds fuse
+        }
     }
     return s;
 }
@@ -91,7 +97,7 @@ void check_sandwich(double seed) {
     CHECK(gap(out, dense) <= 1e-12 * (1.0 + dense.norm()));
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
-            CHECK(out(i, j) == out(j, i)); // exactly
+            CHECK(out(i, j) == out(j, i)); // one value written to both
         }
     }
     Matrix<N, N> in_place = S;
@@ -151,6 +157,11 @@ TEST_SUITE("PatternMatrix") {
         CHECK(m(0, 0) == 1.0); // the pattern's one, not the block's 9
         CHECK(m(0, 1) == 1.0);
         CHECK(m(2, 1) == 6.0);
+        static_assert([] {
+            PatternMatrix<p, double> q{};
+            mat::set_block<0, 1>(q, Matrix{{1.5}, {2.5}});
+            return q(0, 1) == 1.5 && q(1, 1) == 1.0;
+        }());
     }
 
     TEST_CASE("its products are the dense ones") {
@@ -242,11 +253,10 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     /// The same run on the sparse and the dense paths, comparing the whole state after every step.
     template<const auto& HPattern, size_t NY>
     void check_run(const Matrix<N, N>& Q) {
-        const ErrorStateKalmanFilterConfig<N, double> config{.Qc = Q, .P0 = spd<N>(0.7)};
-        ErrorStateKalmanFilter<N, double>             sparse{config};
-        ErrorStateKalmanFilter<N, double>             dense{config};
-        double                                        worst = 0.0;
-        double                                        scale = 1.0;
+        ErrorStateKalmanFilter            sparse{design::KalmanNoise{.Q = Q}, design::InitialCovariance{.P0 = spd<N>(0.7)}};
+        ErrorStateKalmanFilter<N, double> dense{sparse};
+        double                            worst = 0.0;
+        double                            scale = 1.0;
         for (int k = 0; k < 60; ++k) {
             const double                                         seed = 0.1 * static_cast<double>(k);
             PatternMatrix<detail::kInsTransitionPattern, double> F{};
@@ -306,19 +316,17 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
         Matrix<N, N> lopsided = Matrix<N, N>::identity() * 1e-3;
         lopsided(1, 2) = 4e-4; // stored asymmetry: the dense path scrubs it, and so does this one
-        const ErrorStateKalmanFilterConfig<N, double> config{.Qc = lopsided, .P0 = Matrix<N, N>::identity()};
-        ErrorStateKalmanFilter<N, double>             f{config};
+        ErrorStateKalmanFilter f{design::KalmanNoise{.Q = lopsided}};
         f.predict(PatternMatrix<detail::kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
         CHECK(f.covariance()(1, 2) == doctest::Approx(2e-4));
         CHECK(f.covariance()(2, 1) == doctest::Approx(2e-4));
     }
 
     TEST_CASE("a measurement that cannot be solved leaves the filter as it was") {
-        static constexpr auto                   kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
-        ErrorStateKalmanFilterConfig<N, double> config{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
-        ErrorStateKalmanFilter<N, double>       f{config};
-        const ColVec<N>                         dx0{};
-        const Matrix<N, N>                      before = f.covariance();
+        static constexpr auto  kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
+        ErrorStateKalmanFilter f{design::KalmanNoise{.Q = Matrix<N, N>{}}, design::InitialCovariance{.P0 = Matrix<N, N>{}}};
+        const ColVec<N>        dx0{};
+        const Matrix<N, N>     before = f.covariance();
         f.update_innovation(ColVec{1.0}, PatternMatrix<kP, double>{}, Matrix<1, 1>{}); // S = 0
         CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
@@ -326,10 +334,10 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     }
 
     TEST_CASE("the δx not yet injected is carried through F and the update") {
-        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterConfig<N, double>{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
+        ErrorStateKalmanFilter<N, double> f{{.Q = Matrix<N, N>{}}, design::InitialCovariance{.P0 = Matrix<N, N>::identity()}};
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
-        f.set_error_state(dx);
+        CHECK(f.set_error_state(dx));
         PatternMatrix<detail::kInsTransitionPattern, double> F{};
         F.at<ins_err::dp, ins_err::dv>() = 0.5;
         f.predict(F, 0.01);
@@ -357,7 +365,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     /// The same run with C on its pattern and dense, comparing the whole filter after every reading.
     template<const auto& CPattern, bool WithFeedthrough>
     void check_kalman_run() {
-        KalmanFilter       sparse{wiggled_plant(), {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}, {}, spd<NK>(0.4)};
+        KalmanFilter       sparse{wiggled_plant(), {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}, design::InitialCovariance{.P0 = spd<NK>(0.4)}};
         auto               dense = sparse;
         const Matrix       D{{0.2}, {-0.1}, {0.4}};
         const Matrix<3, 3> R = Matrix<3, 3>::identity() * 0.5;
@@ -403,7 +411,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     }
 
     TEST_CASE("KalmanFilter: a reading on its pattern that cannot be solved leaves the filter as it was") {
-        KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, {}, Matrix<NK, NK>{}};
+        KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, design::InitialCovariance{.P0 = Matrix<NK, NK>{}}};
         const Matrix<NK, NK> before = f.covariance();
         f.update(ColVec{1.0, 1.0, 1.0}, PatternMatrix<kSelector, double>{}, Matrix<3, 3>{}); // S = 0
         CHECK(f.last_status() == UpdateStatus::refused);
@@ -457,8 +465,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
 
     TEST_CASE("EKF: a measurement whose Jacobian is on its pattern is the dense filter's") {
         const ColVec         x0{0.3, 0.0, 1.0, 0.2};
-        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
-        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = spd<4>(0.9)}};
+        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = spd<4>(0.9)}};
         const Matrix         R{{1e-2, 0.0}, {0.0, 4e-2}};
         double               worst = 0.0;
         for (int k = 0; k < 50; ++k) {
@@ -485,6 +493,154 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
         CHECK(gap(J.C, ReadingOnPattern{}.jacobian(x, u).dense()) == 0.0);
         CHECK(gap(J.D, Matrix<2, 1>{}) == 0.0); // h does not read u
     }
+}
+
+TEST_SUITE("Filters on a ConstMatrix") {
+    // Two axes of [position, speed], both driven and both positions read: 12 of Φ's 16 entries are 0 or 1.
+    template<typename T>
+    inline constexpr T kDt = static_cast<T>(0.01);
+    template<typename T>
+    inline constexpr Matrix<4, 4, T> kPhi{{T{1}, kDt<T>, T{0}, T{0}}, {T{0}, T{1}, T{0}, T{0}}, {T{0}, T{0}, T{1}, kDt<T>}, {T{0}, T{0}, T{0}, T{1}}};
+    template<typename T>
+    inline constexpr Matrix<4, 2, T> kB{{T{0}, T{0}}, {kDt<T>, T{0}}, {T{0}, T{0}}, {T{0}, kDt<T>}};
+    template<typename T>
+    inline constexpr Matrix<2, 4, T> kC{{T{1}, T{0}, T{0}, T{0}}, {T{0}, T{0}, T{1}, T{0}}};
+    template<typename T>
+    inline constexpr Matrix<2, 2, T> kD{{T{0}, T{0}}, {T{0}, static_cast<T>(0.3)}};
+    template<typename T>
+    inline constexpr Matrix<4, 4, T> kQ = Matrix<4, 4, T>::identity() * static_cast<T>(0.02);
+    template<typename T>
+    inline constexpr Matrix<2, 2, T> kR = Matrix<2, 2, T>::identity() * static_cast<T>(0.1);
+
+    template<typename T>
+    constexpr ColVec<2, T> reading(int k) {
+        return ColVec<2, T>{static_cast<T>(damp::sin(0.3 * k)), static_cast<T>(damp::cos(0.2 * k))};
+    }
+
+    /// An ESKF's estimate and covariance after @p n ticks, every matrix dense or every one a ConstMatrix.
+    template<typename T>
+    constexpr bool eskf_agrees(int n) {
+        ErrorStateKalmanFilter<4, T> dense{design::KalmanNoise{.Q = kQ<T>}};
+        ErrorStateKalmanFilter<4, T> constant = dense;
+        ErrorStateKalmanFilter<4, T> called = dense;
+        for (int k = 0; k < n; ++k) {
+            dense.predict(kPhi<T>, kDt<T>);
+            constant.predict(ConstMatrix<kPhi<T>>{}, kDt<T>);
+            called.predict([](T) { return ConstMatrix<kPhi<T>>{}; }, kDt<T>);
+            dense.update_innovation(reading<T>(k), kC<T>, kR<T>);
+            constant.update_innovation(reading<T>(k), ConstMatrix<kC<T>>{}, kR<T>);
+            called.update_innovation(reading<T>(k), ConstMatrix<kC<T>>{}, kR<T>, {.max_nis = T{1000}});
+            if (k % 5 == 4) {
+                dense.reset_error_state(kPhi<T>);
+                constant.reset_error_state(ConstMatrix<kPhi<T>>{});
+                called.reset_error_state(ConstMatrix<kPhi<T>>{});
+            }
+            for (const auto* f : {&constant, &called}) {
+                if (f->last_status() != UpdateStatus::ok || !test::within_ulps(f->covariance(), dense.covariance(), T{16})
+                    || !test::within_ulps(Matrix<4, 1, T>(f->error_state()), Matrix<4, 1, T>(dense.error_state()), T{16}, T{1})) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// The same of a KalmanFilter, with its period's Φ, B, and Q, and a reading with a feedthrough.
+    template<typename T>
+    constexpr bool kalman_agrees(int n) {
+        KalmanFilter dense{StateSpace{.A = kPhi<T>, .B = kB<T>, .C = kC<T>, .Ts = kDt<T>}, {.Q = kQ<T>, .R = kR<T>}};
+        auto         constant = dense;
+        for (int k = 0; k < n; ++k) {
+            const ColVec<2, T> u = reading<T>(k + 3);
+            switch (k % 3) {
+                case 0:
+                    dense.predict(u, kPhi<T>);
+                    constant.predict(u, ConstMatrix<kPhi<T>>{});
+                    dense.update(reading<T>(k), kC<T>, kR<T>);
+                    constant.update(reading<T>(k), ConstMatrix<kC<T>>{}, kR<T>);
+                    break;
+                case 1:
+                    dense.predict(u, kPhi<T>, kQ<T>);
+                    constant.predict(u, ConstMatrix<kPhi<T>>{}, kQ<T>);
+                    dense.update(reading<T>(k), kC<T>, kD<T>, kR<T>);
+                    constant.update(reading<T>(k), ConstMatrix<kC<T>>{}, ConstMatrix<kD<T>>{}, kR<T>);
+                    break;
+                default:
+                    dense.predict(u, kPhi<T>, kB<T>, kQ<T>);
+                    constant.predict(u, ConstMatrix<kPhi<T>>{}, ConstMatrix<kB<T>>{}, kQ<T>);
+                    dense.update(reading<T>(k), kC<T>, kD<T>, kR<T>, {.max_nis = T{1000}});
+                    constant.update(reading<T>(k), ConstMatrix<kC<T>>{}, ConstMatrix<kD<T>>{}, kR<T>, {.max_nis = T{1000}});
+                    break;
+            }
+            if (constant.last_status() != UpdateStatus::ok || !test::within_ulps(constant.covariance(), dense.covariance(), T{16})
+                || !test::within_ulps(Matrix<4, 1, T>(constant.state()), Matrix<4, 1, T>(dense.state()), T{16}, T{1})) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static_assert(eskf_agrees<float>(6) && kalman_agrees<float>(6));
+
+    TEST_CASE_TEMPLATE("ESKF and KalmanFilter: every matrix a ConstMatrix gives the dense estimate", T, float, double) {
+        CHECK(eskf_agrees<T>(60));
+        CHECK(kalman_agrees<T>(60));
+    }
+
+    /// A reading of both positions, its Jacobian dense or constant.
+    template<typename T, bool Constant>
+    struct Positions {
+        constexpr ColVec<2, T>       operator()(const ColVec<4, T>& x, const ColVec<2, T>& /*u*/) const { return ColVec<2, T>{x[0], x[2]}; }
+        [[nodiscard]] constexpr auto jacobian(const ColVec<4, T>& /*x*/, const ColVec<2, T>& /*u*/) const {
+            if constexpr (Constant) {
+                return ConstMatrix<kC<T>>{};
+            } else {
+                return MeasurementJacobian<4, 2, 2, T>{.C = kC<T>};
+            }
+        }
+    };
+
+    TEST_CASE_TEMPLATE("EKF: a measurement whose Jacobian is a ConstMatrix is the dense filter's", T, float, double) {
+        static_assert(PatternMeasurement<Positions<T, true>, 4, 2, 2, T>);
+        const auto           axes = [](const ColVec<4, T>& x, const ColVec<2, T>& u) { return ColVec<4, T>{x[1], u[0], x[3], u[1]}; };
+        ExtendedKalmanFilter dense{axes, kDt<T>, {.Q = kQ<T>}};
+        auto                 constant = dense;
+        for (int k = 0; k < 40; ++k) {
+            dense.predict(reading<T>(k + 3));
+            constant.predict(reading<T>(k + 3));
+            dense.update(Positions<T, false>{}, reading<T>(k), kR<T>);
+            constant.update(Positions<T, true>{}, reading<T>(k), kR<T>);
+            REQUIRE(constant.last_status() == UpdateStatus::ok);
+            CHECK(test::within_ulps(constant.covariance(), dense.covariance(), T{16}));
+            CHECK(test::within_ulps(Matrix<4, 1, T>(constant.state()), Matrix<4, 1, T>(dense.state()), T{16}, T{1}));
+        }
+    }
+
+    TEST_CASE("a dense matrix may be a row vector, a column vector, a view, or braces") {
+        using Row = Matrix<1, 2, float>;
+        constexpr StateSpace kCart{.A = Matrix{{1.0F, 0.1F}, {0.0F, 1.0F}}, .B = Matrix{{0.0F}, {0.1F}}, .C = Row{{1.0F, 0.0F}}, .Ts = 0.1F};
+        constexpr Matrix     kWalk{{0.1F, 0.0F}, {0.0F, 0.1F}};
+        const auto           run = [&](const auto& Phi, const auto& B, const auto& C) {
+            KalmanFilter kf{kCart, {.Q = kWalk, .R = Matrix{{1.0F}}}};
+            kf.predict(ColVec{0.5F}, Phi, B, kWalk);
+            kf.update(ColVec{0.7F}, C, Matrix{{0.2F}});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
+            return kf.state();
+        };
+        const ColVec<2, float> want = run(kCart.A, kCart.B, kCart.C);
+        const Matrix           transposed{{1.0F, 0.0F}, {0.1F, 1.0F}};
+        CHECK(run(transposed.t(), ColVec{0.0F, 0.1F}, RowVec{1.0F, 0.0F}) == want);
+
+        KalmanFilter kf{kCart, {.Q = kWalk, .R = Matrix{{1.0F}}}};
+        kf.predict({0.5F}, {{1.0F, 0.1F}, {0.0F, 1.0F}}, {{0.0F}, {0.1F}}, kWalk);
+        kf.update(ColVec{0.7F}, {{1.0F, 0.0F}}, {{0.2F}});
+        CHECK(kf.state() == want);
+    }
+
+    // The filter's scalar and size, as for a dense matrix: a ConstMatrix of doubles is not a float filter's.
+    static_assert(detail::tick_matrix_of<ConstMatrix<kPhi<float>>, 4, 4, float> && detail::tick_matrix_of<Matrix<4, 4, float>, 4, 4, float>);
+    static_assert(!detail::tick_matrix_of<ConstMatrix<kPhi<double>>, 4, 4, float> && !detail::tick_matrix_of<Matrix<4, 4, double>, 4, 4, float>);
+    static_assert(!detail::tick_matrix_of<ConstMatrix<kC<float>>, 4, 4, float> && !detail::tick_matrix_of<Matrix<2, 4, float>, 4, 4, float>);
 }
 
 TEST_SUITE("The INS Jacobians") {

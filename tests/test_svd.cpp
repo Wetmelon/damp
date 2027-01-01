@@ -280,6 +280,17 @@ TEST_SUITE("svd") {
 }
 
 TEST_SUITE("pseudo_inverse") {
+    TEST_CASE("the pseudo-inverse, the null space, and the rank from one SVD are constexpr, on [3 4]") {
+        constexpr Matrix A{{3.0, 4.0}};
+        constexpr auto   s = mat::svd(A);
+        static_assert(mat::rank_from_svd(s) == 1);
+        constexpr auto P = mat::pseudo_inverse(A); // Aᵀ/25
+        static_assert(P && damp::abs((*P)(0, 0) - 0.12) < 1e-15 && damp::abs((*P)(1, 0) - 0.16) < 1e-15 && mat::pseudo_inverse_from_svd(s) == P);
+        constexpr auto ns = mat::null_space(A); // ±(4, −3)/5, the last column
+        static_assert(ns && ns->dim == 1 && damp::abs((3.0 * ns->vectors(0, 1)) + (4.0 * ns->vectors(1, 1))) < 1e-15 && damp::abs(damp::abs(ns->vectors(0, 1)) - 0.8) < 1e-15);
+        static_assert(mat::null_space_from_svd(s)->vectors == ns->vectors);
+    }
+
     TEST_CASE("Overdetermined: Moore–Penrose conditions hold") {
         const Matrix A = {{1.0, 0.0}, {1.0, 1.0}, {1.0, 2.0}, {1.0, 3.0}};
         const auto   P = pseudo_inverse(A).value();

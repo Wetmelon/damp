@@ -10,7 +10,7 @@
  * @file named_constant.hpp
  * @brief A constant under a name that holds its type and its numbers (named), so that what a template
  *        forms from one file's kRes is never taken for what it forms from another file's, and the walk
- *        over every number of a constant that it and law_crc share (feed_constants)
+ *        over every number of a constant that it takes (feed_constants)
  */
 
 #include "damp/backend.hpp"
@@ -39,13 +39,13 @@ struct FeedMembers {
 };
 
 /**
- * @brief Feeds @p sink every number of @p v, as law_crc defines them: a floating-point number its bit
+ * @brief Feeds @p sink every number of @p v: a floating-point number its bit
  *        pattern, a matrix its size and then its entries row by row, an array and a complex number each
  *        part in order, a struct each member in declaration order, and any other scalar its value
  *
  * A type it cannot walk does not compile, so no number is left out.
  *
- * @tparam Sink Has `little_endian(v, n)`, which takes the value v, whose n low bytes law_crc counts: Crc32, or ConstantDigest
+ * @tparam Sink Has `little_endian(v, n)`, which takes the value v, whose n low bytes hold it: ConstantDigest
  */
 template<typename Sink, typename V>
 constexpr void feed_constants(Sink& sink, const V& v) {

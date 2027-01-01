@@ -7,24 +7,17 @@
 
 /**
  * @file pose.hpp
- * @brief Rigid-body pose — the shared interchange type for the kinematics solvers.
+ * @brief Defines `Pose`, a rigid body's position and orientation, which the kinematics share.
  *
- * A Pose is a translation-3-vector plus a unit quaternion, *not* a 4×4
- * homogeneous matrix: composing a kinematic chain as `(q, t)` pairs is roughly
- * half the FLOPs of stacking `Mat4×Mat4` per joint (≈31 vs 64 multiplies), carries
- * 7 scalars instead of 16, and the quaternion renormalizes cheaply where a 4×4
- * rotation block drifts from orthonormal along a long chain. Transform4
- * (in geometry.hpp) is retained only as an interop/export convenience — convert
- * with Pose::to_transform4 / Pose::from_transform4.
+ * A Pose is a translation and a unit quaternion. `a * b` places the pose `b`, given in the frame of `a`, in the frame
+ * that `a` is given in: with `a` the arm's base in the world and `b` the tool in the base, it is the tool in the
+ * world. `transform_point(p)` does so for a point.
  *
- * Composition convention: `a * b` expresses pose `b` *in the frame of* `a` — i.e.
- * if `a` is the pose of frame B in world and `b` the pose of frame C in B, then
- * `a * b` is the pose of C in world. `transform_point(p)` maps a point from the
- * local frame into the parent.
- *
- * @see damp/math/geometry.hpp for Quaternion / DCM / Euler / Transform4.
+ * It takes 7 scalars where a 4×4 homogeneous matrix takes 16, and about half the multiplications to compose.
+ * `to_transform4()` and `from_transform4()` convert for code that uses the matrix.
  */
 
+#include "damp/backend.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/geometry.hpp" // Quaternion, Vec3, Transform4
 #include "damp/matrix/colvec.hpp"
@@ -32,7 +25,7 @@
 namespace damp {
 
 /**
- * @brief A 3-D translation — a thin @ref Vec3 with domain-named conveniences.
+ * @brief Holds a translation in space, a Vec3 with names of its own.
  * @tparam T Scalar type (floating point)
  */
 template<typename T = double>
@@ -48,25 +41,25 @@ struct Translation3 : Vec3<T> {
     }
     constexpr explicit Translation3(const Base& v) : Base(v) {}
 
-    /** @brief Euclidean distance to another translation. */
+    /** @brief Returns the distance to another translation. */
     [[nodiscard]] constexpr T distance(const Translation3& other) const {
         return (static_cast<const Base&>(*this) - static_cast<const Base&>(other)).norm();
     }
 };
 
 /**
- * @brief Rigid-body pose: a translation and an orientation (unit quaternion).
+ * @brief Holds a rigid-body pose, a translation and a unit quaternion.
  * @tparam T Scalar type (floating point)
  */
 template<typename T = double>
 struct Pose {
-    Quaternion<T>   orientation{Quaternion<T>::identity()};
-    Translation3<T> translation{};
+    Quaternion<T>   orientation{Quaternion<T>::identity()}; ///< From this frame's axes to the parent's, of norm 1
+    Translation3<T> translation{};                          ///< This frame's origin in the parent
 
-    /** @brief The identity pose (origin, no rotation). */
+    /** @brief Returns the identity pose: the origin, with no rotation. */
     [[nodiscard]] static constexpr Pose identity() { return Pose{}; }
 
-    /** @brief Compose: `*this * rhs` places `rhs` in this pose's frame (see file note). */
+    /** @brief Composes two poses: `*this * rhs` places `rhs` in this pose's frame (see file note). */
     [[nodiscard]] constexpr Pose operator*(const Pose& rhs) const {
         const Vec3<T> rotated = orientation.rotate(static_cast<const Vec3<T>&>(rhs.translation));
         return Pose{
@@ -75,12 +68,12 @@ struct Pose {
         };
     }
 
-    /** @brief Map a point from this pose's local frame into the parent frame. */
+    /** @brief Returns a point of this pose's local frame in the parent frame. */
     constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
         return static_cast<const Vec3<T>&>(translation) + orientation.rotate(p);
     }
 
-    /** @brief The inverse pose (assumes a unit quaternion). */
+    /** @brief Returns the inverse pose (assumes a unit quaternion). */
     [[nodiscard]] constexpr Pose inverse() const {
         const Quaternion<T> q_inv = orientation.conjugate();
         return Pose{
@@ -89,31 +82,26 @@ struct Pose {
         };
     }
 
-    /** @brief Export to a 4×4 homogeneous transform (interop convenience). */
+    /** @brief Converts to a 4×4 homogeneous transform. */
     [[nodiscard]] constexpr Transform4<T> to_transform4() const {
         return Transform4<T>::from_quaternion_translation(orientation, static_cast<const Vec3<T>&>(translation));
     }
 
-    /** @brief Build from a 4×4 homogeneous transform. */
+    /** @brief Converts from a 4×4 homogeneous transform. */
     [[nodiscard]] static constexpr Pose from_transform4(const Transform4<T>& tf) {
         const auto& [q, t] = tf.to_quaternion_translation(); // {Quaternion, Vec3}
         return {q, t};
     }
 
     /**
-     * @brief Rebind to another scalar type.
+     * @brief Converts to another scalar type.
      * Designated initializers follow declaration order: orientation, then translation.
      */
     template<typename U>
     [[nodiscard]] constexpr Pose<U> as() const {
         static_assert(detail::member_count<Pose> == 2, "Pose: a member added here needs a line in as<U>()");
         return {
-            .orientation = Quaternion<U>{
-                static_cast<U>(orientation.w()),
-                static_cast<U>(orientation.x()),
-                static_cast<U>(orientation.y()),
-                static_cast<U>(orientation.z()),
-            },
+            .orientation = damp::as<U>(orientation),
             .translation = Translation3<U>{
                 static_cast<U>(translation[0]),
                 static_cast<U>(translation[1]),

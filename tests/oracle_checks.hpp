@@ -97,7 +97,7 @@ using namespace damp;
 // and the float design alike (float: on the float-rounded data); ε is the design
 // type's epsilon. Every case runs in double. Float runs unless float_ok = false,
 // which the generator sets when κ·ε_float ≥ 1, or when float data sits within 4× of
-// a refusal floor the library documents (cholesky's pivot floor, qr_decompose's
+// a refusal floor the library documents (cholesky's pivot floor, qr's
 // rank-loss floor, lyap / dlyap's singularity band): there a float run tests the
 // refusal, not the answer.
 //
@@ -298,8 +298,8 @@ constexpr Report riccati_report(const Matrix<C::nx, C::nx, T>& Xt) {
     }
 
     Report     rep;
-    const auto ex = mat::compute_eigenvalues(MX((X + X.t()) * 0.5));
-    const auto ec = mat::compute_eigenvalues(Acl);
+    const auto ex = mat::eigenvalues(MX((X + X.t()) * 0.5));
+    const auto ec = mat::eigenvalues(Acl);
     rep.residual = res.norm() / den;
     rep.asymmetry = MX(X - X.t()).norm() / X.norm();
     rep.eig_converged = ex.success && ec.success;
@@ -523,7 +523,7 @@ void check_lu() {
     INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
     const double ne = static_cast<double>(N) * eps_of<T>();
     const auto   A = load<N, N, T>(C::A);
-    const auto   f = mat::lu_decomposition(A);
+    const auto   f = mat::lu(A);
     CHECK(f.has_value());
     if (!f) {
         return;
@@ -572,7 +572,7 @@ void check_qr() {
     INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
     const double ne = static_cast<double>(R) * eps_of<T>();
     const auto   A = load<R, K, T>(C::A);
-    const auto   qr = mat::qr_decompose(A);
+    const auto   qr = mat::qr(A);
     for (size_t j = 0; j < K; ++j) {
         CHECK(qr.R(j, j) != T{0}); // no column dropped as roundoff
     }
@@ -819,7 +819,7 @@ void check_eig() {
     constexpr size_t N = C::n;
     INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
     const double ne = static_cast<double>(N) * eps_of<T>();
-    const auto   r = mat::compute_eigenvalues(load<N, N, T>(C::A));
+    const auto   r = mat::eigenvalues(load<N, N, T>(C::A));
     CHECK(r.success);
     const auto                           A0 = scale(recip(C::units), dbl(load<N, N, T>(C::A)), C::units);
     const double                         nA = A0.norm();
@@ -846,7 +846,7 @@ void check_eig() {
     }
 }
 
-/// compute_eigenvalues' schur_vectors: the real Schur basis Z of the balanced matrix A_b = D⁻¹AD,
+/// eigenvalues' schur_vectors: the real Schur basis Z of the balanced matrix A_b = D⁻¹AD,
 /// mapped back as x = D·z with unit columns (D from real_schur's balance, the permutation in Z). Undo the map, then Zᵀ·A_b·Z must be quasi upper
 /// triangular with Z orthogonal, its 1×1 and 2×2 diagonal blocks carrying the eigenvalues.
 template<typename C, typename T>
@@ -856,8 +856,8 @@ void check_schur() {
     INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
     const double ne = static_cast<double>(N) * eps_of<T>();
     const auto   A = load<N, N, T>(C::A);
-    const auto   r = mat::compute_eigenvalues(A);
-    const auto   e = mat::detail::real_schur(A).e;
+    const auto   r = mat::eigenvalues(A);
+    const auto   e = mat::detail::real_schur(A, mat::detail::BalanceFor::balanced_units).e;
     const MD     Ab = dbl(mat::detail::balanced(A, e));
     MD           Z;
     for (size_t i = 0; i < N; ++i) {
@@ -1235,7 +1235,7 @@ void check_place() {
     const Matrix<NX, NX> A = dbl(sys.A);
     const Matrix<NX, NU> B = dbl(sys.B);
     const Matrix<NU, NX> K = dbl(r.K);
-    const auto           ev = mat::compute_eigenvalues(Matrix<NX, NX>(A - B * K));
+    const auto           ev = mat::eigenvalues(Matrix<NX, NX>(A - B * K));
     CHECK(ev.success);
     // Bauer–Fike on A − BK with the backward error of K: ε·(‖A‖ + ‖B‖‖K‖).
     const double                          size = A.norm() + (B.norm() * K.norm());
@@ -1481,7 +1481,7 @@ void qr_property() {
         INFO(R, "×", K, " ", doctest::String(type_name<T>()), " seed ", s);
         SplitMix64         g{s};
         const auto         A = random_matrix<R, K, T>(g);
-        const auto         qr = mat::qr_decompose(A);
+        const auto         qr = mat::qr(A);
         const Matrix<R, K> Q = dbl(qr.Q);
         const Matrix<K, K> Rm = dbl(qr.R);
         const Matrix<R, K> Ad = dbl(A);
@@ -1529,7 +1529,7 @@ void solve_property() {
         SplitMix64 g{s};
         const auto A = random_matrix<N, N, T>(g);
         const auto b = random_matrix<N, 1, T>(g);
-        const auto f = mat::lu_decomposition(A);
+        const auto f = mat::lu(A);
         const auto x = mat::lu_solve(A, b);
         CHECK(f.has_value());
         CHECK(x.has_value());

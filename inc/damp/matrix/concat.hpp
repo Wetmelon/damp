@@ -98,8 +98,9 @@ template<detail::diag_scalar... Ts>
     constexpr size_t N = sizeof...(Ts);
     Matrix<N, N, T>  result{};
     const T          vals[N] = {static_cast<T>(xs)...};
+    T* const         entry = result.data(); // not result(i, i): Matrix's rows_elements() says why
     for (size_t i = 0; i < N; ++i) {
-        result(i, i) = vals[i];
+        entry[(i * N) + i] = vals[i];
     }
     return result;
 }

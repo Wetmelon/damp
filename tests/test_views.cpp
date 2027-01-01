@@ -380,6 +380,20 @@ TEST_CASE("Views constexpr compatibility") {
     static_assert(col0(1) == 3);
 }
 
+TEST_CASE("the free forms of the views are constexpr: block, segment, head, tail, reshape") {
+    static_assert([] {
+        Matrix             m{{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}};
+        const ColVec       v{1.0, 2.0, 3.0};
+        const Matrix<1, 2> corner = mat::block<1, 2>(m, 1, 1);
+        const ColVec<2>    middle = mat::segment<2>(v, 1);
+        const ColVec<2>    first = mat::head<2>(v);
+        const ColVec<1>    last = mat::tail<1>(v);
+        mat::block<1, 1>(m, 0, 0) = Matrix{{9.0}}; // a view: it writes
+        return corner == Matrix{{5.0, 6.0}} && middle == ColVec{2.0, 3.0} && first == ColVec{1.0, 2.0} && last == ColVec{3.0}
+            && mat::reshape<3, 2>(m) == Matrix{{9.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}};
+    }());
+}
+
 TEST_CASE("RowView arithmetic operations") {
     Matrix mat = {
         {1, 2, 3, 4},

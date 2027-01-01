@@ -132,39 +132,72 @@ struct Validity<Checked::where_declared> {
     constexpr operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
 };
 
+/** @brief A design that says what period it is for: its Ts, or its model's (a filter's design). */
+template<typename Result>
+concept periodic_design = requires(const Result& d) { d.Ts; } || requires(const Result& d) { d.sys.Ts; };
+
+/** @brief [s] The period the design @p design is for, in the scalar @p T. */
+template<typename T, periodic_design Result>
+[[nodiscard]] constexpr T design_period(const Result& design) {
+    if constexpr (requires { design.Ts; }) {
+        return static_cast<T>(design.Ts);
+    } else {
+        return static_cast<T>(design.sys.Ts);
+    }
+}
+
+/** @brief What a redesign is to the runtime its set_gains(res) was called on (redesign_on). */
+enum class Redesign : uint8_t {
+    refused, ///< Not one it runs: nothing changed
+    started, ///< The runtime had no design, and runs on this one now
+    retunes, ///< It runs already, and this is for its period: set_gains(res) installs the gains
+};
+
 /**
- * @brief set_gains(res) of a runtime that set_gains(g) retunes: the gains of @p design, in the
- *        runtime's scalar, with its memory and its limits kept
+ * @brief The rule of every set_gains(res), before a gain is installed
  *
- * A runtime that is not valid() has neither to keep: it starts on the design, as one built from it.
- * @return false, nothing changed, for a failed design, one set_gains(g) refuses, one for another
- *         sample_time() than a running one's, where the design has a period, or one in another frame()
- *         than a running one's, where the runtime has a navigation frame
+ * A runtime that is not valid() has no limits and no memory to keep: it starts on the design, as one
+ * built from it, its limits and its period included. A running one keeps both, so it takes only a
+ * design for the period it runs at: its memory is in samples, and what ticks it does not change.
+ * @return refused, nothing changed, for a failed design, one the runtime is not valid() on, one for
+ *         another sample_time() than a running one's, where the design has a period, or one in another
+ *         frame() than a running one's, where the runtime has a navigation frame
  */
 template<typename Runtime, typename Result>
-[[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
+[[nodiscard]] constexpr Redesign redesign_on(Runtime& runtime, const Result& design) {
     if (!design.success) {
-        return false;
+        return Redesign::refused;
     }
     if (!runtime.valid()) {
         const Runtime started{design};
         if (!started.valid()) {
-            return false;
+            return Redesign::refused;
         }
         runtime = started;
-        return true;
+        return Redesign::started;
     }
-    if constexpr (requires { design.Ts; }) {
-        if (design.Ts != runtime.sample_time()) {
-            return false;
+    if constexpr (periodic_design<Result>) {
+        if (design_period<decltype(runtime.sample_time())>(design) != runtime.sample_time()) {
+            return Redesign::refused;
         }
     }
     if constexpr (requires { design.frame == runtime.frame(); }) {
         if (design.frame != runtime.frame()) {
-            return false;
+            return Redesign::refused;
         }
     }
-    return runtime.set_gains(design.gains);
+    return Redesign::retunes;
+}
+
+/**
+ * @brief set_gains(res) of a runtime that set_gains(g) retunes: the gains of @p design, in the
+ *        runtime's scalar, by the rule of redesign_on
+ * @return false, nothing changed, for a design redesign_on refuses, or one set_gains(g) does
+ */
+template<typename Runtime, typename Result>
+[[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
+    const Redesign redesign = redesign_on(runtime, design);
+    return (redesign == Redesign::retunes) ? runtime.set_gains(design.gains) : redesign == Redesign::started;
 }
 
 /**
@@ -231,6 +264,10 @@ constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>
     put_entries<NX, NI>(z, tail);
     return z;
 }
+
+/** @brief What a law or an estimator reports of @p N entries, such as its command or its disturbance estimate: the number itself for one, else a ColVec. */
+template<size_t N, typename T>
+using reported_t = damp::conditional_t<N == 1, T, ColVec<N, T>>;
 
 /** @brief The leading N entries of `z`: the plant part of a law's or a filter's state. */
 template<size_t N, size_t M, typename T>
@@ -328,6 +365,15 @@ template<const auto& Res>
         static_assert(Res.success,
                       "Law<kRes, T>: kRes failed, DesignStatus::non_finite_model: an entry of the plant (A, B, C, D, G, or H), of a "
                       "disturbance model's B_d or C_d, or of a measured disturbance's B_d is NaN or infinite.");
+    } else if constexpr (Res.status == margins_not_met) {
+        static_assert(Res.success,
+                      "Law<kRes, T>: kRes failed, DesignStatus::margins_not_met: the loop misses a margin its design::Require asks for, on the plant "
+                      "it was designed on. kRes.margins holds the margins found: retune for more margin, or relax the Require. On a cascade, the inner loop is not as many "
+                      "times faster than the outer one as its design::Separation asks for: kRes.separation holds the ratio found.");
+    } else if constexpr (Res.status == bad_filter) {
+        static_assert(Res.success,
+                      "Law<kRes, T>: kRes failed, DesignStatus::bad_filter: a design::MeasurementFilter is not stable, or on an FOPDT it blocks DC or leads, "
+                      "which no dead time stands for.");
     } else {
         static_assert(Res.success, "Law<kRes, T>: kRes failed.");
     }
@@ -335,18 +381,33 @@ template<const auto& Res>
 }
 
 /**
- * @brief Whether the Law of the design @p Res runs, for a runtime that keeps the design's data in
- *        members (MPC, MHE): a `constexpr` design only when it succeeded (a failed one does not
- *        compile, and the error names its status), one initialized at start-up always (valid()
- *        reports it).
+ * @brief The status of the successful `constexpr` design @p Res in the scalar @p T: ok, or why its
+ *        `.as<T>()` refuses it, as an MPC's and an MHE's can (converted_design_runs)
+ *
+ * In the design's own scalar nothing is converted, and nothing is computed.
  */
-template<const auto& Res>
-[[nodiscard]] consteval bool member_law_runs() {
-    if constexpr (constant_design<Res>) {
-        return constant_design_runs<Res>();
+template<const auto& Res, typename T>
+consteval design::DesignStatus converted_status() {
+    if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(damp::as<T>(Res))>, damp::remove_cvref_t<decltype(Res)>>) {
+        return Res.status;
     } else {
-        return true;
+        return damp::as<T>(Res).status;
     }
+}
+
+/**
+ * @brief Whether the design @p Res a Law runs in @p T is still one there: a `constexpr` design that
+ *        succeeded in its own scalar and that `.as<T>()` refuses does not compile
+ */
+template<const auto& Res, typename T>
+[[nodiscard]] consteval bool converted_design_runs() {
+    if constexpr (Res.success) { // a failed one has its own message (constant_design_runs)
+        static_assert(converted_status<Res, T>() == design::DesignStatus::ok,
+                      "Law<kRes, T>: kRes succeeded in its own scalar, and kRes.as<T>() refuses it, DesignStatus::singular: in T an MPC's Hessian does not "
+                      "factor, or an MHE's arrival weight does not. Deploy it in the design's scalar, Law<kRes, double>, or design "
+                      "a better conditioned one: an MPC with a larger .Rdu or a shorter horizon, an MHE with noise of its own on each of two states that move alike.");
+    }
+    return true;
 }
 
 /** @brief Whether the design @p Res has a sample time to run at, T_s > 0: its own, or its model's for a filter; true for one that holds none. */
@@ -362,13 +423,21 @@ template<const auto& Res>
 }
 
 /**
+ * @brief Whether a Law can be declared on the design @p Res: one initialized at start-up always (its
+ *        runtime checks it at run time), a `constexpr` one when it succeeded and has a sample time to
+ *        run at. constant_design_checked refuses the others, each with its status's message.
+ */
+template<const auto& Res>
+concept law_admissible = !constant_design<Res> || (Res.success && sampled_design<Res>());
+
+/**
  * @brief Whether the design @p Res a Law is declared with runs: a `constexpr` one that failed, or
  *        has a Ts that is not positive, does not compile, and the error names its status; one
  *        initialized at start-up is checked by its runtime, at run time.
  */
 template<const auto& Res>
 [[nodiscard]] consteval bool constant_design_checked() {
-    if constexpr (!constant_design<Res>) {
+    if constexpr (law_admissible<Res>) {
         return true;
     } else {
         static_assert(!Res.success || sampled_design<Res>(),
@@ -409,8 +478,8 @@ template<typename Base, typename T, typename D>
  *
  * @p Base reads its gains from the family's store on constants (ConstantGainSet, or for the matrix
  * families the design's nonzeros, ConstMatrix): they take no RAM, sit in flash and fold into the
- * tick, and its set_gains is absent because there is nothing to set. So are its limits, read with
- * limits() and with no set_limits (an MPC's, whose QP data are members, excepted). Its memory is
+ * tick, and its set_gains is absent because there is nothing to set. So are its limits, read
+ * as any law's and with no set_limits (an MPC's and an MHE's, whose limits in force are members, excepted). Its memory is
  * members. The design's checks are Law<kRes, T>'s own, which derives from it, so a failed design
  * does not compile.
  */
@@ -496,6 +565,7 @@ namespace detail {
 
 /** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, its family's slot>. */
 using ::damp::detail::maybe;
+using ::damp::detail::reported_t;
 using ::damp::detail::stacked;
 
 } // namespace detail

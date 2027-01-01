@@ -65,7 +65,8 @@ namespace damp::io {
  * @code
  * io::AnalogInput<float> level{
  *     two_point_cal(0.5f, 0.0f, 4.5f, 100.0f),   // 0.5–4.5 V → 0–100 %
- *     RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}}; // NE43 fault bands
+ *     // NE43 fault bands
+ *     RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}};
  * float pct = level.step(volts);
  * if (level.faulted()) flag_wire_break();
  * @endcode
@@ -112,8 +113,10 @@ private:
  *
  * @code
  * io::RedundantAnalogPair<float> rail{
- *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f), RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
- *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f), RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
+ *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f),
+ *      RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
+ *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f),
+ *      RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
  *     AnalogCrossMode::SameSlope,
  *     5.f}; // 5 bar agreement
  * auto r = rail.step(v_a, v_b);
@@ -388,10 +391,10 @@ template<typename T>
  * inner, and the sign of `throttle` sets travel direction (car-like in reverse,
  * as in @ref iso_c_drive). It expresses geometries neither closed form can, for
  * example pivoting about the inner track at low speed and holding a fixed inner-track
- * ratio at high speed (a 3×3 `Lut2D` calibration).
+ * ratio at high speed (a 3×3 `LUT2D` calibration).
  *
  * @p inner_curve is any callable @f$(|throttle|, |turn|) \to@f$ inner-track
- * command, so the interpolation is your choice: a bilinear @ref Lut2D, a spline, or
+ * command, so the interpolation is your choice: a bilinear @ref LUT2D, a spline, or
  * a closed-form lambda. Outputs are clamped to
  * @f$[-1, 1]@f$ to guard a mis-authored table.
  *
@@ -401,7 +404,7 @@ template<typename T>
  *
  * @code
  * // Pivot at half throttle, inner track holds 0.5 at full throttle.
- * Lut2D<3, 3, float> inner{{0,0.5f,1}, {0,0.5f,1},
+ * LUT2D<3, 3, float> inner{{0,0.5f,1}, {0,0.5f,1},
  *     {{0,0,0}, {0.5f,0.25f,0}, {1,0.75f,0.5f}}};
  * auto [l, r] = io::steer_map(inner, throttle, turn);
  * @endcode

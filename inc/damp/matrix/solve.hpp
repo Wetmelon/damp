@@ -18,9 +18,9 @@
  *   `mat::cholesky_solve(A, B)`, about half the work of LU;
  * - a symmetric A that is not definite, such as a KKT system: `mat::ldlt_solve(A, B)`;
  * - many right-hand sides that arrive at different times: factor once with `mat::cholesky` or
- *   `mat::lu_decomposition`, then solve each with the substitutions, `mat::forward_substitute`
+ *   `mat::lu`, then solve each with the substitutions, `mat::forward_substitute`
  *   and `mat::backward_substitute_transpose` on a Cholesky factor;
- * - more equations than unknowns, in the least-squares sense: `mat::qr_decompose(A)`, then
+ * - more equations than unknowns, in the least-squares sense: `mat::qr(A)`, then
  *   `mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * b)`, or `mat::pseudo_inverse(A)` when
  *   A may lose rank.
  *
@@ -35,7 +35,7 @@
  * // A line y = c0 + c1·t through three readings, in the least-squares sense
  * constexpr Matrix A{{1.0, 0.0}, {1.0, 1.0}, {1.0, 2.0}};
  * constexpr ColVec y{1.0, 2.9, 5.1};
- * constexpr auto   qr = mat::qr_decompose(A);
+ * constexpr auto   qr = mat::qr(A);
  * constexpr auto   c = mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * y); // optional: c0, c1
  * @endcode
  *
@@ -78,7 +78,7 @@ template<typename M, typename Fill>
  * @brief Solves Lx = b by forward substitution, without checking L's diagonal.
  *
  * For a factor already accepted: the L of `mat::cholesky`, or the unit lower-triangular L of
- * `mat::lu_decomposition`. Only the lower triangle and the diagonal are read. A zero diagonal entry
+ * `mat::lu`. Only the lower triangle and the diagonal are read. A zero diagonal entry
  * divides by zero; when the factor may be singular, call `mat::solve(L.lower_triangle(), b)`,
  * which returns an empty optional instead.
  *
@@ -233,7 +233,11 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
         for (size_t i = N; i-- > 0;) {
             T sum = xp[(i * M) + col];
             for (size_t j = i + 1; j < N; ++j) {
-                sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
+                if constexpr (damp::is_floating_point_v<T>) { // a real entry is its own conjugate: no call
+                    sum -= lp[(j * N) + i] * xp[(j * M) + col];
+                } else {
+                    sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
+                }
             }
             if constexpr (Recips == Reciprocals::kept) {
                 xp[(i * M) + col] = sum * inv[i];
@@ -244,7 +248,17 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
     }
 }
 
-/** @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional. */
+/**
+ * @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional
+ *
+ * A tick keeps the pivots' reciprocals, taken once with the factor, and the sweeps multiply by them
+ * instead of dividing twice per entry of X: N(N+1)/2 divisions in all, those of the factor itself,
+ * against N(N−1)/2 + 2·N·M, 6 against 93 for a Kalman gain of 15 states on 3 readings. The
+ * reciprocal rounds once more than a division, and a solve on the result compounds it: on a design
+ * (an MPC's closed form against its QP), it took the gap between two computations of one law from
+ * 10 to 164 ulps, past the Hessian's condition. A tick that solves once for a gain it applies
+ * (detail::joseph_gain) does not compound it, and trades each of those divisions for a multiply.
+ */
 template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_swept(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B) {
     damp::optional<Matrix<N, M, T>> out{damp::in_place, unfilled};
@@ -282,27 +296,6 @@ template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
     return out;
 }
 
-/**
- * @brief cholesky_solve() for a tick: the sweeps multiply by the pivots' reciprocals, taken once
- *        with the factor, instead of dividing twice per entry of X
- *
- * N(N+1)/2 divisions in all, those of the factor itself, against N(N−1)/2 + 2·N·M: 6 against 93
- * for a Kalman gain of 15 states on 3 readings. The reciprocal rounds once more than a division,
- * and a solve on the result compounds it: on a design (an MPC's closed form against its QP), it
- * took the gap between two computations of one law from 10 to 164 ulps, past the Hessian's
- * condition. A tick that solves once for a gain it applies (detail::joseph_update) does not
- * compound it, and trades each of those divisions for a multiply.
- */
-template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_solve_by_reciprocals(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    Matrix<N, N, T>                  L{unfilled}; // its strict upper triangle is neither written nor read
-    damp::array<scalar_type_t<T>, N> inv{};
-    if (!cholesky_lower<Reciprocals::kept>(A, L, inv)) {
-        return damp::nullopt;
-    }
-    return cholesky_swept<Reciprocals::kept>(L, inv, B);
-}
-
 } // namespace detail
 
 /**
@@ -336,7 +329,7 @@ solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>&
  * @brief Solves UX = B for an upper-triangular U by backward substitution.
  *
  * Pass the upper triangle of a named matrix as `M.upper_triangle()`, such as the R of
- * `mat::qr_decompose`: only the upper triangle and the diagonal are read. On a temporary,
+ * `mat::qr`: only the upper triangle and the diagonal are read. On a temporary,
  * `upper_triangle()` returns a full copy, which the general `solve(A, B)` takes instead. Returns
  * damp::nullopt when a diagonal entry is zero or not finite, under -ffast-math too.
  *
@@ -373,7 +366,7 @@ constexpr damp::optional<Matrix<N, M, T>> cholesky_solve(const Matrix<N, N, T>& 
     // L Y = B is swept into the result, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j): one
     // N × M array, built in its optional, and no copy of L. Every pivot cholesky() accepts is
     // positive and finite, so neither sweep tests it again. Each entry is divided by its pivot; a
-    // tick's gain multiplies by the pivots' reciprocals instead (detail::cholesky_solve_by_reciprocals(),
+    // tick's gain multiplies by the pivots' reciprocals instead (detail::cholesky_swept(),
     // which says what that costs a design).
     Matrix<N, N, T>                  L{detail::unfilled}; // its strict upper triangle is neither written nor read
     damp::array<scalar_type_t<T>, N> inv{};
@@ -450,13 +443,13 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
 namespace detail {
 
 /**
- * @brief lu_solve() on the factors @p lu of A (lu_decomposition()): X with A X = B, B's rows
+ * @brief lu_solve() on the factors @p lu of A (lu()): X with A X = B, B's rows
  *        permuted, then the two substitutions
  *
  * One factorization for several right-hand sides that are not at hand together, as each step of
  * damp::detail::dare_sda() solves with one matrix for two.
  *
- * The factors are lu_decomposition()'s, which accepted every pivot of U (finite, and above its
+ * The factors are lu()'s, which accepted every pivot of U (finite, and above its
  * floor) and gave L a unit diagonal, so neither substitution tests its pivots again, and the result
  * always holds X. B is permuted through its storage, as the substitutions read theirs, and L Y = P B
  * is solved without dividing by L's diagonal: x / 1 is x, so Y is forward_solved()'s, bit for bit.
@@ -498,16 +491,105 @@ template<size_t N, size_t M, typename T>
     return detail::backward_solved(U.upper_triangle(), Y); // U X = Y
 }
 
+/**
+ * @brief (zI − A)⁻¹ B for a real A at a complex point z, or nullopt where z is an eigenvalue of A to
+ *        working precision; @p det, where given, is multiplied by det(zI − A), to a positive factor
+ *
+ * One point of a frequency response, which a design takes at hundreds of them: Gaussian elimination in
+ * place, with lu()'s pivoting and floors. An entry is measured by |Re| + |Im|, within
+ * √2 of its magnitude and without a square root, and an exact zero below a pivot is skipped: a
+ * companion form, a chain of delays, and blocks in series are mostly zeros. A and P are read through
+ * their storage, as in forward_solved().
+ */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, damp::complex<T>>>
+resolvent_solved(const Matrix<N, N, T>& A, const Matrix<N, M, damp::complex<T>>& B, damp::complex<T> z, damp::complex<T>* det = nullptr) {
+    using Cplx = damp::complex<T>;
+    constexpr T                        rel = static_cast<T>(N) * T{64} * eps<T>();
+    damp::optional<Matrix<N, M, Cplx>> out{B};
+    Matrix<N, N, Cplx>                 P{};   // zI − A, then its upper triangle
+    Matrix<N, N, T>                    mag{}; // the size of the terms behind each entry of P
+    const T* const                     a = A.data();
+    Cplx* const                        p = P.data();
+    T* const                           m = mag.data();
+    Cplx* const                        x = out->data();
+    const auto                         size = [](const Cplx& v) { return damp::abs(v.real()) + damp::abs(v.imag()); };
+    T                                  total{0};
+    for (size_t k = 0; k < N * N; ++k) {
+        p[k] = (k % (N + 1) == 0) ? Cplx{z.real() - a[k], z.imag()} : Cplx{-a[k]};
+        m[k] = size(p[k]);
+        total += m[k];
+    }
+    if (!damp::isfinite(total)) {
+        return damp::nullopt; // an entry of A or z that is not finite
+    }
+    for (size_t i = 0; i < N; ++i) {
+        const T bound = T{16} * static_cast<T>(i + 1) * eps<T>();
+        size_t  row = N;
+        T       pivot{0};
+        for (size_t r = i; r < N; ++r) {
+            const T v = size(p[(r * N) + i]);
+            if (v > pivot && v > bound * m[(r * N) + i]) {
+                pivot = v;
+                row = r;
+            }
+        }
+        if (row == N || !damp::isfinite(pivot) || !(pivot > rel * m[(row * N) + i])) {
+            return damp::nullopt;
+        }
+        Cplx* const pi = p + (i * N);
+        if (row != i) {
+            for (size_t c = i; c < N; ++c) {
+                damp::swap(pi[c], p[(row * N) + c]);
+                damp::swap(m[(i * N) + c], m[(row * N) + c]);
+            }
+            for (size_t c = 0; c < M; ++c) {
+                damp::swap(x[(i * M) + c], x[(row * M) + c]);
+            }
+        }
+        if (det != nullptr) {
+            const Cplx d = *det * ((row != i) ? -pi[i] : pi[i]);
+            *det = d / damp::max(damp::abs(d.real()), damp::abs(d.imag())); // no product of many small pivots
+        }
+        for (size_t j = i + 1; j < N; ++j) {
+            Cplx* const pj = p + (j * N);
+            const T     v = size(pj[i]);
+            if (v == T{0} || (v > pivot && !(v > bound * m[(j * N) + i]))) {
+                continue; // a zero, or an entry of rounding larger than the pivot, taken as one
+            }
+            const Cplx factor = pj[i] / pi[i];
+            const T    growth = size(factor);
+            for (size_t c = i + 1; c < N; ++c) {
+                pj[c] -= factor * pi[c];
+                m[(j * N) + c] += growth * size(pi[c]);
+            }
+            for (size_t c = 0; c < M; ++c) {
+                x[(j * M) + c] -= factor * x[(i * M) + c];
+            }
+        }
+    }
+    for (size_t i = N; i-- > 0;) {
+        for (size_t c = 0; c < M; ++c) {
+            Cplx sum = x[(i * M) + c];
+            for (size_t j = i + 1; j < N; ++j) {
+                sum -= p[(i * N) + j] * x[(j * M) + c];
+            }
+            x[(i * M) + c] = sum / p[(i * N) + i];
+        }
+    }
+    return out;
+}
+
 } // namespace detail
 
 /**
  * @brief Solves AX = B for a square A by LU with partial pivoting.
  *
- * Takes any square A, symmetric or not. Returns damp::nullopt when `lu_decomposition()` refuses
+ * Takes any square A, symmetric or not. Returns damp::nullopt when `lu()` refuses
  * A: singular to working precision, or a NaN or ±Inf entry.
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
- * @see lu_decomposition(), solve()
+ * @see lu(), solve()
  *
  * @param A Square matrix
  * @param B Right-hand sides, one per column
@@ -515,7 +597,7 @@ template<size_t N, size_t M, typename T>
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    const auto lu = lu_decomposition(A);
+    const auto lu = mat::lu(A);
     if (!lu) {
         return damp::nullopt;
     }

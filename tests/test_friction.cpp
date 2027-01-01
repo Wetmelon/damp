@@ -20,7 +20,7 @@ using namespace damp;
 namespace {
 
 // A linear-guide carriage: 0.5 N sliding, 0.7 N breakaway, presliding stiffness 1e5 N/m.
-constexpr FrictionParams<double> guide{
+constexpr FrictionSpec<double> guide{
     .Fc = 0.5,
     .Fs = 0.7,
     .vs = 0.005,
@@ -80,7 +80,7 @@ TEST_SUITE("Friction") {
     TEST_CASE("presliding at creep speeds keeps its digits in float") {
         //! a·dt from 5e-6 down to 5e-9: the bristle increment per step is the small factor
         //! 1 − e^(−a·dt), which 1 − exp(−a·dt) would round to a few ulps of 1.
-        constexpr FrictionParams<float> stiff{.Fc = 8.0F, .Fs = 10.0F, .vs = 1e-3F, .sigma0 = 1e6F};
+        constexpr FrictionSpec<float> stiff{.Fc = 8.0F, .Fs = 10.0F, .vs = 1e-3F, .sigma0 = 1e6F};
         for (const double v : {1e-6, 1e-7, 3e-8, 1e-8}) {
             CAPTURE(v);
             LuGre<float> f{stiff};
@@ -117,10 +117,10 @@ TEST_SUITE("Friction") {
         CHECK(lin.C(0, 0) == doctest::Approx(guide.sigma0));
 
         //! No bristles: the rate is 0 and the force viscous alone.
-        const LuGre oil{FrictionParams{.Fv = 2.0}};
+        const LuGre oil{FrictionSpec{.Fv = 2.0}};
         CHECK(oil(ColVec{1.0}, ColVec{0.5})[0] == 0.0);
         CHECK(oil.force(0.0, 0.5) == doctest::Approx(1.0));
-        const LuGre<double> refused{FrictionParams<double>{.Fc = 0.5, .sigma0 = 1e5}};
+        const LuGre<double> refused{FrictionSpec<double>{.Fc = 0.5, .sigma0 = 1e5}};
         CHECK(refused.force(1.0, 1.0) == 0.0);
     }
 
@@ -144,7 +144,7 @@ TEST_SUITE("Friction") {
     }
 
     TEST_CASE("stable at a large step however stiff the bristles") {
-        FrictionParams<float> stiff = guide.as<float>();
+        FrictionSpec<float> stiff = guide.as<float>();
         stiff.sigma0 = 1.0e8f;
         LuGre<float> f{stiff};
         float        worst = 0.0f;
@@ -165,13 +165,13 @@ TEST_SUITE("Friction") {
 
     TEST_CASE("parameters no contact can have are refused, and the model then gives no force") {
         CHECK(guide.valid());
-        CHECK(FrictionParams<double>{}.valid());                // no friction
-        CHECK(FrictionParams<double>{.Fv = 2.0}.valid());       // viscous alone
-        CHECK_FALSE(FrictionParams<double>{.Fc = 0.5}.valid()); // breakaway below sliding
-        CHECK_FALSE(FrictionParams<double>{.Fs = 0.5}.valid()); // breakaway with no sliding friction
-        CHECK_FALSE(FrictionParams<double>{.Fc = 0.5, .Fs = 0.5, .vs = 0.0}.valid());
-        CHECK_FALSE(FrictionParams<double>{.Fv = test::runtime_nan<double>()}.valid());
-        LuGre<double> f{FrictionParams<double>{.Fc = 0.5, .sigma0 = 1e5}};
+        CHECK(FrictionSpec<double>{}.valid());                // no friction
+        CHECK(FrictionSpec<double>{.Fv = 2.0}.valid());       // viscous alone
+        CHECK_FALSE(FrictionSpec<double>{.Fc = 0.5}.valid()); // breakaway below sliding
+        CHECK_FALSE(FrictionSpec<double>{.Fs = 0.5}.valid()); // breakaway with no sliding friction
+        CHECK_FALSE(FrictionSpec<double>{.Fc = 0.5, .Fs = 0.5, .vs = 0.0}.valid());
+        CHECK_FALSE(FrictionSpec<double>{.Fv = test::runtime_nan<double>()}.valid());
+        LuGre<double> f{FrictionSpec<double>{.Fc = 0.5, .sigma0 = 1e5}};
         CHECK_FALSE(f.valid());
         CHECK(f.step(0.1, 1e-3) == 0.0);
         static_assert(LuGre<double>{guide}.valid());
@@ -192,8 +192,8 @@ TEST_SUITE("Friction") {
     }
 
     TEST_CASE("float at the ends of its range: a creep below the smallest normal, and a rate past the largest") {
-        FrictionParams<float> p = guide.as<float>();
-        LuGre<float>          f{p};
+        FrictionSpec<float> p = guide.as<float>();
+        LuGre<float>        f{p};
         CHECK(damp::isfinite(f.step(1e-42F, 1e-3F)));
         p.vs = 1e-42F; // whose reciprocal is past the range: no dip, and no NaN at rest
         LuGre<float> dipless{p};
@@ -208,7 +208,7 @@ TEST_SUITE("Friction") {
     TEST_CASE_TEMPLATE("a relaxation rate past the scalar's range is a settled bristle", T, float, double) {
         for (const double sigma1 : {0.0, 300.0}) {
             CAPTURE(sigma1);
-            FrictionParams<T> p{.Fc = T(0.5), .Fs = T(0.8), .vs = T(0.01), .Fv = T(2), .sigma1 = T(sigma1)};
+            FrictionSpec<T> p{.Fc = T(0.5), .Fs = T(0.8), .vs = T(0.01), .Fv = T(2), .sigma1 = T(sigma1)};
             p.sigma0 = damp::numeric_limits<T>::max() / T(100);
             LuGre<T> f{p};
             const T  force = f.step(T(1000), T(1e-3)); // sigma0*|v|/g overflows
@@ -216,5 +216,15 @@ TEST_SUITE("Friction") {
             CHECK(force == doctest::Approx(stribeck_force(p, T(1000))).epsilon(1e-5));
             CHECK(f.step(T(-1000), T(1e-3)) == doctest::Approx(-force).epsilon(1e-5));
         }
+    }
+
+    TEST_CASE("LuGre ticks in a constant expression") {
+        static_assert([] {
+            LuGre<double> friction{guide};
+            for (int k = 0; k < 200; ++k) {
+                static_cast<void>(friction.step(0.05, 1e-3));
+            }
+            return damp::abs(friction.force() - stribeck_force(guide, 0.05)) < 1e-3 * guide.Fs;
+        }());
     }
 }

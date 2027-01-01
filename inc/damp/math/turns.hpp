@@ -7,7 +7,7 @@
 
 /**
  * @file turns.hpp
- * @brief Holds an angle in turns on an integer count: `TurnPhase` within one turn, `MultiTurn` across many, and the `TurnStep` both take.
+ * @brief Keeps an angle in turns as an integer, so that it does not lose resolution as it grows: `TurnPhase` within one turn, and `MultiTurn` across many.
  *
  * An angle integrated from a speed should not be a float. Each addition to one rounds, and at
  * 10 kHz the roundings of a float phase add up to about 4e-7 turn per revolution, 0.4 turn after
@@ -215,8 +215,8 @@ constexpr SinCos<T> sincos_turns(TurnPhase<T> phase) {
         const auto sc = detail::sincos_phase<T>(phase.count);
         return {sc.sin, sc.cos};
     }
-    const auto sc = MathBackend<T>::sincos_phase(phase.count);
-    return {sc.first, sc.second};
+    const auto [s, c] = MathBackend<T>::sincos_phase(phase.count);
+    return {s, c};
 }
 
 /**

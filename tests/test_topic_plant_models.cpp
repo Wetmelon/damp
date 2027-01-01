@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the group "Models", which walks its three topics: tools/gen_site.py
+// The example on the site's page of the group "Plant models", which walks its three topics: tools/gen_site.py
 // shows the lines between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
@@ -33,7 +33,10 @@ constexpr auto tanks = [](const ColVec<2>& x, const ColVec<1>& u) {
 constexpr auto lower_level = [](const ColVec<2>& x, const ColVec<1>&) { return ColVec{x[1]}; };
 
 // Trim: the flow and the upper level that hold the lower tank at 30 cm, from a rough guess
-constexpr auto held = design::trim(tanks, lower_level, design::OperatingPoint{.x = {20.0, 20.0}, .u = {100.0}, .y = {30.0}});
+constexpr auto held = design::trim(
+    tanks, lower_level, design::OperatingPoint{.x = {20.0, 20.0}, .u = {100.0}, .y = {30.0}}
+);
+
 static_assert(held.success); // certified: ẋ = 0 and h2 = 30 cm, to rounding
 
 // Linearize there: the Jacobians A, B, C, and D, and the point a law designed on them runs about
@@ -41,7 +44,7 @@ constexpr auto lin = design::linearize(tanks, lower_level, held.operating_point)
 
 // Check the linear model: sampled at kTs its poles are inside the unit circle, and the pump reaches both levels
 constexpr auto sampled = discretize(lin.to_state_space(), kTs);
-constexpr auto poles = mat::compute_eigenvalues(sampled->A);
+constexpr auto poles = mat::eigenvalues(sampled->A);
 static_assert(stability::is_stable(*sampled));
 static_assert(stability::is_controllable(lin.to_state_space()));
 

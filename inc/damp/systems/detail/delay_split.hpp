@@ -33,17 +33,17 @@ struct DelaySplit {
  *         samples, or Ts is not finite and positive.
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<DelaySplit<T>> split_delay(T seconds, T sampling_time, size_t capacity) {
-    if (!damp::isfinite(seconds) || !(seconds >= T{0}) || !damp::finite_positive(sampling_time)) {
+[[nodiscard]] constexpr damp::optional<DelaySplit<T>> split_delay(T seconds, T Ts, size_t capacity) {
+    if (!damp::isfinite(seconds) || !(seconds >= T{0}) || !damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
-    const T tol = T{16} * eps<T>() * damp::max(seconds, sampling_time);
-    if (seconds > (static_cast<T>(capacity) * sampling_time) + tol) {
+    const T tol = T{16} * eps<T>() * damp::max(seconds, Ts);
+    if (seconds > (static_cast<T>(capacity) * Ts) + tol) {
         return damp::nullopt;
     }
-    DelaySplit<T> out{static_cast<size_t>(seconds / sampling_time), T{0}}; // at most capacity: checked above
-    const T       rest = seconds - (static_cast<T>(out.whole) * sampling_time);
-    if (rest > sampling_time - tol) {
+    DelaySplit<T> out{static_cast<size_t>(seconds / Ts), T{0}}; // at most capacity: checked above
+    const T       rest = seconds - (static_cast<T>(out.whole) * Ts);
+    if (rest > Ts - tol) {
         ++out.whole;
     } else if (rest > tol && out.whole < capacity) {
         out.fraction = rest;
@@ -52,7 +52,7 @@ template<typename T>
 }
 
 /**
- * @brief A time of @p seconds as the nearest whole number of periods of @p sampling_time, a half
+ * @brief A time of @p seconds as the nearest whole number of periods of @p Ts, a half
  *        period rounded up
  *
  * split_delay's whole periods, plus one when its remainder is half a period or more, so a time
@@ -63,12 +63,12 @@ template<typename T>
  *         than @p capacity periods, or Ts is not finite and positive
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<size_t> nearest_samples(T seconds, T sampling_time, size_t capacity) {
-    const auto split = split_delay(seconds, sampling_time, capacity);
+[[nodiscard]] constexpr damp::optional<size_t> nearest_samples(T seconds, T Ts, size_t capacity) {
+    const auto split = split_delay(seconds, Ts, capacity);
     if (!split) {
         return damp::nullopt;
     }
-    return split->whole + ((T{2} * split->fraction >= sampling_time) ? size_t{1} : size_t{0}); // a fraction is left only below capacity
+    return split->whole + ((T{2} * split->fraction >= Ts) ? size_t{1} : size_t{0}); // a fraction is left only below capacity
 }
 
 } // namespace damp::detail

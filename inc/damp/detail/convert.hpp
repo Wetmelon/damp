@@ -140,7 +140,7 @@ struct Rebuilt {
 
 /**
  * @brief @p f called with the members of the aggregate @p s, in declaration order, bound by their
- *        count (member_count): the walk of convert and of law_crc
+ *        count (member_count): the walk of convert and of feed_constants
  *
  * @see "Boost.PFR" (Polukhin, 2016), the members of an aggregate bound by structured bindings,
  *      one case per count: the method, written anew here
