@@ -4,14 +4,18 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "damp/backend.hpp"
+#include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/close_loop.hpp"
 #include "damp/design/margins.hpp"
 #include "damp/design/pid_design.hpp"
@@ -418,6 +422,13 @@ TEST_SUITE("Cascade") {
         }
         CHECK(law.inner().outer().last_command() == 1.0);
         CHECK(law.outer().i_term() == 0.0); // 2000 at 1 a second for 2 s unheld
+        // behind a filter on the inner cascade's reference, the same
+        static constexpr auto  kSmoothed = design::cascade(kPosition, design::prefilter(kSlow, design::lowpass_1st({.cutoff = 100.0}, kTs)), design::InnerTicks{10});
+        Law<kSmoothed, double> smoothed;
+        for (int k = 0; k < 2000; ++k) {
+            static_cast<void>(smoothed.step(100.0, 0.0, 0.0, 1.0));
+        }
+        CHECK(damp::abs(smoothed.outer().i_term()) <= 1.0); // the first tick's, before the filter's output got there
     }
 
     TEST_CASE("an outer law with a measured disturbance, a regulator, and an extremum seeker: each one's own arguments") {
@@ -454,14 +465,16 @@ TEST_SUITE("Cascade") {
         CHECK(with_load.step(0.1, 0.4, 0.2, 0.05) == doctest::Approx(0.1).epsilon(0.02)); // an LQI integrates its error over the period first
     }
 
-    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, and an MPC") {
+    TEST_CASE("other laws on either side: an ADRC, a Smith predictor, an MPC, and a law with a term") {
         static constexpr auto kAdrc = design::adrc(kWinding, kTs, design::ADRCSpec{.bandwidth = 200.0, .observer_bandwidth = 400.0}, kVolts);
         static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.01}, kTs, design::InputDelay<4>{2.0 * kTs});
         static constexpr auto kOnline = design::mpc<10, 1>(kWinding, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 1e-3}, kVolts, design::TrackedOutputs{});
+        static constexpr auto kFed = design::feedforward(kCurrent, 0.5);
         static constexpr auto kOnAdrc = design::cascade(kSpeed, kAdrc, design::InnerTicks{5});
         static constexpr auto kOnSmith = design::cascade(kSpeed, kSmith, design::InnerTicks{5});
         static constexpr auto kOnMpc = design::cascade(kSpeed, kOnline, design::InnerTicks{5});
-        static_assert(kOnAdrc && kOnSmith && kOnMpc);
+        static constexpr auto kOnSum = design::cascade(kSpeed, kFed, design::InnerTicks{5});
+        static_assert(kOnAdrc && kOnSmith && kOnMpc && kOnSum);
         const auto settles = [](size_t which, auto law) {
             CAPTURE(which);
             const auto held = *discretize(kAxis, kTs);
@@ -474,7 +487,8 @@ TEST_SUITE("Cascade") {
         settles(0, Law<kOnAdrc, double>{});
         settles(1, Law<kOnSmith, double>{});
         settles(2, Law<kOnMpc, double>{});
-        settles(3, Law<kDrive, double>{});
+        settles(3, Law<kOnSum, double>{});
+        settles(4, Law<kDrive, double>{});
     }
 
     // ---- the contract -------------------------------------------------------------------
@@ -534,6 +548,9 @@ TEST_SUITE("Cascade") {
         check(Law<kOnLimitedMpc, T>{});
         check(typename Law<kOnLimitedLqi, T>::Dense{kOnLimitedLqi});
         check(typename Law<kOnLimitedMpc, T>::Dense{kOnLimitedMpc});
+        // behind a filter on the inner law's reference, the same
+        static constexpr auto kSmoothed = design::cascade(kPositionPi, design::prefilter(kLimitedLqi, design::lowpass_1st({.cutoff = 100.0}, kTs)), design::InnerTicks{10});
+        CHECK(positioned<T>(Law<kSmoothed, T>{}, 1.0, 5000).wound < 0.1);
     }
 
     TEST_CASE("a coupled limit of an inner MPC's plan holds the outer integral, and a law says whether a limit inside it did") {
@@ -704,6 +721,25 @@ TEST_SUITE("Cascade") {
             law.track(u, ColVec{1.0F, 0.0F}, ColVec{0.0F, 0.0F}, ColVec{0.0F, 0.0F});
             return u(0) > 0.0F && damp::abs(u(1)) < 1e-6F;
         }());
+    }
+
+    TEST_CASE("it is a law's design: a prefilter, a filter on its command, and an actuator's map go around it") {
+        static constexpr auto kSmooth = design::prefilter(kDrive, design::lowpass_1st({.cutoff = 5.0}, kTs));
+        static constexpr auto kNotched = design::series(kDrive, design::notch({.center = 60.0, .Q = 1.0}, kTs), design::ActuatorLimits{.lower = -0.5, .upper = 0.5});
+        static constexpr auto kValve = design::actuator_map(kDrive, design::DeadZone{.lower = -0.1, .upper = 0.1}, design::ActuatorLimits{.lower = -1.0, .upper = 1.0});
+        static_assert(kSmooth && kNotched && kValve);
+        const auto settles = [](auto law, double dead) {
+            const auto held = *discretize(kAxis, kTs);
+            ColVec<3>  x{};
+            for (int k = 0; k < 8000; ++k) {
+                const double u = law.step(1.0, x(1), x(0));
+                x = held.A * x + held.B * ColVec{damp::copysign(damp::max(damp::abs(u) - dead, 0.0), u)};
+            }
+            CHECK(x(1) == doctest::Approx(1.0).epsilon(5e-3));
+        };
+        settles(Law<kSmooth, double>{}, 0.0);
+        settles(Law<kNotched, double>{}, 0.0);
+        settles(Law<kValve, double>{}, 0.1);
     }
 
     TEST_CASE("the record costs what it holds, and the design's Law no gains, list, or count") {

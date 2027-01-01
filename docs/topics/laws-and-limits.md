@@ -12,6 +12,6 @@ A limit is an option of the design, such as `ActuatorLimits{.lower = -10.0, .upp
 
 To change a limit while the law runs, give a `::Tunable` or a `::Dense` law the same option: `law.set_limits(design::ActuatorLimits{.lower = -5.0f, .upper = 5.0f})`. Its other limits stay as they are. A limit that makes no sense, such as a lower end above the upper one, returns false and changes nothing. `actuator_limits()` reads the limit in force. It is a [`Bounds`](block.bounds.html): a lower and an upper end for each channel.
 
-[Cascade control](topic.cascade-control.html) covers a law around another one, which run as one `Law`, and [Stability margins](topic.stability-margins.html) how far a loop is from its limit.
+[Cascade control](topic.cascade-control.html) covers what goes around a law and runs with it as one `Law`, and [Stability margins](topic.stability-margins.html) how far a loop is from its limit.
 
 Two pages are for writing C++ types yourself, which most programs never do. [`Holds`](block.holds.html) is for a function that returns a controller, and the [concepts](block.concepts-laws-and-estimators.html) are for code of yours that takes any controller: `SISOController` has `step(r, y)`, `SISOLaw` adds the limits, `track`, `last_command`, and `valid`, and `HoldsLimits` is a law whose limits change while it runs. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.

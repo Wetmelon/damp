@@ -16,15 +16,19 @@
 
 #include <cstddef>
 
+#include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
+#include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/close_loop.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -264,6 +268,127 @@ TEST_SUITE("Refusals") {
         CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::ADMMSolver<>>);
     }
 
+    TEST_CASE("a prefilter takes a filter of one signal, or one for each reference, and a law with a reference") {
+        using Section = BiquadResult<double>;
+        using Pid = PIDResult<double>;
+        CHECK(detail::prefilter_takes_filter<Section>);
+        CHECK(detail::prefilter_takes_filter<FirstOrderSectionResult<float>>);
+        CHECK(detail::prefilter_takes_filter<SecondOrderSectionsResult<2, double>>);
+        CHECK(detail::prefilter_takes_filter<LowPassResult<3, double>>);
+        CHECK(detail::prefilter_takes_filter<FIRResult<8, float>>);
+        CHECK(!detail::prefilter_takes_filter<Pid>);
+
+        CHECK(detail::prefilter_takes_law<Pid>);
+        CHECK(detail::prefilter_takes_law<PrefilterResult<double, Pid, Section>>);
+        CHECK(!detail::prefilter_takes_law<Section>);
+        const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
+        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost))>);                  // no reference
+        CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}))>); // two
+        CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
+        CHECK(detail::prefilter_takes_filter<PerChannelResult<Section, Through>>);
+        CHECK(!detail::prefilter_takes_filter<PerChannelResult<DeadZone<double>, Through>>);
+    }
+
+    TEST_CASE("a law with several channels takes a per_channel with a part for each, of one kind") {
+        using Section = BiquadResult<double>;
+        using Curve = ActuatorCurve<3, double>;
+        using Zone = DeadZone<double>;
+        CHECK(detail::part_for_each<1, Section>);
+        CHECK(detail::part_for_each<2, PerChannelResult<Section, Through>>);
+        CHECK(!detail::part_for_each<2, Section>);
+        CHECK(!detail::part_for_each<3, PerChannelResult<Section, Through>>);
+        CHECK(!detail::part_for_each<1, PerChannelResult<Section, Through>>);
+
+        CHECK(detail::channel_parts_agree<Section, FIRResult<8, float>, Through>);
+        CHECK(detail::channel_parts_agree<Through, Curve, ActuatorCurve<5, float>>);
+        CHECK(detail::channel_parts_agree<Through, Through>);
+        CHECK(!detail::channel_parts_agree<Curve, Zone>);
+        CHECK(!detail::channel_parts_agree<Through, Section, Zone>);
+        CHECK(!detail::channel_parts_agree<Section, PIDResult<double>>);
+        CHECK(detail::filters_channels<PerChannelResult<Through, Through>>);
+        CHECK(!detail::filters_channels<PerChannelResult<Curve, Through>>);
+
+        const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
+        using Two = decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}));
+        using Mpc = decltype(mpc<5, 1>(axes, 0.01, MPCCost{.Qy = diag(1.0, 1.0), .Rdu = diag(1.0, 1.0)}, TrackedOutputs{}));
+        CHECK(detail::stage_commands<Two> == 2);
+        CHECK(detail::stage_commands<Mpc> == 2);
+        CHECK(detail::stage_commands<PrefilterResult<double, Two, PerChannelResult<Section, Section>>> == 2);
+        CHECK(detail::stage_commands<SeriesResult<double, Two, PerChannelResult<Section, Section>>> == 2);
+        CHECK(detail::stage_commands<ActuatorMapResult<double, Two, 0, 0>> == 0); // its commands are in the actuators' units
+        CHECK(detail::stage_commands<PIDResult<double>> == 1);
+        CHECK(detail::stage_commands<Section> == 0);
+
+        CHECK(detail::feedforward_takes_law<Two>);
+        CHECK(!detail::feedforward_takes_law<Mpc>);
+        CHECK(!detail::feedforward_takes_law<decltype(state_feedback(axes, 0.01, cost))>); // no reference
+        CHECK(!detail::sum_takes_law<Two>);                                                // a term pairs one command with one output
+        CHECK(detail::feedforward_matrix<Matrix<2, 2, double>, 2, 2>);
+        CHECK(!detail::feedforward_matrix<Matrix<2, 3, double>, 2, 2>);
+        CHECK(!detail::feedforward_matrix<double, 2, 2>);
+    }
+
+    TEST_CASE("an augment takes a law with one command and one reference, and terms on the error or one observer, and a feedforward a gain or a filter") {
+        const damp::StateSpace lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+        const auto             cost = LQRCost{.Q = Matrix{{1.0}}, .R = 1.0};
+        const auto             at = OperatingPoint{.x = {2.0}, .u = {2.0}, .y = {2.0}};
+        using Pid = PIDResult<double>;
+        using Dob = decltype(dob(lag, 0.01, DOBSpec{.bandwidth = 20.0}));
+        using Rep = decltype(repetitive({.frequency = 5.0}, 0.01));
+        using Pr = decltype(pr(PRSpec{.Kp = 0.0, .Ki = 1.0, .frequency = 5.0}, 0.01));
+        CHECK(detail::sum_takes_law<Pid>);
+        CHECK(detail::sum_takes_law<SumResult<double, Pid, Dob>>);
+        CHECK(detail::sum_takes_law<decltype(state_feedback(lag, 0.01, cost, TrackedOutputs{}))>);
+        CHECK(!detail::sum_takes_law<decltype(state_feedback(lag, 0.01, cost))>); // a regulator has no reference
+        CHECK(!detail::sum_takes_law<Dob>);
+
+        CHECK(detail::augment_takes_terms<Dob, Rep, Pr>);
+        CHECK(detail::augment_takes_terms<Pr, Pr>);
+        CHECK(!detail::augment_takes_terms<>);
+        CHECK(!detail::augment_takes_terms<Dob, Dob>);
+        CHECK(!detail::augment_takes_terms<Pid>);
+        CHECK(!detail::augment_takes_terms<decltype(pr(PRSpec{.Kp = 0.0, .Ki = 1.0, .frequency = 5.0}, 0.01, at))>); // the law alone is about a point
+
+        CHECK(detail::feedforward_takes<double>);
+        CHECK(detail::feedforward_takes<int>);
+        CHECK(detail::feedforward_takes<FIRResult<8, float>>);
+        CHECK(!detail::feedforward_takes<Pid>);
+
+        CHECK(detail::sum_point_known<Pid>);
+        CHECK(detail::sum_point_known<decltype(pid(lag, 0.01, LoopShape{.crossover = 3.0}, at))>);
+        CHECK(detail::sum_point_known<decltype(state_feedback(lag, 0.01, cost, TrackedOutputs{}))>);
+        CHECK(!detail::sum_point_known<decltype(state_feedback(lag, 0.01, cost, IntegralAction{.Q = 1.0}, at))>); // it holds x and u alone
+    }
+
+    TEST_CASE("a series takes a law with one command, and a filter of one signal") {
+        using Section = BiquadResult<double>;
+        using Pid = PIDResult<double>;
+        CHECK(detail::signal_filter_design<Section>);
+        CHECK(detail::signal_filter_design<FIRResult<8, float>>);
+        CHECK(!detail::signal_filter_design<Pid>);
+
+        CHECK(detail::one_command<Pid>);
+        CHECK(detail::one_command<PrefilterResult<double, Pid, Section>>);
+        CHECK(detail::one_command<SeriesResult<double, Pid, Section>>);
+        CHECK(!detail::one_command<Section>);
+        CHECK(!detail::one_command<ActuatorMapResult<double, Pid, 0>>); // its command is in the actuator's unit: nothing goes after it
+        CHECK(!detail::sum_takes_law<ActuatorMapResult<double, Pid, 5>>);
+        CHECK(detail::has_actuator_map<ActuatorMapResult<double, Pid, 5>>);
+        CHECK(detail::has_actuator_map<PrefilterResult<double, ActuatorMapResult<double, Pid, 0>, Section>>);
+        CHECK(!detail::has_actuator_map<SeriesResult<double, Pid, Section>>);
+        CHECK(!detail::has_actuator_map<Pid>);
+        CHECK(detail::actuator_mapped<DeadZone<double>, ActuatorLimits<1, double>>);
+        CHECK(detail::actuator_mapped<ActuatorCurve<3, double>>);
+        CHECK(!detail::actuator_mapped<ActuatorLimits<1, double>>);
+        CHECK(!detail::one_command<decltype(dob(damp::StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01, DOBSpec{.bandwidth = 20.0}))>); // step(y, u) is no law's
+        const damp::StateSpace one{.A = Matrix{{-1.0, 0.0}, {1.0, -2.0}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
+        const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};
+        CHECK(detail::one_command<decltype(state_feedback(one, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}))>); // a regulator too
+        CHECK(!detail::one_command<decltype(state_feedback(two, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, TrackedOutputs{}))>);
+    }
+
     TEST_CASE("a cascade takes two laws, the inner one with a reference per command of the outer one, and its options with the inner law's design alone") {
         const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
         const damp::StateSpace lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
@@ -295,6 +420,8 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::separation_has_loops<Pid, Separation>);
         CHECK(!detail::separation_has_loops<decltype(cascade(pi, pi)), Separation>);
         CHECK(detail::separation_measures_outer<Pid, Loop, Separation>);
+        CHECK(detail::separation_measures_outer<decltype(prefilter(pi, lowpass_1st({.cutoff = 1.0}, 0.01))), Loop>); // no ratio asked for
+        CHECK(!detail::separation_measures_outer<decltype(prefilter(pi, lowpass_1st({.cutoff = 1.0}, 0.01))), Loop, Separation>);
         CHECK(!detail::separation_measures_outer<Tracker, Loop, Separation>); // of another plant: two commands
         CHECK(detail::cascade_commands_fit<Pid, Pid>);
         CHECK(detail::cascade_commands_fit<Regulator, Tracker>);
@@ -306,6 +433,7 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::cascade_point_known<Regulator, About>);
         CHECK(detail::cascade_point_known<About, About>);
         CHECK(detail::cascade_point_known<Regulator, decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}, KalmanNoise{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, at))>); // it reads y itself
+        CHECK(!detail::sum_takes_law<decltype(cascade(pi, pi))>);                                                                                                               // a term goes on one of its laws
     }
 
     TEST_CASE("a composite runs in one scalar: its laws run in it") {

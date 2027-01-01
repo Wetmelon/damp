@@ -43,7 +43,10 @@ constexpr auto kAdrc = adrc<2>({.bandwidth = 5.0, .observer_bandwidth = 20.0, .b
 constexpr auto kAdrcRate = adrc<2>({.bandwidth = 5.0, .observer_bandwidth = 20.0, .b0 = 1.0}, kTs, kBox, kRate);
 constexpr auto kSmith = smith_predictor(FOPDT{.K = 1.0, .tau = 1.0}, kTs, InputDelay<4>{0.02}, SIMC{.tau_c = 0.1}, kBox);
 constexpr auto kSmithRate = smith_predictor(FOPDT{.K = 1.0, .tau = 1.0}, kTs, InputDelay<4>{0.02}, SIMC{.tau_c = 0.1}, kBox, kRate);
+constexpr auto kPrefilter = prefilter(kPid, lowpass_1st({.cutoff = 2.0}, kTs));
+constexpr auto kSeries = series(kPidFree, lowpass_1st({.cutoff = 20.0}, kTs), kBox);
 
+constexpr auto kSeriesRate = series(kPidFree, lowpass_1st({.cutoff = 20.0}, kTs), kBox, kRate);
 constexpr auto kLqr = state_feedback(kPlant, kTs, kCost, kBox);
 constexpr auto kLqrRate = state_feedback(kPlant, kTs, kCost, kBox, kRate);
 constexpr auto kLqi = state_feedback(kPlant, kTs, kCost, IntegralAction{.Q = 80.0}, kBox);
@@ -73,7 +76,7 @@ inline constexpr bool reads_saturation = ReadsSaturation<Law<Res, float>> && Rea
 
 // Every law that keeps its last command has it: all but an LQR without a move limit, which keeps none.
 static_assert(reads_saturation<kPid> && reads_saturation<kPidRate> && reads_saturation<kPidFree> && reads_saturation<kPr> && reads_saturation<kLeadLag> && reads_saturation<kSmc>);
-static_assert(reads_saturation<kStsmc> && reads_saturation<kAdrc> && reads_saturation<kAdrcRate> && reads_saturation<kSmith>);
+static_assert(reads_saturation<kStsmc> && reads_saturation<kAdrc> && reads_saturation<kAdrcRate> && reads_saturation<kSmith> && reads_saturation<kPrefilter> && reads_saturation<kSeries>);
 static_assert(reads_saturation<kLqrRate> && reads_saturation<kLqi> && reads_saturation<kLqiRate> && reads_saturation<kLqg> && reads_saturation<kLqgRate> && reads_saturation<kLqgiRate>);
 static_assert(reads_saturation<kMpc> && reads_saturation<kMpcRate> && reads_saturation<kMpcFilter>);
 static_assert(!ReadsSaturation<Law<kLqr, float>> && !KeepsCommand<Law<kLqr, float>> && KeepsCommand<Law<kLqrRate, float>>);
@@ -174,6 +177,7 @@ TEST_SUITE("Law readouts") {
         sliding(Law<kSmc, double>::Tunable{});
         sliding(Law<kStsmc, float>::Tunable{});
         sliding(Law<kStsmc, double>{});
+        CHECK(box_law_holds<kSeries>());
         CHECK(box_law_holds<kLqi>());
         CHECK(box_law_holds<kLqg>());
         CHECK(box_law_holds<kLqgDist>());
@@ -204,6 +208,7 @@ TEST_SUITE("Law readouts") {
         on_stores<kPrRate, T>(check);
         on_stores<kLeadLagRate, T>(check);
         on_stores<kSmithRate, T>(check);
+        on_stores<kSeriesRate, T>(check);
         on_stores<kAdrcRate, T>(check);
         on_stores<kLqiRate, T>(check);
         on_stores<kLqgRate, T>(check);
@@ -229,6 +234,7 @@ TEST_SUITE("Law readouts") {
 
     TEST_CASE_TEMPLATE("saturated(): an MPC's box, a switch, an extremum seeker, and a cascade", T, float, double) {
         CHECK(box_law_holds<kMpc>());
+        CHECK(box_law_holds<kPrefilter>());
 
         SwitchedController<Law<kPid, T>, Law<kPid, T>, Law<kPid, T>, T> sw{{}, {}, {}};
         CHECK(BoxLaw{}(sw));

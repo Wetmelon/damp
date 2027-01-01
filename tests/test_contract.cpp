@@ -39,6 +39,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/action_governor.hpp"
+#include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/cascade.hpp"
 #include "damp/controllers/composition.hpp"
@@ -52,11 +53,14 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
+#include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/pid_design.hpp"
@@ -241,7 +245,17 @@ inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omeg
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                                                                                                                                  // a composite (#430) of two PIDs
 inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5);                                                                                                                     // and of one within another, its outer part left out
+inline constexpr auto kPrefiltered = design::prefilter(kPiSlewed, design::lowpass_2nd({.cutoff = 5.0}, 0.01));                                                                                                                      // design::prefilter (#434)
+inline constexpr auto kPrefilteredPoint = design::prefilter(kPidPoint, design::lowpass_1st({.cutoff = 5.0}, 0.01));                                                                                                                 // on a law about a point
+inline constexpr auto kSeries = design::series(kPiSlewed, design::notch({.center = 10.0, .Q = 1.0}, 0.01), design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::series (#433)
+inline constexpr auto kSeriesPoint = design::series(kPidPoint, design::lowpass_1st({.cutoff = 5.0}, 0.01));                                                                                                                         // on a law about a point
 inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.bandwidth = 20.0});
+inline constexpr auto kSum = design::augment(kPiSlewed, kAugmentDob, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});                                                                                                                           // design::augment (#432)
+inline constexpr auto kSumPoint = design::augment(kPidPoint, kAugmentDob);                                                                                                                                                                                                                                              // on a law about a point
+inline constexpr auto kForward = design::feedforward(kPiSlewed, design::lowpass_1st({.cutoff = 5.0}, 0.01), design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});                                                                                    // design::feedforward (#432)
+inline constexpr auto kForwardPoint = design::feedforward(kPidPoint, 0.5);                                                                                                                                                                                                                                              // on a law about a point
+inline constexpr auto kMapped = design::actuator_map(kPiSlewed, design::ActuatorCurve{.command = {-1.0, 0.0, 1.0}, .output = {-2.0, 0.0, 3.0}}, design::DeadZone{.lower = -0.1, .upper = 0.2}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::actuator_map (#369)
+inline constexpr auto kMappedPoint = design::actuator_map(kPidPoint, design::DeadZone{.lower = -0.1, .upper = 0.2});                                                                                                                                                                                                    // on a law about a point
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -283,6 +297,16 @@ static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains
 
 static_assert(ram_ordered<kChain> && all_on_contract<kChain>); // a composite is a law as any
 static_assert(ram_ordered<kChainNested> && all_on_contract<kChainNested> && HoldsMoveLimit<Law<kChainNested, float>::Tunable, float>);
+static_assert(ram_ordered<kPrefiltered> && all_on_contract<kPrefiltered> && HoldsMoveLimit<Law<kPrefiltered, float>::Tunable, float>);
+static_assert(ram_ordered<kPrefilteredPoint> && all_on_contract<kPrefilteredPoint>);
+static_assert(ram_ordered<kSeries> && all_on_contract<kSeries> && HoldsMoveLimit<Law<kSeries, float>::Tunable, float>);
+static_assert(ram_ordered<kSeriesPoint> && all_on_contract<kSeriesPoint>);
+static_assert(ram_ordered<kSum> && all_on_contract<kSum> && HoldsMoveLimit<Law<kSum, float>::Tunable, float>);
+static_assert(ram_ordered<kSumPoint> && all_on_contract<kSumPoint>);
+static_assert(ram_ordered<kForward> && all_on_contract<kForward> && HoldsMoveLimit<Law<kForward, float>::Tunable, float>);
+static_assert(ram_ordered<kForwardPoint> && all_on_contract<kForwardPoint>);
+static_assert(ram_ordered<kMapped> && all_on_contract<kMapped> && HoldsMoveLimit<Law<kMapped, float>::Tunable, float>);
+static_assert(ram_ordered<kMappedPoint> && all_on_contract<kMappedPoint>);
 static_assert(ram_ordered<kCascaded> && HoldsMoveLimit<Law<kCascaded, float>::Tunable, float> && CascadeTracking<Law<kCascaded, float>, float> && ReportsCommand<Law<kCascaded, float>, float> && ReportsValidity<Law<kCascaded, float>>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
@@ -590,13 +614,19 @@ inline constexpr bool ticks_at_compile_time = ((worst_of_three<Res, float>(kEver
 static_assert(ticks_at_compile_time<kPid, kPidRaw, kIpd, kPiLoop, kPidPoint, kPiSlewed>);
 static_assert(ticks_at_compile_time<kPr, kPrFaded, kLeadLag, kLeadLagFaded, kRepetitive>);
 static_assert(ticks_at_compile_time<kSmc, kStsmc, kAdrc, kAdrc1, kAdrcSlewed, kEsc, kSmith>);
-static_assert(ticks_at_compile_time<kChain, kChainNested>);
+static_assert(ticks_at_compile_time<kChain, kChainNested, kPrefiltered, kPrefilteredPoint, kSeries, kSeriesPoint>);
+static_assert(ticks_at_compile_time<kSum, kSumPoint, kForward, kForwardPoint, kMapped, kMappedPoint>);
 
-/** @brief Whether each composite and wrapper built from a design in @p T, `SmithPredictor law{res}`, is deduced to run in it. */
+/** @brief Whether each composite and wrapper built from a design in @p T, `Series law{res}`, is deduced to run in it. */
 template<typename T>
 inline constexpr bool deduced_in = detail::laws_run_in<
     T,
     decltype(test::Chain{damp::as<T>(kChain)}),
+    decltype(Prefilter{damp::as<T>(kPrefiltered)}),
+    decltype(Series{damp::as<T>(kSeries)}),
+    decltype(Sum{damp::as<T>(kSum)}),
+    decltype(Sum{damp::as<T>(kForward)}),
+    decltype(ActuatorMap{damp::as<T>(kMapped)}),
     decltype(SmithPredictor{damp::as<T>(kSmith)}),
     decltype(SmithPredictor{PIController{damp::as<T>(kPiLoop)}, damp::as<T>(kSmith)}),
     decltype(SwitchedController{PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}, PIController{damp::as<T>(kPiLoop)}})>;
@@ -815,6 +845,9 @@ TEST_SUITE("Runtime contract") {
         check_limits(SwitchedController<Loop, Loop, Loop, T>{loop, loop, loop}, u, du);
         check_limits(typename Law<kCascaded, T>::Dense{kCascaded}, u, du, i);
         check_limits(SmithPredictor{damp::as<T>(kSmith)}, u, du, i);
+        check_limits(typename Law<kSeries, T>::Dense{kSeries}, u, du);
+        check_limits(typename Law<kSum, T>::Dense{kSum}, u, du);
+        check_limits(typename Law<kPrefiltered, T>::Dense{kPrefiltered}, u, du, i);
         check_limits(InnovationDOB<T>{design::innovation_dob({.bandwidth = 700.0}, 1e-3)}, d);
         check_limits(DOB{design::dob(StateSpace{.A = Matrix{{T{-1}}}, .B = Matrix{{T{1}}}, .C = Matrix{{T{1}}}}, static_cast<T>(0.01), design::DOBSpec{.bandwidth = T{20}})}, d);
         check_limits(RLS<2, T>{design::rls<2>({.memory = 1.0, .p0 = 100.0}, 0.01)}, design::ParameterLimits{.lower = {T{-1}, T{0}}, .upper = {T{1}, T{9}}});
@@ -1004,7 +1037,7 @@ inline constexpr bool has_no_status = !ReportsUpdateStatus<Law<Res, float>> && !
 static_assert(has_status<kLqgSpring> && has_status<kLqgiSpring> && has_status<kLqgDistSpring> && has_status<kAdrc>);
 static_assert(has_no_status<kLqrSpring> && has_no_status<kLqiSpring>);
 static_assert(has_no_status<kPid> && has_no_status<kPr> && has_no_status<kLeadLag> && has_no_status<kSmc> && has_no_status<kStsmc> && has_no_status<kEsc> && has_no_status<kRepetitive> && has_no_status<kSmith>);
-static_assert(has_no_status<kCascaded>);
+static_assert(has_no_status<kPrefiltered> && has_no_status<kSeries> && has_no_status<kSum> && has_no_status<kForward> && has_no_status<kMapped> && has_no_status<kCascaded>);
 
 // Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
 static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
