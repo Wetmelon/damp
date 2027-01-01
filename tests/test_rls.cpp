@@ -9,8 +9,8 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/rls.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
+#include "damp/identification/rls.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -149,7 +149,7 @@ TEST_SUITE("Recursive Least Squares") {
             rls.update(phi, y);
             CHECK(rls.last_status() == UpdateStatus::refused);
             CHECK((rls.state().theta - before.theta).norm() == T{0});
-            CHECK((rls.state().covariance - before.covariance).norm() == T{0});
+            CHECK(test::within_ulps(rls.state().covariance, before.covariance)); // S·Sᵀ, formed at each read
         };
         for (const T bad : {nan, inf}) {
             refused(ColVec{T{1}, T{0.5}}, bad);
@@ -159,7 +159,7 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.last_status() == UpdateStatus::ok);
     }
 
-    TEST_CASE("ParameterLimits projects the estimate, and limits() / set_limits() move the box") {
+    TEST_CASE("ParameterLimits projects the estimate, and parameter_limits() / set_limits() move the box") {
         const auto res = design::rls<1>({.p0 = 1000.0}, kTs, ParameterLimits{.lower = {0.0}, .upper = {1.0}});
         REQUIRE(res.success);
         CHECK(res.limits.parameters.upper(0) == 1.0);
@@ -172,8 +172,8 @@ TEST_SUITE("Recursive Least Squares") {
         }
         CHECK(rls.state().theta[0] == 1.0);
 
-        auto lim = rls.limits();
-        lim.parameters.upper(0) = 10.0;
+        auto lim = rls.parameter_limits();
+        lim.upper = 10.0;
         REQUIRE(rls.set_limits(lim));
         for (int k = 1; k <= 200; ++k) {
             const double phi = 0.1 * k;
@@ -183,11 +183,11 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.state().theta[0] > 1.0); // free to move past the old bound, toward 5
         CHECK(rls.state().theta[0] <= 5.0);
 
-        auto bad = rls.limits();
-        bad.parameters.lower(0) = 20.0; // above its upper end
+        auto bad = rls.parameter_limits();
+        bad.lower = 20.0; // above its upper end
         CHECK_FALSE(rls.set_limits(bad));
-        CHECK(rls.limits().parameters.upper(0) == 10.0); // nothing changed
-        bad.parameters.lower(0) = test::runtime_nan<double>();
+        CHECK(rls.parameter_limits().upper[0] == 10.0); // nothing changed
+        bad.lower = test::runtime_nan<double>();
         CHECK_FALSE(rls.set_limits(bad));
     }
 
@@ -203,11 +203,36 @@ TEST_SUITE("Recursive Least Squares") {
         rls.reset();
         CHECK(rls.state().theta[0] == 2.0);
         CHECK(rls.state().theta[1] == 5.0);
-        CHECK(rls.state().covariance(0, 0) == 10.0);
+        CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0)); // (√p₀)²
         CHECK_FALSE(rls.state().initialized);
-        rls.reset(ColVec{-1.0, 9.0});
+        CHECK(rls.reset(ColVec{-1.0, 9.0}));
         CHECK(rls.state().theta[0] == -1.0);
         CHECK(rls.state().theta[1] == 5.0);
+    }
+
+    TEST_CASE_TEMPLATE("A reset to a θ₀ that is not finite is refused, nothing changed, with ParameterLimits and without (#570)", T, float, double) {
+        const auto check = [](auto rls, auto nan, auto inf) { // the box turned a NaN into its lower limit
+            using S = decltype(nan);
+            rls.update(ColVec{S{T{1}}, S{T{0.5}}}, S{T{0.75}});
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
+            const auto before = rls.state();
+            for (const S bad : {nan, inf}) {
+                CHECK_FALSE(rls.reset(ColVec{bad, S{T{1}}}));
+                CHECK_FALSE(rls.reset(ColVec{S{T{1}}, bad}));
+                CHECK(rls.state().theta == before.theta);
+                CHECK(rls.state().covariance == before.covariance);
+                CHECK(rls.state().initialized);
+            }
+            CHECK(rls.reset(decltype(before.theta){}));
+            CHECK_FALSE(rls.state().initialized);
+        };
+        const T    nan = test::runtime_nan<T>();
+        const T    inf = test::runtime_inf<T>();
+        const auto free = damp::as<T>(design::rls<2>({.p0 = 10.0}, kTs));
+        const auto boxed = damp::as<T>(design::rls<2>({.p0 = 10.0}, kTs, ParameterLimits{.lower = {-1.0, -1.0}, .upper = {5.0, 5.0}}));
+        check(RLS<2, T>{free}, nan, inf);
+        check(RLS<2, T>{boxed}, nan, inf);
+        check(RLS<2, damp::complex<T>>{free}, damp::complex<T>{T{0}, nan}, damp::complex<T>{inf, T{0}});
     }
 
     TEST_CASE("Scalar RLS reset restores the prior") {
@@ -215,7 +240,7 @@ TEST_SUITE("Recursive Least Squares") {
 
         rls.update(1.0, 2.0);
         REQUIRE(rls.last_status() == UpdateStatus::ok);
-        rls.reset(0.5);
+        REQUIRE(rls.reset(0.5));
         CHECK(rls.state().theta[0] == doctest::Approx(0.5));
         CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0));
     }
@@ -314,7 +339,7 @@ TEST_SUITE("Recursive Least Squares") {
 
     TEST_CASE("Scalar RLS zero regressor does not move theta") {
         RLS<1, double> rls(design::rls<1>({.p0 = 1.0}, kTs));
-        rls.reset(3.0);
+        REQUIRE(rls.reset(3.0));
         // phi = 0 ⇒ gain = 0; denom = λ > 0 so the sample is accepted but is not PE.
         rls.update(0.0, 99.0);
         REQUIRE(rls.last_status() == UpdateStatus::ok);
@@ -376,6 +401,32 @@ TEST_SUITE("Recursive Least Squares") {
                 }
             }
         }
+    }
+
+    TEST_CASE_TEMPLATE("RLS at rest for a minute keeps its covariance positive and learns again when excited", T, float, double) {
+        // y⁺ = a·y + b·u: at a constant u the regressor has one direction, the other's variance grows to the cap.
+        constexpr double a = 0.9934;
+        constexpr double b = 0.0199;
+        RLS<2, T>        rls{damp::as<T>(design::rls<2>({.memory = 2.0, .p0 = 1e4}, 1e-3))};
+        double           y = 0.0;
+        int              refused = 0;
+        const auto       run = [&](int n, bool excited) {
+            for (int k = 0; k < n; ++k) {
+                const double u = (excited && ((k / 50) % 2 != 0 || (k / 350) % 2 != 0)) ? -1.0 : 1.0;
+                const double next = (a * y) + (b * u);
+                rls.update(ColVec{static_cast<T>(y), static_cast<T>(u)}, static_cast<T>(next));
+                refused += (rls.last_status() == UpdateStatus::ok) ? 0 : 1;
+                y = next;
+            }
+        };
+        run(20000, true);
+        run(60000, false); // at rest, 30 memories
+        run(20000, true);
+        CHECK(refused == 0);
+        CHECK(static_cast<double>(rls.state().theta[0]) == doctest::Approx(a).epsilon(1e-3));
+        CHECK(static_cast<double>(rls.state().theta[1]) == doctest::Approx(b).epsilon(1e-2));
+        CHECK(rls.state().covariance(0, 0) < T{1}); // the data shrank it again
+        CHECK(rls.state().covariance(1, 1) < T{1});
     }
 
     TEST_CASE("RLS accepts a valid tiny forgetting factor") {

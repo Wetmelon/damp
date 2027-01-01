@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "Identification and adaptation": tools/gen_site.py shows
+// The example on the site's page of the topic "System identification": tools/gen_site.py shows
 // the lines between the markers, and the checks after them hold what its comments say.
 
 #include <algorithm>
@@ -49,8 +49,9 @@ float test_tick(float y) {
 // Once the record is full: K, L, and τ from the step, and SIMC's PI on them, about the point the test
 // started from, within the heater's range
 bool tune() {
-    const auto fit = design::fit_fopdt(t_rec, u_rec, y_rec);
-    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0F}, .upper = {100.0F}}, fit.point));
+    const auto                   fit = design::fit_fopdt(t_rec, u_rec, y_rec);
+    const design::ActuatorLimits heater{.lower = {0.0F}, .upper = {100.0F}};
+    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), design::SIMC{}, heater, fit.point));
 }
 
 // Then each tick: the PI on the heater
@@ -81,7 +82,7 @@ struct Heater {
 
 } // namespace
 
-TEST_CASE("Topic example: identification and adaptation") {
+TEST_CASE("Topic example: system identification") {
     Heater heater;
     double y = heater.y;
     for (size_t i = 0; i < kRecord; ++i) {
