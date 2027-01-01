@@ -28,7 +28,8 @@
  * the name map is `docs/guide.md`.
  *
  * The domain packs are opt-in headers outside `control.hpp`: the motion pack, `damp/motion_pack.hpp`
- * (`damp/trajectory/` and `damp/kinematics/`), and the motor FOC slice, `damp/motor/`.
+ * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power/` and `damp/thermal/`, and the
+ * motor FOC slice, `damp/motor/`.
  *
  * @section main_did Design Is Deploy
  *
@@ -208,6 +209,11 @@
  */
 
 /**
+ * @dir power
+ * @brief Inverter modulation, dead time, timer compares, and FET losses (the power pack, opt-in).
+ */
+
+/**
  * @dir simulation
  * @brief Integrators, ODE solvers, closed-loop simulate, hybrid/multi-rate SIL.
  */
@@ -218,8 +224,13 @@
  */
 
 /**
+ * @dir thermal
+ * @brief Thermal networks, a junction-temperature estimate, and derating (the power pack, opt-in).
+ */
+
+/**
  * @dir toolbox
- * @brief Embedded helpers: bounds, scaling, encoder, timing, IEC 61131, thermal.
+ * @brief Embedded helpers: bounds, scaling, encoder, timing, IEC 61131, thermistors.
  */
 
 /**

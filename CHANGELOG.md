@@ -96,9 +96,13 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
 - [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on, for everything but motor control: what is covered, how a name is deprecated, and what a minor release may still change.
 - The docs have every design function on one page, [API at a glance](https://wetmelon.github.io/damp/at-a-glance.html): its call, the specs it takes, and its runtime, then the main options, the calls you make while a law runs, and the units.
+- `power::ThreePhaseVSI` and `power::BipolarHBridges` turn a voltage command into duties, with the gate driver's dead time compensated, and say what voltage a current loop may ask for; `power::pwm_center_aligned_ccrs` turns the duties into a timer's compare levels. They start the power pack, `damp/power/` and `damp/thermal/`, opt-in outside `control.hpp` (#468).
+- `thermal::JunctionEstimator` estimates a junction temperature from a case reading, a `power::FETLossModel`, and a thermal network (`thermal::foster_network` or `thermal::cauer_network`), and `thermal::Derating` derates a current on it (#468).
+- `thermal::cauer_ambient_network` models a stack of layers in absolute temperature, for a `design::kalman` that estimates the junction from a reading elsewhere (#468).
 
 ### Changed
 
+- **Breaking:** an inverter's modulation is in `damp/power/modulation.hpp`, in `damp::power`, and `damp/motor/modulation.hpp` is gone. Its schemes are `PWMScheme::SVPWM` and on, and `Modulator` is `ThreePhaseVSI` ([migrating_0.8](docs/migrating_0.8.md)) (#468).
 - **Breaking:** acronyms in a type's name are in capitals, `FIRFilter`, `INSNavigator`, and `LQShape`, and `mat::eigenvalues`, `mat::lu`, `mat::qr`, `FrictionSpec`, and a FIR's `.taps` have the names their siblings had ([migrating_0.8](docs/migrating_0.8.md)) (#838).
 - **Breaking:** `InnovationGate` is `design::InnovationGate`, as every option is; braces after a reading, `{.max_nis = 9.21F}`, stay as they are ([migrating_0.8](docs/migrating_0.8.md)) (#590).
 - **Breaking:** an `AdaptationGate` takes its settings by name, `AdaptationGateSpec{.max_step, .min_confidence}`, and can also wait for a set that has settled, `.settled_count`, and that is worth a new design, `.worthwhile_share` ([migrating_0.8](docs/migrating_0.8.md)) (#817).

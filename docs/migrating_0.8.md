@@ -289,6 +289,20 @@ Three functions passed a `std::pair`, whose `.first` said little, and for which 
 | `.first` and `.second` of `Quaternion::to_axis_angle()` | `.axis` and `.angle`, of an `AxisAngle` |
 | A `std::pair` as a point of `design::steinhart_hart` | `design::ThermistorPoint{.resistance = 32650.0f, .temperature = 273.15f}`, or its two values in braces |
 
+## The modulation is in the power pack
+
+An inverter's modulation serves a grid as well as a motor, so it moved from `damp/motor/` to `damp/power/`, in `damp::power`. The duties are the same numbers, but a leg that a discontinuous scheme holds on a rail is at exactly 0 or 1.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `#include "damp/motor/modulation.hpp"`, `motor::modulation_duty_cycles`, and the other names | `#include "damp/power/modulation.hpp"`, `power::modulation_duty_cycles`, and the other names |
+| `motor::PwmScheme::Svpwm`, `Spwm`, `Thipwm`, `DpwmMax`, `DpwmMin`, and `Dpwm0` to `Dpwm3` | `power::PWMScheme::SVPWM`, `SPWM`, `THIPWM`, `DPWMMAX`, `DPWMMIN`, and `DPWM0` to `DPWM3` |
+| `motor::svm_duty_cycles(v, v_dc)` | `power::modulation_duty_cycles(v, v_dc)`, whose default scheme is `SVPWM` |
+| `motor::Modulator<float> mod{.scheme = s}`, `mod.duties(v, v_dc)` | `power::ThreePhaseVSI<float> vsi{.scheme = s}`, `vsi.modulate(v, {.v_dc = v_dc})` |
+| `motor::SvmDuties`, `.is_clipped` | `power::ModulationDuties`, `.clipped` |
+| `motor::linear_modulation_voltage(v_dc)` | `power::linear_voltage_limit(v_dc, scheme)`, or `vsi.vmax(v_dc)` |
+| `motor::dpwm_zero_sequence(v_abc, v_dc, scheme, v_ab)` | `power::modulation_zero_sequence(v_abc, v_ab, v_dc, scheme)` |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

@@ -24,10 +24,10 @@ ship: gains copied by hand, and a tick written twice. Judge a change, and rank a
 The SISO laws are there for completeness, by the same rules. DSP, identification, and motion are
 extras around the core.
 
-The public tree is the design-is-deploy **core** and two opt-in packs outside
+The public tree is the design-is-deploy **core** and three opt-in packs outside
 `control.hpp`: the motion pack (`damp/motion_pack.hpp`: `damp/trajectory/` and
-`damp/kinematics/`) and the motor FOC slice (`damp/motor/`). There is no power pack
-in this tree. The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
+`damp/kinematics/`), the power pack (`damp/power/` and `damp/thermal/`), and the
+motor FOC slice (`damp/motor/`). The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
 
 ## Where to look
 

@@ -1,11 +1,11 @@
 # Motor FOC (opt-in)
 
-FOC current regulation and carrier PWM for three-phase VSI. Not pulled by
+FOC current regulation for a three-phase inverter. Not pulled by
 `control.hpp` — include what you need:
 
 ```cpp
 #include "damp/motor/foc.hpp"         // current_loop_pi (design::pid) → FOController → clamped Vdq
-#include "damp/motor/modulation.hpp"  // SVPWM / SPWM / DPWM → duties
+#include "damp/power/modulation.hpp"  // ThreePhaseVSI: SVPWM / SPWM / DPWM → duties, in the power pack
 #include "damp/motor/spm.hpp"         // surface-PM Kt/λ helpers (optional)
 ```
 

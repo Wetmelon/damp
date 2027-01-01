@@ -40,8 +40,8 @@
  * The αβ and dq pairs are named structs, so their two components are never swapped, and each
  * behaves as a complex number, α + jβ or d + jq. The scaling convention, amplitude-invariant by
  * default or power-invariant, is part of their type: the compiler refuses to mix the two, so power
- * from a voltage and a current of different conventions does not compile, and the motor pack's
- * `svm_duty_cycles` (damp/motor/) takes amplitude-invariant volts only. A transform from abc takes
+ * from a voltage and a current of different conventions does not compile, and
+ * `power::modulation_duty_cycles` (damp/power/) takes amplitude-invariant volts only. A transform from abc takes
  * the convention as a template argument; everything after it deduces it from its operand.
  *
  * `instantaneous_power` gives p and q from αβ or dq voltages and currents, and

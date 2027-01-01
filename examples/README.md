@@ -22,7 +22,7 @@ Also useful: [`control/pid/`](control/pid/), [`control/signal_chain/`](control/s
 
 [`motion/profile_gallery/`](motion/profile_gallery/) plots the motion profiles and the cams side by side, on the host only.
 
-[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). There are no demos of a power pack in this public tree.
+[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). The power pack (`damp/power/` and `damp/thermal/`) has no demo folder here yet: its examples are on the site, under [Power electronics](https://wetmelon.github.io/damp/group.power-electronics.html).
 
 ## Design-is-deploy layout
 

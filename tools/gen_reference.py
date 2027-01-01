@@ -28,7 +28,8 @@ CATS = [
     ("trajectory",  "Trajectories (motion pack, opt-in)"),
     ("kinematics",  "Robot kinematics (motion pack, opt-in)"),
     ("motor",       "Motor control pack (if present)"),
-    ("power",       "Power electronics pack (if present)"),
+    ("power",       "Power electronics (power pack, opt-in)"),
+    ("thermal",     "Thermal networks and derating (power pack, opt-in)"),
     # --- Embedded helpers ---
     ("toolbox",     "Embedded helpers (controls-adjacent utilities)"),
     # --- Host ---
@@ -295,7 +296,7 @@ out = [
     "(variant gains as `constexpr`); same runtime objects in SIL. "
     "Scope: [docs/known_limitations.md](docs/known_limitations.md).\n",
     "`damp::design::` is the design-time shelf (not for PWM-rate): heavy solvers and "
-    "Result structs. The motion pack and the motor FOC slice are opt-in, outside `control.hpp`.\n",
+    "Result structs. The motion pack, the power pack, and the motor FOC slice are opt-in, outside `control.hpp`.\n",
 ]
 
 # Group labels before the first category of each ring (blockquote, not ## — keeps TOC clean).
@@ -304,6 +305,7 @@ SECTION_BREAKS = {
     "design": "Design-time — not for the PWM interrupt",
     "controllers": "Runtime — tick objects and signal processing",
     "trajectory": "Motion pack: trajectories and robot kinematics (opt-in, outside `control.hpp`)",
+    "power": "Power pack: converters, modulation, and thermal networks (opt-in, outside `control.hpp`)",
     "toolbox": "Embedded helpers — controls-adjacent utilities (not ETL)",
     "analysis": "Host — analysis, sim, MATLAB® aliases",
 }
