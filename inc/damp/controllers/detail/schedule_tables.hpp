@@ -501,7 +501,7 @@ struct LqScheduleGains {
  *        gain are interpolated; the integrators keep their share of the command, K_ξ·ξ, across each
  *        blend, and the filter's estimate stays where it is
  */
-template<LqShape S, typename U, typename Observer>
+template<LQShape S, typename U, typename Observer>
 struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     using Design = design::StateFeedbackResult<S, U, Observer>; ///< The point's design
 
@@ -698,7 +698,7 @@ constexpr Matrix<Sys::states, Sys::states - ND + Sys::outputs, typename Sys::sca
         motion(i, i) -= T{1};
     }
     mat::block<NY, NX>(motion, NXE, 0) = m.C;
-    const auto qr = mat::qr_decompose(motion);
+    const auto qr = mat::qr(motion);
     const auto inverse = mat::solve(qr.R.upper_triangle(), Matrix<NX, NXE + NY, T>(qr.Q.transpose()));
     return inverse ? *inverse : Matrix<NX, NXE + NY, T>{};
 }

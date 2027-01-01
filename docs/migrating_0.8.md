@@ -36,6 +36,34 @@ A phase is in degrees, always, as a phase margin is. An angle stays in radians: 
 | `.phase_deg` of a Bode, a Nichols, and an impedance point | `.phase`, in degrees as before |
 | `analysis::unwrap_phase_deg(phases)` | `analysis::unwrap_phase(phases)`, in degrees as before |
 
+## Acronyms are in capitals
+
+A type's name has its acronyms in capitals, as `MPCResult` and `PIDController` always had. Only the names change.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `LqShape`, `MpcShape`, `MheShape` | `LQShape`, `MPCShape`, `MHEShape` |
+| `FirFilter`, `design::FirSpec`, `FirBandSpec`, `FirResult`, `FirType`, `FirWindow` | `FIRFilter`, `design::FIRSpec`, `FIRBandSpec`, `FIRResult`, `FIRType`, `FIRWindow` |
+| `NlmsFilter`, `design::NlmsSpec` | `NLMSFilter`, `design::NLMSSpec` |
+| `InsNavigator`, `InsState`, `design::InsNoise`, `ImuSample` | `INSNavigator`, `INSState`, `design::INSNoise`, `IMUSample` |
+| `AdmmSolver` | `ADMMSolver` |
+| `design::DareCost`, `DareMethod` | `design::DARECost`, `DAREMethod` |
+| `FrfPoint`, `FrfMargins`, `FrfFeatureKind`, `FrfFeatureResult` | `FRFPoint`, `FRFMargins`, `FRFFeatureKind`, `FRFFeatureResult` |
+| `SisoController`, `SisoLaw` | `SISOController`, `SISOLaw` |
+| `Lut1D`, `Lut2D`, `Lut3D`, `AdaptiveLut1D` | `LUT1D`, `LUT2D`, `LUT3D`, `AdaptiveLUT1D` |
+| `SsFeed` | `SSFeed` |
+| `sim::CachedZoh` | `sim::CachedZOH` |
+
+## A function has the name of what it gives
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `mat::compute_eigenvalues(A)` | `mat::eigenvalues(A)` |
+| `mat::lu_decomposition(A)`, `mat::qr_decompose(A)` | `mat::lu(A)`, `mat::qr(A)` |
+| `damp::ss2tf(sys)`, `design::ss2tf(sys)` | `to_transfer_function(sys)`. `matlab::ss2tf` stays |
+| `FrictionParams` | `FrictionSpec` |
+| `.n_taps` of a `design::FirResult`, and `n_taps()` of its filters | `.taps`, and `taps()` |
+
 ## One name has one meaning
 
 These names changed and nothing else did: the units and the values are the same, and an old name does not compile. A pair of poles is an `omega_n`, in rad/s, and a `damping_ratio`, and a filter's corner is a `cutoff`, in Hz.
@@ -68,7 +96,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `frequency_hz()` on a `SteppedSine`, `.frequency_hz` of `ResonantMode` | `frequency()`, `.frequency` |
 | `.gain_crossover_hz` and `.phase_crossover_hz` of `FrfMargins` | `.gain_crossover_frequency` and `.phase_crossover_frequency`, in Hz. The `.gain_crossover` and `.phase_crossover` of `design::LoopMargins` are in rad/s |
 | `EncoderGateConfig` | `EncoderGateSpec` |
-| `AdmmSettings`, `kinematics::IkSettings` | `AdmmSpec`, `kinematics::IkSpec` |
+| `AdmmSettings`, `kinematics::IkSettings` | `ADMMSpec`, `kinematics::IKSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |
 
 ## An MPC's cost
@@ -100,7 +128,7 @@ These names changed and nothing else did: the units and the values are the same,
 | --- | --- |
 | `mhe.reset(x0, P0)` on a design without a `design::RecursiveArrival`, which returned false | It does not compile: use `mhe.reset(x0)`, or give the design the option |
 | `res.recursive_arrival` | `res.shape.recursive_arrival()` |
-| `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>` for a design with the option | `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .parts = Holds::recursive_arrival}, float>` |
+| `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>` for a design with the option | `MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .parts = Holds::recursive_arrival}, float>` |
 
 ## A law's limits are its design's options
 
@@ -175,7 +203,7 @@ A `KalmanFilter`, an `ExtendedKalmanFilter`, an `UnscentedKalmanFilter`, and a `
 | `KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}` | `KalmanFilter kf{sys, {.Q = Q, .R = R}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}` |
 | `FixedGainObserver obs{sys, M, x0}` | `FixedGainObserver obs{sys, M, design::InitialEstimate{x0}}` |
 | `ErrorStateKalmanFilter<15, float> eskf{{.Qc = Qc, .P0 = P0}}`, `ErrorStateKalmanFilterConfig` | `ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Qc}, design::InitialCovariance{.P0 = P0}}`, the size and the scalar from `Qc` |
-| `InsNavigator<float> nav{{.Qc = Qc, .P0 = P0}, R_pos, frame, g}` | `InsNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}, frame, g}` |
+| `InsNavigator<float> nav{{.Qc = Qc, .P0 = P0}, R_pos, frame, g}` | `INSNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}, frame, g}` |
 
 A filter's noise is read under the name it is set with:
 

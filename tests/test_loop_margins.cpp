@@ -70,7 +70,7 @@ double db(double g) {
 /** @brief The largest |λ| of A, by its eigenvalues. */
 template<size_t N>
 double spectral_radius(const Matrix<N, N, double>& A) {
-    const auto e = mat::compute_eigenvalues(A);
+    const auto e = mat::eigenvalues(A);
     REQUIRE(e.success);
     double r = 0.0;
     for (const auto& v : e.values) {
@@ -549,7 +549,7 @@ TEST_SUITE("Loop margins") {
                     const bool stable = k % 2 == 0;
                     const auto M = random_loop<N>(rng, form, 1.0);
                     double     rightmost = -2.0;
-                    for (const auto& v : mat::compute_eigenvalues(M).values) {
+                    for (const auto& v : mat::eigenvalues(M).values) {
                         rightmost = std::max(rightmost, v.real());
                     }
                     const double shift = rightmost + (stable ? distance : -distance);

@@ -178,7 +178,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // perfect measurement, and M = C⁻¹ would ship with success == true.
     // The DARE handles R ≥ 0 (by QZ when R is singular).
     const auto sol = solve_dare(
-        Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(sys.C.transpose()), Matrix<NX, NX, T>(Q_eff), Matrix<NY, NY, T>(R_eff), Matrix<NX, NY, T>{}, DareMethod::Auto
+        Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(sys.C.transpose()), Matrix<NX, NX, T>(Q_eff), Matrix<NY, NY, T>(R_eff), Matrix<NX, NY, T>{}, DAREMethod::Auto
     );
     if (sol.status != DesignStatus::ok) {
         return set_status(result, dual_status(sol.status));

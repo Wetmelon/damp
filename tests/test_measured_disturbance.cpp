@@ -518,13 +518,13 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto mpc = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}});
         const auto mpcm = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto mpc_dist = design::mpc<10, 4>(kNoisyLags, design::MPCCost{}, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk});
-        static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<LqShape{.nx = 2, .nu = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>); // no input column for d
+        static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<LQShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<LQShape{.nx = 2, .nu = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>); // no input column for d
         static_assert(std::is_same_v<decltype(lqg_dist.estimator), design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 2, .nd = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<LqShape{.nx = 2, .nu = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
-        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
+        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<LQShape{.nx = 2, .nu = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
+        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<LQShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
         static_assert(decltype(MPC{mpc})::NM == 0 && decltype(MPC{mpcm})::NM == 1 && decltype(MPC{mpc_dist})::NM == 0);
         //! A measured d on a measured state adds the target's map of it and nothing to keep between ticks.
         const auto lqrm = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
@@ -709,8 +709,8 @@ TEST_SUITE("MeasuredDisturbance") {
         //! An MPC's with a disturbance model: its filter, its limits on u, Δu, an output and a state, its terminal cost and its QP budget.
         const design::OutputLimits y_lim{.outputs = {1}, .lower = {-3.0}, .upper = {3.0}};
         const design::StateLimits  x_lim{.states = {0}, .lower = {-5.0}, .upper = {5.0}};
-        const auto                 ofm_tg = design::detail::steady_state_target(kLagsC, kTs, design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
-        const auto                 ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
+        const auto                 ofm_tg = design::detail::steady_state_target(kLagsC, kTs, design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DARECost{}, load, late, reading);
+        const auto                 ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DARECost{}, load, late, reading);
         REQUIRE(ofm_tg.success);
         REQUIRE(ofm.success);
         static_assert(std::is_same_v<decltype(ofm_tg), decltype(own)>);

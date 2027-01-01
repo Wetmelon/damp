@@ -221,8 +221,8 @@ TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE 
     agree(WarmStartActiveSetSolver{}, exact);
     agree(ActiveSetSolver{}, exact);
     agree(InteriorPointSolver{}, loose);
-    agree(AdmmSolver{}, loose);
-    agree(AdmmSolver{AdmmSpec<T>{.rho = T{0.5}}}, loose);
+    agree(ADMMSolver{}, loose);
+    agree(ADMMSolver{ADMMSpec<T>{.rho = T{0.5}}}, loose);
 
     MPC          controller{law, RowsAddress{}};
     const ColVec x{T{-0.5}, T{0}};
@@ -359,7 +359,7 @@ TEST_CASE("ADMM reproduces the quadprog example") {
 
 TEST_CASE("ADMM warm start cuts the iteration count on a repeated solve") {
     const QuadprogExample  qp;
-    AdmmSolver<>::On<2, 3> solver{};
+    ADMMSolver<>::On<2, 3> solver{};
 
     const auto cold = solver(qp.H, qp.f, qp.A, qp.b, 4000);
     REQUIRE(cold.success);
@@ -398,7 +398,7 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
             b(i) = size * (0.1 + damp::abs(rnd()));
         }
         const auto              exact = design::solve_qp(H, f, A, b);
-        AdmmSolver<>::On<6, 12> solver{};
+        ADMMSolver<>::On<6, 12> solver{};
         const auto              res = solver(H, f, A, b, 2000);
         REQUIRE(exact.success);
         CHECK(res.success);
@@ -408,15 +408,15 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
     const QuadprogExample qp;
     for (const double rho : {1e-5, 0.1, 1e5}) {
         CAPTURE(rho);
-        CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSpec<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
+        CHECK(ADMMSolver<double>::On<2, 3>{ADMMSolver<double>{ADMMSpec<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
     }
-    const AdmmSpec<double> fixed{.rho = 1e5, .adapt_rho = false}; // kept as given
-    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::MaxIterations);
-    const AdmmSpec<double> never{.adapt_every = 0}; // a count of 0 is refused, as every count option's
-    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{never}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::Refused);
+    const ADMMSpec<double> fixed{.rho = 1e5, .adapt_rho = false}; // kept as given
+    CHECK(ADMMSolver<double>::On<2, 3>{ADMMSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::MaxIterations);
+    const ADMMSpec<double> never{.adapt_every = 0}; // a count of 0 is refused, as every count option's
+    CHECK(ADMMSolver<double>::On<2, 3>{ADMMSolver<double>{never}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::Refused);
 }
 
-TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own iteration budget (#508)", T, float, double) {
+TEST_CASE_TEMPLATE("ADMMSolver runs an MHE with limits inside the design's own iteration budget (#508)", T, float, double) {
     //! Its cost is in 1/Q and 1/R, H's diagonal 500 to 2·10⁵: at a fixed ρ = 0.1 every tick ran to the
     //! cap, the estimate off by 0.2.
     const StateSpace<2, 1, 1>       plant{.A = {{0.95, 0.1}, {-0.05, 0.9}}, .B = {{0.02}, {0.2}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
@@ -425,7 +425,7 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
         const auto res = damp::as<T>(design::mhe<5>(plant, noise, limits));
         REQUIRE(res.success);
         MHE        exact{res};
-        MHE        admm{res, AdmmSolver{}};
+        MHE        admm{res, ADMMSolver{}};
         unsigned   state = 777;
         const auto rnd = [&state] {
             state = (state * 1664525U) + 1013904223U;
@@ -453,7 +453,7 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
     check(design::StateLimits{.states = {1, 0}, .lower = {-0.3, -0.1}, .upper = {0.4, 0.5}, .softness = {.lower = {0.0, 1.0}, .upper = {0.3, 0.02}}});
 }
 
-TEST_CASE_TEMPLATE("AdmmSolver runs an MPC with a soft output limit in a few hundred iterations a tick, across set_limits (#509)", T, float, double) {
+TEST_CASE_TEMPLATE("ADMMSolver runs an MPC with a soft output limit in a few hundred iterations a tick, across set_limits (#509)", T, float, double) {
     //! The slack weighs 5·10⁵ in H and a move 15. With one ρ on every row a tick took about 1000
     //! iterations, and 8 of 100 ran to the cap of 4000. Then the actuator's limits move every ten
     //! ticks, twice to lower = upper, on the warm start: 17 of 200 ran to the cap.
@@ -462,7 +462,7 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MPC with a soft output limit in a few hun
         const auto res = damp::as<T>(design);
         REQUIRE(res.success);
         MPC                      exact{res};
-        MPC                      admm{res, AdmmSolver{}};
+        MPC                      admm{res, ADMMSolver{}};
         ColVec<2>                x{};
         size_t                   total = 0;
         size_t                   most = 0;
@@ -543,7 +543,7 @@ TEST_CASE("ADMM starts over from multipliers its scalar cannot resolve (#509)") 
     //! every later one to start from them, and run out too.
     const Matrix<2, 2, float>     H = Matrix<2, 2, float>::identity();
     const Matrix<3, 2, float>     A{{1.0F, 0.0F}, {-1.0F, 0.0F}, {0.0F, 1.0F}};
-    AdmmSolver<>::On<2, 3, float> solver{};
+    ADMMSolver<>::On<2, 3, float> solver{};
     static_cast<void>(solver(H, ColVec<2, float>{-1e8F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000));
     static_cast<void>(solver(H, ColVec<2, float>{1.0F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000)); // may run out
     const auto res = solver(H, ColVec<2, float>{1.0F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000);
@@ -560,7 +560,7 @@ TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
     REQUIRE(art.success);
 
     MPC exact{art};
-    MPC admm{art, AdmmSolver{}};
+    MPC admm{art, ADMMSolver{}};
 
     ColVec<2>    xe{};
     ColVec<2>    xa{};
@@ -581,7 +581,7 @@ TEST_CASE("ADMM certifies a primal-infeasible QP from its dual iterate differenc
     const Matrix          A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}, {-1.0, -1.0}};
     const ColVec          b{2.0, 2.0, 3.0, -3.0};
 
-    AdmmSolver<>::On<2, 4> solver{};
+    ADMMSolver<>::On<2, 4> solver{};
     const auto             res = solver(qp.H, qp.f, A, b, 4000);
     CHECK(!res.success);
     CHECK(res.status == QPStatus::Infeasible);
@@ -655,7 +655,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     // A certificate is only tested after the convergence test fails, so on a
     // feasible problem it changes nothing: a loose tolerance takes the same iterations to the same x, to rounding.
-    AdmmSpec<double> loose{};
+    ADMMSpec<double> loose{};
     loose.eps_infeasible = 1.0e-2;
 
     const QuadprogExample qp;
@@ -692,7 +692,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     REQUIRE(art.success);
 
     MPC exact{art};
-    MPC admm{art, AdmmSolver{}};
+    MPC admm{art, ADMMSolver{}};
 
     const ColVec<2> x{};
     const ColVec    r{1.0};
@@ -1021,13 +1021,13 @@ TEST_CASE_TEMPLATE("ADMM refuses a setting out of its range (#515)", T, float, d
     const ColVec<1, T>    f{T{-1}};
     const Matrix<1, 1, T> A{{T{1}}};
     const ColVec<1, T>    b{T{2}};
-    const auto            solve = [&](const AdmmSpec<T>& settings) { return design::solve_qp_admm(H, f, A, b, 4000, settings); };
+    const auto            solve = [&](const ADMMSpec<T>& settings) { return design::solve_qp_admm(H, f, A, b, 4000, settings); };
     REQUIRE(solve({}).success);
     for (const T alpha : {static_cast<T>(0.5), static_cast<T>(1.9)}) {
         CHECK(solve({.alpha = alpha}).success);
     }
     //! With α = 3 this QP ran off to x = −3e60 and ended as MaxIterations.
-    for (const AdmmSpec<T>& bad : {AdmmSpec<T>{.alpha = T{3}}, AdmmSpec<T>{.alpha = T{2}}, AdmmSpec<T>{.alpha = T{0}}, AdmmSpec<T>{.rho = T{0}}, AdmmSpec<T>{.rho = T{-1}}, AdmmSpec<T>{.sigma = T{-1}}, AdmmSpec<T>{.eps_abs = T{-1}}, AdmmSpec<T>{.eps_rel = T{-1}}, AdmmSpec<T>{.eps_infeasible = T{-1}}}) {
+    for (const ADMMSpec<T>& bad : {ADMMSpec<T>{.alpha = T{3}}, ADMMSpec<T>{.alpha = T{2}}, ADMMSpec<T>{.alpha = T{0}}, ADMMSpec<T>{.rho = T{0}}, ADMMSpec<T>{.rho = T{-1}}, ADMMSpec<T>{.sigma = T{-1}}, ADMMSpec<T>{.eps_abs = T{-1}}, ADMMSpec<T>{.eps_rel = T{-1}}, ADMMSpec<T>{.eps_infeasible = T{-1}}}) {
         const auto res = solve(bad);
         CHECK(res.status == QPStatus::Refused);
         CHECK_FALSE(res.success);
@@ -1080,7 +1080,7 @@ TEST_CASE("ADMM reports a NaN input as NonFinite and its warm start recovers on 
     //! The residual maxima dropped the NaN: Success at iteration 1, and x = NaN on every later
     //! call until reset().
     const QuadprogExample  qp;
-    AdmmSolver<>::On<2, 3> solver;
+    ADMMSolver<>::On<2, 3> solver;
     const ColVec<3>        b_nan{2.0, runtime_nan(), 3.0};
     const QPResult<2, 3>   bad = solver(qp.H, qp.f, qp.A, b_nan, 1000);
     CHECK(bad.status == QPStatus::NonFinite);
@@ -1125,7 +1125,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return ActiveSetSolver{}(h, g, a, c, 100); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return WarmStartActiveSetSolver::On<2, 3, T>{}(h, g, a, c, 100); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_admm(h, g, a, c); });
-        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return AdmmSolver<>::On<2, 3, T>{}(h, g, a, c, 4000); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return ADMMSolver<>::On<2, 3, T>{}(h, g, a, c, 4000); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_interior_point(h, g, a, c); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return InteriorPointSolver{}(h, g, a, c, 50); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_miqp(h, g, a, c, damp::array<bool, 2>{true, false}); });
@@ -1137,7 +1137,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
 
         // A held solver refuses the bad bound, and its warm start still solves the next problem.
         WarmStartActiveSetSolver::On<2, 3, T> warm;
-        AdmmSolver<>::On<2, 3, T>             admm;
+        ADMMSolver<>::On<2, 3, T>             admm;
         REQUIRE(warm(H, f, A, b, 100).success);
         REQUIRE(admm(H, f, A, b, 4000).success);
         CHECK(refused(warm(H, f, A, b_bad, 100)));
@@ -1152,7 +1152,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
 
         // A tolerance reaches a comparison too: a NaN one could pass ADMM's convergence test on the
         // first iterate, or read every MIQP relaxation as integral.
-        AdmmSpec<T> settings{};
+        ADMMSpec<T> settings{};
         settings.eps_abs = bad;
         CHECK(refused(design::solve_qp_admm(H, f, A, b, 4000, settings)));
         CHECK(refused(design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, false}, 32, bad)));
@@ -1202,7 +1202,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
     CHECK(mpc_f.success);
     CHECK(mpc_f.mpc.b_bound.upper(0) == big);
     CHECK(mpc_f.mpc.b_bound.upper(1) == -big);
-    design::MPCArtifacts<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 4, .nc = 2, .nt_max = 2}, double> terminal{};
+    design::MPCArtifacts<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 4, .nc = 2, .nt_max = 2}, double> terminal{};
     terminal.h_terminal = ColVec{wide, -wide};
     CHECK(terminal.as<float>().h_terminal == ColVec{big, -big});
 
@@ -1229,7 +1229,7 @@ TEST_CASE("float ADMM reaches its default tolerances") {
     const ColVec                  f{-2.0F, -6.0F};
     const Matrix                  A{{1.0F, 1.0F}, {-1.0F, 2.0F}, {2.0F, 1.0F}};
     const ColVec                  b{2.0F, 2.0F, 3.0F};
-    AdmmSolver<>::On<2, 3, float> solver;
+    ADMMSolver<>::On<2, 3, float> solver;
     const auto                    res = solver(H, f, A, b, 1000);
     REQUIRE(res.success);
     CHECK(res.iterations < 1000);

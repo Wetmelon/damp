@@ -62,8 +62,8 @@ Matrix<4, 4, double> dh_mat(double a, double alpha, double d, double theta) {
 }
 
 // Build a generic (non-spherical) 6R chain for stress-testing the numerics.
-constexpr DhChain<6, double> generic_chain() {
-    DhChain<6, double> c{};
+constexpr DHChain<6, double> generic_chain() {
+    DHChain<6, double> c{};
     c.joints[0] = {0.10, pi / 2, 0.30, 0.0, -pi, pi};
     c.joints[1] = {0.45, 0.0, 0.05, -pi / 2, -pi, pi};
     c.joints[2] = {0.08, pi / 2, 0.0, 0.0, -pi, pi};
@@ -82,7 +82,7 @@ constexpr design::SerialArmResult<6, T> wrist_arm(T unit = T(1)) {
 /// A SCARA with links of 0.4 and 0.3 and a stroke of 0.15 of the unit.
 template<typename T>
 constexpr design::SerialArmResult<4, T> scara(T unit = T(1)) {
-    return design::scara_arm(ScaraGeometry<T>{.link1 = T(0.4) * unit, .link2 = T(0.3) * unit, .base_height = T(0.2) * unit, .z_stroke = T(0.15) * unit});
+    return design::scara_arm(SCARAGeometry<T>{.link1 = T(0.4) * unit, .link2 = T(0.3) * unit, .base_height = T(0.2) * unit, .z_stroke = T(0.15) * unit});
 }
 
 } // namespace
@@ -147,7 +147,7 @@ TEST_SUITE("serial_arm") {
     }
 
     TEST_CASE("forward: 2R planar arm matches the closed-form position") {
-        DhChain<2, double> c{};
+        DHChain<2, double> c{};
         c.joints[0] = {0.5, 0.0, 0.0, 0.0, -pi, pi};
         c.joints[1] = {0.3, 0.0, 0.0, 0.0, -pi, pi};
         const SerialArm<2, double> arm(design::serial_arm(c));
@@ -226,7 +226,7 @@ TEST_SUITE("serial_arm") {
     }
 
     TEST_CASE("inverse: position-only task mask on a 3-DOF arm") {
-        DhChain<3, double> c{};
+        DHChain<3, double> c{};
         c.joints[0] = {0.0, pi / 2, 0.3, 0.0, -pi, pi};
         c.joints[1] = {0.4, 0.0, 0.0, 0.0, -pi, pi};
         c.joints[2] = {0.4, 0.0, 0.0, 0.0, -pi, pi};
@@ -264,7 +264,7 @@ TEST_SUITE("serial_arm") {
         sols[2] = {-3.0, 2.0, 1.0};
         sols[3] = {2.0, 2.0, 2.0};
         const damp::array<double, 3> ref{0.0, 0.0, 0.0};
-        const DhChain<3, double>     chain{}; // revolute joints
+        const DHChain<3, double>     chain{}; // revolute joints
         CHECK(select_nearest(chain, sols, 4u, ref) == 1u);
 
         // Wrapping: an angle near +π is "close" to one near −π.
@@ -272,7 +272,7 @@ TEST_SUITE("serial_arm") {
         w[0] = {pi - 0.05};
         w[1] = {0.5};
         const damp::array<double, 1> rw{-pi + 0.05};
-        CHECK(select_nearest(DhChain<1, double>{}, w, 2u, rw) == 0u);
+        CHECK(select_nearest(DHChain<1, double>{}, w, 2u, rw) == 0u);
 
         // Empty candidate set returns the invalid index.
         CHECK(select_nearest(chain, sols, 0u, ref) == 0u);
@@ -296,7 +296,7 @@ TEST_SUITE("serial_arm") {
 
     TEST_CASE("N>6 redundant arm: FK and DLS position IK") {
         // 7R planar-ish stack — joint space free; task space still SE(3) 6×N
-        DhChain<7, double> c{};
+        DHChain<7, double> c{};
         const double       h = damp::numbers::pi_v<double> / 2.0;
         c.joints[0] = {0.0, h, 0.3, 0.0, -3.0, 3.0};
         for (size_t i = 1; i < 7; ++i) {
@@ -367,7 +367,7 @@ TEST_SUITE("serial_arm") {
         }
 
         // Fewer joints than task DOF: J has independent columns until two revolute axes coincide.
-        DhChain<2, float> c{};
+        DHChain<2, float> c{};
         c.joints[0] = {.a = 0.5F};
         c.joints[1] = {.a = 0.3F};
         CHECK_FALSE(SerialArm<2, float>(design::serial_arm(c)).near_singular({0.2F, 0.4F}));
@@ -442,7 +442,7 @@ TEST_SUITE("serial_arm") {
     }
 
     TEST_CASE_TEMPLATE("inverse: a continuous joint goes through ±π, as the arm-pose filter's does", T, float, double) {
-        DhChain<2, T> c{}; // the default limits, one whole turn
+        DHChain<2, T> c{}; // the default limits, one whole turn
         c.joints[0].a = T(0.5);
         c.joints[1].a = T(0.3);
         REQUIRE(c.joints[0].continuous());
@@ -461,14 +461,14 @@ TEST_SUITE("serial_arm") {
     }
 
     TEST_CASE_TEMPLATE("select_nearest: a stroke is a length, and no turn of it is taken off", T, float, double) {
-        DhChain<1, T> slide{};
+        DHChain<1, T> slide{};
         slide.joints[0] = {.lower = T(0), .upper = T(10), .type = JointType::prismatic}; // mm
         const damp::array<damp::array<T, 1>, 2> strokes{damp::array<T, 1>{T(6.2832)}, damp::array<T, 1>{T(1)}};
         CHECK(select_nearest(slide, strokes, 2u, {T(0)}) == 1u);
     }
 
     TEST_CASE_TEMPLATE("inverse: a locked joint stays where it is, and the others solve without it", T, float, double) {
-        DhChain<4, T> c = scara<T>().chain;
+        DHChain<4, T> c = scara<T>().chain;
         c.joints[2].lower = T(0.1); // the stroke clamped at 0.1
         c.joints[2].upper = T(0.1);
         const SerialArm<4, T> arm(design::serial_arm(c));
@@ -495,7 +495,7 @@ TEST_SUITE("serial_arm") {
             CHECK(arm.near_singular(q));
         }
         // A length left out is refused, not taken as 0.
-        CHECK_FALSE(design::scara_arm(ScaraGeometry<T>{.link1 = T(0.4), .link2 = T(0.3)}).success);
+        CHECK_FALSE(design::scara_arm(SCARAGeometry<T>{.link1 = T(0.4), .link2 = T(0.3)}).success);
         CHECK_FALSE(design::arm_spherical_wrist(SphericalWristGeometry<T>{.upper_arm = T(0.4)}).success);
     }
 

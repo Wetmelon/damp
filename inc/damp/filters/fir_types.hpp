@@ -8,8 +8,8 @@
 
 /**
  * @file fir_types.hpp
- * @brief Defines the types of a FIR design: what it is given (FirSpec and FirBandSpec, their
- *        FirType and FirWindow) and the taps it gives (FirResult).
+ * @brief Defines the types of a FIR design: what it is given (FIRSpec and FIRBandSpec, their
+ *        FIRType and FIRWindow) and the taps it gives (FIRResult).
  */
 
 #include "damp/backend.hpp"
@@ -21,7 +21,7 @@ namespace damp {
 namespace design {
 
 /** @brief Names the band a FIR design passes, for design::fir and matlab::fir1. */
-enum class FirType {
+enum class FIRType {
     Lowpass,  ///< Pass [0, fc], stop above fc to Nyquist
     Highpass, ///< Stop [0, fc], pass above fc to Nyquist
     Bandpass, ///< Pass [f_lo, f_hi]
@@ -31,11 +31,11 @@ enum class FirType {
 /**
  * @brief Names the window that shapes the truncated impulse response of a FIR design.
  *
- * FirSpec compares them by stopband attenuation and transition width.
+ * FIRSpec compares them by stopband attenuation and transition width.
  *
  * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), window method
  */
-enum class FirWindow {
+enum class FIRWindow {
     Rectangular, ///< w[n] = 1: the narrowest transition, the least attenuation
     Hann,        ///< 0.5 − 0.5 cos: a raised cosine, 0 at both ends (also called Hanning)
     Hamming,     ///< 0.54 − 0.46 cos (MATLAB® fir1 default)
@@ -43,7 +43,7 @@ enum class FirWindow {
 };
 
 /**
- * @struct FirSpec
+ * @struct FIRSpec
  * @brief Sets the length, the cutoff, and the window of a low-pass or high-pass FIR.
  *
  * `cutoff` is the middle of the transition band, where the gain is about 1/2 (−6 dB), not −3 dB as for an
@@ -60,58 +60,58 @@ enum class FirWindow {
  * More taps narrow the transition and add delay, (N − 1)/2 samples. For example, a Hamming low-pass at 1 kHz with
  * a 100 Hz wide transition needs 34 taps.
  *
- * The type and the window are enumerators of `design::FirType` and `design::FirWindow`:
+ * The type and the window are enumerators of `design::FIRType` and `design::FIRWindow`:
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kHigh = design::fir<64>(
- *     {.taps = 31, .cutoff = 100.0, .type = design::FirType::Highpass, .window = design::FirWindow::Blackman}, kTs);
+ *     {.taps = 31, .cutoff = 100.0, .type = design::FIRType::Highpass, .window = design::FIRWindow::Blackman}, kTs);
  * @endcode
  */
 template<typename T = double>
-struct FirSpec {
+struct FIRSpec {
     size_t    taps{0};                    ///< The number of taps N, 1 to MaxTaps: odd for a Highpass, and design::fir makes an even one odd
     T         cutoff{};                   ///< [Hz] The cutoff, where the gain is about 1/2, > 0 and below Nyquist
-    FirType   type{FirType::Lowpass};     ///< Lowpass, the default, or Highpass
-    FirWindow window{FirWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
+    FIRType   type{FIRType::Lowpass};     ///< Lowpass, the default, or Highpass
+    FIRWindow window{FIRWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
 };
 
 /**
- * @struct FirBandSpec
+ * @struct FIRBandSpec
  * @brief Sets the length, the band, and the window of a band-pass or band-stop FIR.
  *
- * The edges are the middles of the two transition bands, where the gain is about 1/2 (−6 dB). `FirSpec`
+ * The edges are the middles of the two transition bands, where the gain is about 1/2 (−6 dB). `FIRSpec`
  * gives the attenuation and the transition width of each window.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kStop = design::fir<64>(
- *     design::FirBandSpec{.taps = 101, .lower = 45.0, .upper = 55.0, .type = design::FirType::Bandstop}, kTs);
+ *     design::FIRBandSpec{.taps = 101, .lower = 45.0, .upper = 55.0, .type = design::FIRType::Bandstop}, kTs);
  * @endcode
  */
 template<typename T = double>
-struct FirBandSpec {
+struct FIRBandSpec {
     size_t    taps{0};                    ///< The number of taps N, 1 to MaxTaps. A Bandstop needs an odd number, and design::fir makes an even one odd
     T         lower{};                    ///< [Hz] The lower edge of the band, > 0
     T         upper{};                    ///< [Hz] The upper edge of the band, above the lower one and below Nyquist
-    FirType   type{FirType::Bandpass};    ///< Bandpass, the default, or Bandstop
-    FirWindow window{FirWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
+    FIRType   type{FIRType::Bandpass};    ///< Bandpass, the default, or Bandstop
+    FIRWindow window{FIRWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
 };
 
 /**
- * @brief Holds the taps of a FIR filter, which FirFilter runs.
+ * @brief Holds the taps of a FIR filter, which FIRFilter runs.
  *
- * b[0] multiplies the newest sample. To run taps of your own, set `b`, `n_taps`, and `Ts`, with
+ * b[0] multiplies the newest sample. To run taps of your own, set `b`, `taps`, and `Ts`, with
  * `success` true and `status` DesignStatus::ok.
  *
  * @tparam MaxTaps Storage capacity for coefficients
  * @tparam T       Scalar type
  */
 template<size_t MaxTaps, typename T = double>
-struct [[nodiscard]] FirResult {
-    damp::array<T, MaxTaps> b{};       ///< The taps: b[k] multiplies x[n−k], and only the first n_taps are used
-    size_t                  n_taps{0}; ///< The number of taps in use, 1 to MaxTaps
-    T                       Ts{};      ///< [s] The sample time, > 0
+struct [[nodiscard]] FIRResult {
+    damp::array<T, MaxTaps> b{};     ///< The taps: b[k] multiplies x[n−k], and only the first taps are used
+    size_t                  taps{0}; ///< The number of taps in use, 1 to MaxTaps
+    T                       Ts{};    ///< [s] The sample time, > 0
 
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -124,7 +124,7 @@ struct [[nodiscard]] FirResult {
      * @tparam U The scalar to convert to
      */
     template<typename U>
-    constexpr FirResult<MaxTaps, damp::remove_const_t<U>> as() const {
+    constexpr FIRResult<MaxTaps, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -133,7 +133,7 @@ struct [[nodiscard]] FirResult {
         StateSpace<MaxTaps - 1, 1, 1, T> out{.Ts = Ts};
         out.D(0, 0) = b[0];
         for (size_t i = 0; i + 1 < MaxTaps; ++i) {
-            out.C(0, i) = (i + 1 < n_taps) ? b[i + 1] : T{0};
+            out.C(0, i) = (i + 1 < taps) ? b[i + 1] : T{0};
             out.A(i, i - ((i > 0) ? 1 : 0)) = (i > 0) ? T{1} : T{0};
             out.B(i, 0) = (i == 0) ? T{1} : T{0};
         }

@@ -28,7 +28,7 @@ namespace damp::test {
  */
 template<std::size_t N, typename T>
 [[nodiscard]] double poles_miss(const Matrix<N, N, T>& A, std::initializer_list<std::complex<double>> asked, double Ts) {
-    const auto e = mat::compute_eigenvalues(damp::as<double>(A));
+    const auto e = mat::eigenvalues(damp::as<double>(A));
     if (!e.success) {
         return std::numeric_limits<double>::max();
     }

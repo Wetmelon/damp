@@ -67,7 +67,7 @@ TEST_CASE("Complex Matrix Support") {
 TEST_CASE("Eigen Decomposition") {
     SUBCASE("2x2 symmetric matrix") {
         Mat2<double> A = {{4.0, 1.0}, {1.0, 3.0}};
-        auto         result = compute_eigenvalues(A);
+        auto         result = mat::eigenvalues(A);
 
         CHECK(result.success);
 
@@ -95,7 +95,7 @@ TEST_CASE("Eigen Decomposition") {
             {1.0, 3.0, 0.2},
             {0.5, 0.2, 2.0},
         };
-        auto result = compute_eigenvalues(A);
+        auto result = mat::eigenvalues(A);
         REQUIRE(result.success);
 
         for (size_t i = 0; i < 3; ++i) {
@@ -118,7 +118,7 @@ TEST_CASE("Eigen Decomposition") {
     SUBCASE("Diagonal matrix") {
         Mat3<double> D = {{2.0, 0.0, 0.0}, {0.0, 5.0, 0.0}, {0.0, 0.0, -3.0}};
 
-        auto result = compute_eigenvalues(D);
+        auto result = mat::eigenvalues(D);
         CHECK(result.success);
 
         std::array<double, 3> evs{};
@@ -139,7 +139,7 @@ TEST_CASE("Eigen Decomposition") {
         // with large values typical of power electronics
         Mat2<double> A_cl = {{-3e4, -5e3}, {6.8e4, -6.8e3}};
 
-        auto result = compute_eigenvalues(A_cl);
+        auto result = mat::eigenvalues(A_cl);
         CHECK(result.success);
 
         // Both eigenvalues should be computed (non-zero)
@@ -155,7 +155,7 @@ TEST_CASE("Eigen Decomposition") {
     SUBCASE("2x2 consteval eigenvalue computation") {
         // Test that eigenvalues work in consteval context
         constexpr Mat2<double> A_cl = {{-3e4, -5e3}, {6.8e4, -6.8e3}};
-        constexpr auto         result = compute_eigenvalues(A_cl);
+        constexpr auto         result = mat::eigenvalues(A_cl);
 
         static_assert(result.success, "Eigenvalue computation should converge");
 
@@ -171,22 +171,22 @@ TEST_CASE("Eigen Decomposition") {
     }
 }
 
-TEST_CASE("compute_eigenvalues - 1x1 matrix") {
+TEST_CASE("mat::eigenvalues - 1x1 matrix") {
     Matrix A = {{5.0}};
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     CHECK(result.values[0].real() == doctest::Approx(5.0));
 }
 
-TEST_CASE("compute_eigenvalues - 2x2 diagonal matrix") {
+TEST_CASE("mat::eigenvalues - 2x2 diagonal matrix") {
     Matrix A = {
         {3.0, 0.0},
         {0.0, 7.0}
     };
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     // Eigenvalues should be 3 and 7 (on diagonal)
@@ -194,14 +194,14 @@ TEST_CASE("compute_eigenvalues - 2x2 diagonal matrix") {
     CHECK((result.values[1].real() == doctest::Approx(7.0) || result.values[1].real() == doctest::Approx(3.0)));
 }
 
-TEST_CASE("compute_eigenvalues - 2x2 symmetric matrix") {
+TEST_CASE("mat::eigenvalues - 2x2 symmetric matrix") {
     // Symmetric matrix with known eigenvalues
     Matrix A = {
         {4.0, 1.0},
         {1.0, 4.0}
     };
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     // Eigenvalues should be 3 and 5
@@ -216,17 +216,17 @@ TEST_CASE("compute_eigenvalues - 2x2 symmetric matrix") {
     CHECK(has_5);
 }
 
-TEST_CASE("compute_eigenvalues - 2x2 identity matrix") {
+TEST_CASE("mat::eigenvalues - 2x2 identity matrix") {
     Matrix<2, 2> A = Matrix<2, 2>::identity();
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     CHECK(result.values[0].real() == doctest::Approx(1.0));
     CHECK(result.values[1].real() == doctest::Approx(1.0));
 }
 
-TEST_CASE("compute_eigenvalues - 3x3 symmetric matrix") {
+TEST_CASE("mat::eigenvalues - 3x3 symmetric matrix") {
     // Symmetric matrix
     Matrix A = {
         {6.0, 2.0, 1.0},
@@ -234,7 +234,7 @@ TEST_CASE("compute_eigenvalues - 3x3 symmetric matrix") {
         {1.0, 1.0, 1.0}
     };
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
 
@@ -244,35 +244,35 @@ TEST_CASE("compute_eigenvalues - 3x3 symmetric matrix") {
     CHECK(sum_eigenvalues == doctest::Approx(trace).epsilon(1e-5));
 }
 
-TEST_CASE("compute_eigenvalues - positive definite matrix") {
+TEST_CASE("mat::eigenvalues - positive definite matrix") {
     // Positive definite matrix (all eigenvalues should be positive)
     Matrix A = {
         {2.0, 0.5},
         {0.5, 2.0}
     };
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     CHECK(result.values[0].real() > 0.0);
     CHECK(result.values[1].real() > 0.0);
 }
 
-TEST_CASE("compute_eigenvalues - negative eigenvalues") {
+TEST_CASE("mat::eigenvalues - negative eigenvalues") {
     // Matrix with negative eigenvalues
     Matrix A = {
         {-3.0, 0.0},
         {0.0, -5.0}
     };
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     CHECK(result.success);
     CHECK(result.values[0].real() == doctest::Approx(-3.0));
     CHECK(result.values[1].real() == doctest::Approx(-5.0));
 }
 
-TEST_CASE("compute_eigenvalues - check for positive definiteness") {
+TEST_CASE("mat::eigenvalues - check for positive definiteness") {
     SUBCASE("positive definite matrix") {
         Matrix Q = {
             {2.0, 0.1, 0.1},
@@ -280,7 +280,7 @@ TEST_CASE("compute_eigenvalues - check for positive definiteness") {
             {0.1, 0.1, 2.0}
         };
 
-        auto result = compute_eigenvalues(Q);
+        auto result = mat::eigenvalues(Q);
 
         if (result.success) {
             bool all_positive = true;
@@ -300,7 +300,7 @@ TEST_CASE("compute_eigenvalues - check for positive definiteness") {
             {2.0, 1.0}
         };
 
-        auto result = compute_eigenvalues(Q);
+        auto result = mat::eigenvalues(Q);
 
         if (result.success) {
             // Should have eigenvalues 3 and -1
@@ -313,10 +313,10 @@ TEST_CASE("compute_eigenvalues - check for positive definiteness") {
     }
 }
 
-TEST_CASE("compute_eigenvalues - zero matrix") {
+TEST_CASE("mat::eigenvalues - zero matrix") {
     Matrix<2, 2> A = Matrix<2, 2>::zeros();
 
-    auto result = compute_eigenvalues(A);
+    auto result = mat::eigenvalues(A);
 
     // Zero matrix should converge immediately (already diagonal)
     // or may not converge if QR decomposition fails
@@ -353,14 +353,14 @@ std::array<damp::pair<double, double>, N> eig_pairs(const EigenResult<N, double>
 
 } // namespace
 
-TEST_CASE("qr_decompose reconstructs A and Q is orthonormal") {
+TEST_CASE("mat::qr reconstructs A and Q is orthonormal") {
     SUBCASE("square 3x3") {
         Matrix A = {
             {12.0, -51.0, 4.0},
             {6.0, 167.0, -68.0},
             {-4.0, 24.0, -41.0},
         };
-        auto qr = qr_decompose(A);
+        auto qr = mat::qr(A);
         for (size_t j = 0; j < 3; ++j) {
             REQUIRE(qr.R(j, j) != 0.0); // no column dropped as roundoff
         }
@@ -385,7 +385,7 @@ TEST_CASE("qr_decompose reconstructs A and Q is orthonormal") {
             {5.0, 6.0},
             {7.0, 9.0},
         };
-        auto qr = qr_decompose(A);
+        auto qr = mat::qr(A);
         REQUIRE(qr.R(0, 0) != 0.0);
         REQUIRE(qr.R(1, 1) != 0.0);
         CHECK(max_abs_diff(qr.Q * qr.R, A) < 1e-9);
@@ -396,7 +396,7 @@ TEST_CASE("qr_decompose reconstructs A and Q is orthonormal") {
 }
 
 template<typename M>
-concept has_real_eigensolver = requires(const M& m) { mat::compute_eigenvalues(m); mat::generalized_eigenvalues(m, m); };
+concept has_real_eigensolver = requires(const M& m) { mat::eigenvalues(m); mat::generalized_eigenvalues(m, m); };
 
 TEST_CASE("the real eigen solvers refuse a complex matrix at the signature, and a default result is not a success") {
     // Regression: complex T compiled into the real QR / QZ and failed deep inside, and a
@@ -406,7 +406,7 @@ TEST_CASE("the real eigen solvers refuse a complex matrix at the signature, and 
     static_assert(!has_real_eigensolver<Matrix<2, 2, damp::complex<double>>>);
     static_assert(!mat::EigenResult<2, double>{}.success);
     static_assert(!mat::EigenResult<2, double>{});
-    CHECK(static_cast<bool>(compute_eigenvalues(Matrix{{1.0, 0.0}, {0.0, 2.0}})));
+    CHECK(static_cast<bool>(mat::eigenvalues(Matrix{{1.0, 0.0}, {0.0, 2.0}})));
 }
 
 TEST_CASE("eigenvalues come back as a list, like the pole lists") {
@@ -415,13 +415,13 @@ TEST_CASE("eigenvalues come back as a list, like the pole lists") {
     static_assert(damp::is_same_v<decltype(mat::GeneralizedEigenResult<3, double>::values), List>);
 }
 
-TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
+TEST_CASE("mat::eigenvalues resolves complex conjugate eigenvalues") {
     SUBCASE("2x2 pure rotation has eigenvalues ±i") {
         Matrix A = {
             {0.0, -1.0},
             {1.0, 0.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         CHECK(std::abs(r.values[0].real()) < 1e-9);
         CHECK(std::abs(r.values[1].real()) < 1e-9);
@@ -435,21 +435,21 @@ TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
             {-1.0, -2.0},
             {2.0, -1.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         CHECK(r.values[0].real() == doctest::Approx(-1.0).epsilon(1e-9));
         CHECK(r.values[1].real() == doctest::Approx(-1.0).epsilon(1e-9));
         CHECK(std::abs(std::abs(r.values[0].imag()) - 2.0) < 1e-9);
     }
 
-    SUBCASE("compute_eigenvalues now resolves complex pairs (Francis double-shift)") {
+    SUBCASE("mat::eigenvalues now resolves complex pairs (Francis double-shift)") {
         // Previously the QR path returned only real parts. With the Francis
         // double-shift it resolves the 2x2 block into a true conjugate pair.
         Matrix A = {
             {0.0, -1.0},
             {1.0, 0.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         CHECK(std::abs(r.values[0].real()) < 1e-9);
         CHECK(std::abs(r.values[1].real()) < 1e-9);
@@ -457,7 +457,7 @@ TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
         CHECK(r.values[0].imag() == doctest::Approx(-r.values[1].imag()));
     }
 
-    SUBCASE("compute_eigenvalues - 6x6 mixed real and two complex pairs") {
+    SUBCASE("mat::eigenvalues - 6x6 mixed real and two complex pairs") {
         // Block diagonal: rotation(4±3i), real 2 and -1, rotation(±5i).
         Matrix A = {
             {4.0, -3.0, 0.0, 0.0, 0.0, 0.0},
@@ -467,7 +467,7 @@ TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
             {0.0, 0.0, 0.0, 0.0, 0.0, -5.0},
             {0.0, 0.0, 0.0, 0.0, 5.0, 0.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         auto                                      got = eig_pairs(r);
         std::array<damp::pair<double, double>, 6> want = {{
@@ -494,7 +494,7 @@ TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
             {0.0, 0.0, 1.0, 0.0, 0.0},
             {0.0, 0.0, 0.0, 1.0, 0.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         auto got = eig_pairs(r);
         for (size_t i = 0; i < 5; ++i) {
@@ -504,7 +504,7 @@ TEST_CASE("compute_eigenvalues resolves complex conjugate eigenvalues") {
     }
 }
 
-TEST_CASE("compute_eigenvalues is constexpr-evaluable") {
+TEST_CASE("mat::eigenvalues is constexpr-evaluable") {
     // Locks that the Hessenberg + Francis path contains no construct that
     // breaks constant evaluation (design-time eigenvalue computation).
     constexpr auto spectrum_ok = []() consteval {
@@ -513,7 +513,7 @@ TEST_CASE("compute_eigenvalues is constexpr-evaluable") {
             {-1.0, 2.0, -1.0},
             {0.0, -1.0, 2.0},
         };
-        auto r = compute_eigenvalues(A);
+        auto r = mat::eigenvalues(A);
         if (!r.success) {
             return false;
         }
@@ -521,11 +521,11 @@ TEST_CASE("compute_eigenvalues is constexpr-evaluable") {
         double s = r.values[0].real() + r.values[1].real() + r.values[2].real();
         return damp::abs(s - 6.0) < 1e-9;
     };
-    static_assert(spectrum_ok(), "compute_eigenvalues must work at compile time");
+    static_assert(spectrum_ok(), "mat::eigenvalues must work at compile time");
     CHECK(spectrum_ok());
 }
 
-TEST_CASE("compute_eigenvalues - 4x4 symmetric matches known spectrum") {
+TEST_CASE("mat::eigenvalues - 4x4 symmetric matches known spectrum") {
     // Tridiagonal [2 on diag, -1 off-diag] has eigenvalues
     // 2 - 2cos(k·π/5), k=1..4.
     Matrix A = {
@@ -534,7 +534,7 @@ TEST_CASE("compute_eigenvalues - 4x4 symmetric matches known spectrum") {
         {0.0, -1.0, 2.0, -1.0},
         {0.0, 0.0, -1.0, 2.0},
     };
-    auto r = compute_eigenvalues(A);
+    auto r = mat::eigenvalues(A);
     REQUIRE(r.success);
 
     std::array<double, 4> want{};
@@ -550,7 +550,7 @@ TEST_CASE("compute_eigenvalues - 4x4 symmetric matches known spectrum") {
     }
 }
 
-TEST_SUITE("compute_eigenvalues balancing") {
+TEST_SUITE("mat::eigenvalues balancing") {
     // T = diag(1, 1e6, 1e-6) applied as a similarity leaves the spectrum alone but puts entries
     // of 1e12 next to entries of 1e-12. Without balancing the QR iteration's backward error
     // eps·‖A‖ ≈ 2e-4 lands on eigenvalues of size 1; with it the eigenvalues come back to
@@ -564,8 +564,8 @@ TEST_SUITE("compute_eigenvalues balancing") {
                 A(i, j) = s[i] * A0(i, j) / s[j];
             }
         }
-        const auto ref = compute_eigenvalues(A0);
-        const auto got = compute_eigenvalues(A);
+        const auto ref = mat::eigenvalues(A0);
+        const auto got = mat::eigenvalues(A);
         REQUIRE(ref.success);
         REQUIRE(got.success);
         for (size_t i = 0; i < 3; ++i) {
@@ -694,7 +694,7 @@ TEST_SUITE("Francis QR on the Hessenberg form") {
     }
 }
 
-TEST_SUITE("compute_eigenvalues balancing in float") {
+TEST_SUITE("mat::eigenvalues balancing in float") {
     // The similarity diag(1, 1e10, 1e-10) puts entries of 1e20 next to entries of 1e-20. Their
     // squares overflow and underflow float, so a balancing step built on plain sums of squares
     // saw infinite row norms and left the matrix unbalanced: the QR iteration then carried a
@@ -708,8 +708,8 @@ TEST_SUITE("compute_eigenvalues balancing in float") {
                 A(i, j) = s[i] * A0(i, j) / s[j];
             }
         }
-        const auto ref = compute_eigenvalues(A0);
-        const auto got = compute_eigenvalues(A);
+        const auto ref = mat::eigenvalues(A0);
+        const auto got = mat::eigenvalues(A);
         REQUIRE(ref.success);
         REQUIRE(got.success);
         for (size_t i = 0; i < 3; ++i) {
@@ -732,7 +732,7 @@ TEST_SUITE("compute_eigenvalues balancing in float") {
 }
 
 TEST_CASE("2x2 eigenvalues: small eigenvalue keeps relative accuracy") {
-    const auto   r = mat::compute_eigenvalues(Matrix{{1e8, 1.0}, {0.0, 1e-8}});
+    const auto   r = mat::eigenvalues(Matrix{{1e8, 1.0}, {0.0, 1e-8}});
     const double lo = std::fmin(r.values[0].real(), r.values[1].real());
     CHECK(lo == doctest::Approx(1e-8).epsilon(1e-12));
 }
@@ -740,16 +740,16 @@ TEST_CASE("2x2 eigenvalues: small eigenvalue keeps relative accuracy") {
 TEST_CASE("a non-finite entry reports converged = false at every size") {
     const double nan = runtime_nan();
     const double inf = runtime_inf();
-    CHECK_FALSE(mat::compute_eigenvalues(Matrix<1, 1>{{nan}}).success);
-    CHECK_FALSE(mat::compute_eigenvalues(Matrix<2, 2>{{nan, 0.0}, {1.0, 2.0}}).success);
-    CHECK_FALSE(mat::compute_eigenvalues(Matrix<3, 3>{{inf, 1.0, 0.0}, {1.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
-    CHECK_FALSE(mat::compute_eigenvalues(Matrix<3, 3>{{nan, 0.0, 0.0}, {0.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
-    CHECK(mat::compute_eigenvalues(Matrix{{1.0, 0.0, 0.0}, {0.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
+    CHECK_FALSE(mat::eigenvalues(Matrix<1, 1>{{nan}}).success);
+    CHECK_FALSE(mat::eigenvalues(Matrix<2, 2>{{nan, 0.0}, {1.0, 2.0}}).success);
+    CHECK_FALSE(mat::eigenvalues(Matrix<3, 3>{{inf, 1.0, 0.0}, {1.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
+    CHECK_FALSE(mat::eigenvalues(Matrix<3, 3>{{nan, 0.0, 0.0}, {0.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
+    CHECK(mat::eigenvalues(Matrix{{1.0, 0.0, 0.0}, {0.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);
 }
 
 TEST_CASE("Schur vectors are eigenvectors of symmetric matrices") {
     const Matrix A2{{2.0, 1.0}, {1.0, 2.0}};
-    const auto   r2 = mat::compute_eigenvalues(A2);
+    const auto   r2 = mat::eigenvalues(A2);
     for (size_t i = 0; i < 2; ++i) {
         CHECK(eigen_residual<2>(A2, r2, i) <= 64 * kEps * 3.0);
     }
@@ -759,7 +759,7 @@ TEST_CASE("Schur vectors are eigenvectors of symmetric matrices") {
         {-2.0, 0.0, 3.0, -2.0},
         {2.0, 1.0, -2.0, -1.0},
     };
-    const auto r4 = mat::compute_eigenvalues(A4);
+    const auto r4 = mat::eigenvalues(A4);
     REQUIRE(r4.success);
     for (size_t i = 0; i < 4; ++i) {
         CHECK(eigen_residual<4>(A4, r4, i) <= 64 * kEps * 8.0);
@@ -798,7 +798,7 @@ double nearest_relative(const mat::EigenResult<N, T>& r, std::complex<double> z,
 
 } // namespace
 
-TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") {
+TEST_SUITE("mat::eigenvalues: eigenvalues a permutation isolates are exact") {
     // Scaling alone mixed a triangular matrix in the Hessenberg reduction: the QR iteration
     // then returned its small eigenvalues with the backward error of the large ones. This one
     // came back with +5.4e-5 among four negative eigenvalues, flipping a stability verdict.
@@ -809,10 +809,10 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
             {T(-0.0071707893691730362), T(-5910.9650985859535), T(-2.3287070457625161e-08), T(0)},
             {T(2.3610115030470471), T(0.11348600858513481), T(-0.039941256173751209), T(-24384783.994237196)},
         };
-        const auto r = compute_eigenvalues(A);
+        const auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         CHECK(exact_real_spectrum(r, {A(0, 0), A(1, 1), A(2, 2), A(3, 3)}));
-        const auto ut = compute_eigenvalues(A.transpose()); // upper triangular: the column search
+        const auto ut = mat::eigenvalues(A.transpose()); // upper triangular: the column search
         REQUIRE(ut.success);
         CHECK(exact_real_spectrum(ut, {A(0, 0), A(1, 1), A(2, 2), A(3, 3)}));
     }
@@ -825,7 +825,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
             {T(0), T(-3), T(-0.5), T(0)},
             {T(0), T(0), T(1e4), T(-1e4)},
         };
-        const auto r = compute_eigenvalues(A);
+        const auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         size_t exact = 0;
         for (const auto& v : r.values) {
@@ -844,7 +844,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
             {T(0), T(0), T(-1e-3), T(0)},
             {T(-1), T(0), T(0), T(0)},
         };
-        const auto r = compute_eigenvalues(A);
+        const auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         size_t zero = 0;
         size_t slow = 0;
@@ -859,7 +859,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
 
     TEST_CASE_TEMPLATE("an empty matrix has an empty spectrum", T, float, double) {
         // N − 1 wraps for N = 0: the balance and the reduction must not iterate on it.
-        CHECK(compute_eigenvalues(Matrix<0, 0, T>{}).success);
+        CHECK(mat::eigenvalues(Matrix<0, 0, T>{}).success);
         CHECK(mat::detail::real_schur(Matrix<0, 0, T>{}).success);
         damp::array<int, 0> e{};
         Matrix<0, 0, T>     M{};
@@ -895,7 +895,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
     }
 }
 
-TEST_SUITE("compute_eigenvalues on several Jordan blocks at one eigenvalue (#543)") {
+TEST_SUITE("mat::eigenvalues on several Jordan blocks at one eigenvalue (#543)") {
     // The Hessenberg form of such a matrix splits where its minimal polynomial ends. An iteration
     // that took the roundoff left there for a coupling ran out of sweeps on some of them.
     // Backward stable: A_b·Z = Z·T to roundoff on the balanced A_b. A block of order m spreads its
@@ -937,7 +937,7 @@ TEST_SUITE("compute_eigenvalues on several Jordan blocks at one eigenvalue (#543
 
     TEST_CASE_TEMPLATE("placed loops whose iteration stalled converge", T, float, double) {
         for (const auto& loop : {kLoop1, kLoop2, kLoop3}) {
-            CHECK(compute_eigenvalues(damp::as<T>(loop)).success);
+            CHECK(mat::eigenvalues(damp::as<T>(loop)).success);
             check_schur<4, T>(damp::as<T>(loop), 2, 0.0);
         }
     }
@@ -957,8 +957,8 @@ TEST_SUITE("compute_eigenvalues on several Jordan blocks at one eigenvalue (#543
             {-0x1.bb35467927895p-1, -0x1.804fefdbdfe87p-4, 0x1.08e320e81fe5fp-1, 0x1.567862c4abfadp+1},
             {0x1.40e6965cb72p-2, 0x1.bd39ca7c096a8p-2, -0x1.34fcaf7044687p-4, -0x1.0f9cd8f1bb7f2p-1}
         };
-        static_assert(compute_eigenvalues(kFirst).success);
-        static_assert(compute_eigenvalues(kSecond).success);
+        static_assert(mat::eigenvalues(kFirst).success);
+        static_assert(mat::eigenvalues(kSecond).success);
         check_schur<4, double>(kFirst, 2, 0.0);
         check_schur<4, double>(kSecond, 2, 0.0);
     }
@@ -1023,7 +1023,7 @@ TEST_SUITE("standardize_schur_block") {
     }
 }
 
-TEST_SUITE("compute_eigenvalues at any scale") {
+TEST_SUITE("mat::eigenvalues at any scale") {
     // s·A has the eigenvalues s·λ. Unscaled, a 2×2 block's entries were squared: past √max
     // (1.8e19 in float, 1.3e154 in double) the imaginary part came back infinite, below √min a
     // complex pair came back as a double real eigenvalue, both with success = true, and the
@@ -1035,12 +1035,12 @@ TEST_SUITE("compute_eigenvalues at any scale") {
             const T s = static_cast<T>(sd);
             CAPTURE(sd);
             const Matrix<2, 2, T> A{{s, T(2) * s}, {T(-3) * s, T(1.5) * s}};
-            const auto            r = compute_eigenvalues(A);
+            const auto            r = mat::eigenvalues(A);
             CHECK(r.success);
             CHECK(nearest_relative(r, std::complex<double>(1.25, std::sqrt(5.9375)), static_cast<double>(s)) <= tol);
             CHECK(nearest_relative(r, std::complex<double>(1.25, -std::sqrt(5.9375)), static_cast<double>(s)) <= tol);
             const Matrix<3, 3, T> C{{T(-5) * s, T(-17) * s, T(-13) * s}, {s, T(0), T(0)}, {T(0), s, T(0)}}; // (λ + 1)(λ² + 4λ + 13)
-            const auto            rc = compute_eigenvalues(C);
+            const auto            rc = mat::eigenvalues(C);
             CHECK(rc.success);
             CHECK(nearest_relative(rc, std::complex<double>(-1.0, 0.0), static_cast<double>(s)) <= tol);
             CHECK(nearest_relative(rc, std::complex<double>(-2.0, 3.0), static_cast<double>(s)) <= tol);
@@ -1069,7 +1069,7 @@ TEST_SUITE("compute_eigenvalues at any scale") {
                 A(2 + i, 2 + j) = small * B[i][j];
             }
         }
-        const auto r = compute_eigenvalues(A);
+        const auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         const double tol = 64.0 * static_cast<double>(eps<float>());
         for (const double s : {static_cast<double>(big), static_cast<double>(small)}) {
@@ -1081,11 +1081,11 @@ TEST_SUITE("compute_eigenvalues at any scale") {
     TEST_CASE("an eigenvalue past the largest float is not a success") {
         const float               m = std::numeric_limits<float>::max();
         const Matrix<2, 2, float> A{{m, m}, {m, m}}; // eigenvalues 0 and 2·max
-        CHECK_FALSE(compute_eigenvalues(A).success);
+        CHECK_FALSE(mat::eigenvalues(A).success);
     }
 }
 
-TEST_SUITE("compute_eigenvalues on a companion matrix of slow or fast poles (#670)") {
+TEST_SUITE("mat::eigenvalues on a companion matrix of slow or fast poles (#670)") {
     // The poles below times w = 2^k, in a companion matrix: every entry is exact, and so is each
     // eigenvalue w·p. Its entries run from 1 to w^N, and balancing takes that out: κ(D) = w^(N−1), far
     // past the square of what the norm falls by, so a balance kept only where that pays was dropped,
@@ -1135,7 +1135,7 @@ TEST_SUITE("compute_eigenvalues on a companion matrix of slow or fast poles (#67
             CAPTURE(N);
             CAPTURE(k);
             CAPTURE(overall);
-            const auto r = compute_eigenvalues(A);
+            const auto r = mat::eigenvalues(A);
             REQUIRE(r.success);
             const double tol = 1000.0 * static_cast<double>(eps<T>());
             for (size_t i = 0; i < N / 2; ++i) {
@@ -1181,7 +1181,7 @@ TEST_SUITE("compute_eigenvalues on a companion matrix of slow or fast poles (#67
                 A(j, j - 1) = 1.0;
             }
         }
-        const auto r = compute_eigenvalues(A);
+        const auto r = mat::eigenvalues(A);
         REQUIRE(r.success);
         double rightmost = r.values[0].real();
         for (const auto& v : r.values) {

@@ -158,7 +158,7 @@ template<StateSpaceModel Sys>
  * @param skew   Disk skew σ (default 0, the balanced disk), finite
  * @return Disk margin α, gain interval, phase margin, and critical frequency; success false for a non-finite skew
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr DiskMarginResult<typename Sys::scalar> disk_margin(const Sys& loop, typename Sys::scalar skew = typename Sys::scalar{0}) {
     using T = Sys::scalar;
     const auto S = detail::sensitivity_realization(loop);

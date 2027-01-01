@@ -31,10 +31,10 @@ namespace {
 
 constexpr auto kReached = kinematics::SolutionStatus::ok;
 
-// ToppResult::path as it was before the binary search: advance k from 0 while the next grid
+// TOPPResult::path as it was before the binary search: advance k from 0 while the next grid
 // point's arrival time is at or before t. The oracle the lookup must reproduce, to rounding.
 template<size_t NJoints, size_t NGrid, typename T>
-TrajectoryState<T> at_by_linear_scan(const design::ToppResult<NJoints, NGrid, T>& p, T t) {
+TrajectoryState<T> at_by_linear_scan(const design::TOPPResult<NJoints, NGrid, T>& p, T t) {
     TrajectoryState<T> out{};
     if (!p.success) {
         return out;
@@ -62,7 +62,7 @@ TrajectoryState<T> at_by_linear_scan(const design::ToppResult<NJoints, NGrid, T>
 }
 
 template<size_t NJoints, size_t NGrid, typename T>
-void check_at_matches_linear_scan(const design::ToppResult<NJoints, NGrid, T>& p) {
+void check_at_matches_linear_scan(const design::TOPPResult<NJoints, NGrid, T>& p) {
     REQUIRE(p.success);
     const std::vector<T> starts(p.time.begin(), p.time.end() - 1);
     const T              fastest = *std::max_element(p.speed.begin(), p.speed.end());

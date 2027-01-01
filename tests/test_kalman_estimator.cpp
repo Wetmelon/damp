@@ -671,8 +671,8 @@ struct TextbookLaw {
 };
 
 /// The textbook law of an offset-free design result: its filter, target and gain.
-template<LqShape S, ObserverShape SK>
-    requires(S == LqShape{.nx = S.nx, .nu = SK.nu, .ny = SK.ny, .nz = S.nz, .nd = SK.nd} && SK == ObserverShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny, .nw = SK.nw, .nv = SK.nv, .nd = SK.nd})
+template<LQShape S, ObserverShape SK>
+    requires(S == LQShape{.nx = S.nx, .nu = SK.nu, .ny = SK.ny, .nz = S.nz, .nd = SK.nd} && SK == ObserverShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny, .nw = SK.nw, .nv = SK.nv, .nd = SK.nd})
 auto textbook_law(const design::StateFeedbackResult<S, double, design::KalmanResult<SK, double>>& art) {
     static_assert(SK.nx == S.nx + SK.nd, "The filter's model is the law's, then the disturbance.");
     return TextbookLaw<SK.nx, SK.nu, SK.ny, SK.nw, SK.nv, SK.nd, S.nz>{art.estimator, art.target, art.K};

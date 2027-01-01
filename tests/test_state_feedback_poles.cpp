@@ -79,7 +79,7 @@ inline constexpr bool same_mpc_runtime = std::is_same_v<decltype(MPC{std::declva
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
 bool has_spectrum(const Matrix<N, N>& A, const std::array<Cplx, N>& want, double tol) {
-    const auto ev = mat::compute_eigenvalues(A);
+    const auto ev = mat::eigenvalues(A);
     if (!ev.success) {
         return false;
     }
@@ -401,7 +401,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             CHECK(adrc_res.K(0, 1) == doctest::Approx(k2).epsilon(1e-9));
             constexpr StateSpace chain{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix<2, 1>{{0.0}, {b0}}, .C = Matrix{{1.0, 0.0}}};
             const auto           chain_d = *discretize(chain, Ts);
-            const auto           loop = mat::compute_eigenvalues((chain_d.A - (chain_d.B * Matrix<1, 2>{{k1, k2}})));
+            const auto           loop = mat::eigenvalues((chain_d.A - (chain_d.B * Matrix<1, 2>{{k1, k2}})));
             REQUIRE(loop.success);
             CHECK(loop.values[0].real() == doctest::Approx(1.0 - m).epsilon(1e-6)); // the hand gain's loop: a double pole at λ
             ADRC           law{adrc_res};
@@ -424,10 +424,10 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
     TEST_CASE("Law<kRes, float>::Tunable of a constexpr placed design: the LQ runtime's commands, sizes unchanged") {
         static constinit Law<kPlacedDiscrete, float>::Tunable law;
-        LQR<LqShape{.nx = 2, .nu = 1}, float>                 held{kPlacedDiscrete.as<float>()};
+        LQR<LQShape{.nx = 2, .nu = 1}, float>                 held{kPlacedDiscrete.as<float>()};
         const ColVec                                          x{0.3f, -0.1f};
         CHECK(law.step(x) == doctest::Approx(held.step(x)).epsilon(1e-6));
-        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 
         static constinit Law<kPlacedObserver, float>::Tunable of;
         Law<kPlacedObserver, float>::Dense                    of_held{kPlacedObserver.as<float>()};
@@ -446,14 +446,14 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     TEST_CASE("design::mpc takes ObserverPoles as state_feedback does: the same placed filter, the same runtime") {
         constexpr design::MPCCost w{.Qy = Matrix{{10.0}}, .Rdu = 0.1};
         //! Without a disturbance model: the LQG-shaped filter of the same poles.
-        const auto regulator = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::DareCost{});
+        const auto regulator = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::DARECost{});
         REQUIRE(regulator.success);
         const auto lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         CHECK((regulator.estimator.M - lq_placed.estimator.M).norm() <= 1e-12 * lq_placed.estimator.M.norm());
 
         //! Offset-free: the filter on [x; d] at the plant's and the disturbance's poles, the LQG's with a disturbance model. M
         //! reaches 250, so the placement's rounding is relative to its conditioning, not to eps.
-        const auto of = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::DareCost{});
+        const auto of = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::DARECost{});
         REQUIRE(of.success);
         const auto lqg_dist = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
         CHECK((of.estimator.M - lqg_dist.estimator.M).norm() <= 1e-10 * lqg_dist.estimator.M.norm());
@@ -461,7 +461,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(has_spectrum(error_dynamics(of.estimator), to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs), 1e-10));
         //! A filter of the Kalman design's shape, so the same runtime.
         const auto of_kalman = design::mpc<50, 10>(
-            kCart, kTs, w, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0}, design::DareCost{}
+            kCart, kTs, w, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0}, design::DARECost{}
         );
         static_assert(same_mpc_runtime<decltype(of), decltype(of_kalman)>);
 

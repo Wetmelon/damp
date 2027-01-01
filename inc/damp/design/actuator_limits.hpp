@@ -306,14 +306,14 @@ using lq_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * is empty. StateFeedback reads them as the options ActuatorLimits, ActuatorRateLimits, IntegralLimits,
  * StateLimits, and DisturbanceLimits.
  *
- * @tparam L The limits' sizes, an LqShape of which it reads `nx` (the plant's states, the terms that
+ * @tparam L The limits' sizes, an LQShape of which it reads `nx` (the plant's states, the terms that
  *           may ask for a state, then the integrators), `nu` (the inputs), `ni` (the integrators; 0:
  *           integral empty), `nd` (the filter's disturbance states; 0: disturbance empty), and `ndu`
  *           (`nu` with an ActuatorRateLimits; 0: actuator_rate empty), the rest of the law's
  *           shape left out (lq_limits_shape)
  * @tparam T Scalar type
  */
-template<LqShape L, typename T = double>
+template<LQShape L, typename T = double>
 struct StateFeedbackLimits {
     Bounds<L.nu, T>                  actuator{};      ///< Command bounds (from ActuatorLimits)
     Bounds<L.ndu, T>                 actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)

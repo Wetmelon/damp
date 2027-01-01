@@ -19,7 +19,7 @@ namespace {
 // [example]
 // #include "damp/motion_pack.hpp" beside control.hpp
 // A SCARA from its link lengths [m]: a checked chain of four joints
-constexpr auto kScara = design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
+constexpr auto kScara = design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
 static_assert(kScara.success);
 
 const SerialArm<4, float> arm{kScara.as<float>()};
@@ -45,7 +45,7 @@ constexpr auto kPose = design::serial_arm_pose(
 );
 constinit SerialArmPoseFilter pose{kPose.as<float>()};
 
-void tick(const damp::array<ImuSample<float>, 5>& imus, float stroke, float dt) {
+void tick(const damp::array<IMUSample<float>, 5>& imus, float stroke, float dt) {
     pose.step(imus, dt);
     pose.update_joint(2, stroke);
 }

@@ -170,7 +170,7 @@ template<typename T, size_t NS>
 }
 
 /** @brief The sign of the discrete model's low-frequency gain, the loop gain's first sign: its response at a real z just outside 1, 10⁻³·ωc·T_s away */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr typename Sys::scalar low_frequency_sign(const Sys& sys, typename Sys::scalar wc) {
     using T = Sys::scalar;
     const auto low = damp::eval_frf(sys, damp::complex<T>{T{1} + (static_cast<T>(1e-3) * wc * sys.Ts), T{0}});
@@ -194,7 +194,7 @@ template<SisoModel Sys>
  * the sections; singular where the model's response at ωc is missing or 0; not_stabilizable where
  * neither sign holds the loop.
  */
-template<size_t NS, SisoModel Sys, typename Place, typename... Opts>
+template<size_t NS, SISOModel Sys, typename Place, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<typename Sys::scalar, NS, Opts...>
 lead_lag_on_plant(const Sys& sys, typename Sys::scalar Ts, Domain domain, typename Sys::scalar wc, const Place& place, const Opts&... opts) {
     using T = Sys::scalar;
@@ -234,7 +234,7 @@ lead_lag_on_plant(const Sys& sys, typename Sys::scalar Ts, Domain domain, typena
 template<typename P>
 struct lead_lag_plant_traits {};
 /** @brief A SISO StateSpace: continuous with Ts, discrete without. */
-template<SisoModel Sys>
+template<SISOModel Sys>
 struct lead_lag_plant_traits<Sys> {
     using scalar = Sys::scalar;             ///< The plant's scalar
     static constexpr bool realized = false; ///< Taken as it is

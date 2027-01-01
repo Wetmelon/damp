@@ -65,7 +65,7 @@ constexpr auto kLqiRep = design::augment(kLqi, kRep, kOne);
 constexpr auto kLqgiDob = design::augment(kLqgi, kDob, kOne);
 constexpr auto kFree = design::augment(kPi, kDob);
 static_assert(kPiDob && kPiAll && kLqiRep && kLqgiDob && kFree);
-static_assert(SisoLaw<Law<kPiAll, float>, float> && SisoLaw<Law<kPiAll, float>::Tunable, float> && SisoLaw<Law<kPiAll, float>::Dense, float>);
+static_assert(SISOLaw<Law<kPiAll, float>, float> && SISOLaw<Law<kPiAll, float>::Tunable, float> && SISOLaw<Law<kPiAll, float>::Dense, float>);
 
 // The refusals: another period, a limit that is no box, and a part's own failure, the law's first.
 static_assert(design::augment(kPi, design::dob(kPlant, 2e-3, design::DOBSpec{.bandwidth = 200.0})).status == design::DesignStatus::invalid_sample_time);
@@ -80,7 +80,7 @@ constexpr auto kPiGain = design::feedforward(kPi, 1.0, kOne); // the plant's gai
 constexpr auto kPiShaped = design::feedforward(kPi, kInverse, kOne);
 constexpr auto kLqgiGain = design::feedforward(kLqgi, 0.5, kOne);
 static_assert(kPiGain && kPiShaped && kLqgiGain && design::feedforward(kPi, 1));
-static_assert(SisoLaw<Law<kPiGain, float>, float> && SisoLaw<Law<kPiShaped, float>::Tunable, float> && SisoLaw<Law<kPiShaped, float>::Dense, float>);
+static_assert(SISOLaw<Law<kPiGain, float>, float> && SISOLaw<Law<kPiShaped, float>::Tunable, float> && SISOLaw<Law<kPiShaped, float>::Dense, float>);
 static_assert(design::feedforward(kPi, design::to_coeffs(StateSpace{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = kTs})).status == design::DesignStatus::bad_filter);
 static_assert(design::feedforward(kPi, design::lowpass_1st({.cutoff = 20.0}, 2e-3)).status == design::DesignStatus::invalid_sample_time);
 static_assert(design::feedforward(kPi, damp::numeric_limits<double>::infinity()).status == design::DesignStatus::invalid_parameter);
@@ -307,7 +307,7 @@ TEST_SUITE("Sum") {
         static constexpr auto kAfter = design::series(design::augment(kPi, kRep), kSmooth, kOne);
         static constexpr auto kInner = design::augment(design::series(kPi, kSmooth), kLag, kDob, kOne);
         const auto            settles = [](auto loop) {
-            static_assert(SisoLaw<decltype(loop), T>);
+            static_assert(SISOLaw<decltype(loop), T>);
             Plant<T> plant;
             for (int k = 0; k < 6000; ++k) {
                 plant.run(loop.step((k < 2000) ? T{3} : T{0.5}, plant.y));

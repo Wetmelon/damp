@@ -216,7 +216,7 @@ TEST_SUITE("Law readouts") {
         on_stores<kLqgiRate, T>(check);
         on_stores<kMpcRate, T>(check);
         on_stores<kMpcFilter, T>(check);
-        check(MPC{damp::as<T>(kMpcRate), AdmmSolver{}}); // a solver that keeps no active set
+        check(MPC{damp::as<T>(kMpcRate), ADMMSolver{}}); // a solver that keeps no active set
 
         // An LQR's command is on its state alone: from u = 0 to −K·x, 0.1 a tick.
         const auto regulator = [](auto law) {

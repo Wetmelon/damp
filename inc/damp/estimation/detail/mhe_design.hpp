@@ -58,7 +58,7 @@ inline constexpr T mhe_slack_weight = static_cast<T>(1.0e5);
 /** @brief The listed states of a design::mhe call, their limits, and the softness of their rows: none without a StateLimits. */
 template<size_t NXC, typename T>
 struct MHEStateSet {
-    MHELimits<MheShape{.nxc = NXC}, T> limits{};   ///< Their bounds (StateLimits::lower, upper)
+    MHELimits<MHEShape{.nxc = NXC}, T> limits{};   ///< Their bounds (StateLimits::lower, upper)
     damp::array<size_t, NXC>           states{};   ///< The bounded states (StateLimits::states)
     Softness<NXC, T>                   softness{}; ///< Of the rows
 };
@@ -131,7 +131,7 @@ struct MHEWindow {
  * Where the window estimates them (an InputDisturbance adds d to u on its way through them) the
  * runtime holds none, `S.nxd()` is 0, and the window is the model.
  */
-template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
+template<MHEShape S, size_t NXK, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr auto mhe_window_of(const StateSpace<NXK, S.nu, S.ny, T, NW, NV>& model, const KalmanNoise<NW, NV, T>& noise, const Matrix<NXK, S.nm, T>& Bm) {
     constexpr size_t NXW = S.nxw();
     constexpr size_t NXD = S.nxd();
@@ -548,7 +548,7 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
  */
 template<typename Result, size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr Result mhe_with_late_model(Result art, const StateSpace<NXK, NU, NY, T, NW, NV>& model, const KalmanNoise<NW, NV, T>& noise) {
-    constexpr MheShape S = Result::shape;
+    constexpr MHEShape S = Result::shape;
     constexpr size_t   N = S.nxg();
     constexpr size_t   NX = S.nx;
     constexpr size_t   NXD = S.nxd();
@@ -595,7 +595,7 @@ inline constexpr bool mhe_horizon = NH >= 1;
  * @param feedthrough_free The plant has no feedthrough, D = 0 (a delayed model holds the plant's D
  *                         in its C on the input delay states)
  */
-template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
+template<MHEShape S, size_t NXK, typename T, size_t NW, size_t NV>
 constexpr MHEResult<S, T> mhe_on_model(
     const StateSpace<NXK, S.nu, S.ny, T, NW, NV>& model,
     const KalmanNoise<NW, NV, T>&                 noise,
@@ -664,7 +664,7 @@ inline constexpr InputDelayStates mhe_input_delay_states = (instance_of<option_t
 
 /** @brief The shape of design::mhe<NH> on the plant @p Sys with @p Opts, holding @p Parts (Holds::point about an operating point) and what a RecursiveArrival among them holds. */
 template<StateSpaceModel Sys, size_t NH, Holds Parts, typename... Opts>
-inline constexpr MheShape mhe_shape_of = MheShape{
+inline constexpr MHEShape mhe_shape_of = MHEShape{
     .nx = Sys::states,
     .nu = Sys::inputs,
     .ny = Sys::outputs,
@@ -680,7 +680,7 @@ inline constexpr MheShape mhe_shape_of = MheShape{
 };
 
 /** @brief An InitialCovariance of an MHE of the shape @p S has one row per state of its model, as MHE::reset(x0, P0) takes it. */
-template<MheShape S, typename Covariance>
+template<MHEShape S, typename Covariance>
 inline constexpr bool mhe_covariance_fits = Covariance::states == S.nxk();
 
 /**
@@ -696,7 +696,7 @@ template<typename Result, typename... Opts>
 [[nodiscard]] constexpr Result mhe_with_covariance(Result out, const Opts&... opts) {
     if constexpr (Result::shape.start_covariance()) {
         using T = Result::scalar;
-        constexpr MheShape S = Result::shape;
+        constexpr MHEShape S = Result::shape;
         constexpr bool     kSized = mhe_covariance_fits<S, option_t<kind::InitialCovariance, detail::Absent, Opts...>>;
         static_assert(
             kSized,
@@ -865,7 +865,7 @@ template<Domain D, size_t NH, StateSpaceModel Sys, typename Point, typename... O
         check_planned_states<Opts...>();
         mhe_options::check<Opts...>();
     }
-    constexpr MheShape S = mhe_shape_of<Sys, NH, part_if(has_point<Point>, Holds::point), Opts...>;
+    constexpr MHEShape S = mhe_shape_of<Sys, NH, part_if(has_point<Point>, Holds::point), Opts...>;
     using Result = MHEResult<S, T>;
     using Measured = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>;
     constexpr bool kModelFits = check_delays<D, Opts...>() && mhe_options::met<Opts...> && check_disturbance<Sys, Walk::read, Opts...>()
@@ -921,7 +921,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
         static_cast<void>(Ts);
         static_cast<void>(noise);
         (static_cast<void>(opts), ...);
-        return MHEResult<MheShape{.nx = Sys::states, .nu = Sys::inputs, .ny = Sys::outputs, .nh = NH}, T>{}; // the message says why: nothing further
+        return MHEResult<MHEShape{.nx = Sys::states, .nu = Sys::inputs, .ny = Sys::outputs, .nh = NH}, T>{}; // the message says why: nothing further
     } else {
         auto out = mhe_with<D, NH>(plant_of(plant), Ts, damp::as<T>(noise), point_of(plant, opts...), opts...);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {

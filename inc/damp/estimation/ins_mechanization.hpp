@@ -12,14 +12,14 @@
  * Mechanization is the open-loop integration that turns a stream of IMU readings into a navigation
  * state, without a filter or an aiding reading. "Strapdown" means the sensors are fixed to the vehicle,
  * and the rotation is done in software. Without aiding it is dead reckoning: the IMU's biases and noise
- * make the position drift without bound. `InsNavigator` (`damp/estimation/ins_eskf.hpp`) runs the same
+ * make the position drift without bound. `INSNavigator` (`damp/estimation/ins_eskf.hpp`) runs the same
  * integration and corrects it with GNSS positions, velocities, headings, or poses. Use these functions to
  * dead-reckon between fixes, or to simulate the readings of an IMU in a test or a SIL.
  *
  * @par Example
  * @code
- * InsState<double> x{};                 // at the origin, at rest, and level, in NED
- * const ImuSample<double> imu{
+ * INSState<double> x{};                 // at the origin, at rest, and level, in NED
+ * const IMUSample<double> imu{
  *     .gyro = Vec3<double>{0.0, 0.0, 0.0},
  *     .accel = specific_force_at_rest(x.q, NavFrame::NED), // (0, 0, −g): the reading points up
  * };
@@ -57,7 +57,7 @@ namespace damp {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct ImuSample {
+struct IMUSample {
     Vec3<T> gyro{};  ///< Angular rate in the body frame [rad/s]
     Vec3<T> accel{}; ///< Specific force in the body frame [m/s²], the accelerometer's output: it reads the reaction to gravity at rest
 };
@@ -71,7 +71,7 @@ struct ImuSample {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct InsState {
+struct INSState {
     Quaternion<T> q{Quaternion<T>::identity()}; ///< Orientation, body to navigation frame
     Vec3<T>       v{};                          ///< Velocity in the navigation frame [m/s]
     Vec3<T>       p{};                          ///< Position in the navigation frame [m]
@@ -104,8 +104,8 @@ struct InsState {
  * @return The state at the end of the step.
  */
 template<typename T = double>
-[[nodiscard]] constexpr InsState<T> mechanize_step_from_corrected(
-    const InsState<T>& x,
+[[nodiscard]] constexpr INSState<T> mechanize_step_from_corrected(
+    const INSState<T>& x,
     const Vec3<T>&     omega,
     const Vec3<T>&     a_b,
     T                  dt,
@@ -116,7 +116,7 @@ template<typename T = double>
         return x;
     }
     const Vec3<T> a_n = x.q.rotate(a_b) + gravity_nav(frame, g);
-    return InsState<T>{
+    return INSState<T>{
         .q = x.q.integrate_body_rates(omega, dt),
         .v = x.v + (a_n * dt),
         .p = (x.p + (x.v * dt)) + (a_n * (static_cast<T>(0.5) * (dt * dt))),
@@ -138,9 +138,9 @@ template<typename T = double>
  * @return The state at the end of the step.
  */
 template<typename T = double>
-[[nodiscard]] constexpr InsState<T> mechanize_step(
-    const InsState<T>&  x,
-    const ImuSample<T>& imu,
+[[nodiscard]] constexpr INSState<T> mechanize_step(
+    const INSState<T>&  x,
+    const IMUSample<T>& imu,
     T                   dt,
     NavFrame            frame,
     T                   g = kStandardGravity<T>

@@ -583,10 +583,10 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqiFaded = design::state_feedback(plant(), kTs, kWeights, kIntegral, kHandover);
-        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQI{kLqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
-        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LqShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, detail::HeldGains>>);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqr)>, design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQI{kLqi}), LQI<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<LQShape{.nx = 2, .nu = 1, .parts = Holds::handover}, double, detail::HeldGains>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqr)>, design::StateFeedbackResult<LQShape{.nx = 2, .nu = 1}, double>>);
         static_assert(sizeof(kLqrFaded) == sizeof(kLqr) + sizeof(double)); // the fade time
         using Fade = detail::LqHandoverFade<1, float, detail::HeldGains>;
         using ConstantFade = detail::LqHandoverFade<1, float, detail::LqStore<kLqrFaded, float, detail::Storage::constants>>;

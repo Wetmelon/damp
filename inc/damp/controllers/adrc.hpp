@@ -121,17 +121,17 @@ template<size_t N, typename T>
 }
 
 /** @brief The shape @p s of design::state_feedback's result on the chain, of the family ADRC runs. */
-[[nodiscard]] consteval LqShape adrc_shape(LqShape s) {
-    s.family = LqFamily::adrc;
+[[nodiscard]] consteval LQShape adrc_shape(LQShape s) {
+    s.family = LQFamily::adrc;
     return s;
 }
 
-/** @brief The result of design::adrc, design::state_feedback's on the chain (@p R) tagged LqFamily::adrc. */
+/** @brief The result of design::adrc, design::state_feedback's on the chain (@p R) tagged LQFamily::adrc. */
 template<typename R>
 struct adrc_result {};
 
 /** @brief Of a StateFeedbackResult. */
-template<LqShape S, typename T, typename Observer>
+template<LQShape S, typename T, typename Observer>
 struct adrc_result<StateFeedbackResult<S, T, Observer>> {
     using type = StateFeedbackResult<adrc_shape(S), T, Observer>; ///< The same design, its shape of the family ADRC runs
 };
@@ -293,7 +293,7 @@ template<size_t N, typename P, typename T, typename Spec, typename... Opts>
  * @param spec Controller bandwidth ωc [rad/s], observer bandwidth ωo [rad/s], and plant input gain b₀.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`: the gain, the observer, the target that cancels f̂, and the spec it was designed from, `adrc_spec`.
+ * @return A @ref StateFeedbackResult of the family `LQFamily::adrc`: the gain, the observer, the target that cancels f̂, and the spec it was designed from, `adrc_spec`.
  *
  * @par Options
  * - `ActuatorLimits`: clamps the command `step()` returns. The observer runs on the clamped command,
@@ -394,7 +394,7 @@ constexpr auto adrc(const ADRCSpec<T>& spec, const Opts&... opts) {
  * @param Ts Controller sample period [s], finite and positive.
  * @param spec `ADRCSpec`, its type named: the bandwidths ωc and ωo, and `b0` left at 0 for the plant's.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order, its `adrc_spec` with the plant's b₀ where it was left at 0.
+ * @return A @ref StateFeedbackResult of the family `LQFamily::adrc`, of the plant's order, its `adrc_spec` with the plant's b₀ where it was left at 0.
  *
  * @par Options
  * - `InputDelay`: designs the law on the chain whose input arrives θ late, and certifies it on the plant behind the same delay.
@@ -485,7 +485,7 @@ constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... op
  * float u = adrc.step(r, y);
  * @endcode
  *
- * It is a SISO law (`SisoLaw`), with `StateFeedback`'s members: `step(r, y)`, `track(u, r, y)`,
+ * It is a SISO law (`SISOLaw`), with `StateFeedback`'s members: `step(r, y)`, `track(u, r, y)`,
  * `back_calculate(u_sat, u_ff)`, `actuator_limits()`, `disturbance_limits()`, and
  * `set_limits(opts...)`, `last_command()`, `last_status()`, `state_estimate()` (the output and its
  * derivatives), `disturbance_estimate()` (f̂ / b₀, in u's units), `reset()`, and `valid()`. The observer runs on the clamped command, or on the one
@@ -496,13 +496,13 @@ constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... op
  * @see "Active Disturbance Rejection Control: A Paradigm Shift in Feedback Control System Design"
  *      (Gao, 2006), ACC
  *
- * @tparam S     The sizes and parts (LqShape) of design::adrc's result, its family LqFamily::adrc
+ * @tparam S     The sizes and parts (LQShape) of design::adrc's result, its family LQFamily::adrc
  * @tparam Est   The observer: a FixedGainObserver on [x; d]
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename Est, typename T, typename Store = detail::HeldGains>
-    requires(S.family == LqFamily::adrc && S.ni == 0 && detail::runs_filter<Est>)
+template<LQShape S, typename Est, typename T, typename Store = detail::HeldGains>
+    requires(S.family == LQFamily::adrc && S.ni == 0 && detail::runs_filter<Est>)
 using ADRC = StateFeedback<S, Est, T, Store>;
 
 } // namespace damp

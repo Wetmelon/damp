@@ -103,7 +103,7 @@ namespace design {
 
 namespace detail {
 
-/** @brief The density of an AttitudeNoise or an InsNoise that a required_density() initializer stands in for. */
+/** @brief The density of an AttitudeNoise or an INSNoise that a required_density() initializer stands in for. */
 enum class DensityField : unsigned char {
     gyro,  ///< The gyroscope's white noise, `gyro_density`
     accel, ///< The accelerometer's white noise, `accel_density`
@@ -190,7 +190,7 @@ struct AttitudeNoise {
  * @brief Holds an error-state Kalman filter design: the process-noise density, the readings'
  *        covariance, the initial covariance, and whether and why it failed.
  *
- * It runs on @ref ESKFOrientationFilter, @ref InsNavigator, or @ref ErrorStateKalmanFilter. Q is a density
+ * It runs on @ref ESKFOrientationFilter, @ref INSNavigator, or @ref ErrorStateKalmanFilter. Q is a density
  * on the rate of the error state, not a covariance per step: each predict integrates it over its own dt,
  * so the result holds no sample time. Use `.as<float>()` for embedded deployment. A runtime built from a
  * failed design does not compile when constant-evaluated, and the error names `status`. At run time it is
@@ -444,7 +444,7 @@ using error_state_kalman_filter_options = option_set<kind::InitialCovariance>;
  * @endcode
  *
  * For an attitude from an IMU, ESKFOrientationFilter does all of this, and for a position and a velocity
- * too, InsNavigator. Use this class for another error state.
+ * too, INSNavigator. Use this class for another error state.
  *
  * The noise is a KalmanNoise with Q alone, as an ExtendedKalmanFilter's: a density on the rate of the error state
  * (through G), and each predict integrates it over its own dt. The noise added therefore follows the time that

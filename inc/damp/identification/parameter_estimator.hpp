@@ -423,7 +423,7 @@ inline constexpr bool parameter_start_fits = [] {
 /** @brief Whether an RK4 step of @p Ts follows every mode of @p A: |λ|·Ts at most 2.5, inside the step's region of stability. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool rk4_follows(const Matrix<N, N, T>& A, T Ts) {
-    const auto poles = mat::compute_eigenvalues(A);
+    const auto poles = mat::eigenvalues(A);
     if (!poles.success) {
         return false;
     }

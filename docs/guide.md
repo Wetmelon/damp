@@ -320,7 +320,7 @@ A `StateLimits` on `design::state_feedback` does less, as an LQ law has no predi
 - A feedforward added *outside* the law is `u_ff`. Pass it to `back_calculate(u_sat, u_ff)`, so that the law does not take it for saturation.
 - An MPC takes a constant `y_ref` or a `Preview` of it, with a target for each step, and `Ru` weights the input from the target's. `set_input_target()` replaces the target's input, and `clear_input_target()` restores it.
 
-Not covered yet: `STSMCController`'s integral state has no limit of its own. `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
+Not covered yet: `STSMCController`'s integral state has no limit of its own. `SwitchedController` starts a law without `track(u, r, y)` (a `SISOController` that is not a `SISOLaw`) from its reset state.
 
 ## Who owns a law
 
@@ -410,7 +410,7 @@ Check the readings, not the command. Under `-ffast-math` a clamp can turn a NaN 
 
 A law on a filter keeps commanding through a bad reading. The filter refuses it and predicts, the delay states move on, and the command comes from the prediction. An LQGI's integrators hold for that tick. A glitch, a finite reading far from the prediction, is taken like any other unless the design has a gate: with `InnovationGate{.max_nis = 6.63}` among its options, beside the `KalmanNoise`, the filter rejects it, `last_status()` is `rejected`, and the law goes on the same way. `last_status()`, on every law with a filter, is `refused` until the next reading it takes, so count the refusals: the prediction drifts from the plant while they last. A reference or a reported input is not tested there either.
 
-A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `InsNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
+A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `INSNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 
 ## A design report for review
 

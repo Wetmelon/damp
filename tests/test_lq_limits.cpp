@@ -1464,7 +1464,7 @@ TEST_SUITE("LQ limits") {
         static constexpr auto kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
         static constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kIntegralAlone, kRate);
         static constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
-        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);          // without: the type it was
+        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);          // without: the type it was
         constexpr size_t kBoxes = 4;                                                                         // the box and the move's box, for one input: the law has its period either way
         static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double)));         // and the base of the move
         static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward

@@ -9,7 +9,7 @@
  * @file serial_arm_pose.hpp
  * @brief Estimates a serial arm's joints from an IMU on each link, with an optional attitude filter on one link and sparse encoder, length, and position readings.
  *
- * The state is the arm's joint vector @f$ q \in \mathbb{R}^{N} @f$ on its DhChain, plus the
+ * The state is the arm's joint vector @f$ q \in \mathbb{R}^{N} @f$ on its DHChain, plus the
  * attitude of one chosen DH frame (an undercarriage, or the house above the swing). The link
  * orientations follow from q by forward kinematics, so they are not free
  * @f$ \mathrm{SO}(3) @f$ states that can drift apart.
@@ -133,11 +133,11 @@ struct LinkAttitude {
 };
 
 /**
- * @struct ImuMounts
+ * @struct IMUMounts
  * @brief Gives each IMU's orientation in its link's DH frame, for IMUs that are not aligned with it.
  *
  * One quaternion per DH frame, base first, each turning the IMU's axes into the frame's. List them,
- * or set @c orientation entry by entry on an ImuMounts of N + 1, whose entries start at the
+ * or set @c orientation entry by entry on an IMUMounts of N + 1, whose entries start at the
  * identity. Another count than the arm's N + 1 frames does not compile. Left out, every IMU is
  * aligned with its frame and the filter turns no reading. Where an IMU sits along its link does not
  * matter to the filter.
@@ -146,29 +146,29 @@ struct LinkAttitude {
  * @tparam T Scalar type
  */
 template<size_t M, typename T = double>
-struct ImuMounts {
-    using option_kind = kind::ImuMounts;         ///< Its kind of design option
+struct IMUMounts {
+    using option_kind = kind::IMUMounts;         ///< Its kind of design option
     damp::array<Quaternion<T>, M> orientation{}; ///< From the IMU's axes to its frame's, one per DH frame {0,…,N}
 
     /** @brief Converts the option to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr ImuMounts<M, U> as() const {
+    [[nodiscard]] constexpr IMUMounts<M, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
-/** @brief ImuMounts{q0, q1, …}: the count from the list, the scalar from its first entry. */
+/** @brief IMUMounts{q0, q1, …}: the count from the list, the scalar from its first entry. */
 template<typename T, typename... Rest>
-ImuMounts(Quaternion<T>, Rest...) -> ImuMounts<1 + sizeof...(Rest), T>;
-/** @brief ImuMounts{orientations}: the count and the scalar from the array. */
+IMUMounts(Quaternion<T>, Rest...) -> IMUMounts<1 + sizeof...(Rest), T>;
+/** @brief IMUMounts{orientations}: the count and the scalar from the array. */
 template<size_t M, typename T>
-ImuMounts(damp::array<Quaternion<T>, M>) -> ImuMounts<M, T>;
+IMUMounts(damp::array<Quaternion<T>, M>) -> IMUMounts<M, T>;
 
 /** @brief Lists the options an arm-pose filter holds storage for, each switched on by its design; combine them with `|`. */
 enum class ArmPoseParts : uint8_t {
     none = 0,           ///< The joints alone
     attitude = 1U << 0, ///< A LinkAttitude's attitude filter
-    mounts = 1U << 1,   ///< The orientations of ImuMounts
+    mounts = 1U << 1,   ///< The orientations of IMUMounts
 };
 
 } // namespace damp::design
@@ -182,7 +182,7 @@ inline constexpr bool is_parts<design::ArmPoseParts> = true;
 /** @brief Which of an arm-pose filter's optional members an Off stands in for (Off, maybe). */
 enum class ArmPoseSlot : uint8_t {
     attitude, ///< The attitude filter or its design (a design without a LinkAttitude)
-    mounts,   ///< The IMUs' orientations (a design without ImuMounts)
+    mounts,   ///< The IMUs' orientations (a design without IMUMounts)
 };
 
 } // namespace damp::detail
@@ -224,14 +224,14 @@ struct [[nodiscard]] SerialArmPoseResult {
     using Attitude = detail::maybe<detail::has(kParts, ArmPoseParts::attitude), LinkAttitudeResult<T>, detail::ArmPoseSlot::attitude>;       ///< The attitude filter's design, or nothing
     using Mounts = detail::maybe<detail::has(kParts, ArmPoseParts::mounts), damp::array<Quaternion<T>, N + 1>, detail::ArmPoseSlot::mounts>; ///< The IMUs' orientations, or nothing
 
-    kinematics::DhChain<N, T> chain{};      ///< The arm
+    kinematics::DHChain<N, T> chain{};      ///< The arm
     ColVec<N, T>              Q{};          ///< Process-noise density on each joint's rate, the diagonal of Q, which each tick integrates over its dt
     ColVec<N, T>              P0{};         ///< Variance of each joint's start, the diagonal of P₀, which reset() returns to
     ColVec<N, T>              R_joint{};    ///< Variance of one encoder or length reading of each joint (0: none)
     T                         R_position{}; ///< Variance of one position reading, per axis (0: none)
 
     [[no_unique_address]] Attitude attitude{}; ///< The LinkAttitude's design: none without one
-    [[no_unique_address]] Mounts   mounts{};   ///< Each IMU's orientation in its link's DH frame: none without ImuMounts
+    [[no_unique_address]] Mounts   mounts{};   ///< Each IMU's orientation in its link's DH frame: none without IMUMounts
 
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -249,14 +249,14 @@ struct [[nodiscard]] SerialArmPoseResult {
 namespace detail {
 
 /** @brief The options design::serial_arm_pose takes: an attitude filter on one link, and how the IMUs are mounted. */
-using serial_arm_pose_options = option_set<kind::LinkAttitude, kind::ImuMounts>;
+using serial_arm_pose_options = option_set<kind::LinkAttitude, kind::IMUMounts>;
 
 /** @brief The kinds design::serial_arm_pose's noise takes: an ArmPoseNoise, by its type. */
 using serial_arm_pose_spec = spec_set<kind::ArmPoseNoise>;
 
 /** @brief Every deviation finite and ≥ 0, and the stroke's walk and start given where the arm has one. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr bool arm_noise_valid(const ArmPoseNoise<T>& noise, const kinematics::DhChain<N, T>& chain) {
+[[nodiscard]] constexpr bool arm_noise_valid(const ArmPoseNoise<T>& noise, const kinematics::DHChain<N, T>& chain) {
     bool ok = all_finite(ColVec<7, T>{noise.angle_walk, noise.length_walk, noise.initial_angle_std, noise.initial_length_std, noise.angle_std, noise.length_std, noise.position_std});
     ok = ok && noise.angle_walk >= T{0} && noise.length_walk >= T{0} && noise.initial_angle_std >= T{0} && noise.initial_length_std >= T{0};
     ok = ok && noise.angle_std >= T{0} && noise.length_std >= T{0} && noise.position_std >= T{0};
@@ -317,10 +317,10 @@ template<size_t M, typename T>
  * @see "Human Joint Angle Estimation with Inertial Sensors and Validation with A Robot Arm" (El-Gohary & McNames, 2015), IEEE Trans. Biomed. Eng. 62(7)
  */
 template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto serial_arm_pose(const kinematics::DhChain<N, T>& chain, const Spec& given = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr auto serial_arm_pose(const kinematics::DHChain<N, T>& chain, const Spec& given = Spec{}, const Opts&... opts) {
     detail::serial_arm_pose_options::check<Opts...>();
     constexpr ArmPoseParts kParts = detail::part_if(detail::option_count<kind::LinkAttitude, Opts...> > 0, ArmPoseParts::attitude)
-                                  | detail::part_if(detail::option_count<kind::ImuMounts, Opts...> > 0, ArmPoseParts::mounts);
+                                  | detail::part_if(detail::option_count<kind::IMUMounts, Opts...> > 0, ArmPoseParts::mounts);
     using Result = SerialArmPoseResult<N, T, kParts>;
     if constexpr (!detail::serial_arm_pose_spec::check<Spec>()) {
         return Result{};
@@ -355,9 +355,9 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
             }
         }
         if constexpr (detail::has(kParts, ArmPoseParts::mounts)) {
-            const auto     mounts = damp::as<T>(detail::the<kind::ImuMounts>(opts...));
-            constexpr bool kPerFrame = damp::is_same_v<damp::remove_cvref_t<decltype(mounts)>, ImuMounts<N + 1, T>>;
-            static_assert(kPerFrame, "ImuMounts holds one orientation per DH frame, the arm's joints and one more, base first: ImuMounts{q0, ..., qN}.");
+            const auto     mounts = damp::as<T>(detail::the<kind::IMUMounts>(opts...));
+            constexpr bool kPerFrame = damp::is_same_v<damp::remove_cvref_t<decltype(mounts)>, IMUMounts<N + 1, T>>;
+            static_assert(kPerFrame, "IMUMounts holds one orientation per DH frame, the arm's joints and one more, base first: IMUMounts{q0, ..., qN}.");
             if constexpr (kPerFrame) {
                 r.mounts = mounts.orientation;
                 if (!detail::mounts_finite(r.mounts)) {
@@ -463,7 +463,7 @@ template<size_t N, typename T>
  * is not finite is refused alone: the gyros still carry the tick.
  *
  * @code
- * const auto& q = filt.step(imus, dt);   // one ImuSample per DH frame, base first
+ * const auto& q = filt.step(imus, dt);   // one IMUSample per DH frame, base first
  * filt.update_joint(0, swing_encoder);
  * const auto bucket = filt.tip();        // in the world
  * @endcode
@@ -471,7 +471,7 @@ template<size_t N, typename T>
  * @tparam N      Number of joints
  * @tparam T      Scalar type (default float for embedded)
  * @tparam kParts The options its design was given, deduced from it: without a LinkAttitude or
- *                ImuMounts the filter holds nothing for it and runs nothing of it
+ *                IMUMounts the filter holds nothing for it and runs nothing of it
  *
  * @see design::serial_arm_pose
  */
@@ -484,7 +484,7 @@ public:
     using Joints = damp::array<T, N>;                 ///< One value per joint: rad, or length on a prismatic joint
     using Frames = damp::array<Pose<T>, N + 1>;       ///< One pose per DH frame {0,…,N}
     using Mounts = damp::array<Quaternion<T>, N + 1>; ///< Each IMU's orientation in its link's DH frame
-    using Imus = damp::array<ImuSample<T>, N + 1>;    ///< One sample per DH frame {0,…,N}
+    using Imus = damp::array<IMUSample<T>, N + 1>;    ///< One sample per DH frame {0,…,N}
     using Covariance = Matrix<N, N, T>;               ///< Joint covariance
 
     // ---- constructors -------------------------------------------------------------------
@@ -775,7 +775,7 @@ public:
     /**
      * @brief Corrects with a joint's own reading: an encoder's angle or a length sensor's stroke.
      *
-     * A revolute joint whose range is exactly one turn (DhJoint's default) is continuous(): its
+     * A revolute joint whose range is exactly one turn (DHJoint's default) is continuous(): its
      * innovation wraps to [−π, π) and its estimate into its range. Every other joint, a
      * multi-turn one included, takes the plain difference and is held to its limits.
      *
@@ -1050,7 +1050,7 @@ private:
         return H;
     }
 
-    /** @brief Each joint into its range (DhJoint::hold): a continuous one wrapped, any other clamped. */
+    /** @brief Each joint into its range (DHJoint::hold): a continuous one wrapped, any other clamped. */
     constexpr void hold_limits(Joints& q) const {
         for (size_t j = 0; j < N; ++j) {
             q[j] = arm_.chain().joints[j].hold(q[j]);
@@ -1103,14 +1103,14 @@ SerialArmPoseFilter(const design::SerialArmPoseResult<N, T, kParts>&, const damp
  * @param nav    The world's axes, for gravity
  */
 template<typename T>
-[[nodiscard]] constexpr ImuSample<T> synthetic_link_imu(
+[[nodiscard]] constexpr IMUSample<T> synthetic_link_imu(
     const Pose<T>& before,
     const Pose<T>& last,
     const Pose<T>& now,
     T              dt,
     NavFrame       nav = NavFrame::ENU
 ) {
-    ImuSample<T> s{};
+    IMUSample<T> s{};
     if (!damp::finite_positive(dt)) {
         s.accel = specific_force_at_rest(now.orientation, nav);
         return s;
@@ -1137,7 +1137,7 @@ template<typename T>
  * @param R0     The base's orientation, body → world, held constant
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr damp::array<ImuSample<T>, N + 1> synthetic_arm_imus(
+[[nodiscard]] constexpr damp::array<IMUSample<T>, N + 1> synthetic_arm_imus(
     const SerialArm<N, T>&             arm,
     const damp::array<T, N>&           before,
     const damp::array<T, N>&           last,
@@ -1150,7 +1150,7 @@ template<size_t N, typename T>
     const auto                       f0 = arm_frames_world(arm, before, R0);
     const auto                       f1 = arm_frames_world(arm, last, R0);
     const auto                       f2 = arm_frames_world(arm, now, R0);
-    damp::array<ImuSample<T>, N + 1> out{};
+    damp::array<IMUSample<T>, N + 1> out{};
     for (size_t i = 0; i <= N; ++i) {
         out[i] = synthetic_link_imu(f0[i] * mounts[i], f1[i] * mounts[i], f2[i] * mounts[i], dt, nav);
     }

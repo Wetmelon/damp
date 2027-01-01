@@ -359,7 +359,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * - `CustomDisturbance`: its B_d is continuous and discretized with the plant.
  * - `InputDisturbance`: with an InputDelay it adds d to u on its way through the delay, so the delay
  *   states hold u + d and are not known. The window estimates them after the plant's states
- *   (`MheShape::holds_input_delay()` is false), which makes the QP larger. A load on the plant itself,
+ *   (`MHEShape::holds_input_delay()` is false), which makes the QP larger. A load on the plant itself,
  *   `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay states out of it.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or
  *   readings already taken, with no physical limits, and an index past the plant's states is refused
@@ -525,17 +525,17 @@ struct MheMembers {
  * `set_gains(res)` installs a design on the plant's new model, linearized or identified again at run time. The
  * readings and the inputs in the window stay, and the next `update` fits them on the new model.
  *
- * @tparam Shape  The design's sizes and parts (MheShape), which `MHE estimator{res}` deduces: step() and
+ * @tparam Shape  The design's sizes and parts (MHEShape), which `MHE estimator{res}` deduces: step() and
  *                predict() take [u; d], `Shape.nut()` entries, and state() gives `Shape.nxk()`
  * @tparam T      Scalar type (default: float)
  * @tparam Solver The QP solver, named without a size: the warm-started active set (the default), or another
- *                such as `MHE estimator{res, AdmmSolver{}}`, which the estimator sizes
+ *                such as `MHE estimator{res, ADMMSolver{}}`, which the estimator sizes
  * @tparam Store  Where the design lives: left out, in members. `Law<kRes, T>` of a `constexpr` design names
  *                its own, which holds the QP's data as constants of the type and the limits as members
  *
  * @see design::mhe, KalmanFilter for the unconstrained equivalent
  */
-template<MheShape Shape, typename T = float, typename Solver = WarmStartActiveSetSolver, typename Store = void>
+template<MHEShape Shape, typename T = float, typename Solver = WarmStartActiveSetSolver, typename Store = void>
     requires damp::is_floating_point_v<T>
 class MHE {
     // the design's sizes (the template parameter is Shape, since S names the arrival covariance's factor)
@@ -558,7 +558,7 @@ public:
     /** @brief The design it runs. */
     using Result = design::MHEResult<Shape, T>;
 
-    static constexpr MheShape shape = Shape; ///< The design's sizes and parts
+    static constexpr MHEShape shape = Shape; ///< The design's sizes and parts
 
     static constexpr size_t NV = Result::NV;   ///< Window states
     static constexpr size_t NZ1 = Result::NZ1; ///< QP decision variables
@@ -1120,7 +1120,7 @@ public:
      *         whose model the covariance of a RecursiveArrival weighs nothing in this scalar.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<MheShape Given, typename U>
+    template<MHEShape Given, typename U>
         requires(!Slots::constant && Given.ndc == Given.nd && detail::with_disturbance_rows(Given, NDC) == Shape)
     [[nodiscard]] constexpr bool set_gains(const design::MHEResult<Given, U>& result) {
         if (!result.success) {
@@ -2311,11 +2311,11 @@ private:
 };
 
 /** @brief Deduce the runtime from its design, keeping its scalar and its point: MHE estimator{res.as<float>()}; for a float estimator. */
-template<MheShape S, typename T>
+template<MHEShape S, typename T>
 MHE(const design::MHEResult<S, T>&) -> MHE<S, T>;
 
-/** @brief MHE estimator{res, AdmmSolver{}}: as MHE estimator{res}, with that solver policy, which it sizes. */
-template<MheShape S, typename T, typename Solver>
+/** @brief MHE estimator{res, ADMMSolver{}}: as MHE estimator{res}, with that solver policy, which it sizes. */
+template<MHEShape S, typename T, typename Solver>
 MHE(const design::MHEResult<S, T>&, const Solver&) -> MHE<S, T, Solver>;
 
 namespace detail {
@@ -2332,7 +2332,7 @@ template<const auto& Res>
 
 /** @brief The shape of a design's Law: the design's, with rows on the disturbance states mhe_bounded_disturbances gives. */
 template<const auto& Res>
-inline constexpr MheShape mhe_law_shape = with_disturbance_rows(design_t<Res>::shape, mhe_bounded_disturbances<Res>());
+inline constexpr MHEShape mhe_law_shape = with_disturbance_rows(design_t<Res>::shape, mhe_bounded_disturbances<Res>());
 
 /**
  * @brief The design @p Res as the estimator @p Live takes it, in @p T. Of a design that the Law refuses, one
@@ -2428,7 +2428,7 @@ struct MheConstants {
  * On both, a `constexpr` design with a disturbance model and no DisturbanceLimits has no rows on d̂, and
  * set_limits with one does not compile. ::Dense holds them.
  */
-template<MheShape S, typename U>
+template<MHEShape S, typename U>
     requires(S.ndc == S.nd)
 struct law_family<design::MHEResult<S, U>> {
     static constexpr bool refused_by_scalar = true; ///< `.as<T>()` refuses a window whose factor does not hold in T

@@ -7,7 +7,7 @@
 
 using namespace damp;
 
-constexpr auto kArm = design::scara_arm(kinematics::ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
+constexpr auto                 kArm = design::scara_arm(kinematics::SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
 constexpr design::ArmPoseNoise kNoise{.angle_walk = 0.02, .length_walk = 0.05, .initial_length_std = 0.1};
 
 #ifdef FIXED

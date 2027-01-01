@@ -7,7 +7,7 @@
 // log-likelihood of each reading against S = C P Cᵀ + R formed by hand, a χ² gate that leaves a
 // rejected reading's estimate and factor bit for bit, set_process_noise, predict(u, dt) on the EKF and
 // UKF, step, and a reading whose residual wraps. The error-state filters (#540): the same NIS and gate
-// on ErrorStateKalmanFilter, ESKFOrientationFilter, and every update of InsNavigator, and the NIS of
+// on ErrorStateKalmanFilter, ESKFOrientationFilter, and every update of INSNavigator, and the NIS of
 // each on simulated noise against its χ² distribution.
 
 #include <algorithm>
@@ -171,7 +171,7 @@ bool same_bits(const F& a, const F& b) {
 
 /// A nominal state, bit for bit.
 template<typename T>
-bool same_state(const InsState<T>& a, const InsState<T>& b) {
+bool same_state(const INSState<T>& a, const INSState<T>& b) {
     bool same = same_bits(a.v, b.v) && same_bits(a.p, b.p) && same_bits(a.b_g, b.b_g) && same_bits(a.b_a, b.b_a);
     for (size_t i = 0; i < 4; ++i) {
         same = same && a.q(i, 0) == b.q(i, 0);
@@ -214,8 +214,8 @@ struct Consistency {
 };
 
 template<typename T>
-constexpr InsNavigator<T> settled_navigator() {
-    return InsNavigator<T>{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 0.5, .initial_attitude_std = 0.05, .initial_velocity_std = 0.1, .initial_position_std = 0.5})};
+constexpr INSNavigator<T> settled_navigator() {
+    return INSNavigator<T>{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 0.5, .initial_attitude_std = 0.05, .initial_velocity_std = 0.1, .initial_position_std = 0.5})};
 }
 
 /// A reading of the first and the third of six error states.
@@ -769,8 +769,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CHECK(chi2.holds(4.0));
     }
 
-    TEST_CASE_TEMPLATE("InsNavigator: a gate on every update rejects an outlier bit for bit, with innovation() and nis() the rejected reading's", T, float, double) {
-        const InsNavigator<T>           start = settled_navigator<T>();
+    TEST_CASE_TEMPLATE("INSNavigator: a gate on every update rejects an outlier bit for bit, with innovation() and nis() the rejected reading's", T, float, double) {
+        const INSNavigator<T>           start = settled_navigator<T>();
         const Matrix<3, 3, T>           R3 = Matrix<3, 3, T>::identity() * static_cast<T>(0.01);
         const Matrix<1, 1, T>           R1{{static_cast<T>(1e-3)}};
         const Vec3<T>                   origin{};
@@ -781,7 +781,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const design::InnovationGate<T> g1{.max_nis = static_cast<T>(6.63)};
 
         const auto rejects = [&](T nu0, size_t entry, const auto& update) {
-            InsNavigator<T> nav = start;
+            INSNavigator<T> nav = start;
             update(nav);
             CHECK(nav.last_status() == UpdateStatus::rejected);
             CHECK(same_state(nav.state(), start.state()));
@@ -801,9 +801,9 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         rejects(T{50}, 0, [&](auto& nav) { nav.update_pose_heading(far, T{0}, R3, R1, g3, g1); });
 
         // a stop declared at 5 m/s
-        InsNavigator<T> moving = start;
+        INSNavigator<T> moving = start;
         moving.state().v = Vec3<T>{T{5}, T{0}, T{0}};
-        const InsState<T> before = moving.state();
+        const INSState<T> before = moving.state();
         moving.update_zupt(R3, g3);
         CHECK(moving.last_status() == UpdateStatus::rejected);
         CHECK(moving.innovation()[0] == T{-5});
@@ -811,8 +811,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
 
         // a good position and an outlier after it: the position corrects, and the second reading is the last one looked at
         const Vec3<T>   near{static_cast<T>(0.1), T{0}, T{0}};
-        InsNavigator<T> pose = start;
-        InsNavigator<T> position = start;
+        INSNavigator<T> pose = start;
+        INSNavigator<T> position = start;
         position.update_position(near, R3, g3);
         REQUIRE(position.last_status() == UpdateStatus::ok);
         pose.update_pose_heading(near, T{1}, R3, R1, g3, g1);
@@ -844,12 +844,12 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CHECK(same_state(pose.state(), kept));
         CHECK(same_bits(damp::as<double>(pose).innovation(), damp::as<double>(nu)));
 
-        REQUIRE(pose.reset(InsState<T>{}, Matrix<15, 15, T>::identity()));
+        REQUIRE(pose.reset(INSState<T>{}, Matrix<15, 15, T>::identity()));
         CHECK(pose.nis() == T{0});
         CHECK(same_bits(pose.innovation(), ColVec<3, T>{}));
 
         // a filter you hold yourself takes the gate at the same place
-        InsNavigator<T> own = start;
+        INSNavigator<T> own = start;
         ins_update_position(own.filter(), own.state(), far, R3, {.max_nis = static_cast<T>(11.34)}, lever);
         CHECK(own.filter().last_status() == UpdateStatus::rejected);
         ins_update_heading(own.filter(), own.state(), T{1}, R1, g1, NavFrame::NED);
@@ -867,17 +867,17 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CHECK(same_bits(own.state().v, origin));
     }
 
-    TEST_CASE_TEMPLATE("InsNavigator: the NIS of each reading on simulated noise is χ² with the reading's size", T, float, double) {
+    TEST_CASE_TEMPLATE("INSNavigator: the NIS of each reading on simulated noise is χ² with the reading's size", T, float, double) {
         // At rest in NED, with the white noise of the design's densities (a one-sided amplitude density N has the
         // intensity N²/2, a variance N²/(2 dt) per sample) and no walk of the biases.
         const double    dt = 0.01;
         const double    gyro_density = 2e-3;
         const double    accel_density = 2e-2;
         const auto      res = design::ins_eskf({.gyro_density = gyro_density, .accel_density = accel_density, .position_std = 0.5, .initial_attitude_std = 0.01, .initial_velocity_std = 0.1, .initial_position_std = 0.5, .initial_gyro_bias_std = 1e-3, .initial_accel_bias_std = 1e-2});
-        InsNavigator<T> nav{res};
+        INSNavigator<T> nav{res};
         Noise           noise;
 
-        InsState<T> x0{}; // the estimate off the truth (0, identity, no bias) by the design's P0
+        INSState<T> x0{}; // the estimate off the truth (0, identity, no bias) by the design's P0
         x0.q = detail::exp_delta_theta(noise.vec3<T>(0.01));
         x0.v = noise.vec3<T>(0.1);
         x0.p = noise.vec3<T>(0.5);

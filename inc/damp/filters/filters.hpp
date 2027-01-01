@@ -23,8 +23,8 @@
  * | Fractional-sample delay (Thiran) | `fractional_delay<N>(τ, Ts)`, then `design::second_order_sections` | `BiquadCascade` | systems/discretization.hpp |
  * | Whole-sample delay | | `Delay` | delay.hpp |
  * | Rational delay model e^(−sT) (Padé), continuous or Tustin | `design::pade_delay_1st`, `design::pade_delay_2nd` | | pade.hpp |
- * | FIR, window method | `design::fir<MaxTaps>({.taps = n_taps, .cutoff = fc}, Ts)` | `FirFilter` | fir.hpp |
- * | Adaptive FIR | | `NlmsFilter` | fir.hpp |
+ * | FIR, window method | `design::fir<MaxTaps>({.taps = taps, .cutoff = fc}, Ts)` | `FIRFilter` | fir.hpp |
+ * | Adaptive FIR | | `NLMSFilter` | fir.hpp |
  * | Moving average, comb notch | | `MovingAverage` | moving_average.hpp |
  * | Spike rejection | | `MedianFilter` | median.hpp |
  * | Blend a fast and a slow sensor | `design::complementary({.tau})` | `ComplementaryFilter<T, T>` (one scalar), `ComplementaryFilter<T>` (orientation) | estimation/sensor_fusion.hpp, through control.hpp |

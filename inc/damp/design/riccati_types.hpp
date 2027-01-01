@@ -8,7 +8,7 @@
 
 /**
  * @file riccati_types.hpp
- * @brief The solver of a DARE by name, DareMethod, which dare() takes
+ * @brief The solver of a DARE by name, DAREMethod, which dare() takes
  */
 
 #include "damp/backend.hpp"
@@ -16,7 +16,7 @@
 namespace damp {
 
 /** @brief Selects the solver `dare()` uses. */
-enum class DareMethod : uint8_t {
+enum class DAREMethod : uint8_t {
     Auto, ///< SDA when R > 0, QZ when R is singular or SDA fails, then Newton steps from the solution for Q = 0
     SDA,  ///< Structure-preserving doubling: needs R > 0
     QZ,   ///< Ordered generalized Schur form of the extended symplectic pencil: R ≥ 0

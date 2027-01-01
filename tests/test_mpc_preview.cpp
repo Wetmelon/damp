@@ -44,7 +44,7 @@ auto plain_design(double ru = 0.0) {
     return art;
 }
 
-using PlainMpc = MPC<MpcShape{.nx = 1, .nu = 1, .ny = 1, .np = NP, .nc = NC, .nz = 1}, double>; // plain_design()'s law
+using PlainMpc = MPC<MPCShape{.nx = 1, .nu = 1, .ny = 1, .np = NP, .nc = NC, .nz = 1}, double>; // plain_design()'s law
 
 /// The setpoint profile: 100 until step kStep, then 80.
 constexpr int kStep = 60;

@@ -741,7 +741,7 @@ private:
  * @endcode
  *
  * It is an estimator, not a controller. Give its phase or its frequency to a law, such as the
- * `PRController` of a current loop. It has no reference, so it is not a `SisoController`, and `design::cascade`
+ * `PRController` of a current loop. It has no reference, so it is not a `SISOController`, and `design::cascade`
  * does not take it.
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
@@ -863,7 +863,7 @@ private:
  * a `DSOGIPLL`, which separates the sequences ahead of the same loop.
  *
  * It is an estimator, not a controller: give its phase or its frequency to a law. It has no reference,
- * so it is not a `SisoController`.
+ * so it is not a `SISOController`.
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
@@ -1015,7 +1015,7 @@ template<typename T = float>
  * The option's `reject_dc` makes both quadrature generators reject a DC offset, as `MSTOGI` does.
  *
  * It is an estimator, not a controller: give its phase or its frequency to a law. It has no reference,
- * so it is not a `SisoController`.
+ * so it is not a `SISOController`.
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `frequency_limits()` and `set_limits(opts...)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that

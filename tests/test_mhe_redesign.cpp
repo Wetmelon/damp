@@ -173,7 +173,7 @@ TEST_SUITE("MHE redesign") {
 
     TEST_CASE("another solver takes the new design too") {
         MHE warm{limited(1.0)};
-        MHE split{limited(1.0), AdmmSolver{}};
+        MHE split{limited(1.0), ADMMSolver{}};
         for (int k = 1; k <= 60; ++k) {
             if (k == 20) {
                 REQUIRE(warm.set_gains(limited(1.7)));

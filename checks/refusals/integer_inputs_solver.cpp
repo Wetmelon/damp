@@ -9,5 +9,5 @@ constexpr auto kMpc = design::mpc<8, 3>(kCart, kTs, design::MPCCost{}, design::A
 #ifdef FIXED
 inline MPC law{kMpc.as<float>()};
 #else
-inline MPC law{kMpc.as<float>(), AdmmSolver{}};
+inline MPC law{kMpc.as<float>(), ADMMSolver{}};
 #endif

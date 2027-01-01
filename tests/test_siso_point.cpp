@@ -89,7 +89,7 @@ static_assert(sizeof(Law<kStaFar, float>) == sizeof(Law<kStaHand, float>));
 
 // The whole SISO contract on every store, as without a point.
 template<const auto& Res>
-inline constexpr bool on_contract = SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Tunable, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
+inline constexpr bool on_contract = SISOLaw<Law<Res, float>, float> && SISOLaw<typename Law<Res, float>::Tunable, float> && SISOLaw<typename Law<Res, float>::Dense, float>;
 static_assert(on_contract<kLeadLagFar> && on_contract<kFadeFar> && on_contract<kAdrcFar> && on_contract<kPrFar> && on_contract<kSmcFar> && on_contract<kStaFar>);
 
 /** @brief A value as a sensor hands it over: read from memory the compiler does not see into. */

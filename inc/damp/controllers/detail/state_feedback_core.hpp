@@ -355,7 +355,7 @@ struct LawPoint {
  * @see "Optimal Control" (Anderson & Moore, 1990), §4.1 and §8
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation anti-windup
  *
- * @tparam S   The sizes and parts (LqShape): states, inputs, integrators, outputs (with no estimator, the
+ * @tparam S   The sizes and parts (LQShape): states, inputs, integrators, outputs (with no estimator, the
  *             outputs the integrators read through C), held outputs, input delay states, the
  *             filter's disturbance states (Est's), measured disturbances (a filter takes them after
  *             u), move limits, the operating point's outputs, and a Handover's fade
@@ -365,7 +365,7 @@ struct LawPoint {
  *               nonzeros as members (Law<kRes, T>::Tunable) or as constants of the type (Law<kRes, T>),
  *               detail::LqStore, each product masked by the design's zeros (detail::sparse_mul)
  */
-template<LqShape S, typename Est, typename T, typename Store = HeldGains>
+template<LQShape S, typename Est, typename T, typename Store = HeldGains>
 struct StateFeedbackCore {
     // the shape's sizes, by the names the body reads
     static constexpr size_t NX = S.nx;       ///< Plant states
@@ -412,8 +412,8 @@ struct StateFeedbackCore {
     static constexpr bool   kFolded = Store::constant && kTarget;          ///< The target is folded into a gain on [d̂; d; y_ref] (TargetFold): constants of the type
     static constexpr bool   kRecord = (NI > 0) || kEstimated || (NID > 0); ///< The law keeps the applied input
 
-    /** @brief The law keeps its last command beside the input applied: an ADRC, on the SISO contract (SisoLaw). */
-    static constexpr bool kKeepsCommand = kRecord && S.family == LqFamily::adrc;
+    /** @brief The law keeps its last command beside the input applied: an ADRC, on the SISO contract (SISOLaw). */
+    static constexpr bool kKeepsCommand = kRecord && S.family == LQFamily::adrc;
 
     /** @brief K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s), or handover fade. */
     static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !kHandover;
@@ -490,7 +490,7 @@ struct StateFeedbackCore {
     /** @brief The limit on a state's reference (lq_demand.hpp): as the store holds it, a member or constants of the type, and the clamp the command makes per input. */
     using Demand = detail::LqDemand<S, T, typename Store::template Demand<NX + NI, T>>;
 
-    static constexpr bool kDemandTaken = S.family != LqFamily::adrc; ///< Its design takes a StateLimits: design::state_feedback, not design::adrc
+    static constexpr bool kDemandTaken = S.family != LQFamily::adrc; ///< Its design takes a StateLimits: design::state_feedback, not design::adrc
 
     // what the law holds between ticks
     /** @brief The measured state from the last update, where no filter estimates it. */
@@ -584,7 +584,7 @@ public:
      * limit that is not a box does not compile when constant-evaluated; at run time the first two,
      * and a filter whose matrices have an entry that is not finite, leave the law invalid.
      */
-    template<LqShape RS, typename U, typename Observer>
+    template<LQShape RS, typename U, typename Observer>
     constexpr StateFeedbackCore(const design::StateFeedbackResult<RS, U, Observer>& result) { // NOLINT
         constexpr bool same = RS == S && damp::is_same_v<detail::held_estimator_t<Est>, detail::lq_estimator_t<Observer, T>>;
         constexpr bool refused = requires { Store::lq_kind_refused; }; // an alias's law of a design of another kind: its store said so (LQKindRefused)

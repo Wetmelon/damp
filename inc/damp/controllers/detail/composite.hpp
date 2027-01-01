@@ -534,7 +534,7 @@ protected:
     using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
 
     static constexpr size_t kCommands = commands_given<Inner, T>;                              ///< The law's commands
-    static constexpr bool   kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
+    static constexpr bool   kSiso = SISOController<Inner, T>;                                  ///< The law's tick is step(r, y)
     static constexpr bool   kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
 
     using Record = command_record<kCommands, T, Store::Set::siso, Fixed>::type;                                                ///< The limits held, and the record of the input returned
@@ -965,7 +965,7 @@ inline constexpr size_t references_of = [] {
     } else if constexpr (requires(const R& r) { r.designs[0]; }) {
         return references_of<damp::remove_cvref_t<decltype(damp::declval<const R&>().designs[0])>>;
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
-        return SisoController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
+        return SISOController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
     } else {
         return size_t{0};
     }

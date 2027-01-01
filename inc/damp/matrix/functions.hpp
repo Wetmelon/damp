@@ -143,7 +143,7 @@ namespace detail {
  *
  * On return @p M holds U in its leading block and @p b holds L⁻¹Pb, so U x = b solves M x = b.
  * Returns det = sign(P)·Π uᵢᵢ, or 0 when a pivot column is exactly zero. Unlike
- * lu_decomposition() there is no cancellation floor: an ill-conditioned but nonsingular
+ * lu() there is no cancellation floor: an ill-conditioned but nonsingular
  * matrix keeps its (small) determinant.
  */
 template<typename T, size_t K>
@@ -1024,7 +1024,7 @@ template<typename T, size_t N>
  *
  * @par Algorithm
  * A real Schur form @f$ D^{-1} A D = Z T Z^\top @f$ of the balanced matrix (balancing, Hessenberg
- * reduction, and Francis double-shift QR, as in `compute_eigenvalues`, with the permutation folded
+ * reduction, and Francis double-shift QR, as in `eigenvalues`, with the permutation folded
  * into Z) reduces the problem to the quasi-triangular T, and @f$ \sqrt{A} = D \sqrt{D^{-1} A D}\, D^{-1} @f$.
  * Each 1×1 or 2×2 diagonal block of T has a closed-form root, and each off-diagonal block of R
  * solves a Sylvester equation of at most 4 unknowns,

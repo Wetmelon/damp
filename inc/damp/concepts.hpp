@@ -15,8 +15,8 @@
  *
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
- * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `actuator_limits()` (and `set_limits(opts...)` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
+ * | SISOController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
+ * | SISOLaw                  | SISOController + `actuator_limits()` (and `set_limits(opts...)` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
@@ -89,7 +89,7 @@ namespace damp {
  * SwitchedController, SmithPredictor) passes a clamp on to the law it holds.
  */
 template<typename C, typename T>
-concept SisoController = damp::is_floating_point_v<T> && requires(C c, T r, T y, T u_sat, T u_ff) {
+concept SISOController = damp::is_floating_point_v<T> && requires(C c, T r, T y, T u_sat, T u_ff) {
     { c.step(r, y) } -> damp::convertible_to<T>;
     c.back_calculate(u_sat, u_ff);
     c.reset();
@@ -126,7 +126,7 @@ concept HoldsLimits = ReadsLimits<C> && requires(C c, const C& held) {
  * that r and y starts from u. A law with nothing to preload keeps its memory current.
  */
 template<typename C, typename T>
-concept SisoTracking = requires(C c, T u, T r, T y) { c.track(u, r, y); };
+concept SISOTracking = requires(C c, T u, T r, T y) { c.track(u, r, y); };
 
 /** @brief Reports the command that a law's last tick returned: last_command(). */
 template<typename C, typename T>
@@ -152,7 +152,7 @@ template<typename E>
 concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
 
 /**
- * @brief Meets the whole SISO runtime contract: a SisoController that reads its limits, tracks,
+ * @brief Meets the whole SISO runtime contract: a SISOController that reads its limits, tracks,
  *        reports its command, and says whether it runs.
  *
  * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
@@ -163,7 +163,7 @@ concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
  * no limits.
  */
 template<typename C, typename T>
-concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
+concept SISOLaw = SISOController<C, T> && ReadsLimits<C> && SISOTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
 
 /**
  * @brief Restarts an estimator from an estimate and its covariance: reset(x0, P0) returns a bool,

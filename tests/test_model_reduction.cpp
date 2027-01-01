@@ -159,8 +159,8 @@ TEST_SUITE("model reduction") {
         CHECK(std::abs(dc0(0, 0) - dc1(0, 0)) < 1e-10);
 
         // Eigenvalues of A preserved (similarity)
-        const auto e0 = mat::compute_eigenvalues(sys.A);
-        const auto e1 = mat::compute_eigenvalues(bal.balanced.A);
+        const auto e0 = mat::eigenvalues(sys.A);
+        const auto e1 = mat::eigenvalues(bal.balanced.A);
         REQUIRE(e0.success);
         REQUIRE(e1.success);
 

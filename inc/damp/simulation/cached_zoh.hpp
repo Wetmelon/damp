@@ -10,7 +10,7 @@
  * @brief Steps a continuous LTI plant with a cached ZOH map: the matrix exponential once, then many steps.
  *
  * `Exact` computes the matrix exponential again at every step. When the step h is fixed and the
- * input is held over it, as between a law's ticks, `CachedZoh` forms
+ * input is held over it, as between a law's ticks, `CachedZOH` forms
  * @f$ A_d = e^{A h} @f$ and @f$ B_d = \int_0^h e^{A\tau} B \, d\tau @f$ once, and each step is
  * then a product, @f$ x^+ = A_d x + B_d u @f$: the same step as `Exact`'s, far cheaper.
  * `simulate_cached_zoh` records a run at one held input, and `simulate_cached_zoh_multirate` holds
@@ -19,7 +19,7 @@
  * @code
  * // A mass on a spring, x = [position, speed] and u = force, stepped every 0.1 ms
  * constexpr StateSpace sys{.A = Matrix{{0.0, 1.0}, {-4.0, -0.8}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
- * const auto zoh = sim::CachedZoh<2, 1>::from(sys, 1e-4); // the exponential, once
+ * const auto zoh = sim::CachedZOH<2, 1>::from(sys, 1e-4); // the exponential, once
  * ColVec x{0.0, 0.0};
  * const ColVec u{1.0}; // held
  * for (int k = 0; k < 1000; ++k) {
@@ -59,7 +59,7 @@ namespace damp::sim {
  * @tparam T  Scalar type
  */
 template<size_t NX, size_t NU, typename T = double>
-struct CachedZoh {
+struct CachedZOH {
     Matrix<NX, NX, T> Ad{};           ///< The discrete A, exp(A h)
     Matrix<NX, NU, T> Bd{};           ///< The discrete B, ∫₀ʰ exp(A τ) B dτ
     T                 h{T{0}};        ///< [s] Step size the maps were built for
@@ -76,9 +76,9 @@ struct CachedZoh {
      * gives success = false and maps that hold the state (Ad = I, Bd = 0); the simulate functions
      * here report it through their result's success.
      */
-    [[nodiscard]] static CachedZoh from(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T step) {
+    [[nodiscard]] static CachedZOH from(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T step) {
         // A failure holds the state, never a NaN: a quiet_NaN() fill is poison under clang's -ffinite-math-only.
-        CachedZoh z{};
+        CachedZOH z{};
         z.h = step;
         z.Ad = Matrix<NX, NX, T>::identity();
         z.Bd = Matrix<NX, NU, T>::zeros();
@@ -100,7 +100,7 @@ struct CachedZoh {
      * @brief Returns the maps for a continuous StateSpace at the step @p step, from its A and B.
      */
     template<size_t NY, size_t NW, size_t NV>
-    [[nodiscard]] static CachedZoh from(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T step) {
+    [[nodiscard]] static CachedZOH from(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T step) {
         return from(sys.A, sys.B, step);
     }
 
@@ -154,7 +154,7 @@ initial_sample_only(const Sys& sys, const ColVec<Sys::states, typename Sys::scal
 /**
  * @brief Simulates a continuous LTI plant for a number of steps of h, its input held, with the cached ZOH maps.
  *
- * Forms @ref CachedZoh once, then records @p n_steps + 1 samples (initial plus
+ * Forms @ref CachedZOH once, then records @p n_steps + 1 samples (initial plus
  * each post-step state). Input @p u is held constant for the whole run — the
  * dense-plotting case when the command does not change between samples.
  *
@@ -165,7 +165,7 @@ initial_sample_only(const Sys& sys, const ColVec<Sys::states, typename Sys::scal
  * @param n_steps Number of discrete steps
  * @param t0      [s] Start time for the time vector (default 0)
  * @return SimulationResult with t, x, y, u histories; only the initial sample, with success
- *         false, when the maps fail (CachedZoh::success: a step not finite and positive, or a
+ *         false, when the maps fail (CachedZOH::success: a step not finite and positive, or a
  *         plant whose exponential fails)
  */
 template<StateSpaceModel Sys>
@@ -180,7 +180,7 @@ SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> s
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
     using T = Sys::scalar;
-    const auto zoh = CachedZoh<NX, NU, T>::from(sys, h);
+    const auto zoh = CachedZOH<NX, NU, T>::from(sys, h);
     if (!zoh.success) {
         return detail::initial_sample_only(sys, x0, u, t0);
     }
@@ -251,7 +251,7 @@ SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> s
  * @param n_fine   Fine steps per control hold ( ≥ 1 )
  * @param t0       [s] Start time
  * @return SimulationResult with every fine sample; only the initial sample, with success false,
- *         when the maps fail (CachedZoh::success)
+ *         when the maps fail (CachedZOH::success)
  */
 template<StateSpaceModel Sys>
 SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> simulate_cached_zoh_multirate(
@@ -269,7 +269,7 @@ SimulationResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> s
         n_fine = 1;
     }
     const ColVec<NU, T> u0 = u_ctrl.empty() ? ColVec<NU, T>{} : u_ctrl.front();
-    const auto          zoh = CachedZoh<NX, NU, T>::from(sys, h_fine);
+    const auto          zoh = CachedZOH<NX, NU, T>::from(sys, h_fine);
     if (!zoh.success) {
         return detail::initial_sample_only(sys, x0, u0, t0);
     }

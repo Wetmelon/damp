@@ -71,10 +71,10 @@ namespace detail {
  *
  * Its shape names the sizes of the limits alone (mhe_limits_shape, mhe_held_limits_shape).
  *
- * @tparam L The limits' sizes, an MheShape of which it reads `nxc` and `nd`
+ * @tparam L The limits' sizes, an MHEShape of which it reads `nxc` and `nd`
  * @tparam T Scalar type
  */
-template<MheShape L, typename T = double>
+template<MHEShape L, typename T = double>
 struct MHELimits {
     Bounds<L.nxc, T> state{};       ///< On the states the StateLimits lists
     Bounds<L.nd, T>  disturbance{}; ///< On the disturbance estimate d̂, in d's units: hard rows at every window state (DisturbanceLimits)
@@ -411,7 +411,7 @@ template<size_t N, typename T>
  *        past the input delay states the runtime holds, and d past the late readings' states the window
  *        does not estimate.
  */
-template<MheShape S>
+template<MHEShape S>
 [[nodiscard]] constexpr size_t mhe_model_index(size_t c) {
     constexpr size_t NXD = S.nxd();
     constexpr size_t unread = S.nxk() - NXD - S.nxw(); // the late readings' states past the first of each output: earlier window states' readings
@@ -427,7 +427,7 @@ template<MheShape S>
  *        rows, which the runtime knows, left out
  * @return None for a P₀ that is not a covariance (factor_covariance)
  */
-template<MheShape S, typename T>
+template<MHEShape S, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<S.nxg(), S.nxg(), T>> mhe_gate_start(const Matrix<S.nxk(), S.nxk(), T>& P0) {
     constexpr size_t N = S.nxg();
     const auto       at = [](size_t c) { return (c < S.nx) ? c : (c + S.nxd()); };
@@ -471,7 +471,7 @@ struct MheLateModel {
  *        the window's blocks from when a reading is missing, and with late readings the model of its covariance
  *
  * @tparam NXW The window's states
- * @tparam NXL The states of the model with late readings (MheShape::nxg()), or 0 on a design without: the
+ * @tparam NXL The states of the model with late readings (MHEShape::nxg()), or 0 on a design without: the
  *             covariance is then on the window's own model
  */
 template<size_t NXW, size_t NXL, size_t NY, typename T>
@@ -632,7 +632,7 @@ struct RecursiveArrival {
  * runs on the design's factor and never forms H, so a design whose H does not factor in float can deploy; an
  * MHE on `ActiveSetSolver` or `InteriorPointSolver`, which factor H alone, checks H in its own scalar
  * where it is built, and is not `valid()` where H does not factor (a `constexpr` one does not compile).
- * `AdmmSolver` factors H + σI + ρAᵀA, which holds there, and takes no such check.
+ * `ADMMSolver` factors H + σI + ρAᵀA, which holds there, and takes no such check.
  *
  * The window is on the model the design is on. Each window sample has `NXW` states, which the window
  * estimates: the plant's, then with an OutputDelay one delay state per output, then a disturbance
@@ -656,13 +656,13 @@ struct RecursiveArrival {
  * absolute estimate. `limits` and `initial_estimate` stay absolute, and `operating_point` holds the point.
  * Without an InitialEstimate the estimator starts from the point, wherever `set_operating_point` puts it.
  *
- * @tparam S The design's sizes and parts (MheShape): each window state holds `S.nxw()` of the model's
+ * @tparam S The design's sizes and parts (MHEShape): each window state holds `S.nxw()` of the model's
  *           `S.nxk()` states, the window reads `S.nuw()` inputs, and its rows bound `S.nxc` states and
  *           `S.ndc` disturbance states (`S.nd`, or 0 on the Law<kRes, T> of a `constexpr` design without a
  *           DisturbanceLimits)
  * @tparam T Scalar type
  */
-template<MheShape S, typename T = double>
+template<MHEShape S, typename T = double>
 struct [[nodiscard]] MHEResult {
     /** @brief Names the design in another scalar: as<U>()'s type. */
     template<typename U>
@@ -674,7 +674,7 @@ struct [[nodiscard]] MHEResult {
 
     // the design's sizes, which its runtime and its law_family read
     using scalar = T;                    ///< The scalar of its matrices
-    static constexpr MheShape shape = S; ///< The design's sizes and parts
+    static constexpr MHEShape shape = S; ///< The design's sizes and parts
 
     // the QP's sizes
     static constexpr size_t NXW = S.nxw();            ///< States the window estimates at each sample
@@ -844,7 +844,7 @@ namespace detail {
  *        bound it (design_for). A design whose limits on d̂ bound anything is refused
  *        (DesignStatus::invalid_parameter): the rows would leave with the limit.
  */
-template<MheShape S, typename T>
+template<MHEShape S, typename T>
     requires(S.ndc == S.nd)
 struct WithoutUnboundedRows<design::MHEResult<S, T>> {
     using Design = design::MHEResult<S, T>;                           ///< The design
@@ -902,7 +902,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
  *        first, set_limits each one after. The first @p empty window states, which a window still filling
  *        holds no sample at, are left unbounded.
  */
-template<MheShape S, typename T>
+template<MHEShape S, typename T>
 constexpr void mhe_box_bounds(
     Bounds<design::MHEResult<S, T>::NI, T>&                              b,
     const damp::type_identity_t<MHELimits<mhe_held_limits_shape<S>, T>>& lim,
@@ -945,7 +945,7 @@ constexpr void mhe_box_bounds(
  *        (bounds_less), d̂'s as it is (d has no point). An index past @p x_op, which the design
  *        refuses, reads no point.
  */
-template<MheShape L, typename T, size_t NXS>
+template<MHEShape L, typename T, size_t NXS>
 [[nodiscard]] constexpr MHELimits<L, T> mhe_limits_about(const MHELimits<L, T>& lim, const damp::array<size_t, L.nxc>& states, const ColVec<NXS, T>& x_op) {
     ColVec<L.nxc, T> listed{};
     for (size_t j = 0; j < L.nxc; ++j) {
@@ -975,7 +975,7 @@ constexpr Matrix<N, N, T> with_variance_floor(Matrix<N, N, T> W, const ColVec<N,
  *        MHE::reset(x0, P0) and the design's InitialCovariance both take it.
  * @return None for a P₀ that is not finite, is not symmetric, or does not factor
  */
-template<MheShape S, typename T>
+template<MHEShape S, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<S.nxw(), S.nxw(), T>> mhe_start_factor(const Matrix<S.nxk(), S.nxk(), T>& P0, const ColVec<S.nxw(), T>& scale) {
     constexpr size_t N = S.nxw();
     Matrix<N, N, T>  P{};

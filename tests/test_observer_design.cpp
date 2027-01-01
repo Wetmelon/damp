@@ -74,7 +74,7 @@ inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::re
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
 bool has_spectrum(const Matrix<N, N>& A, const std::array<Cplx, N>& want, double tol) {
-    const auto ev = mat::compute_eigenvalues(A);
+    const auto ev = mat::eigenvalues(A);
     if (!ev.success) {
         return false;
     }

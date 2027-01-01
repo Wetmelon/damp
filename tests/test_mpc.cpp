@@ -333,7 +333,7 @@ TEST_CASE("MPCResult::limits: the limits the law starts with, as every result ho
     const design::OutputLimits cap{.outputs = {0}, .upper = {1.5}};
     const auto                 art = design::mpc<20, 8>(double_integrator, move_weight(0.05), design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, cap, design::TrackedOutputs{});
     REQUIRE(art.success);
-    static_assert(std::is_same_v<decltype(art.limits), detail::MPCLimits<MpcShape{.nu = 1, .nyc = 1}, double>>);
+    static_assert(std::is_same_v<decltype(art.limits), detail::MPCLimits<MPCShape{.nu = 1, .nyc = 1}, double>>);
     CHECK(art.limits.actuator.upper(0) == 0.5);
     CHECK(art.limits.output.upper(0) == 1.5);
     CHECK(MPC{art}.actuator_limits().upper[0] == 0.5);
@@ -880,7 +880,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
 
     //! With an OutputLimits, and offset-free with one: the law's QP carries the bounded outputs' rows.
     static constexpr design::OutputLimits cap{.outputs = {0}, .upper = {0.5}, .softness = {.upper = {0.0}}};
-    static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DareCost{}, design::TrackedOutputs{});
+    static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DARECost{}, design::TrackedOutputs{});
     Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
     static_assert(std::is_same_v<decltype(capped_law.output_limits()), design::OutputLimits<1>> && decltype(capped_plain)::NI1 == 3 + 3 + 1);
@@ -1113,7 +1113,7 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
     same(design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, soft_y, design::TrackedOutputs{}), design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, kUnbounded, soft_y, design::TrackedOutputs{}), mpc, state);
     constexpr design::StateLimits kSlow{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
     same(design::mpc<20, 8>(double_integrator, w, kUnit, kSlow, design::TrackedOutputs{}), design::mpc<20, 8>(double_integrator, w, kUnit, kSlow, kUnbounded, design::TrackedOutputs{}), mpc, state);
-    same(design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
+    same(design::mpc<8, 8>(double_integrator, w, kUnit, design::DARECost{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, design::DARECost{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
     constexpr design::OutputLimits kBox{.outputs = {0}, .lower = {-1.5}, .upper = {1.5}};
     same(design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
     constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};

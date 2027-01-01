@@ -294,7 +294,7 @@ TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it 
     constexpr auto plain = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
     static_assert(started.success && plain.success);
     //! Given or left out, the design is one type: the start is a member of every design, 0 where left out.
-    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1, .parts = Holds::recursive_arrival}, double>> && damp::is_same_v<decltype(started), decltype(plain)>);
+    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1, .parts = Holds::recursive_arrival}, double>> && damp::is_same_v<decltype(started), decltype(plain)>);
     MHE                a{damp::as<T>(started)};
     MHE                b{damp::as<T>(plain)};
     const ColVec<1, T> start{static_cast<T>(0.5)};
@@ -445,7 +445,7 @@ TEST_CASE("mhe is constexpr") {
     };
     constexpr auto art = design::mhe<3>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3});
     static_assert(art.success);
-    const MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 3}, double> estimator = art; // assign-from-design
+    const MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 3}, double> estimator = art; // assign-from-design
     CHECK(estimator.valid());
 }
 
@@ -511,7 +511,7 @@ TEST_CASE("MHE deploys in float where its window factor holds, though the Hessia
     const MHE other_double{art, ActiveSetSolver{}};
     CHECK(other_double.valid());
     //! ADMM factors H + σI + ρAᵀA, not H: it takes no check on H, and runs.
-    CHECK(MHE{deployed, AdmmSolver{}}.valid());
+    CHECK(MHE{deployed, ADMMSolver{}}.valid());
 }
 
 TEST_CASE("MHE deploys in float with weights far apart: a small Q/R on one channel, and noise on fewer channels than states") {
@@ -1078,10 +1078,10 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the design") {
     using Res = damp::remove_cvref_t<decltype(kLawRes)>;
-    static_assert(Res::shape == MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1});
+    static_assert(Res::shape == MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1});
     static_assert(Res::NV == 5 && Res::NZ1 == 6 && Res::NIB == 5 && Res::NI == 6);
-    static_assert(damp::is_same_v<Law<kLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, float>>);
-    static_assert(damp::is_same_v<Law<kLawRes, double>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
+    static_assert(damp::is_same_v<Law<kLawRes, float>::Dense, MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, float>>);
+    static_assert(damp::is_same_v<Law<kLawRes, double>::Dense, MHE<MHEShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
 
     static constinit MHE constant{kLawRes}; // a constexpr design runs constinit, sized by deduction
     Law<kLawRes, float>  law;

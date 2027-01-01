@@ -568,7 +568,7 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     REQUIRE(art.success);
 
     MPC          exact{art};
-    MPC          admm{art, AdmmSolver{}};
+    MPC          admm{art, ADMMSolver{}};
     const ColVec r{1.0};
     const ColVec y{0.0};
 
@@ -802,8 +802,8 @@ TEST_SUITE("offset-free MPC terminal") {
         static_assert(decltype(MPC{art})::ND == 1);
     }
 
-    TEST_CASE("DareCost fills a PD terminal Hessian") {
-        const auto art = offset_free<8, 4>(design::MPCCost{}, {}, kUnitNoise, design::DareCost{});
+    TEST_CASE("DARECost fills a PD terminal Hessian") {
+        const auto art = offset_free<8, 4>(design::MPCCost{}, {}, kUnitNoise, design::DARECost{});
         REQUIRE(art.success);
         CHECK(art.mpc.n_terminal == 0);
         CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);

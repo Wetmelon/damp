@@ -75,7 +75,7 @@ TEST_CASE("Topic example: test signals") {
     // Each point is the sampled motor's response, b/(e^{jωTs} − a), the speed read a tick after the
     // voltage it follows, though the voltage sat at 6 V and the speed at 12 rad/s
     for (size_t i = 0; i < frf.size(); ++i) {
-        const FrfPoint<float>&     p = frf.table()[i];
+        const FRFPoint<float>&     p = frf.table()[i];
         const double               omega = 2.0 * numbers::pi_v<double> * kTable.frequencies[i];
         const std::complex<double> G = b / (std::polar(1.0, omega * kTs) - a);
         REQUIRE(p.valid);

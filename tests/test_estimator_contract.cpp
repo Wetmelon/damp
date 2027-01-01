@@ -62,7 +62,7 @@
  * reset(x0, P0) with one that is.
  *
  * The SerialArmPoseFilter is built from its design and the joints' start, on one store with its
- * parts deduced. Its table meets a LinkAttitude or none and ImuMounts or none, each on an arm of
+ * parts deduced. Its table meets a LinkAttitude or none and IMUMounts or none, each on an arm of
  * revolute joints and on one with a prismatic joint. Each case checks 1, 2, 3, and 6 on the joints,
  * P, the rates, and the attitude filter's state, 7 on a gyro, a dt, a joint's reading, and a
  * position, that a refused setter changes nothing, that an InnovationGate that passes a reading
@@ -1337,7 +1337,7 @@ void check_model_contract() {
 /** @brief The options of an arm-pose design: each axis on or off. */
 struct ArmAxes {
     bool attitude = false; ///< A LinkAttitude on the frame after the first joint
-    bool mounts = false;   ///< ImuMounts, each IMU turned from its link's frame
+    bool mounts = false;   ///< IMUMounts, each IMU turned from its link's frame
 };
 
 // Every combination of the two, each run on both arms: the second joint's type is no part of the filter's.
@@ -1354,8 +1354,8 @@ constexpr bool within(const ArmAxes& a, const ArmAxes& b) {
 }
 
 /** @brief A swing and a boom, or with @p telescope a swing and a stroke along its axis. */
-constexpr kinematics::DhChain<2, double> arm_chain(bool telescope) {
-    kinematics::DhChain<2, double> chain{};
+constexpr kinematics::DHChain<2, double> arm_chain(bool telescope) {
+    kinematics::DHChain<2, double> chain{};
     chain.joints[0] = {.a = 0.5, .alpha = 1.25, .d = 1.0, .lower = -3.0, .upper = 3.0};
     chain.joints[1] = {.a = 2.0, .alpha = 0.0, .d = 0.0, .lower = -1.5, .upper = 1.5};
     if (telescope) {
@@ -1374,7 +1374,7 @@ struct ArmPose {
             const auto                 chain = arm_chain(telescope);
             const design::ArmPoseNoise noise{.angle_walk = 0.05, .length_walk = 0.02, .initial_angle_std = 0.2, .initial_length_std = 0.1, .angle_std = 0.01, .length_std = 0.005, .position_std = 0.03};
             const design::LinkAttitude link{.frame = 1, .noise = design::AttitudeNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}};
-            const design::ImuMounts    mounts{Quaternion<double>{}, *Quaternion<double>::from_axis_angle({0.0, 0.0, 1.0}, 0.5), *Quaternion<double>::from_axis_angle({1.0, 0.0, 0.0}, -0.25)};
+            const design::IMUMounts    mounts{Quaternion<double>{}, *Quaternion<double>::from_axis_angle({0.0, 0.0, 1.0}, 0.5), *Quaternion<double>::from_axis_angle({1.0, 0.0, 0.0}, -0.25)};
             if constexpr (A.attitude && A.mounts) {
                 return design::serial_arm_pose(chain, noise, link, mounts);
             } else if constexpr (A.attitude) {
@@ -1407,8 +1407,8 @@ struct ArmPose {
 
 /** @brief The IMUs' samples of tick @p k, each handed over. */
 template<typename T>
-constexpr damp::array<ImuSample<T>, 3> arm_imus(int k) {
-    damp::array<ImuSample<T>, 3> imus{};
+constexpr damp::array<IMUSample<T>, 3> arm_imus(int k) {
+    damp::array<IMUSample<T>, 3> imus{};
     for (size_t i = 0; i < 3; ++i) {
         for (size_t a = 0; a < 3; ++a) {
             imus[i].gyro[a] = handed_over(static_cast<T>((0.02 * static_cast<double>(k % 5)) - (0.03 * static_cast<double>(i + a))));
@@ -1693,16 +1693,16 @@ TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on 
         check_refusals(eskf, refuse, tick, [&](const auto& a, const auto& b) { return close(a.error_state(), b.error_state()) && close(a.covariance(), b.covariance()); });
     }
 
-    SUBCASE("InsNavigator") {
-        InsNavigator nav{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}).as<T>(), NavFrame::ENU};
+    SUBCASE("INSNavigator") {
+        INSNavigator nav{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}).as<T>(), NavFrame::ENU};
         const auto   tick = [](auto& n) {
-            n.predict(ImuSample<T>{.gyro = {handed_over(static_cast<T>(0.1)), T{0}, T{0}}, .accel = {T{0}, T{0}, static_cast<T>(9.8)}}, static_cast<T>(0.01));
+            n.predict(IMUSample<T>{.gyro = {handed_over(static_cast<T>(0.1)), T{0}, T{0}}, .accel = {T{0}, T{0}, static_cast<T>(9.8)}}, static_cast<T>(0.01));
             n.update_position(Vec3<T>{handed_over(T{1}), T{0}, T{0}});
         };
         tick(nav);
         const auto refuse = [&](auto& n) {
             const auto                  P0 = n.filter().covariance();
-            damp::array<InsState<T>, 7> bad{};
+            damp::array<INSState<T>, 7> bad{};
             bad[0].q = Quaternion<T>{nan, T{0}, T{0}, T{0}};
             bad[1].q = Quaternion<T>{T{0}, T{0}, T{0}, T{0}}; // no orientation
             bad[2].q = Quaternion<T>{T{1}, T{0}, inf, T{0}};
@@ -1710,16 +1710,16 @@ TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on 
             bad[4].p[2] = inf;
             bad[5].b_g[0] = nan;
             bad[6].b_a[2] = nan;
-            for (const InsState<T>& x : bad) {
+            for (const INSState<T>& x : bad) {
                 CHECK_FALSE(n.set_state(x));
                 CHECK_FALSE(n.reset(x, P0));
             }
             for (const auto& P : not_covariances<kInsErrorDim, T>()) {
-                CHECK_FALSE(n.reset(InsState<T>{}, P));
+                CHECK_FALSE(n.reset(INSState<T>{}, P));
             }
         };
         check_refusals(nav, refuse, tick, [&](const auto& a, const auto& b) { return close(a.state().p, b.state().p) && close(a.state().v, b.state().v) && close(a.filter().covariance(), b.filter().covariance()); });
-        InsState<T> x0{};
+        INSState<T> x0{};
         x0.p[0] = T{3};
         CHECK(nav.set_state(x0));
         CHECK(nav.state().p[0] == T{3});

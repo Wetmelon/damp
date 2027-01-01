@@ -194,7 +194,7 @@ TEST_SUITE("Modal canonical form (canon)") {
         CHECK(pairs == 1);
 
         //! Same eigenvalues: the modal blocks' trace and determinant match A's.
-        const auto ev = mat::compute_eigenvalues(sys.A);
+        const auto ev = mat::eigenvalues(sys.A);
         double     tr = 0.0;
         for (size_t i = 0; i < 4; ++i) {
             tr += ev.values[i].real();

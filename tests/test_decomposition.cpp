@@ -244,7 +244,7 @@ TEST_SUITE("cholesky") {
     TEST_CASE("LU decomposition - basic 2x2 matrix") {
         Matrix A = {{4.0, 2.0}, {2.0, 3.0}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -276,7 +276,7 @@ TEST_SUITE("cholesky") {
             {2.0, 1.0, 9.0}
         };
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -316,14 +316,14 @@ TEST_SUITE("cholesky") {
         // Singular matrix: [[1, 2], [2, 4]] - second row is 2*first row
         Matrix A = {{1.0, 2.0}, {2.0, 4.0}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         CHECK(!lu_opt.has_value());
     }
 
     TEST_CASE("LU decomposition - float precision") {
         Matrix A = {{4.0f, 2.0f}, {2.0f, 3.0f}};
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -343,7 +343,7 @@ TEST_SUITE("cholesky") {
             {Cplx{2.0, 0.5}, Cplx{3.0, 2.0}}
         };
 
-        auto lu_opt = lu_decomposition(A);
+        auto lu_opt = mat::lu(A);
         REQUIRE(lu_opt.has_value());
 
         const auto& [L, U, piv] = lu_opt.value();
@@ -453,7 +453,7 @@ TEST_SUITE("cholesky") {
     TEST_CASE("LU decomposition - constexpr") {
         constexpr Matrix A = {{4.0, 2.0}, {2.0, 3.0}};
 
-        constexpr auto lu_opt = lu_decomposition(A);
+        constexpr auto lu_opt = mat::lu(A);
         static_assert(lu_opt.has_value(), "LU decomposition should succeed at compile time");
     }
 
@@ -599,14 +599,14 @@ TEST_SUITE("cholesky") {
         static_assert(mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {1.0, 3.0}}) && !mat::is_symmetric_or_hermitian(Matrix{{2.0, 1.0}, {0.5, 3.0}}));
     }
 
-    TEST_CASE("solve, lu_solve, inverse, and qr_decompose are constexpr, on A = [2 1; 1 3]") {
+    TEST_CASE("solve, lu_solve, inverse, and mat::qr are constexpr, on A = [2 1; 1 3]") {
         constexpr Matrix A{{2.0, 1.0}, {1.0, 3.0}};
         constexpr auto   near = [](const auto& a, const auto& b) { return mat::all_of(a - b, [](double e) { return damp::abs(e) < 1e-14; }); };
         constexpr auto   x = mat::lu_solve(A, Matrix{{3.0}, {5.0}});
         static_assert(x && near(*x, Matrix{{0.8}, {1.4}}));
         constexpr auto inv = mat::inverse(A);
         static_assert(inv && near(*inv, Matrix{{0.6, -0.2}, {-0.2, 0.4}})); // det A = 5
-        constexpr auto qr = mat::qr_decompose(A);
+        constexpr auto qr = mat::qr(A);
         static_assert(near(qr.Q * qr.R, A) && near(qr.Q.transpose() * qr.Q, Matrix<2, 2>::identity()) && qr.R(1, 0) == 0.0);
     }
 
@@ -794,10 +794,10 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         }
     }
 
-    TEST_CASE("lu_decomposition rejects roundoff-singular input at any scale") {
+    TEST_CASE("mat::lu rejects roundoff-singular input at any scale") {
         for (const double s : {1e-20, 1.0, 1e20}) {
             const Matrix<3, 3> A = Matrix{{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}} * s;
-            CHECK_FALSE(lu_decomposition(A).has_value());
+            CHECK_FALSE(mat::lu(A).has_value());
         }
     }
 
@@ -832,13 +832,13 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK(r.norm() <= 16.0 * eps<double>() * A.norm() * x.value().norm());
     }
 
-    TEST_CASE("lu_decomposition factors a row-graded well-conditioned matrix") {
+    TEST_CASE("mat::lu factors a row-graded well-conditioned matrix") {
         // diag(1, 1e-3, 1e-22)·B with κ₂(B) ≈ 6: the largest entry of column 1 after the first
         // step is cancellation roundoff in row 1, while row 2 holds the genuine pivot.
         const Matrix<3, 3> B{{3.0, 1.1, 0.0}, {1.0, 1.1 / 3.0, 1.0}, {0.0, 1.0, 1.0}};
         const Matrix       D{{1.0, 0.0, 0.0}, {0.0, 1e-3, 0.0}, {0.0, 0.0, 1e-22}};
         const Matrix<3, 3> A = D * B;
-        const auto         lu = lu_decomposition(A);
+        const auto         lu = mat::lu(A);
         REQUIRE(lu.has_value());
         const auto& [L, U, piv] = lu.value();
         for (size_t i = 0; i < 3; ++i) {
@@ -855,7 +855,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK((x.value() - xb.value()).norm() <= 1e-12 * xb.value().norm());
     }
 
-    TEST_CASE("lu_decomposition refuses a row-graded matrix whose digit-carrying entry outranks a clean pivot") {
+    TEST_CASE("mat::lu refuses a row-graded matrix whose digit-carrying entry outranks a clean pivot") {
         // diag(1e30, s, 1)·B with det B ≈ −1. After the first step U(1, 1) ≈ s·100ε is 50ε of
         // its magnitude: above the 32ε roundoff bound, so it is a candidate and beats the clean 1
         // in row 2 by absolute size, but below the N·64·eps floor. Pivot choice by absolute size
@@ -864,17 +864,17 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         const auto   graded = [d](double s) {
             return Matrix<3, 3>{{1e30, 1e30, 1e30}, {s, s * (1.0 + d), 2.0 * s}, {0.0, 1.0, 3.0}};
         };
-        CHECK_FALSE(lu_decomposition(graded(1e15)).has_value());
-        CHECK_FALSE(lu_decomposition(graded(1e20)).has_value());
-        CHECK(lu_decomposition(graded(1e10)).has_value());
+        CHECK_FALSE(mat::lu(graded(1e15)).has_value());
+        CHECK_FALSE(mat::lu(graded(1e20)).has_value());
+        CHECK(mat::lu(graded(1e10)).has_value());
     }
 
-    TEST_CASE_TEMPLATE("lu_decomposition eliminates a lost entry smaller than the pivot instead of dropping it", T, float, double) {
+    TEST_CASE_TEMPLATE("mat::lu eliminates a lost entry smaller than the pivot instead of dropping it", T, float, double) {
         // Symmetric indefinite, κ ≈ 6. After the first step U(1, 1) = δ is exact but below the
         // N·64·eps floor; taking it as zero left ‖PA − LU‖ at 48·eps·‖A‖ and a forward error of 118 eps.
         const T               d = T(128) * eps<T>();
         const Matrix<3, 3, T> A{{T(1), T(1), T(0)}, {T(1), T(1) + d, T(1)}, {T(0), T(1), T(1)}};
-        const auto            lu = lu_decomposition(A);
+        const auto            lu = mat::lu(A);
         REQUIRE(lu.has_value());
         const auto& [L, U, piv] = lu.value();
         Matrix<3, 3, T> PA{};
@@ -911,7 +911,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         CHECK_FALSE(mat::inverse(Ac).has_value());
     }
 
-    TEST_CASE("lu_decomposition refuses a column whose skipped entry still carries digits; solve falls back to Cholesky") {
+    TEST_CASE("mat::lu refuses a column whose skipped entry still carries digits; solve falls back to Cholesky") {
         // Near-symmetric SPD (asymmetry 4.9·eps, κ∞ = 1.4·10¹⁴). At step 2 the largest entry, 203 eps
         // of its magnitude, sits below the N·64·eps floor but far above roundoff; zeroing it to pivot
         // on an entry 6 times smaller returned x with a forward error of 4, as a success.
@@ -919,7 +919,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         const Matrix<4, 1> b{{0x1.7990adc263206p+0}, {-0x1.75c8513ad6794p-1}, {-0x1.77b70205d24d0p-2}, {0x1.487948145a374p+1}};
         // The exact solution of this (A, b), by rational elimination.
         const Matrix<4, 1> x_exact{{0x1.3fa332e1260e7p+45}, {0x1.0e53d9ede8353p+45}, {-0x1.93e08520ee188p+44}, {0x1.93bea8c899cb6p+47}};
-        CHECK_FALSE(lu_decomposition(A).has_value());
+        CHECK_FALSE(mat::lu(A).has_value());
         CHECK_FALSE(lu_solve(A, b).has_value());
         // Symmetric to N·64·eps, so solve() takes Cholesky once LU refuses (κ∞·eps = 0.03).
         const auto x = solve(A, b);
@@ -942,7 +942,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
 
 namespace {
 
-/// No diagonal of R was stored as zero, the mark qr_decompose leaves on a column it drops as roundoff.
+/// No diagonal of R was stored as zero, the mark qr leaves on a column it drops as roundoff.
 template<typename T, size_t N, size_t M>
 bool no_column_dropped(const QRDecomposition<T, N, M>& qr) {
     for (size_t j = 0; j < M; ++j) {
@@ -974,7 +974,7 @@ TEST_SUITE("rank, two_norm and QR are scale-invariant") {
         // A plain sum of squares overflows past 1.8e19 in float and flushes below 1e-19.
         for (const T s : {T(1e-20), T(1e20)}) {
             const Matrix<3, 2, T> A = Matrix<3, 2, T>{{T(1), T(2)}, {T(3), T(4)}, {T(5), T(6)}} * s;
-            const auto            q = qr_decompose(A);
+            const auto            q = mat::qr(A);
             CHECK(no_column_dropped(q));
             const Matrix<3, 2, T> QR = q.Q * q.R;
             CHECK(Matrix<3, 2, T>(QR - A).norm() <= T(64) * eps<T>() * A.norm());
@@ -985,20 +985,20 @@ TEST_SUITE("rank, two_norm and QR are scale-invariant") {
             CHECK(Matrix<3, 2, T>((f.Q * f.R) - A).norm() <= T(64) * eps<T>() * A.norm());
         }
         const Matrix<3, 2, T> mixed{{T(1), T(0)}, {T(0), T(1e-20)}, {T(0), T(1e-20)}};
-        const auto            qm = qr_decompose(mixed);
+        const auto            qm = mat::qr(mixed);
         CHECK(no_column_dropped(qm));
         CHECK(Matrix<3, 2, T>((qm.Q * qm.R) - mixed).norm() <= T(64) * eps<T>() * T(1e-20));
     }
 
-    TEST_CASE("qr_decompose drops a column as roundoff relative to its own norm") {
+    TEST_CASE("mat::qr drops a column as roundoff relative to its own norm") {
         const Matrix tiny{{1e-14, 2e-14}, {0.0, 1e-14}, {0.0, 0.0}};
-        CHECK(no_column_dropped(qr_decompose(tiny)));
+        CHECK(no_column_dropped(mat::qr(tiny)));
         const Matrix dep{{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}};
-        CHECK(qr_decompose(dep).R(1, 1) == 0.0);
+        CHECK(mat::qr(dep).R(1, 1) == 0.0);
     }
 }
 
-TEST_SUITE("qr_decompose orthogonality") {
+TEST_SUITE("mat::qr orthogonality") {
     /// max |QᴴQ − I| over the thin Q's columns.
     template<typename T, size_t N, size_t M>
     double orthogonality_loss(const Matrix<N, M, T>& Q) {
@@ -1042,7 +1042,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     TEST_CASE("an ill-conditioned Läuchli matrix gets an orthonormal Q") {
         constexpr double   delta = 1e-7;
         const Matrix<4, 3> L{{1.0, 1.0, 1.0}, {delta, 0.0, 0.0}, {0.0, delta, 0.0}, {0.0, 0.0, delta}};
-        const auto         qr = qr_decompose(L);
+        const auto         qr = mat::qr(L);
         REQUIRE(no_column_dropped(qr));
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(L, qr);
@@ -1057,7 +1057,7 @@ TEST_SUITE("qr_decompose orthogonality") {
             {C(0.0, 0.0), C(delta, 0.0), C(0.0, 0.0)},
             {C(0.0, 0.0), C(0.0, 0.0), C(0.0, -delta)},
         };
-        const auto qr = qr_decompose(L);
+        const auto qr = mat::qr(L);
         REQUIRE(no_column_dropped(qr));
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(L, qr);
@@ -1067,7 +1067,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     // reconstructs A and QᴴQ = I.
     TEST_CASE("rank-deficient input keeps Q orthonormal") {
         const Matrix dep{{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}};
-        const auto   qr = qr_decompose(dep);
+        const auto   qr = mat::qr(dep);
         CHECK(qr.R(1, 1) == 0.0);
         CHECK(orthogonality_loss(qr.Q) <= 16.0 * damp::eps<double>());
         check_factors(dep, qr);
@@ -1076,7 +1076,7 @@ TEST_SUITE("qr_decompose orthogonality") {
     // More columns than rows: the trailing R diagonal is zero and its Q column is zero.
     TEST_CASE("a wide matrix factors with zero trailing columns of Q") {
         const Matrix W{{3.0, 1.0, 2.0}, {4.0, -1.0, 5.0}};
-        const auto   qr = qr_decompose(W);
+        const auto   qr = mat::qr(W);
         CHECK(qr.R(0, 0) == doctest::Approx(5.0));
         CHECK(qr.R(2, 2) == 0.0);
         CHECK(qr.Q(0, 2) == 0.0);

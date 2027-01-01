@@ -25,7 +25,7 @@
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
 #include "damp/estimation/observer.hpp"                // IWYU pragma: export
-#include "damp/holds.hpp"                              // IWYU pragma: export (LQGI<LqShape{…, .parts = Holds::handover}, …>)
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQGI<LQShape{…, .parts = Holds::handover}, …>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -33,7 +33,7 @@ namespace damp {
 namespace design {
 
 /** @brief Names the result of an LQGI design with a `KalmanNoise`: the gain on [x; ξ], the Kalman filter, and the integral action. */
-template<LqShape S, typename T = double, size_t NW = S.nxl(), size_t NV = S.ny>
+template<LQShape S, typename T = double, size_t NW = S.nxl(), size_t NV = S.ny>
     requires(S.ni > 0)
 using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.nxl(), .nu = S.nu + S.nm, .ny = S.ny, .nw = NW, .nv = NV}, T>>;
 
@@ -77,7 +77,7 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  *
  * @note Compare with MATLAB®'s `lqgtrack`.
  *
- * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ * @tparam S     The sizes and parts (LQShape): states, inputs, outputs, held outputs, input delay
  *               states, the filter's disturbance states (Est's), measured disturbances, move limits,
  *               the operating point's outputs, demand caps, and a Handover's fade: at least one
  *               integrator (.ni), and y_ref of .nz entries, or of .ni with .nz 0
@@ -86,8 +86,8 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename Est, typename T, typename Store = detail::HeldGains>
-    requires(S.ni > 0 && S.family == LqFamily::state_feedback && detail::runs_filter<Est>)
+template<LQShape S, typename Est, typename T, typename Store = detail::HeldGains>
+    requires(S.ni > 0 && S.family == LQFamily::state_feedback && detail::runs_filter<Est>)
 using LQGI = StateFeedback<S, Est, T, Store>;
 
 } // namespace damp

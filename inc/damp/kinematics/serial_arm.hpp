@@ -9,7 +9,7 @@
  * @file serial_arm.hpp
  * @brief Solves the kinematics of a serial arm of any number of joints: `design::serial_arm`, `SerialArm`.
  *
- * An arm is a DhChain, a table of standard Denavit–Hartenberg parameters with a row per joint, each revolute or
+ * An arm is a DHChain, a table of standard Denavit–Hartenberg parameters with a row per joint, each revolute or
  * prismatic. design::serial_arm takes your table, design::arm_spherical_wrist builds a six-axis arm's from its link
  * lengths, and design::scara_arm (scara.hpp) a SCARA's. SerialArm then gives the tool's pose, the Jacobian, and a
  * numerical inverse.
@@ -33,7 +33,7 @@
 #include "damp/kinematics/solution.hpp" // IWYU pragma: export (what inverse returns)
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/decomposition.hpp" // mat::qr_decompose
+#include "damp/matrix/decomposition.hpp" // mat::qr
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp" // mat::solve
 #include "damp/toolbox/bounds.hpp"
@@ -57,7 +57,7 @@ enum class JointType : uint8_t {
  * @tparam T Scalar type (floating point)
  */
 template<typename T = double>
-struct DhJoint {
+struct DHJoint {
     T         a{T{0}};                        ///< Link length a, along x
     T         alpha{T{0}};                    ///< Link twist α, about x [rad]
     T         d{T{0}};                        ///< Link offset d, along z
@@ -91,7 +91,7 @@ struct DhJoint {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr DhJoint<U> as() const {
+    [[nodiscard]] constexpr DHJoint<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -102,9 +102,9 @@ struct DhJoint {
  * @tparam T Scalar type
  */
 template<size_t N, typename T = double>
-struct DhChain {
-    static_assert(N >= 1, "DhChain needs at least one joint");
-    damp::array<DhJoint<T>, N> joints{}; ///< The joints, base first
+struct DHChain {
+    static_assert(N >= 1, "DHChain needs at least one joint");
+    damp::array<DHJoint<T>, N> joints{}; ///< The joints, base first
 
     /** @brief Returns true when every joint in the chain is valid. */
     [[nodiscard]] constexpr bool valid() const {
@@ -130,7 +130,7 @@ struct DhChain {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr DhChain<N, U> as() const {
+    [[nodiscard]] constexpr DHChain<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -175,10 +175,10 @@ struct TaskAxes {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct IkSpec {
+struct IKSpec {
     size_t iterations{100};               ///< The most steps it takes
     T      damping{static_cast<T>(0.05)}; ///< λ, ≥ 0: larger is slower, and holds closer to a singularity
-    T      tolerance{};                   ///< Residual that ends it, ≥ 0: 0 takes 64·ε·max(1, reach), T's precision at the arm's scale (DhChain::reach; radians count as 1)
+    T      tolerance{};                   ///< Residual that ends it, ≥ 0: 0 takes 64·ε·max(1, reach), T's precision at the arm's scale (DHChain::reach; radians count as 1)
 };
 
 } // namespace damp::kinematics
@@ -192,7 +192,7 @@ namespace damp::design {
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] SerialArmResult {
-    kinematics::DhChain<N, T> chain{};                             ///< The arm
+    kinematics::DHChain<N, T> chain{};                             ///< The arm
     bool                      success{false};                      ///< status == DesignStatus::ok
     DesignStatus              status{DesignStatus::not_converged}; ///< ok, or invalid_parameter for a chain that is not valid
 
@@ -258,7 +258,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Returns the DH chain. */
-    [[nodiscard]] constexpr const DhChain<N, T>& chain() const { return chain_; }
+    [[nodiscard]] constexpr const DHChain<N, T>& chain() const { return chain_; }
 
     /** @brief Returns the joints' limits, in the order of the joints. */
     [[nodiscard]] constexpr Bounds<N, T> limits() const {
@@ -313,7 +313,7 @@ public:
      * A step that would turn a joint by more than π/4 is scaled back to that, whole: the
      * linearization holds no further, and from a far seed a full step throws a joint onto its
      * limit, where it stays. The seed and every step are held to the joint limits, a joint whose
-     * range is one whole turn (DhJoint::continuous) goes on through ±π, and a locked one is left
+     * range is one whole turn (DHJoint::continuous) goes on through ±π, and a locked one is left
      * out of the step. The iteration budget is fixed.
      *
      * @param target   Desired end-effector pose.
@@ -325,7 +325,7 @@ public:
      *         the best values found. `invalid`: the arm is not valid(), an input is not finite, or a
      *         setting is negative.
      */
-    [[nodiscard]] constexpr JointSolution<N, T> inverse(const Pose<T>& target, const damp::array<T, N>& seed, const TaskAxes& axes = {}, const IkSpec<T>& settings = {}) const {
+    [[nodiscard]] constexpr JointSolution<N, T> inverse(const Pose<T>& target, const damp::array<T, N>& seed, const TaskAxes& axes = {}, const IKSpec<T>& settings = {}) const {
         JointSolution<N, T> out{.values = seed};
         const T             lam2 = settings.damping * settings.damping;
         if (!valid_ || !detail::pose_finite(target) || !detail::all_finite(seed) || !damp::finite_non_negative(settings.damping)
@@ -404,7 +404,7 @@ public:
      * @brief Returns true when the arm is at or near a singularity, or q is not finite.
      *
      * Tests the manipulability of the Jacobian with its translation rows divided by the arm's
-     * reach (DhChain::reach) where they are lengths, in the revolute joints' columns (a prismatic
+     * reach (DHChain::reach) where they are lengths, in the revolute joints' columns (a prismatic
      * joint's is a direction), so @p threshold is unitless: an arm in mm and the same arm in m
      * answer alike.
      */
@@ -431,9 +431,9 @@ private:
     [[nodiscard]] static constexpr T volume(const Matrix<6, N, T>& J) {
         const auto r = [&J] {
             if constexpr (N >= 6) {
-                return mat::qr_decompose(Matrix<N, 6, T>(J.transpose())).R;
+                return mat::qr(Matrix<N, 6, T>(J.transpose())).R;
             } else {
-                return mat::qr_decompose(J).R;
+                return mat::qr(J).R;
             }
         }();
         T w{1};
@@ -444,7 +444,7 @@ private:
     }
 
     /** @brief The standard-DH transform `Aᵢ` at joint value 0: Rot_z(θ_offset)·Trans_z(d)·Trans_x(a)·Rot_x(α). */
-    [[nodiscard]] static constexpr Pose<T> pose_at_zero(const DhJoint<T>& j) {
+    [[nodiscard]] static constexpr Pose<T> pose_at_zero(const DHJoint<T>& j) {
         const auto [st, ct] = damp::sincos(j.theta_offset * T{0.5}); // θ/2, which gives θ's by the double angle
         const auto [sa, ca] = damp::sincos(j.alpha * T{0.5});
         return Pose<T>{
@@ -521,9 +521,9 @@ private:
 
     static constexpr T kMaxTurn = damp::numbers::pi_v<T> / T{4}; ///< The most one inverse() iteration turns a joint [rad]
 
-    DhChain<N, T>           chain_{};
+    DHChain<N, T>           chain_{};
     damp::array<Pose<T>, N> at_zero_{};    ///< Each joint's transform at joint value 0
-    T                       reach_{};      ///< DhChain::reach
+    T                       reach_{};      ///< DHChain::reach
     bool                    valid_{false}; ///< From a successful design
 };
 
@@ -549,7 +549,7 @@ using SerialArm6 = SerialArm<6, T>;
  * @tparam T Scalar type
  */
 template<size_t M, size_t N, typename T>
-[[nodiscard]] constexpr size_t select_nearest(const DhChain<N, T>& chain, const damp::array<damp::array<T, N>, M>& solutions, size_t count, const damp::array<T, N>& reference) {
+[[nodiscard]] constexpr size_t select_nearest(const DHChain<N, T>& chain, const damp::array<damp::array<T, N>, M>& solutions, size_t count, const damp::array<T, N>& reference) {
     size_t best = count;
     T      best_d = T{0};
     for (size_t s = 0; s < count && s < M; ++s) {
@@ -613,12 +613,12 @@ template<typename T = double>
  */
 template<size_t N, typename T = double>
 [[nodiscard]] constexpr damp::array<T, N> joint_angles_from_frame_orientations(
-    const DhChain<N, T>&                     chain,
+    const DHChain<N, T>&                     chain,
     const damp::array<Quaternion<T>, N + 1>& frame_q
 ) {
     damp::array<T, N> q{};
     for (size_t j = 0; j < N; ++j) {
-        const DhJoint<T>& joint = chain.joints[j];
+        const DHJoint<T>& joint = chain.joints[j];
         if (joint.type != JointType::revolute) {
             continue; // prismatic: attitude does not observe stroke — leave 0
         }
@@ -656,7 +656,7 @@ template<size_t N, typename T = double>
  * @param tol   Length taken as zero; 0 (default) takes 64·ε of the chain's reach
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr bool is_spherical_wrist(const DhChain<N, T>& chain, T tol = T{0}) {
+[[nodiscard]] constexpr bool is_spherical_wrist(const DHChain<N, T>& chain, T tol = T{0}) {
     if constexpr (N != 6) {
         return false;
     } else {
@@ -686,7 +686,7 @@ namespace damp::design {
  *
  * @code
  * // Two links in a plane: a row per joint, base first
- * constexpr kinematics::DhChain<2> kLinks{.joints = {{{.a = 0.4, .lower = -2.0, .upper = 2.0}, {.a = 0.3}}}};
+ * constexpr kinematics::DHChain<2> kLinks{.joints = {{{.a = 0.4, .lower = -2.0, .upper = 2.0}, {.a = 0.3}}}};
  * constexpr kinematics::SerialArm arm{design::serial_arm(kLinks)};
  * @endcode
  *
@@ -697,7 +697,7 @@ namespace damp::design {
  * - `invalid_parameter`: a parameter that is not finite, or a joint's lower limit above its upper one.
  */
 template<size_t N, typename T = double>
-constexpr SerialArmResult<N, T> serial_arm(const kinematics::DhChain<N, T>& chain) {
+constexpr SerialArmResult<N, T> serial_arm(const kinematics::DHChain<N, T>& chain) {
     SerialArmResult<N, T> result{};
     result.chain = chain;
     return detail::set_status(result, chain.valid() ? DesignStatus::ok : DesignStatus::invalid_parameter);
@@ -724,7 +724,7 @@ constexpr SerialArmResult<6, T> arm_spherical_wrist(const kinematics::SphericalW
     }
     const T                   h = damp::numbers::pi_v<T> / T{2};
     const T                   q = g.joint_limit;
-    kinematics::DhChain<6, T> chain{};
+    kinematics::DHChain<6, T> chain{};
     //          a            alpha   d            θ_off  lower upper
     chain.joints[0] = {T{0}, h, g.base_height, T{0}, -q, q}; // base yaw
     chain.joints[1] = {g.upper_arm, T{0}, T{0}, -h, -q, q};  // shoulder

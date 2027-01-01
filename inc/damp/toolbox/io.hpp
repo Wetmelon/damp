@@ -391,10 +391,10 @@ template<typename T>
  * inner, and the sign of `throttle` sets travel direction (car-like in reverse,
  * as in @ref iso_c_drive). It expresses geometries neither closed form can, for
  * example pivoting about the inner track at low speed and holding a fixed inner-track
- * ratio at high speed (a 3×3 `Lut2D` calibration).
+ * ratio at high speed (a 3×3 `LUT2D` calibration).
  *
  * @p inner_curve is any callable @f$(|throttle|, |turn|) \to@f$ inner-track
- * command, so the interpolation is your choice: a bilinear @ref Lut2D, a spline, or
+ * command, so the interpolation is your choice: a bilinear @ref LUT2D, a spline, or
  * a closed-form lambda. Outputs are clamped to
  * @f$[-1, 1]@f$ to guard a mis-authored table.
  *
@@ -404,7 +404,7 @@ template<typename T>
  *
  * @code
  * // Pivot at half throttle, inner track holds 0.5 at full throttle.
- * Lut2D<3, 3, float> inner{{0,0.5f,1}, {0,0.5f,1},
+ * LUT2D<3, 3, float> inner{{0,0.5f,1}, {0,0.5f,1},
  *     {{0,0,0}, {0.5f,0.25f,0}, {1,0.75f,0.5f}}};
  * auto [l, r] = io::steer_map(inner, throttle, turn);
  * @endcode

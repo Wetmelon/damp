@@ -231,7 +231,7 @@ template<size_t N, typename T>
  *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts by ZOH), its z⁻¹
  *        polynomials with the one-sample delay removed, the Q filter of NQ sections, then the kernel
  */
-template<size_t NQ, Domain D, SisoModel Sys, typename... Opts>
+template<size_t NQ, Domain D, SISOModel Sys, typename... Opts>
 constexpr DOBResult<Sys::states, Sys::states + 1, 1, NQ + 1, typename Sys::scalar>
 dob_with(const Sys& sys, typename Sys::scalar Ts, const DOBSpec<typename Sys::scalar>& spec, const Opts&... opts) {
     constexpr size_t NX = Sys::states;
@@ -248,7 +248,7 @@ dob_with(const Sys& sys, typename Sys::scalar Ts, const DOBSpec<typename Sys::sc
         return refused<Result>(DesignStatus::invalid_parameter); // a plant with feedthrough has no one-sample delay to remove
     }
     //! Pₙ(z) = num/den, z^NX first, num[0] = 0: in z⁻¹ with one delay removed, Bn = num[1…], An = den.
-    const auto             tf = ::damp::ss2tf(m.law);
+    const auto             tf = ::damp::to_transfer_function(m.law);
     damp::array<T, NX>     Bn{};
     damp::array<T, NX + 1> An{};
     for (size_t i = 0; i < NX; ++i) {
@@ -276,7 +276,7 @@ using dob_spec = spec_set<kind::DOBSpec>;
  * @brief design::dob once the spec in its slot is read: a DOBSpec, in the
  *        plant's scalar. Anything else there, bare braces included, does not compile.
  */
-template<size_t NQ, Domain D, SisoModel Sys, typename Spec, typename... Opts>
+template<size_t NQ, Domain D, SISOModel Sys, typename Spec, typename... Opts>
 constexpr DOBResult<Sys::states, Sys::states + 1, 1, NQ + 1, typename Sys::scalar> dob_spec_of(const Sys& sys, typename Sys::scalar Ts, const Spec& spec, const Opts&... opts) {
     constexpr size_t NX = Sys::states;
     using T = Sys::scalar;

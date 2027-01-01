@@ -232,15 +232,15 @@ template<typename TB, size_t NB, typename TA, size_t NA>
  * MATLAB®'s default 'scale'. Wn names no sample time, so the result's Ts is 1: one sample.
  *
  * @note Compare with MATLAB®'s b = fir1(n, Wn, ftype, window), its window one of
- *       design::FirWindow (Hamming, MATLAB®'s default).
- * @return design::fir's FirResult, refused as it is
+ *       design::FIRWindow (Hamming, MATLAB®'s default).
+ * @return design::fir's FIRResult, refused as it is
  */
 template<size_t MaxTaps, typename T = double>
-constexpr design::FirResult<MaxTaps, T> fir1(
+constexpr design::FIRResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn,
-    design::FirType   type = design::FirType::Lowpass,
-    design::FirWindow window = design::FirWindow::Hamming
+    design::FIRType   type = design::FIRType::Lowpass,
+    design::FIRWindow window = design::FIRWindow::Hamming
 ) {
     return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn / T{2}, type, window, T{1});
 }
@@ -252,12 +252,12 @@ constexpr design::FirResult<MaxTaps, T> fir1(
  * @note Compare with MATLAB®'s b = fir1(n, [w1 w2], ftype, window).
  */
 template<size_t MaxTaps, typename T = double>
-constexpr design::FirResult<MaxTaps, T> fir1(
+constexpr design::FIRResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn_lo,
     T                 Wn_hi,
-    design::FirType   type = design::FirType::Bandpass,
-    design::FirWindow window = design::FirWindow::Hamming
+    design::FIRType   type = design::FIRType::Bandpass,
+    design::FIRWindow window = design::FIRWindow::Hamming
 ) {
     return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn_lo / T{2}, Wn_hi / T{2}, type, window, T{1});
 }
@@ -276,16 +276,21 @@ template<size_t Nz, size_t Np, typename T = double>
  * @brief MATLAB® short alias for SISO to_zpk (state space → zero-pole-gain)
  * @note Compare with MATLAB®'s [z, p, k] = ss2zpk(A, B, C, D) / zpk(ss).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> ss2zpk(const Sys& sys) {
     return to_zpk(sys);
 }
 
 /**
- * @brief MATLAB®-style SISO SS → TF.
+ * @brief Converts a SISO state-space model to a transfer function, as `damp::to_transfer_function` does.
+ * @param sys The model, with one input and one output
+ * @return The numerator and the denominator, highest power first
  * @note Compare with MATLAB®'s ss2tf.
  */
-using damp::ss2tf;
+template<SISOModel Sys>
+[[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar> ss2tf(const Sys& sys) {
+    return damp::to_transfer_function(sys);
+}
 
 /**
  * @brief MATLAB®-style parallel-form continuous PID constructor.
@@ -759,7 +764,7 @@ template<size_t M, size_t N, typename T>
  *
  * Returns the eigenvalues, from balancing, Hessenberg reduction, and Francis double-shift QR,
  * or nullopt when the iteration does not converge or A has a non-finite entry. For the real
- * Schur basis, call mat::compute_eigenvalues() directly; neither returns eigenvectors of a
+ * Schur basis, call mat::eigenvalues() directly; neither returns eigenvectors of a
  * general A.
  *
  * @note Compare with MATLAB®'s e = eig(A).
@@ -996,8 +1001,8 @@ template<size_t NI, size_t NY, typename T>
 }
 
 /** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain of a plant in @p domain (lqgreg takes the filter's Ts). */
-template<LqShape S, typename T>
-    requires(S == LqShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
+template<LQShape S, typename T>
+    requires(S == LQShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
 constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& result, ::damp::detail::TimeDomain domain) {
     return design::LQRResult<S.nx, S.nu, T>{
         .K = result.K,
@@ -1036,7 +1041,7 @@ template<typename T, typename R>
 
 /** @brief A regulator lqgreg takes beside a filter of the shape @p SK: design::state_feedback's result or dlqr's, of its sizes. */
 template<typename Reg, ObserverShape SK, typename T>
-concept lqg_regulator = damp::is_same_v<Reg, design::StateFeedbackResult<LqShape{.nx = SK.nx, .nu = SK.nu}, T>>
+concept lqg_regulator = damp::is_same_v<Reg, design::StateFeedbackResult<LQShape{.nx = SK.nx, .nu = SK.nu}, T>>
                      || damp::is_same_v<Reg, design::LQRResult<SK.nx, SK.nu, T>>;
 
 } // namespace detail
@@ -1353,7 +1358,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 template<ObserverShape SK, typename T = double, typename Reg>
     requires(SK.nd == 0 && !SK.about_point() && detail::lqg_regulator<Reg, SK, T>)
 [[nodiscard]] constexpr auto lqgreg(const design::KalmanResult<SK, T>& kest, const Reg& reg) {
-    using Result = design::LQGResult<LqShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny}, T, SK.nw, SK.nv>;
+    using Result = design::LQGResult<LQShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny}, T, SK.nw, SK.nv>;
     Result out = design::detail::with_gain(Result{}, design::LQRResult<SK.nx, SK.nu, T>{.K = reg.K, .S = reg.S, .e = reg.e, .status = reg.status});
     if (out.success && (!detail::discrete_gain(reg) || (detail::gain_sample_time<T>(reg) != T{0} && detail::gain_sample_time<T>(reg) != kest.sys.Ts))) {
         out = ::damp::detail::refused<Result>(design::DesignStatus::invalid_sample_time); // a continuous regulator, or the halves disagree on Ts
@@ -1454,7 +1459,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  *
  * @note Compare with MATLAB®'s pidtune(sys, 'PID', wc).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<design::PIDGains<typename Sys::scalar>> pidtune(const Sys& sys, typename Sys::scalar wc) noexcept {
     using T = Sys::scalar;
     const auto tuned = design::detail::loop_shape(sys, design::detail::LoopSpec<T>{.crossover = wc});
@@ -1562,7 +1567,7 @@ template<typename T>
  *
  * @note Compare with MATLAB®'s [y, t] = step(sys, time); S = stepinfo(y, t).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] analysis::StepInfo<typename Sys::scalar> stepinfo(const Sys& sys, const std::vector<typename Sys::scalar>& time) {
     using T = Sys::scalar;
     const auto     response = analysis::step(sys, time);
@@ -1652,7 +1657,7 @@ struct [[nodiscard]] MarginResult {
  *
  * @note Compare with MATLAB®'s [Gm, Pm, Wcg, Wcp] = margin(sys, w).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 MarginResult<typename Sys::scalar> margin(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
     using T = Sys::scalar;
     const auto      bode_data = analysis::bode(sys, omega);
@@ -1701,7 +1706,7 @@ struct [[nodiscard]] AllMarginResult {
  *
  * @note Compare with MATLAB®'s S = allmargin(sys).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 AllMarginResult<typename Sys::scalar> allmargin(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
     using T = Sys::scalar;
     const MarginResult<T> m = margin(sys, omega);
@@ -1719,7 +1724,7 @@ AllMarginResult<typename Sys::scalar> allmargin(const Sys& sys, const std::vecto
  *       DiskMargin = alpha, GainMargin = [gain_low gain_high], PhaseMargin = ±phase_margin,
  *       Frequency = frequency.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr analysis::DiskMarginResult<typename Sys::scalar> diskmargin(const Sys& L, typename Sys::scalar sigma = 0) {
     return analysis::disk_margin(L, sigma);
 }
@@ -1790,7 +1795,7 @@ template<size_t N, typename T = double>
  *
  * @note Compare with MATLAB®'s fb = bandwidth(sys). Grid is explicit here.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] damp::optional<typename Sys::scalar> bandwidth(const Sys& sys, const std::vector<typename Sys::scalar>& omega) {
     return analysis::bode(sys, omega).bandwidth();
 }

@@ -8,13 +8,13 @@
 /**
  * @file mhe_shape.hpp
  * @brief Gives the sizes of a moving-horizon estimator in its C++ type, for the rare place where you write the
- *        type out yourself: `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>`.
+ *        type out yourself: `MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>`.
  *
  * Most code never needs this. A design call works the sizes out from the plant, the window, and the
  * options, and `Law<kRes, T>` and `MHE estimator{res}` take them from its result. Where you write the type
  * out, name each size that is not 0:
  * @code
- * MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nxc = 1}, float> estimator{}; // assigned a design at start-up
+ * MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nxc = 1}, float> estimator{}; // assigned a design at start-up
  * @endcode
  * `runtime_t<decltype(res), float>` is often simpler: it is the same type, taken from the design's result
  * with no size written out.
@@ -22,7 +22,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/holds.hpp" // IWYU pragma: export (MheShape{…, .parts = Holds::point})
+#include "damp/holds.hpp" // IWYU pragma: export (MHEShape{…, .parts = Holds::point})
 
 namespace damp {
 
@@ -45,14 +45,14 @@ enum class InputDelayStates : uint8_t {
  *        optional features.
  *
  * Each field is named where it is written, and a field left out is the design's without the option
- * that sets it: `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nd = 1, .nxc = 1}, float>` is an
+ * that sets it: `MHE<MHEShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nd = 1, .nxc = 1}, float>` is an
  * MHE on two states over a window of 9 that estimates one disturbance state and bounds one state.
  *
  * The estimate is on the design's model, [x; v; late readings; d]: `nxl()` is the plant with its input
  * delay states, `nxe()` the model before the disturbance, and `nxk()` the whole, what `MHE::state()`
  * returns. Each window state holds `nxw()` of them, the ones the window estimates.
  */
-struct MheShape {
+struct MHEShape {
     size_t           nx{};                          ///< Plant states
     size_t           nu{};                          ///< Plant inputs u
     size_t           ny{};                          ///< Outputs
@@ -116,7 +116,7 @@ struct MheShape {
     [[nodiscard]] constexpr size_t nxg() const { return nxk() - nxd(); }
 
     /** @brief Whether two shapes are the same. */
-    [[nodiscard]] constexpr bool operator==(const MheShape&) const = default;
+    [[nodiscard]] constexpr bool operator==(const MHEShape&) const = default;
 };
 
 namespace detail {
@@ -126,15 +126,15 @@ namespace detail {
  *        states, the rest left out, so that the estimators whose limits have the same sizes (the Law and
  *        the ::Dense of one design) hold the same MHELimits.
  */
-template<MheShape S>
-inline constexpr MheShape mhe_limits_shape = MheShape{.nd = S.nd, .nxc = S.nxc};
+template<MHEShape S>
+inline constexpr MHEShape mhe_limits_shape = MHEShape{.nd = S.nd, .nxc = S.nxc};
 
 /** @brief The sizes of the limits an MHE of the shape @p S holds rows for: its bounded states, and d̂ where it has rows on it. */
-template<MheShape S>
-inline constexpr MheShape mhe_held_limits_shape = MheShape{.nd = S.ndc, .nxc = S.nxc};
+template<MHEShape S>
+inline constexpr MHEShape mhe_held_limits_shape = MHEShape{.nd = S.ndc, .nxc = S.nxc};
 
 /** @brief The shape @p s with rows on @p ndc disturbance states: an MHE's rows on every one of d̂, or on none. */
-[[nodiscard]] constexpr MheShape with_disturbance_rows(MheShape s, size_t ndc) {
+[[nodiscard]] constexpr MHEShape with_disturbance_rows(MHEShape s, size_t ndc) {
     s.ndc = ndc;
     return s;
 }

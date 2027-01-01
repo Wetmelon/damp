@@ -48,7 +48,7 @@ using damp::test::runtime_nan;
 
 namespace {
 
-// Minimal SisoController for switch tests.
+// Minimal SISOController for switch tests.
 template<typename T>
 struct GainController {
     T                         k{T{1}};

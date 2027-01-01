@@ -44,7 +44,7 @@ constexpr auto lin = design::linearize(tanks, lower_level, held.operating_point)
 
 // Check the linear model: sampled at kTs its poles are inside the unit circle, and the pump reaches both levels
 constexpr auto sampled = discretize(lin.to_state_space(), kTs);
-constexpr auto poles = mat::compute_eigenvalues(sampled->A);
+constexpr auto poles = mat::eigenvalues(sampled->A);
 static_assert(stability::is_stable(*sampled));
 static_assert(stability::is_controllable(lin.to_state_space()));
 

@@ -57,7 +57,7 @@ double placement_error(const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const s
     const auto res = design::detail::place(plant(A, B), poles_of(poles));
     REQUIRE(res.success);
     Matrix<NX, NX> ABK = A - (B * res.K);
-    auto           r = mat::compute_eigenvalues(ABK);
+    auto           r = mat::eigenvalues(ABK);
 
     std::array<double, NX> got{};
     for (size_t i = 0; i < NX; ++i) {
@@ -147,7 +147,7 @@ TEST_SUITE("pole_placement") {
         const auto res = design::detail::place(plant(A, B), poles);
         REQUIRE(res.success);
         Matrix<NX, NX> ABK = A - (B * res.K);
-        auto           r = mat::compute_eigenvalues(ABK);
+        auto           r = mat::eigenvalues(ABK);
 
         std::array<damp::pair<double, double>, NX> got;
         std::array<damp::pair<double, double>, NX> want;
@@ -325,11 +325,11 @@ TEST_SUITE("pole_placement") {
         static_assert(res.success && gain.success);
 
         static constinit LQR law{res.as<float>()};
-        static_assert(std::is_same_v<decltype(law), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
-        LQR<LqShape{.nx = 2, .nu = 1}, float> assigned = res; // assign-from-design
+        static_assert(std::is_same_v<decltype(law), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
+        LQR<LQShape{.nx = 2, .nu = 1}, float> assigned = res; // assign-from-design
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(gain.K(0, 0))));
         CHECK(assigned.K(0, 1) == doctest::Approx(static_cast<float>(gain.K(0, 1))));
-        static_assert(!std::is_constructible_v<LQR<LqShape{.nx = 2, .nu = 1}, float>, design::PlaceResult<2, 1>>); // the bare gain runs on no runtime
+        static_assert(!std::is_constructible_v<LQR<LQShape{.nx = 2, .nu = 1}, float>, design::PlaceResult<2, 1>>); // the bare gain runs on no runtime
 
         const auto e = stability::closed_loop_poles(A, B, res.K).value();
         CHECK(std::min(e[0].real(), e[1].real()) == doctest::Approx(0.9).epsilon(1e-9));
@@ -341,7 +341,7 @@ TEST_SUITE("pole_placement") {
         for (const auto& poles : {std::array<Cplx, 4>{Cplx{-2.0, 0.0}, Cplx{-2.0, 0.0}, Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}}, std::array<Cplx, 4>{Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}, Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}}}) {
             const auto res = design::detail::place(plant(A, B), poles);
             REQUIRE(res.success);
-            const auto ev = mat::compute_eigenvalues(A - (B * res.K));
+            const auto ev = mat::eigenvalues(A - (B * res.K));
             for (const auto& p : poles) {
                 double best = 1e300;
                 for (size_t i = 0; i < 4; ++i) {

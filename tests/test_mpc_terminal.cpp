@@ -132,8 +132,8 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
 
-    //! DareCost{} spells it: the same QP, to the rounding of two instantiations.
-    const auto spelled = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::DareCost{});
+    //! DARECost{} spells it: the same QP, to the rounding of two instantiations.
+    const auto spelled = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::DARECost{});
     REQUIRE(spelled.success);
     CHECK(within_ulps(spelled.mpc.H, art.mpc.H, 64.0));
     CHECK(within_ulps(spelled.mpc.F_x, art.mpc.F_x, 64.0));
@@ -214,7 +214,7 @@ TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
 
     design::MPCCost weights{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
 
-    const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::DareCost{}); // a regulator, as the LQR
+    const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::DARECost{}); // a regulator, as the LQR
     REQUIRE(art.success);
     CHECK(art.status == design::DesignStatus::ok);
     CHECK(art.mpc.n_terminal == 0);
@@ -295,12 +295,12 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
     }
 }
 
-TEST_CASE("DareCost and InvariantSet are the terminal ingredients MPCConstraints' terminal mode gave") {
+TEST_CASE("DARECost and InvariantSet are the terminal ingredients MPCConstraints' terminal mode gave") {
     //! The numbers MPCConstraints{.terminal = MPCTerminal::dare_cost} and {.terminal = invariant_set,
     //! .terminal_target_margin} gave on these designs before the options replaced them. P and H are
     //! those numbers times 4: the cost was then on each signal over its limits' range, 2 on both (#255).
     const auto weights = move_weight(0.01);
-    const auto dare = design::mpc<10, 10>(double_integrator, weights, kUnitInput, position_box(false), design::DareCost{}, design::TrackedOutputs{});
+    const auto dare = design::mpc<10, 10>(double_integrator, weights, kUnitInput, position_box(false), design::DARECost{}, design::TrackedOutputs{});
     REQUIRE(dare.success);
     CHECK(dare.mpc.terminal == design::detail::MPCTerminal::dare_cost);
     CHECK(dare.mpc.n_terminal == 0);
@@ -486,7 +486,7 @@ TEST_CASE("4-state NP=10 dare_cost design is constexpr under default ops") {
     constexpr auto art = [] {
         constexpr auto            weights = two_axes_weights();
         design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
-        return design::mpc<10, 4>(two_axes, weights, limits, design::DareCost{}, design::TrackedOutputs{});
+        return design::mpc<10, 4>(two_axes, weights, limits, design::DARECost{}, design::TrackedOutputs{});
     }();
     static_assert(art.success);
     static_assert(art.mpc.P(4, 4) > 0.0); // the v block carries the move cost

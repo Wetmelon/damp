@@ -57,9 +57,9 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
 
     TEST_CASE("static hover: specific force cancels gravity (ENU and NED)") {
         for (const NavFrame frame : {NavFrame::ENU, NavFrame::NED}) {
-            InsState<double> x{};
+            INSState<double> x{};
             x.q = Quaternion<double>::identity();
-            const ImuSample<double> imu{
+            const IMUSample<double> imu{
                 .gyro = {0.0, 0.0, 0.0},
                 .accel = specific_force_at_rest(x.q, frame),
             };
@@ -75,9 +75,9 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
 
     TEST_CASE("constant body accel: analytic position (ENU, level)") {
         // Level ENU, accel_meas = (0,0,-g) + (1,0,0) ⇒ a_n = (1,0,0)
-        InsState<double> x{};
+        INSState<double> x{};
         x.q = Quaternion<double>::identity();
-        const ImuSample<double> imu{
+        const IMUSample<double> imu{
             .gyro = {0.0, 0.0, 0.0},
             .accel = specific_force_at_rest(x.q, NavFrame::ENU) + Vec3<double>{1.0, 0.0, 0.0},
         };
@@ -96,12 +96,12 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
 
     TEST_CASE("constant body accel matches in NED after axis map") {
         // Same physical Eastward 1 m/s²: ENU +X = NED +Y
-        InsState<double>        x_enu{};
-        InsState<double>        x_ned{};
+        INSState<double>        x_enu{};
+        INSState<double>        x_ned{};
         const auto              a_rest_enu = specific_force_at_rest(Quaternion<double>::identity(), NavFrame::ENU);
         const auto              a_rest_ned = specific_force_at_rest(Quaternion<double>::identity(), NavFrame::NED);
-        const ImuSample<double> imu_enu{.gyro = {}, .accel = a_rest_enu + Vec3<double>{1.0, 0.0, 0.0}};
-        const ImuSample<double> imu_ned{.gyro = {}, .accel = a_rest_ned + Vec3<double>{0.0, 1.0, 0.0}};
+        const IMUSample<double> imu_enu{.gyro = {}, .accel = a_rest_enu + Vec3<double>{1.0, 0.0, 0.0}};
+        const IMUSample<double> imu_ned{.gyro = {}, .accel = a_rest_ned + Vec3<double>{0.0, 1.0, 0.0}};
 
         constexpr double dt = 0.001;
         for (int k = 0; k < 1000; ++k) {
@@ -113,10 +113,10 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
     }
 
     TEST_CASE("yaw rate integrates heading (ENU level)") {
-        InsState<double> x{};
+        INSState<double> x{};
         x.q = Quaternion<double>::identity();
         // ω_z body = π/2 rad/s for 1 s → 90° about Up
-        const ImuSample<double> imu{
+        const IMUSample<double> imu{
             .gyro = {0.0, 0.0, damp::numbers::pi_v<double> / 2.0},
             .accel = specific_force_at_rest(x.q, NavFrame::ENU),
         };
@@ -136,9 +136,9 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
 
     TEST_CASE("accel bias causes free-running drift (documented)") {
         // Sensor reports resting specific force + bias; filter bias state is zero → residual a.
-        InsState<double> y{};
+        INSState<double> y{};
         y.q = Quaternion<double>::identity();
-        const ImuSample<double> imu_biased{
+        const IMUSample<double> imu_biased{
             .gyro = {},
             .accel = specific_force_at_rest(y.q, NavFrame::ENU) + Vec3<double>{0.01, 0.0, 0.0},
         };
@@ -152,16 +152,16 @@ TEST_SUITE("INS mechanization (#26 PR1)") {
     }
 
     TEST_CASE("non-positive dt is a no-op") {
-        InsState<double> x{};
+        INSState<double> x{};
         x.p = Vec3<double>{1.0, 2.0, 3.0};
-        const auto y = mechanize_step(x, ImuSample<double>{}, 0.0, NavFrame::NED);
+        const auto y = mechanize_step(x, IMUSample<double>{}, 0.0, NavFrame::NED);
         CHECK(max_abs_diff(y.p, x.p) < 1e-15);
     }
 
     TEST_CASE("constexpr mechanize_step folds") {
-        constexpr InsState<double>  x0{};
+        constexpr INSState<double>  x0{};
         constexpr auto              a0 = specific_force_at_rest(Quaternion<double>::identity(), NavFrame::NED);
-        constexpr ImuSample<double> imu{.gyro = {}, .accel = a0};
+        constexpr IMUSample<double> imu{.gyro = {}, .accel = a0};
         constexpr auto              x1 = mechanize_step(x0, imu, 0.01, NavFrame::NED);
         static_assert(x1.v[0] == 0.0);
         static_assert(x1.v[1] == 0.0);

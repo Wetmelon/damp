@@ -6,7 +6,7 @@
 
 using namespace damp;
 
-using Balance = LQR<LqShape{.nx = 3, .nu = 1}, float>;
+using Balance = LQR<LQShape{.nx = 3, .nu = 1}, float>;
 
 bool lean_less(Balance& law) {
 #ifdef FIXED

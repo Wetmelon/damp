@@ -49,7 +49,7 @@ TEST_SUITE("scara") {
 
     TEST_CASE("prismatic joint: forward kinematics translates along its axis") {
         // A single prismatic joint along z: q maps directly to a z-translation.
-        DhChain<1, double> c{};
+        DHChain<1, double> c{};
         c.joints[0] = {0.0, 0.0, 0.2, 0.0, 0.0, 1.0, JointType::prismatic};
         const SerialArm<1, double> arm(design::serial_arm(c));
 
@@ -62,7 +62,7 @@ TEST_SUITE("scara") {
     }
 
     TEST_CASE("prismatic joint: Jacobian column is pure translation [z; 0]") {
-        DhChain<2, double> c{};
+        DHChain<2, double> c{};
         c.joints[0] = {0.3, 0.0, 0.0, 0.0, -pi, pi, JointType::revolute};
         c.joints[1] = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, JointType::prismatic};
         const SerialArm<2, double>   arm(design::serial_arm(c));
@@ -92,16 +92,16 @@ TEST_SUITE("scara") {
         }
     }
 
-    TEST_CASE("regression: DhJoint defaults to revolute (6-field aggregate init)") {
+    TEST_CASE("regression: DHJoint defaults to revolute (6-field aggregate init)") {
         // Adding the `type` field must not change existing all-revolute chains:
         // a 6-field aggregate init (no type) stays JointType::revolute.
-        constexpr DhJoint<double> def{};
+        constexpr DHJoint<double> def{};
         static_assert(def.type == JointType::revolute, "default joint must be revolute");
-        constexpr DhJoint<double> legacy{0.3, 0.0, 0.1, 0.0, -3.0, 3.0}; // pre-`type` form
+        constexpr DHJoint<double> legacy{0.3, 0.0, 0.1, 0.0, -3.0, 3.0}; // pre-`type` form
         static_assert(legacy.type == JointType::revolute, "6-field init must be revolute");
 
         // A revolute joint drives θ (rotation), not d (translation).
-        DhChain<1, double> c{};
+        DHChain<1, double> c{};
         c.joints[0] = {0.0, 0.0, 0.0, 0.0, -3.0, 3.0}; // legacy 6-field
         const SerialArm<1, double> arm(design::serial_arm(c));
         const Pose<double>         p = arm.forward(damp::array<double, 1>{0.7});
@@ -115,7 +115,7 @@ TEST_SUITE("scara") {
     // ---- Series SCARA (RRPR) -------------------------------------------------
 
     TEST_CASE("scara_arm builder: forward kinematics matches the closed form") {
-        constexpr auto cfg = design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.5, .z_stroke = 0.2, .tool = 0.05});
+        constexpr auto cfg = design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.5, .z_stroke = 0.2, .tool = 0.05});
         static_assert(cfg.success, "SCARA chain must validate at compile time");
         CHECK(cfg.success);
         CHECK_FALSE(kinematics::is_spherical_wrist(cfg.chain)); // N = 4, not a 6-axis spherical wrist
@@ -133,7 +133,7 @@ TEST_SUITE("scara") {
     }
 
     TEST_CASE("scara_arm: position+yaw IK round-trips forward") {
-        const SerialArm<4, double> arm(design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.5, .z_stroke = 0.3}));
+        const SerialArm<4, double> arm(design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.5, .z_stroke = 0.3}));
         Rng                        rng;
         int                        ok = 0;
         for (int trial = 0; trial < 80; ++trial) {

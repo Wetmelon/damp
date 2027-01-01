@@ -20,7 +20,7 @@ using damp::detail::AxisLimits;
 
 namespace {
 
-constexpr auto kScara = design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
+constexpr auto kScara = design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
 
 /// Joint values that put the SCARA's tool at a position, the tool turned to one fixed yaw.
 template<typename T>

@@ -341,7 +341,7 @@ template<typename T>
  * @note Compare with MATLAB®'s bode(sys, w) (data portion).
  * @see eval_frf(), nyquist(), sigma()
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr BodeResult<typename Sys::scalar> bode(
     const Sys&                               sys,
     const std::vector<typename Sys::scalar>& omega
@@ -500,7 +500,7 @@ struct [[nodiscard]] LoopResponseResult {
     }
 };
 
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr LoopResponseResult<typename Sys::scalar> loop_response(
     const Sys&                               loop,
     const std::vector<typename Sys::scalar>& omega
@@ -550,7 +550,7 @@ template<typename T>
  * The loop L is broken at the plant's input, closed under negative feedback: the plant in series
  * with the controller, its sign such that the closed loop is L/(1 + L).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr LoopSummary<typename Sys::scalar> loop_metrics(
     const Sys&                               loop,
     const std::vector<typename Sys::scalar>& omega
@@ -595,7 +595,7 @@ template<typename T>
  *
  * @note Compare with MATLAB®'s nyquist(sys, w) (data portion).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr NyquistResult<typename Sys::scalar> nyquist(
     const Sys&                               sys,
     const std::vector<typename Sys::scalar>& omega
@@ -646,7 +646,7 @@ constexpr NyquistResult<T> nyquist(
  * on a pole of L is skipped, as by bode(), and so is one on a closed-loop pole (1 + L = 0), where S
  * and T are not finite.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr LoopResponseResult<typename Sys::scalar> loop_response(
     const Sys&                               loop,
     const std::vector<typename Sys::scalar>& omega
@@ -780,7 +780,7 @@ constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
  *
  * @note Compare with MATLAB®'s nichols(sys, w).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr NicholsResult<typename Sys::scalar> nichols(
     const Sys&                               sys,
     const std::vector<typename Sys::scalar>& omega
@@ -1048,7 +1048,7 @@ struct [[nodiscard]] MiddlebrookResult {
  * @param omega           Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr ImpedanceResult<typename Sys::scalar> impedance_from_admittance(
     const Sys&                               admittance_sys,
     const std::vector<typename Sys::scalar>& omega
@@ -1088,7 +1088,7 @@ constexpr ImpedanceResult<typename Sys::scalar> impedance_from_admittance(
  * @param omega          Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 constexpr ImpedanceResult<typename Sys::scalar> impedance(
     const Sys&                               impedance_sys,
     const std::vector<typename Sys::scalar>& omega

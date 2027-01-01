@@ -93,8 +93,8 @@ TEST_CASE("Topic example: model checks and reduction") {
     CHECK((*analysis::dcgain(*no_current))(0, 0) == doctest::Approx(dc));
 
     // Eliminating the current leaves the slow pole and the shaft's resonance where they were
-    constexpr auto kept = mat::compute_eigenvalues(no_current->A);
-    constexpr auto all = mat::compute_eigenvalues(drive.A);
+    constexpr auto kept = mat::eigenvalues(no_current->A);
+    constexpr auto all = mat::eigenvalues(drive.A);
     static_assert(kept.success && all.success);
     double slow_kept = 0.0;
     double slow_all = -1e9;
@@ -122,7 +122,7 @@ TEST_CASE("Topic example: model checks and reduction") {
             closed(i, j + 1) -= sampled->B(i, 0) * kRes.K(0, j);
         }
     }
-    const auto loop = mat::compute_eigenvalues(closed);
+    const auto loop = mat::eigenvalues(closed);
     REQUIRE(loop.success);
     for (const auto& p : loop.values) {
         CHECK(damp::abs(p) < 1.0);

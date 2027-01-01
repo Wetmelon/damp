@@ -32,7 +32,7 @@ namespace damp::kinematics {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct ScaraGeometry {
+struct SCARAGeometry {
     T link1{};                             ///< Shoulder link length (a₁), > 0
     T link2{};                             ///< Elbow link length (a₂), > 0
     T base_height{};                       ///< Height of the arm's plane above the base (d₁)
@@ -55,7 +55,7 @@ namespace damp::design {
  *
  * @code
  * constexpr kinematics::SerialArm arm{design::scara_arm(
- *     kinematics::ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15})};
+ *     kinematics::SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15})};
  * @endcode
  *
  * @param g The links, the stroke, and the revolute joints' limit
@@ -65,11 +65,11 @@ namespace damp::design {
  * - `invalid_parameter`: a link or a stroke that is not positive, or a value that is not finite.
  */
 template<typename T>
-constexpr SerialArmResult<4, T> scara_arm(const kinematics::ScaraGeometry<T>& g) {
+constexpr SerialArmResult<4, T> scara_arm(const kinematics::SCARAGeometry<T>& g) {
     if (!damp::finite_positive(g.link1) || !damp::finite_positive(g.link2) || !damp::finite_positive(g.z_stroke)) {
         return detail::refused<SerialArmResult<4, T>>(DesignStatus::invalid_parameter);
     }
-    kinematics::DhChain<4, T> c{};
+    kinematics::DHChain<4, T> c{};
     //                a       alpha  d            θ_off  lower         upper        type
     c.joints[0] = {g.link1, T{0}, g.base_height, T{0}, -g.joint_limit, g.joint_limit, kinematics::JointType::revolute};
     c.joints[1] = {g.link2, T{0}, T{0}, T{0}, -g.joint_limit, g.joint_limit, kinematics::JointType::revolute};

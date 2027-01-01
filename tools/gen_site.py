@@ -268,15 +268,15 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Laws and limits", ["Law"]),
         ("Single-loop control", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
         ("State feedback", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
-        ("Model predictive control", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
+        ("Model predictive control", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
         ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Adaptive control", ["Scheduled", "Adaptive", "PlantParameterEstimator", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
         ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "LateReadings", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
-        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator", "DelayedInsNavigator"]),
+        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "INSNavigator", "DelayedINSNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
-        ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
+        ("FIR and averages", ["FIRFilter", "MovingAverage", "MedianFilter", "Delay", "NLMSFilter"]),
         ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
         ("System identification", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter"]),
         ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
@@ -305,31 +305,31 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Single-loop control", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
-        ("Model predictive control", ["DareCost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations"]),
+        ("Model predictive control", ["DARECost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations"]),
         ("Adaptive control", ["SwitchHysteresis", "ParameterWalk"]),
         ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationGate", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("System identification", ["LimitCycle", "Timeout"]),
         ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "PathSpeeds", "SnapLimit"]),
-        ("Robot kinematics", ["LinkAttitude", "ImuMounts"]),
+        ("Robot kinematics", ["LinkAttitude", "IMUMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
     "spec": [
         ("Single-loop control", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate", "PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "ADRCSpec", "RepetitiveSpec"]),
         ("State feedback", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain"]),
-        ("Model predictive control", ["MPCCost", "ExplicitRange", "AdmmSpec"]),
+        ("Model predictive control", ["MPCCost", "ExplicitRange", "ADMMSpec"]),
         ("Cascade control", ["Through"]),
         ("Adaptive control", ["FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec"]),
         ("Nonlinear control", ["SMCGains", "STSMCSpec", "STSMCGains", "ESCSpec"]),
         ("Kalman filters and observers", ["ESOSpec", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
-        ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
-        ("Filters", ["CutoffSpec", "SecondOrderSpec", "ResonanceSpec", "EqualizerSpec", "FirSpec", "FirBandSpec", "DelaySpec"]),
+        ("Attitude and navigation", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "INSNoise"]),
+        ("Filters", ["CutoffSpec", "SecondOrderSpec", "ResonanceSpec", "EqualizerSpec", "FIRSpec", "FIRBandSpec", "DelaySpec"]),
         ("PLLs and tones", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
         ("System identification", ["RLSGains", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
-        ("Robot kinematics", ["DhChain", "SphericalWristGeometry", "ScaraGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
+        ("Robot kinematics", ["DHChain", "SphericalWristGeometry", "SCARAGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
         ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
@@ -349,7 +349,7 @@ MORE = {
 # Pages a topic lists apart, under a heading of their own after its main designs: what the topic runs on, which a reader can also
 # call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.
 SUBLISTS = {
-    "QP solvers": ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver", "QP results and bounds"],
+    "QP solvers": ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver", "QP results and bounds"],
     "C++ types": ["Holds", "LQ shape", "MPC shape", "MHE shape", "Observer shape", "Concepts: laws and estimators"],  # for a type written out by hand, which few users do
 }
 APART = {n for ns in SUBLISTS.values() for n in ns}
@@ -453,7 +453,7 @@ REDIRECTS = {
     "runtime.ADRCController.html": "design.adrc.html",  # it runs as an LQ law (#91)
     "spec.ADRCGains.html": "spec.ADRCSpec.html",  # what a design is given is a *Spec (#663)
     "spec.ESOGains.html": "spec.ESOSpec.html",
-    "spec.AdmmSettings.html": "spec.AdmmSpec.html",
+    "spec.AdmmSettings.html": "spec.ADMMSpec.html",
     "design.discretize_lqr_cost.html": "design.state_feedback.html",  # each design integrates its own cost and noise (#759)
     "design.discretize_process_noise.html": "design.kalman.html",
     "migrating-0.4.html": "changelog.html",  # the newest three are kept
@@ -467,6 +467,18 @@ def redirect_page(target: str) -> str:
     return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="{SITE_URL}{target}">'
             f'<meta http-equiv="refresh" content="0; url={target}"><meta name="robots" content="noindex"></head>'
             f'<body><p>This page moved to <a href="{target}">{target}</a>.</p></body></html>\n')
+
+
+# GitHub Pages shows it for an address it does not have. One that differs from a page's in case alone (FirFilter, FIRFilter now)
+# goes to that page, which no redirect page can do: on Windows the two are one file. search.js has every page's address.
+NOT_FOUND = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Page not found</title><meta name="robots" content="noindex"><script src="{urllib.parse.urlparse(SITE_URL).path}search.js"></script></head>
+<body><p>This page is not here. The <a href="{SITE_URL}">front page</a> has the search and every topic.</p>
+<script>
+const asked = location.pathname.split("/").pop().toLowerCase(), page = (window.dampSearch || []).find(e => e[0].split("#")[0].toLowerCase() === asked);
+if (page) location.replace("{SITE_URL}" + page[0].split("#")[0] + location.hash);
+</script></body></html>
+"""
 
 
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
@@ -1032,7 +1044,7 @@ def tparam_concept(tp: ET.Element) -> str:
 
 
 # The concepts of a function on a linear model, whose argument a page shows as the type a caller passes: StateSpace for `const Sys& sys`.
-MODEL_CONCEPTS = {"StateSpaceModel", "SisoModel"}
+MODEL_CONCEPTS = {"StateSpaceModel", "SISOModel"}
 MODEL_SCALAR = "the model's scalar"
 
 
@@ -2600,7 +2612,7 @@ def built_from(rec: ET.Element, c: Corpus) -> list[tuple[str, list[str]]]:
 
 def builds(takes: list[tuple[str, list[str]]], f: ET.Element, result: ET.Element) -> bool:
     """Whether a runtime that takes @p takes is built from what form @p f returns: the same result, with no size fixed to another
-    value (an ESKFResult<6, 3, T> is no InsNavigator's)."""
+    value (an ESKFResult<6, 3, T> is no INSNavigator's)."""
     m = RESULT.search(type_text(f.find("returnType")))
     has = [a.strip() for a in (m.group(2) or "").split(",")] if m else []
     fixed = re.compile(r"\d+|k[A-Z]\w*")
@@ -3660,7 +3672,8 @@ def main() -> int:
         if (BUILD / old).exists() or not (BUILD / new).exists():
             sys.exit(f"gen_site: REDIRECTS: {old} is a page again, or {new} is no page")
         (BUILD / old).write_text(redirect_page(new), encoding="utf-8", newline="\n")
-    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE and f not in REDIRECTS)
+    (BUILD / "404.html").write_text(NOT_FOUND, encoding="utf-8", newline="\n")
+    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f not in (ONE_PAGE, "404.html") and f not in REDIRECTS)
     (BUILD / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)

@@ -60,7 +60,7 @@ inline constexpr auto kResponse = design::frequency_response_estimator(kTable, k
  *        wide as the resonance's half-power band, 2ζf, so that it takes the shoulders too
  *        (Q = 1/(8ζ)); a failed design when the table shows none
  */
-[[nodiscard]] inline design::BiquadResult<float> notch_for(const damp::array<FrfPoint<float>, kPoints>& table) {
+[[nodiscard]] inline design::BiquadResult<float> notch_for(const damp::array<FRFPoint<float>, kPoints>& table) {
     const auto modes = design::extract_modes<1>(table, {.min_coherence = 0.9f});
     if (!modes.success) {
         return {};

@@ -610,7 +610,7 @@ template<typename T = double>
  *
  * @note Compare with MATLAB®'s stepinfo(sys): matlab::stepinfo.
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] StepInfo<typename Sys::scalar> step_info(
     const Sys&                               sys,
     const std::vector<typename Sys::scalar>& time

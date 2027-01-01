@@ -76,7 +76,7 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
         Matrix{{1.0, 0.0}, {0.0, 1.0}}, Matrix{{1.0}}
     );
     CHECK(within_ulps(res.K, gain.K, 64.0));                                                                  // two instantiations of one design: to rounding
-    static_assert(!std::is_constructible_v<LQR<LqShape{.nx = 2, .nu = 1}, double>, design::LQRResult<2, 1>>); // no runtime takes the bare gain
+    static_assert(!std::is_constructible_v<LQR<LQShape{.nx = 2, .nu = 1}, double>, design::LQRResult<2, 1>>); // no runtime takes the bare gain
 
     auto ctrl = LQR{res}; // from the design
 
@@ -103,14 +103,14 @@ constexpr auto ctad_res = design::state_feedback(
 constinit auto ctad_law = LQR{ctad_res.as<float>()}; // sizes and scalar deduced from the result
 
 // The scalar comes from the result: a double design does not narrow to the float default.
-static_assert(std::is_same_v<decltype(LQR{ctad_res}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(LQR{ctad_res.as<float>()}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
-static_assert(std::is_same_v<decltype(ctad_law), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.as<float>()}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(ctad_law), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 // From a gain matrix (explicit constructor, direct-initialization).
-static_assert(std::is_same_v<decltype(LQR{ctad_res.K}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(LQR{ctad_res.K.as<float>()}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.K}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.K.as<float>()}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 // Explicit arguments still convert.
-static_assert(std::is_same_v<decltype(LQR<LqShape{.nx = 2, .nu = 1}, float>{ctad_res}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR<LQShape{.nx = 2, .nu = 1}, float>{ctad_res}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 } // namespace
 
 TEST_CASE("LQR deduces sizes and scalar from its design") {
@@ -138,7 +138,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output a
     static constexpr auto res = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{0}});
     static_assert(res.success);
     static constinit LQR law{res.as<float>()};
-    static_assert(std::is_same_v<decltype(law), LQR<LqShape{.nx = 2, .nu = 1, .nz = 1}, float>>);
+    static_assert(std::is_same_v<decltype(law), LQR<LQShape{.nx = 2, .nu = 1, .nz = 1}, float>>);
 
     // The target: x* = Nₓ·r = [r, 0], u* = Nᵤ·r = 4r (the spring's force at x = r).
     CHECK(res.target.target_y_ref(0, 0) == doctest::Approx(1.0));
@@ -220,7 +220,7 @@ TEST_CASE("LQRResult::to_state_space closed around the plant has the design's po
     const auto cl = feedback(*loop, positive);
     REQUIRE(cl.has_value());
 
-    const auto poles = mat::compute_eigenvalues(cl->A).values;
+    const auto poles = mat::eigenvalues(cl->A).values;
     for (size_t i = 0; i < 2; ++i) {
         double nearest = std::numeric_limits<double>::max();
         for (size_t j = 0; j < 2; ++j) {
@@ -505,7 +505,7 @@ constexpr design::LQRCost<2, 1> kDiW{.Q = Matrix<2, 2>::identity(), .R = 1.0};
 constexpr auto kSampled = design::state_feedback(kDiPlant, 0.2, design::LQRCost{.Q = kDiW.Q, .R = kDiW.R});
 static_assert(kSampled.success && kSampled.status == design::DesignStatus::ok && kSampled.Ts == 0.2);
 constinit auto kSampledLaw = LQR{kSampled.as<float>()};
-static_assert(std::is_same_v<decltype(kSampledLaw), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(kSampledLaw), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 
 // Row 4 at compile time: a discrete plant plus Ts is refused, even at the plant's own Ts.
 constexpr auto kTwice = design::state_feedback(kDiDiscrete, 0.1, kDiW);

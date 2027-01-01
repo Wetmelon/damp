@@ -576,7 +576,7 @@ TEST_SUITE("Matrix Functions") {
     }
 
     TEST_CASE("det of a nearly singular 5×5 and 6×6 keeps its small value") {
-        // lu_decomposition's cancellation floor refused these, and det returned exactly 0.
+        // lu's cancellation floor refused these, and det returned exactly 0.
         Matrix<5, 5> A5 = Matrix<5, 5>::identity();
         A5(0, 1) = 1.0;
         A5(1, 0) = 1.0;

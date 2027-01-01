@@ -3,8 +3,8 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Late fixes on the inertial navigator (#636): DelayedInsNavigator against an InsNavigator given every fix on
-// time, on a vehicle turning at 30 m/s. Its filter takes a step of many IMU samples where InsNavigator takes one,
+// Late fixes on the inertial navigator (#636): DelayedINSNavigator against an INSNavigator given every fix on
+// time, on a vehicle turning at 30 m/s. Its filter takes a step of many IMU samples where INSNavigator takes one,
 // so the two differ by the covariance's first-order transition over a step, 0.2 % at 20 ms, and so by that much of
 // a correction, not by rounding alone.
 
@@ -69,19 +69,19 @@ struct Noise {
 
 /// A vehicle at 30 m/s, weaving and rolling: its true state, and an IMU with biases and noise on it.
 struct Vehicle {
-    InsState<double> x{.v = {30.0, 0.0, 0.0}, .b_g = {0.01, -0.008, 0.012}, .b_a = {0.05, -0.04, 0.06}};
+    INSState<double> x{.v = {30.0, 0.0, 0.0}, .b_g = {0.01, -0.008, 0.012}, .b_a = {0.05, -0.04, 0.06}};
     Noise            noise{};
     bool             noisy{true};
     int              k{0};
 
-    ImuSample<double> tick() {
+    IMUSample<double> tick() {
         const double       t = kDt * k++;
         const double       turn = 0.5 * damp::sin(0.7 * t);
         const Vec3<double> rate{0.3 * damp::sin(2.1 * t), 0.2 * damp::cos(1.3 * t), turn};
         const Vec3<double> a_nav{(-turn * x.v[1]) + (2.0 * damp::sin(3.0 * t)), turn * x.v[0], 0.0};
         const Vec3<double> force = x.q.conjugate().rotate(a_nav - gravity_nav<double>(NavFrame::NED));
         x = mechanize_step_from_corrected(x, rate, force, kDt, NavFrame::NED);
-        ImuSample<double> imu{.gyro = rate + x.b_g, .accel = force + x.b_a};
+        IMUSample<double> imu{.gyro = rate + x.b_g, .accel = force + x.b_a};
         if (noisy) {
             const double per_sample = damp::sqrt(0.5 / kDt); // a one-sided density to a sample's deviation
             imu.gyro = imu.gyro + (noise.next3() * (1e-3 * per_sample));
@@ -92,7 +92,7 @@ struct Vehicle {
 };
 
 template<typename T>
-ImuSample<T> as_read(const ImuSample<double>& imu) {
+IMUSample<T> as_read(const IMUSample<double>& imu) {
     return {.gyro = damp::as<T>(imu.gyro), .accel = damp::as<T>(imu.accel)};
 }
 
@@ -107,7 +107,7 @@ struct Fix {
 
 template<typename T>
 Fix<T> fix_of(Vehicle& vehicle) {
-    const InsState<double>& x = vehicle.x;
+    const INSState<double>& x = vehicle.x;
     return {
         .k = vehicle.k,
         .p = damp::as<T>(Vec3<double>{ins_aid_position(x, kLever) + (vehicle.noise.next3() * 0.3)}),
@@ -117,7 +117,7 @@ Fix<T> fix_of(Vehicle& vehicle) {
 }
 
 template<typename T>
-void aid(InsNavigator<T>& nav, const Fix<T>& fix) {
+void aid(INSNavigator<T>& nav, const Fix<T>& fix) {
     nav.update_position(fix.p, damp::as<T>(kLever));
     nav.update_velocity(fix.v, isotropic<T>(0.05));
     nav.update_heading(fix.psi, static_cast<T>(1e-4));
@@ -134,8 +134,8 @@ void aid_late(Nav& nav, const Fix<T>& fix, T age) {
 }
 
 template<typename T>
-InsNavigator<T> navigator_at(const InsState<double>& x) {
-    InsNavigator<double> nav{kDesign};
+INSNavigator<T> navigator_at(const INSState<double>& x) {
+    INSNavigator<double> nav{kDesign};
     REQUIRE(nav.set_state({.q = x.q, .v = x.v, .p = x.p, .b_g = {}, .b_a = {}}));
     return nav.as<T>();
 }
@@ -148,7 +148,7 @@ struct Gap {
 };
 
 template<typename A, typename B>
-Gap gap(const InsState<A>& a, const InsState<B>& b) {
+Gap gap(const INSState<A>& a, const INSState<B>& b) {
     return {
         .q = (Quaternion<double>{a.q}.conjugate() * Quaternion<double>{b.q}).normalized().log().norm(),
         .v = Vec3<double>{damp::as<double>(a.v) - damp::as<double>(b.v)}.norm(),
@@ -163,16 +163,16 @@ constexpr bool kDouble = damp::is_same_v<T, double>;
 
 TEST_SUITE("Delayed INS (#636)") {
 
-    TEST_CASE_TEMPLATE("with no reading, the state is InsNavigator's to rounding", T, float, double) {
+    TEST_CASE_TEMPLATE("with no reading, the state is INSNavigator's to rounding", T, float, double) {
         Vehicle             vehicle{};
-        InsNavigator<T>     nav = navigator_at<T>(vehicle.x);
-        DelayedInsNavigator delayed{nav, Lookback<10>{}, static_cast<T>(0.02)};
+        INSNavigator<T>     nav = navigator_at<T>(vehicle.x);
+        DelayedINSNavigator delayed{nav, Lookback<10>{}, static_cast<T>(0.02)};
         static_assert(damp::is_same_v<decltype(delayed.reach()), T>); // the navigator's scalar, whatever the step's
-        static_assert(damp::is_same_v<decltype(DelayedInsNavigator{nav, Lookback<10>{}, 0.02F}), decltype(delayed)>);
+        static_assert(damp::is_same_v<decltype(DelayedINSNavigator{nav, Lookback<10>{}, 0.02F}), decltype(delayed)>);
 
         Gap worst{};
         for (int k = 0; k < 2000; ++k) {
-            const ImuSample<T> imu = as_read<T>(vehicle.tick());
+            const IMUSample<T> imu = as_read<T>(vehicle.tick());
             nav.predict(imu, static_cast<T>(kDt));
             delayed.predict(imu, static_cast<T>(kDt));
             const Gap now = gap(delayed.state(), nav.state());
@@ -190,16 +190,16 @@ TEST_SUITE("Delayed INS (#636)") {
         constexpr int kEnd = 20000;
 
         Vehicle             vehicle{};
-        InsNavigator<T>     on_time = navigator_at<T>(vehicle.x);
-        InsNavigator<T>     as_new = on_time;
-        DelayedInsNavigator delayed{on_time, Lookback<10>{}, static_cast<T>(0.02)};
+        INSNavigator<T>     on_time = navigator_at<T>(vehicle.x);
+        INSNavigator<T>     as_new = on_time;
+        DelayedINSNavigator delayed{on_time, Lookback<10>{}, static_cast<T>(0.02)};
 
         Fix<T> sent{};
         double on_time_sum = 0.0;
         double delayed_sum = 0.0;
         double as_new_sum = 0.0;
         for (int k = 1; k <= kEnd; ++k) {
-            const ImuSample<T> imu = as_read<T>(vehicle.tick());
+            const IMUSample<T> imu = as_read<T>(vehicle.tick());
             on_time.predict(imu, static_cast<T>(kDt));
             as_new.predict(imu, static_cast<T>(kDt));
             delayed.predict(imu, static_cast<T>(kDt));
@@ -232,15 +232,15 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(delayed.readings_rejected() == 0);
         CHECK(end.q < 2e-4);
         CHECK(end.v < 3e-3);
-        CHECK(end.p < (kDouble<T> ? 3e-3 : 3e-2)); // in float each sample's 3 cm rounds on 500 m, and InsNavigator sums them all
+        CHECK(end.p < (kDouble<T> ? 3e-3 : 3e-2)); // in float each sample's 3 cm rounds on 500 m, and INSNavigator sums them all
     }
 
     TEST_CASE("the covariance over 20 ms steps is that of 1 ms steps at the same time, within 0.5 %") {
         Vehicle             vehicle{};
-        InsNavigator        on_time = navigator_at<double>(vehicle.x);
-        DelayedInsNavigator delayed{on_time, Lookback<10>{}, 0.02};
+        INSNavigator        on_time = navigator_at<double>(vehicle.x);
+        DelayedINSNavigator delayed{on_time, Lookback<10>{}, 0.02};
         for (int k = 1; k <= 5000; ++k) {
-            const ImuSample<double> imu = vehicle.tick();
+            const IMUSample<double> imu = vehicle.tick();
             delayed.predict(imu, kDt);
             if (k <= 4800) { // where the delayed navigator is at 5000
                 on_time.predict(imu, kDt);
@@ -261,10 +261,10 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE_TEMPLATE("a fix is compared with the state at its own epoch, between two samples and inside a step", T, float, double) {
         // steady flight, from the true state: a true fix has no innovation at its epoch
-        InsNavigator<double> start{kDesign};
+        INSNavigator<double> start{kDesign};
         REQUIRE(start.set_state({.q = {}, .v = {30.0, 0.0, 0.0}, .p = {}, .b_g = {}, .b_a = {}}));
-        DelayedInsNavigator   delayed{start.as<T>(), Lookback<5>{}, static_cast<T>(0.02)};
-        const ImuSample<T>    still{.gyro = {}, .accel = specific_force_at_rest(Quaternion<T>{}, NavFrame::NED)};
+        DelayedINSNavigator   delayed{start.as<T>(), Lookback<5>{}, static_cast<T>(0.02)};
+        const IMUSample<T>    still{.gyro = {}, .accel = specific_force_at_rest(Quaternion<T>{}, NavFrame::NED)};
         const Matrix<3, 3, T> R = isotropic<T>(0.3);
         for (int k = 1; k <= 400; ++k) {
             delayed.predict(still, static_cast<T>(kDt));
@@ -282,12 +282,12 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE("fixes that arrive out of order give what they give in order") {
         Vehicle             vehicle{};
-        DelayedInsNavigator in_order{navigator_at<double>(vehicle.x), Lookback<10>{}, 0.02};
-        DelayedInsNavigator swapped = in_order;
+        DelayedINSNavigator in_order{navigator_at<double>(vehicle.x), Lookback<10>{}, 0.02};
+        DelayedINSNavigator swapped = in_order;
         Fix<double>         first{};
         Fix<double>         second{};
         for (int k = 1; k <= 800; ++k) {
-            const ImuSample<double> imu = vehicle.tick();
+            const IMUSample<double> imu = vehicle.tick();
             in_order.predict(imu, kDt);
             swapped.predict(imu, kDt);
             if (k == 330) {
@@ -310,12 +310,12 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(end.p < 1e-11);
     }
 
-    TEST_CASE("an orientation reading reaches the navigator, as on InsNavigator") {
+    TEST_CASE("an orientation reading reaches the navigator, as on INSNavigator") {
         Vehicle vehicle{};
         vehicle.noisy = false;
-        InsState<double> tilted = vehicle.x;
+        INSState<double> tilted = vehicle.x;
         tilted.q = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.1).value();
-        DelayedInsNavigator delayed{navigator_at<double>(tilted), Lookback<4>{}, 0.01};
+        DelayedINSNavigator delayed{navigator_at<double>(tilted), Lookback<4>{}, 0.01};
         for (int k = 1; k <= 600; ++k) {
             delayed.predict(vehicle.tick(), kDt);
             if (k == 100) {
@@ -329,12 +329,12 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE_TEMPLATE("a reading that is unusable or out of reach is refused at once, and changes nothing", T, float, double) {
         Vehicle             vehicle{};
-        DelayedInsNavigator delayed{navigator_at<T>(vehicle.x), Lookback<5>{}, static_cast<T>(0.02), HeldReadings<2>{}};
-        DelayedInsNavigator untouched = delayed;
+        DelayedINSNavigator delayed{navigator_at<T>(vehicle.x), Lookback<5>{}, static_cast<T>(0.02), HeldReadings<2>{}};
+        DelayedINSNavigator untouched = delayed;
 
         const auto tick = [&](int n) {
             for (int k = 0; k < n; ++k) {
-                const ImuSample<T> imu = as_read<T>(vehicle.tick());
+                const IMUSample<T> imu = as_read<T>(vehicle.tick());
                 delayed.predict(imu, static_cast<T>(kDt));
                 untouched.predict(imu, static_cast<T>(kDt));
             }
@@ -400,10 +400,10 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE_TEMPLATE("a gate rejects an outlier when the navigator reaches it, and the good reading of its epoch stands", T, float, double) {
         Vehicle             vehicle{};
-        DelayedInsNavigator delayed{navigator_at<T>(vehicle.x), Lookback<5>{}, static_cast<T>(0.02)};
-        DelayedInsNavigator clean = delayed;
+        DelayedINSNavigator delayed{navigator_at<T>(vehicle.x), Lookback<5>{}, static_cast<T>(0.02)};
+        DelayedINSNavigator clean = delayed;
         for (int k = 1; k <= 1000; ++k) {
-            const ImuSample<T> imu = as_read<T>(vehicle.tick());
+            const IMUSample<T> imu = as_read<T>(vehicle.tick());
             delayed.predict(imu, static_cast<T>(kDt));
             clean.predict(imu, static_cast<T>(kDt));
             if (k == 410) {
@@ -428,12 +428,12 @@ TEST_SUITE("Delayed INS (#636)") {
     TEST_CASE("a step's samples take a later bias to first order") {
         Vehicle vehicle{};
         vehicle.noisy = false;
-        InsState<double>          made{};
-        InsState<double>          later{.b_g = {0.01, -0.02, 0.015}, .b_a = {0.1, 0.05, -0.1}};
+        INSState<double>          made{};
+        INSState<double>          later{.b_g = {0.01, -0.02, 0.015}, .b_a = {0.1, 0.05, -0.1}};
         detail::ImuMotion<double> motion{.x = made};
         detail::ImuMotion<double> again{.x = later};
         for (int k = 0; k < 20; ++k) {
-            const ImuSample<double> imu = vehicle.tick();
+            const IMUSample<double> imu = vehicle.tick();
             motion.x = mechanize_step(motion.x, imu, kDt, NavFrame::NED, 0.0);
             again.x = mechanize_step(again.x, imu, kDt, NavFrame::NED, 0.0);
             motion.dt += kDt;
@@ -466,7 +466,7 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE("a reset forgets the samples and the readings, and a step that is no length is not valid") {
         Vehicle             vehicle{};
-        DelayedInsNavigator delayed{navigator_at<double>(vehicle.x), Lookback<3>{}, 0.01};
+        DelayedINSNavigator delayed{navigator_at<double>(vehicle.x), Lookback<3>{}, 0.01};
         for (int k = 0; k < 95; ++k) {
             delayed.predict(vehicle.tick(), kDt);
         }
@@ -489,7 +489,7 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(gap(delayed.state(), vehicle.x).p < 1e-11);
 
         for (const double step : {0.0, -0.01, runtime_nan<double>(), runtime_inf<double>()}) {
-            DelayedInsNavigator none{navigator_at<double>(vehicle.x), Lookback<3>{}, step};
+            DelayedINSNavigator none{navigator_at<double>(vehicle.x), Lookback<3>{}, step};
             CHECK_FALSE(none.valid());
             none.predict(vehicle.tick(), kDt);
             CHECK(none.last_status() == UpdateStatus::refused);
@@ -499,7 +499,7 @@ TEST_SUITE("Delayed INS (#636)") {
     }
 
     TEST_CASE("set_process_noise replaces the noise of every step held, and refuses one that is not a covariance") {
-        const ImuSample<double> level{.gyro = {}, .accel = {0.0, 0.0, -kStandardGravity<double>}};
+        const IMUSample<double> level{.gyro = {}, .accel = {0.0, 0.0, -kStandardGravity<double>}};
         const auto              run = [&](auto& nav) {
             for (int k = 0; k < 100; ++k) {
                 nav.predict(level, 0.01);
@@ -507,8 +507,8 @@ TEST_SUITE("Delayed INS (#636)") {
         };
         auto louder = kDesign;
         louder.Q = kDesign.Q * 9.0;
-        DelayedInsNavigator moved{InsNavigator<double>{kDesign}, Lookback<5>{}, 0.02};
-        DelayedInsNavigator built{InsNavigator<double>{louder}, Lookback<5>{}, 0.02};
+        DelayedINSNavigator moved{INSNavigator<double>{kDesign}, Lookback<5>{}, 0.02};
+        DelayedINSNavigator built{INSNavigator<double>{louder}, Lookback<5>{}, 0.02};
         CHECK_FALSE(moved.set_process_noise(louder.Q * -1.0));
         CHECK_FALSE(moved.set_process_noise(louder.Q * runtime_nan<double>()));
         CHECK(moved.navigator().filter().process_noise() == kDesign.Q);
@@ -522,7 +522,7 @@ TEST_SUITE("Delayed INS (#636)") {
 
     TEST_CASE("it ticks under constant evaluation, a late reading among the samples") {
         static_assert([] {
-            DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<4>{}, 0.002};
+            DelayedINSNavigator nav{INSNavigator{kDesign}, Lookback<4>{}, 0.002};
             for (int k = 0; k < 14; ++k) { // past the lookback, 8 ms, where the reading is taken
                 nav.predict({.gyro = {}, .accel = {0.0, 0.0, -kStandardGravity<double>}}, kDt);
                 if (k == 3) {
@@ -534,8 +534,8 @@ TEST_SUITE("Delayed INS (#636)") {
     }
 
     TEST_CASE("the header's example, constant-initialized, costs less RAM than a second navigator") {
-        static constinit DelayedInsNavigator nav{InsNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
-        static_assert(sizeof(nav) < 2 * sizeof(InsNavigator<float>));
+        static constinit DelayedINSNavigator nav{INSNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
+        static_assert(sizeof(nav) < 2 * sizeof(INSNavigator<float>));
         CHECK(nav.valid());
         for (int k = 0; k < 500; ++k) {
             nav.predict({.gyro = {}, .accel = {0.0F, 0.0F, -kStandardGravity<float>}}, 0.001F);

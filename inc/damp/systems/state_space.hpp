@@ -241,7 +241,7 @@ concept StateSpaceModel = detail::is_state_space_v<Sys>;
 
 /** @brief Takes a `StateSpace` of one input and one output, of any order and scalar. */
 template<typename Sys>
-concept SisoModel = StateSpaceModel<Sys> && Sys::inputs == 1 && Sys::outputs == 1;
+concept SISOModel = StateSpaceModel<Sys> && Sys::inputs == 1 && Sys::outputs == 1;
 
 namespace detail {
 
@@ -781,7 +781,7 @@ template<detail::state_space_operand S1, detail::state_space_operand S2>
  * A term of `mix` (a plant output fed forward into an input) and of `mix_outputs`.
  */
 template<typename T = double>
-struct SsFeed {
+struct SSFeed {
     size_t iy{};    ///< Output index (0-based)
     T      k{T{1}}; ///< Weight on that output
 };
@@ -834,7 +834,7 @@ namespace detail {
 
 /** @brief Each output's gain k, the feeds that read it summed, or nullopt where a feed reads no output. */
 template<size_t NY, typename T, size_t NF>
-[[nodiscard]] constexpr damp::optional<damp::array<T, NY>> feed_gains(const damp::array<SsFeed<T>, NF>& feeds) {
+[[nodiscard]] constexpr damp::optional<damp::array<T, NY>> feed_gains(const damp::array<SSFeed<T>, NF>& feeds) {
     damp::array<T, NY> k{};
     for (size_t f = 0; f < NF; ++f) {
         if (feeds[f].iy >= NY) {
@@ -865,7 +865,7 @@ template<StateSpaceModel Sys, size_t NF>
     const Sys&                                           sys,
     size_t                                               iu,
     typename Sys::scalar                                 path_gain,
-    const damp::array<SsFeed<typename Sys::scalar>, NF>& feeds
+    const damp::array<SSFeed<typename Sys::scalar>, NF>& feeds
 ) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NY = Sys::outputs;
@@ -926,7 +926,7 @@ template<StateSpaceModel Sys, size_t NF>
 /** @brief Scales one input by the path gain, `mix` with no output fed forward. */
 template<StateSpaceModel Sys>
 [[nodiscard]] constexpr auto mix(const Sys& sys, size_t iu, typename Sys::scalar path_gain = 1) {
-    return mix(sys, iu, path_gain, damp::array<SsFeed<typename Sys::scalar>, 0>{});
+    return mix(sys, iu, path_gain, damp::array<SSFeed<typename Sys::scalar>, 0>{});
 }
 
 /**
@@ -936,7 +936,7 @@ template<StateSpaceModel Sys, size_t NT>
     requires(NT > 0)
 [[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, Sys::states, Sys::inputs, 1>> mix_outputs(
     const Sys&                                           sys,
-    const damp::array<SsFeed<typename Sys::scalar>, NT>& terms
+    const damp::array<SSFeed<typename Sys::scalar>, NT>& terms
 ) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
@@ -978,7 +978,7 @@ template<StateSpaceModel Sys, size_t NT>
  * @f$ H_{out} - D_{out} k H_{loop} / (1 + k D_{loop}) @f$.
  * Returns @c nullopt if A, B, or Ts differ, or the loop is ill-posed (as feedback).
  */
-template<SisoModel Sys>
+template<SISOModel Sys>
 [[nodiscard]] constexpr damp::optional<Sys> feedback_read(const Sys& G_loop, const Sys& G_out, typename Sys::scalar k = 1) {
     using T = Sys::scalar;
     if (!(G_loop.A == G_out.A) || !(G_loop.B == G_out.B) || !detail::same_sample_time(G_loop.Ts, G_out.Ts)) {

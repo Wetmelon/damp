@@ -53,7 +53,7 @@ float tick(float speed_ref, float speed_meas) { return speed.step(speed_ref, spe
 bool derate(float i_max) { return tuned.set_limits(design::ActuatorLimits{.lower = -i_max, .upper = i_max}); }
 
 // Every single-loop law meets one contract, which code written once for any law can ask for.
-static_assert(SisoLaw<Law<kSpeed, float>, float> && HoldsLimits<Law<kSpeed, float>::Tunable>);
+static_assert(SISOLaw<Law<kSpeed, float>, float> && HoldsLimits<Law<kSpeed, float>::Tunable>);
 // [end]
 
 } // namespace

@@ -7,8 +7,8 @@
 
 /**
  * @file fir.hpp
- * @brief Designs FIR filters by the window method and runs them: design::fir, FirFilter, and the adaptive
- *        NlmsFilter.
+ * @brief Designs FIR filters by the window method and runs them: design::fir, FIRFilter, and the adaptive
+ *        NLMSFilter.
  */
 
 
@@ -34,7 +34,7 @@ namespace design {
  *
  * This form designs a low-pass, the default, or a high-pass. The gain is exactly 1 at DC for a low-pass
  * and at Nyquist for a high-pass. A high-pass needs an odd number of taps: an even number becomes the
- * next odd one, or the one below where `MaxTaps` leaves no room. `n_taps` in the result says how many it
+ * next odd one, or the one below where `MaxTaps` leaves no room. `taps` in the result says how many it
  * has.
  *
  * @code
@@ -50,7 +50,7 @@ namespace design {
  * @tparam T       Scalar type, deduced from Ts.
  * @param spec     The number of taps, the cutoff [Hz], Lowpass or Highpass, and the window.
  * @param Ts       The sample time [s], finite and positive.
- * @return The taps, their number, and the sample time (@ref FirResult).
+ * @return The taps, their number, and the sample time (@ref FIRResult).
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -72,16 +72,16 @@ namespace design {
  * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
  */
 template<size_t MaxTaps, typename T = double>
-constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
+constexpr FIRResult<MaxTaps, T> fir(const FIRSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<FirResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<FIRResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
     return detail::fir_cycles<MaxTaps, T>(spec.taps, spec.cutoff * Ts, spec.type, spec.window, Ts);
 }
 
 /** @brief Refuses a call without `Ts`. */
 template<size_t MaxTaps, typename T = double>
-constexpr auto fir(const FirSpec<T>& spec) {
+constexpr auto fir(const FIRSpec<T>& spec) {
     detail::refuse_without_ts<T>();
     return fir<MaxTaps>(spec, T{0});
 }
@@ -94,7 +94,7 @@ constexpr auto fir(const FirSpec<T>& spec) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kBand = design::fir<64>(design::FirBandSpec{.taps = 51, .lower = 50.0, .upper = 150.0}, kTs);
+ * constexpr auto   kBand = design::fir<64>(design::FIRBandSpec{.taps = 51, .lower = 50.0, .upper = 150.0}, kTs);
  * static constinit Law<kBand, float> band; // each tick: y = band.step(x);
  * @endcode
  *
@@ -102,7 +102,7 @@ constexpr auto fir(const FirSpec<T>& spec) {
  * @tparam T       Scalar type, deduced from Ts.
  * @param spec     The number of taps, the edges of the band [Hz], Bandpass or Bandstop, and the window.
  * @param Ts       The sample time [s], finite and positive.
- * @return The taps, their number, and the sample time (@ref FirResult).
+ * @return The taps, their number, and the sample time (@ref FIRResult).
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -111,16 +111,16 @@ constexpr auto fir(const FirSpec<T>& spec) {
  * - `singular`: the gain the taps are scaled by is 0 to rounding.
  */
 template<size_t MaxTaps, typename T = double>
-constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
+constexpr FIRResult<MaxTaps, T> fir(const FIRBandSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<FirResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<FIRResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
     return detail::fir_cycles<MaxTaps, T>(spec.taps, spec.lower * Ts, spec.upper * Ts, spec.type, spec.window, Ts);
 }
 
 /** @brief Refuses a call without `Ts`. */
 template<size_t MaxTaps, typename T = double>
-constexpr auto fir(const FirBandSpec<T>& spec) {
+constexpr auto fir(const FIRBandSpec<T>& spec) {
     detail::refuse_without_ts<T>();
     return fir<MaxTaps>(spec, T{0});
 }
@@ -153,13 +153,13 @@ template<size_t N, typename T>
 
 namespace detail {
 
-/** @brief A FirFilter's taps and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief A FIRFilter's taps and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<size_t MaxTaps, typename T, Checked C = Checked::at_run_time>
 struct FirSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    size_t n_taps{1}; ///< How many are in force
-    T      Ts{};      ///< [s] The sample time
+    size_t taps{1}; ///< How many are in force
+    T      Ts{};    ///< [s] The sample time
     // b last in the set, and the set last in the filter: with a member after the taps g++ keeps a
     // counter in the tick's first loop, one more instruction a tap (checks/codegen/fir.cpp)
     damp::array<T, MaxTaps> b{}; ///< The taps, b[0] on the newest sample
@@ -167,15 +167,15 @@ struct FirSet {
 
 /** @brief The taps of the design @p r in the scalar @p T, in storage for @p Capacity of them: nullopt for a failed one, one longer than that, a tap that is not finite, or a Ts that is not finite and positive. */
 template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t MaxTaps, typename U>
-[[nodiscard]] constexpr damp::optional<FirSet<Capacity, T, C>> fir_set(const design::FirResult<MaxTaps, U>& r) {
-    if (!r.success || r.n_taps < 1 || r.n_taps > Capacity || r.n_taps > MaxTaps) {
+[[nodiscard]] constexpr damp::optional<FirSet<Capacity, T, C>> fir_set(const design::FIRResult<MaxTaps, U>& r) {
+    if (!r.success || r.taps < 1 || r.taps > Capacity || r.taps > MaxTaps) {
         return damp::nullopt;
     }
-    FirSet<Capacity, T, C> set{.n_taps = r.n_taps, .Ts = static_cast<T>(r.Ts)};
+    FirSet<Capacity, T, C> set{.taps = r.taps, .Ts = static_cast<T>(r.Ts)};
     if (!damp::finite_positive(set.Ts)) {
         return damp::nullopt;
     }
-    for (size_t i = 0; i < r.n_taps; ++i) {
+    for (size_t i = 0; i < r.taps; ++i) {
         set.b[i] = static_cast<T>(r.b[i]);
         if (!damp::isfinite(set.b[i])) {
             return damp::nullopt;
@@ -190,7 +190,7 @@ template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t M
  * @brief Runs a FIR filter, such as a low-pass with linear phase.
  *
  * Call `step(x)` once per sample period. `design::fir` designs the taps. To run taps of your own, fill a
- * `FirResult`.
+ * `FIRResult`.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -199,7 +199,7 @@ template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t M
  * static constinit Law<kFir, float> fir; // the taps are constants of the type, the delay line 31 samples
  * float y = fir.step(x);                 // once per sample
  *
- * static constinit FirFilter<64, float> tunable{kFir}; // the taps are members, which set_gains changes
+ * static constinit FIRFilter<64, float> tunable{kFir}; // the taps are members, which set_gains changes
  * @endcode
  *
  * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed
@@ -207,7 +207,7 @@ template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t M
  * valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite makes the output NaN until it has
- *       left the delay line, n_taps() samples later, or until reset(). Check the readings before the
+ *       left the delay line, taps() samples later, or until reset(). Check the readings before the
  *       filter, with damp::isfinite.
  *
  * @par Algorithm
@@ -222,15 +222,15 @@ template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t M
  *                 its design.
  */
 template<size_t MaxTaps, typename T = float, typename Gains = void>
-class FirFilter {
+class FIRFilter {
     using Store = detail::gain_store_t<Gains, detail::FirSet<MaxTaps, T>>; ///< The taps' storage
     static constexpr bool kHeld = !Store::constant;                        ///< They are members: set_gains changes them
 
 public:
-    static_assert(MaxTaps >= 1, "FirFilter needs MaxTaps >= 1");
+    static_assert(MaxTaps >= 1, "FIRFilter needs MaxTaps >= 1");
 
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
-    constexpr FirFilter() = default;
+    constexpr FIRFilter() = default;
 
     /**
      * @brief Constructs the filter from its design, in any scalar and of any capacity whose taps fit.
@@ -239,7 +239,7 @@ public:
      * outputs 0 and is not valid().
      */
     template<size_t M, typename U>
-    constexpr FirFilter(const design::FirResult<M, U>& result) { // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr FIRFilter(const design::FIRResult<M, U>& result) { // NOLINT(google-explicit-constructor): assign-from-design
         if constexpr (kHeld) {
             static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result)));
         } else {
@@ -255,8 +255,8 @@ public:
      *
      * Its `success` is false while the filter is not valid().
      */
-    constexpr design::FirResult<MaxTaps, T> gains() const {
-        design::FirResult<MaxTaps, T> out{.b = k_->b, .n_taps = k_->n_taps, .Ts = k_->Ts};
+    constexpr design::FIRResult<MaxTaps, T> gains() const {
+        design::FIRResult<MaxTaps, T> out{.b = k_->b, .taps = k_->taps, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
@@ -274,12 +274,12 @@ public:
      */
     template<size_t M, typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::FirResult<M, U>& result) {
+    [[nodiscard]] constexpr bool set_gains(const design::FIRResult<M, U>& result) {
         const auto set = detail::fir_set<MaxTaps, T, Store::Set::checked>(result);
         if (!set) {
             return false;
         }
-        const bool same_length = set->n_taps == k_->n_taps;
+        const bool same_length = set->taps == k_->taps;
         k_.set = *set;
         valid_ = true;
         if (!same_length) {
@@ -294,8 +294,8 @@ public:
             return k_->b[0] * x; // a gain reads no past sample
         } else {
             x_[write_] = x;
-            const T y = detail::fir_dot(k_->b, x_, write_, k_->n_taps);
-            write_ = detail::ring_next(write_, k_->n_taps - 1);
+            const T y = detail::fir_dot(k_->b, x_, write_, k_->taps);
+            write_ = detail::ring_next(write_, k_->taps - 1);
             return y;
         }
     }
@@ -323,11 +323,11 @@ public:
     }
 
     /** @brief Returns the number of taps in force. */
-    [[nodiscard]] constexpr size_t n_taps() const { return k_->n_taps; }
+    [[nodiscard]] constexpr size_t taps() const { return k_->taps; }
 
     /** @brief Returns the tap b[k], or 0 for a k past the last one. */
     [[nodiscard]] constexpr T coefficient(size_t k) const {
-        return (k < k_->n_taps) ? k_->b[k] : T{0};
+        return (k < k_->taps) ? k_->b[k] : T{0};
     }
 
 private:
@@ -352,18 +352,18 @@ private:
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<size_t MaxTaps, typename T>
-FirFilter(const design::FirResult<MaxTaps, T>&) -> FirFilter<MaxTaps, T>;
+FIRFilter(const design::FIRResult<MaxTaps, T>&) -> FIRFilter<MaxTaps, T>;
 
 namespace design {
 
 /**
- * @struct NlmsSpec
- * @brief Sets the length and the adaptation rate of an NlmsFilter.
+ * @struct NLMSSpec
+ * @brief Sets the length and the adaptation rate of an NLMSFilter.
  *
  * A larger step size μ adapts faster and follows more noise, and 0 holds the weights.
  */
 template<typename T = double>
-struct NlmsSpec {
+struct NLMSSpec {
     size_t                   taps{0};                        ///< The number of weights, 1 to MaxTaps
     T                        step_size{static_cast<T>(0.5)}; ///< The step size μ, ≥ 0 and below 2 for stability, which set_gains does not check; left out, 0.5
     damp::type_identity_t<T> regularization{};               ///< ε, ≥ 0, in the input's units squared. It limits the step on a small input; left out, 0
@@ -382,17 +382,17 @@ struct NlmsSpec {
  * There is no design. The filter starts with MaxTaps weights, all 0, and a step size of 0.5, which
  * set_gains changes. A larger step size adapts faster and follows more noise. Keep it below 2 for
  * stability, which set_gains does not check. `coefficients(Ts)` returns the weights as a design, which a
- * `FirFilter` runs without adapting.
+ * `FIRFilter` runs without adapting.
  *
  * @code
- * NlmsFilter<32> canceller;
+ * NLMSFilter<32> canceller;
  * if (!canceller.set_gains({.taps = 16, .step_size = 0.1f, .regularization = 1e-6f})) { } // refused: nothing changed
  *
  * static_cast<void>(canceller.step(reference, measured)); // once per sample
  * float clean = canceller.last_error();
  * @endcode
  *
- * `set_gains` takes a `design::NlmsSpec`: `.taps`, the number of weights; `.step_size`, μ; and
+ * `set_gains` takes a `design::NLMSSpec`: `.taps`, the number of weights; `.step_size`, μ; and
  * `.regularization`, ε, in the input's units squared, which limits the step while the input is small.
  * With the default ε of 0 the adaptation does not depend on the scale of the input. A tick whose last
  * samples are all 0 leaves the weights as they are.
@@ -414,26 +414,26 @@ struct NlmsSpec {
  * @tparam T       Scalar type, float or double.
  */
 template<size_t MaxTaps, typename T = float>
-class NlmsFilter {
+class NLMSFilter {
 public:
-    static_assert(MaxTaps >= 1, "NlmsFilter needs MaxTaps >= 1");
+    static_assert(MaxTaps >= 1, "NLMSFilter needs MaxTaps >= 1");
 
     /** @brief Constructs a filter with MaxTaps weights, all 0, and a step size of 0.5. */
-    constexpr NlmsFilter() = default;
+    constexpr NLMSFilter() = default;
 
     /** @brief Returns the length, the step size, and the regularization in force. */
-    [[nodiscard]] constexpr design::NlmsSpec<T> gains() const { return gains_; }
+    [[nodiscard]] constexpr design::NLMSSpec<T> gains() const { return gains_; }
 
     /**
      * @brief Sets the length, the step size, and the regularization.
      *
      * The same length keeps the weights and the delay line. Another length clears them.
      *
-     * @param spec The settings (`design::NlmsSpec`).
+     * @param spec The settings (`design::NLMSSpec`).
      * @return True when they are set. False, with nothing changed, for a length that is not 1 to MaxTaps, or a
      *         step size or a regularization that is negative or not finite.
      */
-    [[nodiscard]] constexpr bool set_gains(const design::NlmsSpec<T>& spec) {
+    [[nodiscard]] constexpr bool set_gains(const design::NLMSSpec<T>& spec) {
         if (spec.taps < 1 || spec.taps > MaxTaps || !damp::finite_non_negative(spec.step_size) || !damp::finite_non_negative(spec.regularization)) {
             return false;
         }
@@ -455,7 +455,7 @@ public:
     constexpr T step(T x, T d) {
         x_[write_] = x;
 
-        // y = b · x and ‖x‖², newest first in the ring's two stretches (as FirFilter's detail::fir_dot)
+        // y = b · x and ‖x‖², newest first in the ring's two stretches (as FIRFilter's detail::fir_dot)
         T      y = T{0};
         T      power = T{0};
         size_t k = 0;
@@ -495,7 +495,7 @@ public:
     }
 
     /** @brief Returns the number of weights in force. */
-    [[nodiscard]] constexpr size_t n_taps() const { return gains_.taps; }
+    [[nodiscard]] constexpr size_t taps() const { return gains_.taps; }
     /** @brief Returns the error of the last tick, the desired output less the output. */
     [[nodiscard]] constexpr T last_error() const { return last_error_; }
     /** @brief Returns the weight of the sample k ticks ago, or 0 for a k past the last one. */
@@ -504,13 +504,13 @@ public:
     }
 
     /**
-     * @brief Returns the weights as a design that a FirFilter runs.
+     * @brief Returns the weights as a design that a FIRFilter runs.
      *
      * @param Ts The sample time of the design [s], which the adaptation does not need.
-     * @return The weights as they are now (`design::FirResult`).
+     * @return The weights as they are now (`design::FIRResult`).
      */
-    constexpr design::FirResult<MaxTaps, T> coefficients(T Ts) const {
-        design::FirResult<MaxTaps, T> out{.n_taps = gains_.taps, .Ts = Ts};
+    constexpr design::FIRResult<MaxTaps, T> coefficients(T Ts) const {
+        design::FIRResult<MaxTaps, T> out{.taps = gains_.taps, .Ts = Ts};
         for (size_t i = 0; i < gains_.taps; ++i) {
             out.b[i] = b_[i];
         }
@@ -520,30 +520,30 @@ public:
 private:
     damp::array<T, MaxTaps> b_{};
     damp::array<T, MaxTaps> x_{};
-    design::NlmsSpec<T>     gains_{.taps = MaxTaps}; ///< The length, μ, and ε
+    design::NLMSSpec<T>     gains_{.taps = MaxTaps}; ///< The length, μ, and ε
     size_t                  write_{0};
     T                       last_error_{T{0}};
 };
 
 namespace detail {
 
-/** @brief A FIR design deploys as FirFilter. On the Law and ::Tunable the delay line is the design's taps, no longer; ::Dense has its MaxTaps. */
+/** @brief A FIR design deploys as FIRFilter. On the Law and ::Tunable the delay line is the design's taps, no longer; ::Dense has its MaxTaps. */
 template<size_t MaxTaps, typename U>
-struct law_family<design::FirResult<MaxTaps, U>> : gain_set_family {
+struct law_family<design::FIRResult<MaxTaps, U>> : gain_set_family {
     /** @brief The delay line's length: the design's own taps on its structure, its capacity on members. */
     template<const auto& Res, typename Gains>
     [[nodiscard]] static consteval size_t capacity() {
         if constexpr (damp::is_same_v<Gains, void>) {
             return MaxTaps;
         } else {
-            return damp::max(size_t{1}, Res.n_taps);
+            return damp::max(size_t{1}, Res.taps);
         }
     }
     template<const auto& Res, typename T, typename Gains>
-    using runtime = FirFilter<capacity<Res, Gains>(), T, Gains>; ///< The runtime on a gain store
+    using runtime = FIRFilter<capacity<Res, Gains>(), T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return fir_set<damp::max(size_t{1}, Res.n_taps), T, Checked::where_declared>(Res); }
+    [[nodiscard]] static constexpr auto gain_set() { return fir_set<damp::max(size_t{1}, Res.taps), T, Checked::where_declared>(Res); }
 };
 
 } // namespace detail

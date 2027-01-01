@@ -164,7 +164,7 @@ static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSmithFar)>, design::S
 static_assert(std::is_same_v<decltype(SmithPredictor{kSmithHand.as<float>()}), SmithPredictor<20, float>>);
 static_assert(!SmithPredictor<20, float>::kPoint && SmithPredictor<20, float, PIController<float, Holds::point>>::kPoint);
 static_assert(sizeof(Law<kSmithFar, float>) == sizeof(Law<kSmithHand, float>));
-static_assert(SisoLaw<decltype(SmithPredictor{kSmithFar.as<float>()}), float>);
+static_assert(SISOLaw<decltype(SmithPredictor{kSmithFar.as<float>()}), float>);
 
 /** @brief Whether @p L can move its point at run time. */
 template<typename L>

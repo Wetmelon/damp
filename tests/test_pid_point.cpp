@@ -76,8 +76,8 @@ static_assert(std::is_same_v<decltype(PIDController{kPiHand.as<float>()}), PIDCo
 static_assert(sizeof(Law<kPiFar, float>) == sizeof(Law<kPiHand, float>)); // the point a constant of the type
 static_assert(sizeof(Law<kPiFar, float>::Tunable) == sizeof(Law<kPiHand, float>::Tunable) + (2 * sizeof(float)));
 static_assert(sizeof(PIDController<float, PIDMode::PID, void, Holds::point>) == sizeof(PIDController<float>) + (2 * sizeof(float))); // the point alone
-static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>);
-static_assert(SisoLaw<PController<float, Holds::point | Holds::handover>, float>);
+static_assert(SISOLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>);
+static_assert(SISOLaw<PController<float, Holds::point | Holds::handover>, float>);
 
 /** @brief Whether @p L can move its point at run time. */
 template<typename L>

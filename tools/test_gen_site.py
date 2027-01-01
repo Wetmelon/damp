@@ -201,7 +201,7 @@ class Takers(unittest.TestCase):
             page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
         lede = re.search(r'<p class="lede">(.*?)</p>', page, re.S).group(1)
         self.assertIn(gen_site.md_inline(gen_site.file_brief("design/riccati.hpp")), lede)
-        self.assertNotIn("DareMethod", lede)
+        self.assertNotIn("DAREMethod", lede)
 
     def test_pages_checked(self) -> None:
         """check_takers warns of a type a design's page links as an argument or an option whose page leaves the design out."""

@@ -221,7 +221,7 @@ void check_estimators(double theta) {
 
     const auto art = design::mhe<6>(model, design::KalmanNoise{.Q = Qn, .R = 1e-6});
     REQUIRE(art.success);
-    MHE<MheShape{.nx = NS, .nu = 1, .ny = 1, .nh = 6}, double> mhe{art};
+    MHE<MHEShape{.nx = NS, .nu = 1, .ny = 1, .nh = 6}, double> mhe{art};
     Truth<NS>                                                  t{truth, x0};
     Tail                                                       e;
     for (int k = 0; k < n; ++k) {
@@ -337,7 +337,7 @@ TEST_SUITE("Design on the delayed model") {
         Truth<3>                               a{kTrue1, ColVec{1.0, 0.0, 0.0}};
         Truth<3>                               b = a;
         LQR                                    ka{aware};
-        LQR<LqShape{.nx = 2, .nu = 1}, double> kb{naive};
+        LQR<LQShape{.nx = 2, .nu = 1}, double> kb{naive};
         double                                 u_last = 0.0;
         Tail                                   ta;
         Tail                                   tb;
@@ -498,7 +498,7 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix Qn{{1e-6, 0.0}, {0.0, 1e-4}};
         const auto   art = design::mhe<10>(kTrue2, design::KalmanNoise{.Q = Qn, .R = 1e-6}); // G leaves the delay states noise-free
         REQUIRE(art.success);
-        MHE<MheShape{.nx = 4, .nu = 1, .ny = 1, .nh = 10}, double> mhe{art};
+        MHE<MHEShape{.nx = 4, .nu = 1, .ny = 1, .nh = 10}, double> mhe{art};
         Truth<4>                                                   t{kTrue2};
         Tail                                                       e;
         constexpr int                                              n = 1200;

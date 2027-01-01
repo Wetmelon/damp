@@ -48,7 +48,7 @@ namespace damp {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct FrictionParams {
+struct FrictionSpec {
     T Fc{T{0}};     ///< Coulomb level: the sliding friction away from zero speed, ≥ 0 (default 0)
     T Fs{T{0}};     ///< Breakaway level: the friction at which sliding starts, ≥ Fc (default 0)
     T vs{T{1}};     ///< Stribeck speed: the speed over which the level falls from Fs to Fc, > 0 (default 1)
@@ -70,7 +70,7 @@ struct FrictionParams {
 
     /** @brief The same parameters in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrictionParams<U> as() const {
+    [[nodiscard]] constexpr FrictionSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -91,7 +91,7 @@ template<typename T>
 
 /** @brief Returns the Stribeck level g(v) = Fc + (Fs − Fc)·exp(−(v/vs)²), the sliding friction's magnitude at speed @p v. */
 template<typename T>
-[[nodiscard]] constexpr T stribeck_level(const FrictionParams<T>& p, T v) {
+[[nodiscard]] constexpr T stribeck_level(const FrictionSpec<T>& p, T v) {
     if (!damp::finite_positive(p.vs)) {
         return p.Fc;
     }
@@ -106,7 +106,7 @@ template<typename T>
  * needs none.
  */
 template<typename T>
-[[nodiscard]] constexpr T stribeck_force(const FrictionParams<T>& p, T v, T v_smooth = T{0}) {
+[[nodiscard]] constexpr T stribeck_force(const FrictionSpec<T>& p, T v, T v_smooth = T{0}) {
     return (stribeck_level(p, v) * damp::smooth_sign(v, v_smooth)) + (p.Fv * v);
 }
 
@@ -115,14 +115,14 @@ template<typename T>
  *
  * Its one state is the average deflection z of the contact's bristles. Before breakaway the contact acts
  * as a stiff spring. At a steady speed the friction is the Stribeck curve, `stribeck_force`. The force is
- * continuous through zero speed, with no smoothing. Its parameters are a `FrictionParams`, whose first
+ * continuous through zero speed, with no smoothing. Its parameters are a `FrictionSpec`, whose first
  * four `design::fit_friction` finds from steady speeds. Call `step(v, dt)` once per tick with the sliding
  * speed: it returns the friction force, which opposes the motion. Use it as a plant model in a
  * simulation, or run it on the reference speed and add its force to the command as feedforward.
  *
  * @code
  * constexpr float kTs = 1e-3f;
- * static constinit LuGre friction{FrictionParams{.Fc = 0.5f, .Fs = 0.7f, .vs = 0.005f, .sigma0 = 1e5f, .sigma1 = 300.0f}};
+ * static constinit LuGre friction{FrictionSpec{.Fc = 0.5f, .Fs = 0.7f, .vs = 0.005f, .sigma0 = 1e5f, .sigma1 = 300.0f}};
  * // each tick, as feedforward: u += friction.step(v_ref, kTs);
  * @endcode
  *
@@ -135,7 +135,7 @@ template<typename T>
  *
  * @code
  * constexpr double kMass = 2.0; // [kg]
- * const LuGre friction{FrictionParams{.Fc = 0.5, .Fs = 0.7, .vs = 0.005, .sigma0 = 1e5, .sigma1 = 300.0}};
+ * const LuGre friction{FrictionSpec{.Fc = 0.5, .Fs = 0.7, .vs = 0.005, .sigma0 = 1e5, .sigma1 = 300.0}};
  * // a mass on the contact: x = [v, z], u = [push]
  * const auto axis = [friction](const ColVec<2>& x, const ColVec<1>& u) {
  *     return ColVec{(u[0] - friction.force(x[1], x[0])) / kMass, friction(ColVec{x[1]}, ColVec{x[0]})[0]};
@@ -175,14 +175,14 @@ public:
     constexpr LuGre() = default;
 
     /** @brief From its parameters, at rest with the bristles relaxed. Parameters that are not valid() do not compile when constant-evaluated. */
-    constexpr explicit LuGre(const FrictionParams<T>& params)
+    constexpr explicit LuGre(const FrictionSpec<T>& params)
         : p_(params),
           per_vs_(reciprocal(params.vs)),
           per_sigma0_(reciprocal(params.sigma0)),
           per_vd_(reciprocal(params.vd)),
           valid_(detail::design_runs(params.valid(), params.valid() ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter)) {}
 
-    /** @brief True when the parameters are ones a contact can have (FrictionParams::valid). */
+    /** @brief True when the parameters are ones a contact can have (FrictionSpec::valid). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
@@ -236,7 +236,7 @@ public:
     /** @brief The bristles' deflection z [units of v times s]. */
     [[nodiscard]] constexpr T deflection() const { return z_; }
     /** @brief The parameters it runs. */
-    [[nodiscard]] constexpr const FrictionParams<T>& params() const { return p_; }
+    [[nodiscard]] constexpr const FrictionSpec<T>& params() const { return p_; }
 
     /**
      * @brief Restarts from a deflection of the bristles, 0 (relaxed) when left out.
@@ -272,13 +272,13 @@ private:
         return bristles() ? v - ((p_.sigma0 * damp::abs(v) / level(v)) * z) : T{0};
     }
 
-    FrictionParams<T> p_{};
-    T                 per_vs_{T{1}}; ///< 1/vs
-    T                 per_sigma0_{}; ///< 1/σ₀, 0 without bristles
-    T                 per_vd_{};     ///< 1/vd, 0 for a constant σ₁
-    T                 z_{};          ///< Bristle deflection
-    T                 force_{};      ///< Friction force from the last step
-    bool              valid_{true};  ///< The parameters are valid()
+    FrictionSpec<T> p_{};
+    T               per_vs_{T{1}}; ///< 1/vs
+    T               per_sigma0_{}; ///< 1/σ₀, 0 without bristles
+    T               per_vd_{};     ///< 1/vd, 0 for a constant σ₁
+    T               z_{};          ///< Bristle deflection
+    T               force_{};      ///< Friction force from the last step
+    bool            valid_{true};  ///< The parameters are valid()
 };
 
 static_assert(Dynamics<LuGre<double>, 1, 1, double>);

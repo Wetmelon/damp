@@ -346,7 +346,7 @@ template<typename R>
         return "second-order sections (design::lowpass, ...), " + std::to_string(damp::remove_cvref_t<decltype(damp::declval<const R&>().sections)>{}.size()) + " sections";
     } else if constexpr (requires(const R& r) { r.b1; r.a1; }) {
         return "a first-order section (design::lowpass_1st, ...)";
-    } else if constexpr (requires(const R& r) { r.n_taps; }) {
+    } else if constexpr (requires(const R& r) { r.taps; }) {
         return "an FIR (design::fir)";
     } else {
         return "a design this report does not name yet: its values are in the checksum";
@@ -541,9 +541,9 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
             os << indent << "section " << i << ":\n";
             gains(os, in, r.sections[i]);
         }
-    } else if constexpr (requires { r.n_taps; r.b; }) {
-        os << indent << "taps (" << r.n_taps << "):";
-        for (size_t i = 0; i < r.n_taps && i < r.b.size(); ++i) {
+    } else if constexpr (requires { r.taps; r.b; }) {
+        os << indent << "taps (" << r.taps << "):";
+        for (size_t i = 0; i < r.taps && i < r.b.size(); ++i) {
             os << ' ' << exact(r.b[i]);
         }
         os << '\n';

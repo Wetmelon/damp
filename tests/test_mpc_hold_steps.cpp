@@ -305,10 +305,10 @@ TEST_SUITE("MPC with held moves") {
         };
         const design::MPCCost plain{.Qy = diag(4.0, 0.5), .Rdu = diag(0.05, 0.1)};
         const design::MPCCost pulled{.Qy = diag(4.0, 0.5), .Rdu = diag(0.05, 0.1), .Ru = Matrix{{0.3, 0.1}, {0.1, 0.2}}};
-        against(damp::integral_constant<size_t, kNP>{}, plain, design::DareCost{});
+        against(damp::integral_constant<size_t, kNP>{}, plain, design::DARECost{});
         against(damp::integral_constant<size_t, kNP>{}, plain, design::TerminalCost{});
-        against(damp::integral_constant<size_t, kNP>{}, pulled, design::DareCost{});
-        against(damp::integral_constant<size_t, 5>{}, pulled, design::DareCost{}); // whose last move, 1 + 1 + 2 periods in, is held to the end as the last hold is
+        against(damp::integral_constant<size_t, kNP>{}, pulled, design::DARECost{});
+        against(damp::integral_constant<size_t, 5>{}, pulled, design::DARECost{}); // whose last move, 1 + 1 + 2 periods in, is held to the end as the last hold is
     }
 
     TEST_CASE("Ru weighs the input at every period of the horizon, the last move's hold included") {

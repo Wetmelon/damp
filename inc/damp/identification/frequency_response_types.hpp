@@ -8,10 +8,10 @@
 
 /**
  * @file frequency_response_types.hpp
- * @brief Defines the types of a measured frequency response: its points (FrfPoint) and its
+ * @brief Defines the types of a measured frequency response: its points (FRFPoint) and its
  *        estimator's design (FrequencyResponseEstimatorResult), then what is read from it, the
- *        resonances (ResonantMode, ModeExtractorSpec, ModeExtractorResult, and FrfFeatureResult)
- *        and the margins (FrfMargins).
+ *        resonances (ResonantMode, ModeExtractorSpec, ModeExtractorResult, and FRFFeatureResult)
+ *        and the margins (FRFMargins).
  */
 
 #include "damp/backend.hpp"
@@ -26,7 +26,7 @@ namespace damp {
  * @tparam T Scalar type
  */
 template<typename T = float>
-struct FrfPoint {
+struct FRFPoint {
     T    frequency{T{0}}; ///< Frequency [Hz]
     T    magnitude{T{0}}; ///< |G(jω)| [units of y per unit of u]
     T    phase{T{0}};     ///< arg(G) [deg], from −180 to 180
@@ -35,7 +35,7 @@ struct FrfPoint {
 
     /** @brief Returns the same point in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrfPoint<U> as() const {
+    [[nodiscard]] constexpr FRFPoint<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -73,7 +73,7 @@ struct [[nodiscard]] FrequencyResponseEstimatorResult {
 } // namespace design
 
 /** @brief Tells a peak of |G| (a resonance) from a valley (an anti-resonance). */
-enum class FrfFeatureKind : uint8_t {
+enum class FRFFeatureKind : uint8_t {
     Peak,  ///< Local maximum of |G|: a resonance
     Valley ///< Local minimum of |G|: an anti-resonance, or transmission zero
 };
@@ -85,7 +85,7 @@ enum class FrfFeatureKind : uint8_t {
  */
 template<typename T = float>
 struct ResonantMode {
-    FrfFeatureKind kind{FrfFeatureKind::Peak}; ///< Peak or valley
+    FRFFeatureKind kind{FRFFeatureKind::Peak}; ///< Peak or valley
     T              omega_n{T{0}};              ///< Natural frequency of the extremum [rad/s], one of the table's
     T              frequency{T{0}};            ///< The same frequency [Hz]
     T              damping_ratio{T{0}};        ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
@@ -148,7 +148,7 @@ struct [[nodiscard]] ModeExtractorResult {
  * @tparam T          Scalar type
  */
 template<size_t MaxPeaks, size_t MaxValleys, typename T = float>
-struct [[nodiscard]] FrfFeatureResult {
+struct [[nodiscard]] FRFFeatureResult {
     damp::array<ResonantMode<T>, MaxPeaks>   peaks{};         ///< The resonances found, from the highest |G| down
     damp::array<ResonantMode<T>, MaxValleys> valleys{};       ///< The anti-resonances found, from the lowest |G| up
     size_t                                   peak_count{0};   ///< Number of resonances found, at most MaxPeaks
@@ -160,7 +160,7 @@ struct [[nodiscard]] FrfFeatureResult {
 
     /** @brief Returns the same features in another scalar. */
     template<typename U>
-    constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
+    constexpr FRFFeatureResult<MaxPeaks, MaxValleys, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -173,7 +173,7 @@ struct [[nodiscard]] FrfFeatureResult {
  * @tparam T Scalar type
  */
 template<typename T = float>
-struct FrfMargins {
+struct FRFMargins {
     T    phase_margin{T{0}};              ///< Phase margin at the gain crossover [deg], from −180 to 180; negative on an unstable closed loop
     T    gain_crossover_frequency{T{0}};  ///< Frequency where |L| falls through 1 [Hz]
     T    gain_margin_db{T{0}};            ///< Gain margin at the phase crossover [dB]; positive when |L| is below 1 there
@@ -184,7 +184,7 @@ struct FrfMargins {
 
     /** @brief Returns the same margins in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrfMargins<U> as() const {
+    [[nodiscard]] constexpr FRFMargins<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };

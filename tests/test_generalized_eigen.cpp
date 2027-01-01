@@ -54,7 +54,7 @@ TEST_SUITE("Generalized eigenvalues") {
     TEST_CASE("B = I gives the eigenvalues of A") {
         const Matrix A{{1.0, 2.0, 0.0, -1.0}, {0.5, -3.0, 1.0, 0.0}, {1.0, 0.0, 2.0, 1.5}, {0.0, 1.0, -1.0, 0.5}};
         const auto   ge = mat::generalized_eigenvalues(A, Matrix<4, 4>::identity());
-        const auto   ev = mat::compute_eigenvalues(A);
+        const auto   ev = mat::eigenvalues(A);
         REQUIRE(ge.success);
         REQUIRE(ge.n_finite == 4);
         CHECK(contains_roots(ge.values, ge.n_finite, ev.values, 1e-12));

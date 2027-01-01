@@ -24,7 +24,7 @@
  *
  * `Thermistor` is `constexpr` and allocation-free.
  *
- * @see RangeMonitor, Lut1D
+ * @see RangeMonitor, LUT1D
  */
 
 

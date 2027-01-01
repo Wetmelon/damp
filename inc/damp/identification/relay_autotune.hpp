@@ -82,7 +82,7 @@
  *
  * @note The relay autotuner is a closed-loop *experiment driver*, not a
  *       tracking controller, and intentionally does not satisfy
- *       SisoController. Its `step(T y)` returns a struct
+ *       SISOController. Its `step(T y)` returns a struct
  *       `{u, status, Ku, Tu}` and runs a lifecycle state machine, so it
  *       cannot be a law of `design::cascade` -- it temporarily
  *       *replaces* the controller for the duration of the experiment.
@@ -464,7 +464,7 @@ struct RelayAutotuneOutput {
  * failed design does not compile when constant-evaluated. At run time its status is `Failed` from the
  * start.
  *
- * It drives a test and has no reference, so it is not a `SisoController`, and `design::cascade` does
+ * It drives a test and has no reference, so it is not a `SISOController`, and `design::cascade` does
  * not take it.
  *
  * @tparam T Scalar type (float for embedded deployment)

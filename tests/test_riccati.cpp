@@ -401,8 +401,8 @@ TEST_SUITE("DARE: stabilizing certificate") {
         // SDA sits at the non-stabilizing fixed point X = 0 (K = 0, closed-loop pole 2) and is
         // refused. The stabilizing solution is X = 3, which puts the pole at 1/2.
         const Matrix<1, 1> A{{2.0}}, B{{1.0}}, Q{{0.0}}, R{{1.0}};
-        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DareMethod::SDA).has_value());
-        for (const auto method : {DareMethod::Auto, DareMethod::QZ}) {
+        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DAREMethod::SDA).has_value());
+        for (const auto method : {DAREMethod::Auto, DAREMethod::QZ}) {
             const auto X = dare(A, B, Q, R, Matrix<1, 1>{}, method);
             REQUIRE(X.has_value());
             CHECK((*X)(0, 0) == doctest::Approx(3.0).epsilon(1e-14));
@@ -465,23 +465,23 @@ TEST_SUITE("DARE: R=0 (Positive Semidefinite R)") {
         CHECK(Pv(1, 1) > 0.0);
     }
 
-    TEST_CASE("DareMethod::SDA rejects R=0") {
+    TEST_CASE("DAREMethod::SDA rejects R=0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{0.0}};
 
-        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::SDA);
+        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::SDA);
         CHECK_FALSE(P.has_value());
     }
 
-    TEST_CASE("DareMethod::QZ succeeds for R=0") {
+    TEST_CASE("DAREMethod::QZ succeeds for R=0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{0.0}};
 
-        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
+        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::QZ);
         REQUIRE(P.has_value());
     }
 
@@ -491,8 +491,8 @@ TEST_SUITE("DARE: R=0 (Positive Semidefinite R)") {
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{1.0}};
 
-        auto P_sda = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::SDA);
-        auto P_qz = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
+        auto P_sda = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::SDA);
+        auto P_qz = dare(A, B, Q, R, Matrix<2, 1>{}, DAREMethod::QZ);
 
         REQUIRE(P_sda.has_value());
         REQUIRE(P_qz.has_value());
@@ -1166,7 +1166,7 @@ TEST_SUITE("Riccati refusals") {
     }
 
     TEST_CASE("a singular R with a cross term it does not cover is refused as bad weights") {
-        const auto sol = damp::detail::solve_dare(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{0.5}}, DareMethod::Auto);
+        const auto sol = damp::detail::solve_dare(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{0.5}}, DAREMethod::Auto);
         CHECK(sol.status == design::DesignStatus::bad_weights);
     }
 
@@ -1198,13 +1198,13 @@ TEST_SUITE("DARE: singular R and A, by QZ") {
             CHECK(static_cast<double>(Matrix<2, 2, T>(*Xs - (*X * k)).norm()) <= 1e3 * static_cast<double>(eps<T>() * Xs->norm()));
         }
         // N past what Q and R cover makes the cost indefinite.
-        CHECK(damp::detail::solve_dare(A, B, Q, R, Matrix<2, 2, T>(N * T(1.5)), DareMethod::Auto).status == design::DesignStatus::bad_weights);
+        CHECK(damp::detail::solve_dare(A, B, Q, R, Matrix<2, 2, T>(N * T(1.5)), DAREMethod::Auto).status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE_TEMPLATE("a singular R that leaves no solution is bad weights, and its well-posed neighbours solve (#494)", T, float, double) {
         const auto status = []<size_t NU>(T Ts, const Matrix<2, NU>& B, const Matrix<2, 2>& Q, const Matrix<NU, NU>& R) {
             const Matrix<2, 2, T> A{{T{1}, Ts}, {T{0}, T{1}}};
-            const auto            sol = damp::detail::solve_dare(A, damp::as<T>(B), damp::as<T>(Q), damp::as<T>(R), Matrix<2, NU, T>{}, DareMethod::Auto);
+            const auto            sol = damp::detail::solve_dare(A, damp::as<T>(B), damp::as<T>(Q), damp::as<T>(R), Matrix<2, NU, T>{}, DAREMethod::Auto);
             return sol.status;
         };
         using enum design::DesignStatus;
@@ -1229,7 +1229,7 @@ TEST_SUITE("DARE: singular R and A, by QZ") {
             CHECK(status(static_cast<T>(Ts), B, diag(1.0, 0.0), Matrix{{1e-3 * Ts * Ts}}) == ok); // R > 0
         }
         // Not stabilizable comes first.
-        CHECK(damp::detail::solve_dare(Matrix<2, 2, T>{{T{2}, T{0}}, {T{0}, T{0.5}}}, Matrix<2, 1, T>{{T{0}}, {T{0}}}, I.as<T>(), Matrix<1, 1, T>{}, Matrix<2, 1, T>{}, DareMethod::Auto).status == not_stabilizable);
+        CHECK(damp::detail::solve_dare(Matrix<2, 2, T>{{T{2}, T{0}}, {T{0}, T{0.5}}}, Matrix<2, 1, T>{{T{0}}, {T{0}}}, I.as<T>(), Matrix<1, 1, T>{}, Matrix<2, 1, T>{}, DAREMethod::Auto).status == not_stabilizable);
     }
 
     TEST_CASE("a deadbeat design at compile time: a delay chain with R = 0") {
@@ -1251,8 +1251,8 @@ TEST_SUITE("DARE: QZ with a slow closed loop") {
         const Matrix<2, 2, T> Q = Matrix<2, 2, T>::identity();
         for (const double r : {1.0, 1e-2, 1e-4}) {
             const Matrix<1, 1, T> R{{static_cast<T>(r)}};
-            const auto            qz = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::QZ);
-            const auto            sda = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::SDA);
+            const auto            qz = dare(A, B, Q, R, Matrix<2, 1, T>{}, DAREMethod::QZ);
+            const auto            sda = dare(A, B, Q, R, Matrix<2, 1, T>{}, DAREMethod::SDA);
             REQUIRE(qz.has_value());
             REQUIRE(sda.has_value());
             const T tol = std::is_same_v<T, float> ? static_cast<T>(1e-3) : static_cast<T>(1e-10);
@@ -1540,7 +1540,7 @@ TEST_SUITE("the poles a design reports are its closed loop's") {
         //! A weight that couples the axes couples the gain: only what nothing connects is 0.
         auto Q = I4;
         Q(0, 2) = Q(2, 0) = static_cast<T>(0.5);
-        const auto X = dare(discretize(plant, static_cast<T>(0.01))->A, discretize(plant, static_cast<T>(0.01))->B, Q, I2, Matrix<4, 2, T>{}, DareMethod::QZ);
+        const auto X = dare(discretize(plant, static_cast<T>(0.01))->A, discretize(plant, static_cast<T>(0.01))->B, Q, I2, Matrix<4, 2, T>{}, DAREMethod::QZ);
         REQUIRE(X.has_value());
         CHECK((*X)(1, 3) != T{0});
     }

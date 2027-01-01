@@ -75,10 +75,10 @@ constexpr auto kMpcLow = design::series(kMpc, kNotch, kOne);
 static_assert(kPiNotch && kPiTrackingLead && kPiFree && kLqiNotch && kLqgiHalf && kMpcLow);
 
 // The refusals: a gain at DC that is 0 or below, a filter that is not stable, another period, a limit that is no box, and a part's own failure first.
-static_assert(design::series(kPi, design::FirResult<4, double>{.b = {0.5, 0.5, 0.5, 0.5}, .n_taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
+static_assert(design::series(kPi, design::FIRResult<4, double>{.b = {0.5, 0.5, 0.5, 0.5}, .taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
 static_assert(design::series(kPi, design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F))); // a filter in float beside a law in double: the Law runs both in its own scalar
 static_assert(design::series(kPi, design::highpass_1st({.cutoff = 1.0}, kTs)).status == design::DesignStatus::bad_filter);
-static_assert(design::series(kPi, design::FirResult<3, double>{.b = {0.3, -0.2, -0.1}, .n_taps = 3, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}).status == design::DesignStatus::bad_filter);
+static_assert(design::series(kPi, design::FIRResult<3, double>{.b = {0.3, -0.2, -0.1}, .taps = 3, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}).status == design::DesignStatus::bad_filter);
 static_assert(design::series(kPi, section_of(-0.1, 0.0, -0.9)).status == design::DesignStatus::bad_filter); // a sign inversion
 static_assert(design::series(kPi, section_of(-0.1, 0.0, -1.1)).status == design::DesignStatus::bad_filter); // b/a = 1, its pole at z = 1.1
 static_assert(design::series(kPi, section_of(0.1, 0.0, -0.9, 0.02)).status == design::DesignStatus::invalid_sample_time);
@@ -376,7 +376,7 @@ TEST_SUITE("Series") {
         static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 3.0}, kTs);
         static constexpr auto kOuter = design::prefilter(kPiNotch, kSmooth);
         static constexpr auto kInner = design::series(design::prefilter(kPi, kSmooth), kNotch, kOne);
-        static_assert(SisoLaw<Law<kOuter, T>, T> && SisoLaw<Law<kInner, T>, T>);
+        static_assert(SISOLaw<Law<kOuter, T>, T> && SISOLaw<Law<kInner, T>, T>);
         Law<kOuter, T> outer;
         Law<kInner, T> inner;
         for (int k = 0; k < 300; ++k) {

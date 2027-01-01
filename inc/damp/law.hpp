@@ -133,7 +133,7 @@ namespace damp {
  * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::parameter_estimator` | `PlantParameterEstimator`, on members on every spelling, and without a box on the parameters or on the disturbance where the design gives none | `set_limits(opts...)`, which the `Law` has too |
  * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
- * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FirFilter` | `set_gains(res)` |
+ * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FIRFilter` | `set_gains(res)` |
  * | `design::input_shaper` (`damp/trajectory/input_shaper.hpp`, outside `control.hpp`) | `trajectory::InputShaper` | `set_gains(res)` |
  * | a planned move (`design::trajectory`, `design::topp`, and `design::cartesian_move`, in `damp/trajectory/`, outside `control.hpp`) | `trajectory::Trajectory`, its clock a member on every spelling | `set_profile(res)` |
  * | `design::cam_profile` (`damp/trajectory/cam.hpp`, outside `control.hpp`) | `trajectory::CamFollower`, its leader and follower maps members on every spelling | nothing. A `::Dense` takes another cam by assigning a new `CamFollower` |

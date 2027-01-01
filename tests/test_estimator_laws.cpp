@@ -367,7 +367,7 @@ TEST_SUITE("Estimator Laws") {
         static_assert(sizeof(Law<kNotch, float>) == 4 * sizeof(float));
         static_assert(sizeof(Law<kSections, float>) == (2 * sizeof(Law<kNotch, float>)) + (3 * sizeof(float)));              // 5th order: its first-order section keeps x[n−1], y[n−1], and the rounding of y (#531)
         static_assert(sizeof(Law<kTaps, float>) == (21 * sizeof(float)) + sizeof(size_t) + ((alignof(size_t) > 4) ? 4 : 0)); // 21 taps, not MaxTaps
-        static_assert(std::is_same_v<Law<kTaps, float>::Dense, FirFilter<64, float>>);
+        static_assert(std::is_same_v<Law<kTaps, float>::Dense, FIRFilter<64, float>>);
 
         constexpr Law<kNotch, float> kClean{};
         static_assert(kClean.valid() && kClean.sample_time() == 1e-3f && kClean.gains().b0 == static_cast<float>(kNotch.b0));

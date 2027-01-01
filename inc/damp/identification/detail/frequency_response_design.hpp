@@ -70,7 +70,7 @@ template<size_t NTones, typename T>
 /** @brief Whether point @p i of the table is usable: measured, at a frequency finite and > 0, and as coherent as @p spec asks. */
 template<size_t NFreq, typename T>
 [[nodiscard]] constexpr bool point_ok(
-    const damp::array<FrfPoint<T>, NFreq>& table, size_t i, const ModeExtractorSpec<T>& spec
+    const damp::array<FRFPoint<T>, NFreq>& table, size_t i, const ModeExtractorSpec<T>& spec
 ) {
     const auto& p = table[i];
     if (!p.valid || !damp::finite_positive(p.frequency)) {
@@ -122,15 +122,15 @@ constexpr void sort_by_gain_asc(damp::array<ResonantMode<T>, N>& c, size_t n) {
  */
 template<size_t NFreq, typename T>
 [[nodiscard]] constexpr bool is_extremum(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+    const damp::array<FRFPoint<T>, NFreq>& table,
     size_t                                 i,
     const ModeExtractorSpec<T>&            spec,
-    FrfFeatureKind                         kind
+    FRFFeatureKind                         kind
 ) {
     const auto& p = table[i];
     const auto& pl = table[i - 1];
     const auto& pr = table[i + 1];
-    if (kind == FrfFeatureKind::Peak) {
+    if (kind == FRFFeatureKind::Peak) {
         if (p.magnitude < spec.min_peak_gain) {
             return false;
         }
@@ -153,7 +153,7 @@ template<size_t NFreq, typename T>
  *        linearly, or none: rising from a to b when @p rising, falling otherwise
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<T> level_crossing(const FrfPoint<T>& a, const FrfPoint<T>& b, T level, bool rising) {
+[[nodiscard]] constexpr damp::optional<T> level_crossing(const FRFPoint<T>& a, const FRFPoint<T>& b, T level, bool rising) {
     const bool cross = rising ? (a.magnitude <= level && b.magnitude >= level) : (a.magnitude >= level && b.magnitude <= level);
     if (!cross) {
         return damp::nullopt;
@@ -166,9 +166,9 @@ template<typename T>
 /** @brief Half-power (peaks) or double-power (valleys) bandwidth → ζ. */
 template<size_t NFreq, typename T>
 [[nodiscard]] constexpr ResonantMode<T> finish_extremum(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+    const damp::array<FRFPoint<T>, NFreq>& table,
     size_t                                 i,
-    FrfFeatureKind                         kind,
+    FRFFeatureKind                         kind,
     const ModeExtractorSpec<T>&            spec
 ) {
     ResonantMode<T> mode{};
@@ -179,7 +179,7 @@ template<size_t NFreq, typename T>
     mode.gain = p.magnitude;
 
     // Peaks: −3 dB level = mag/√2. Valleys: +3 dB level = mag·√2.
-    const bool peak = (kind == FrfFeatureKind::Peak);
+    const bool peak = (kind == FRFFeatureKind::Peak);
     const T    level = peak ? (p.magnitude * (T{1} / damp::numbers::sqrt2_v<T>)) : (p.magnitude * damp::numbers::sqrt2_v<T>);
 
     // The level's crossings nearest the extremum, below it and above it: |G| rises through the level below a
@@ -217,9 +217,9 @@ template<size_t NFreq, typename T>
 
 template<size_t NFreq, size_t MaxModes, typename T>
 constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
-    const damp::array<FrfPoint<T>, NFreq>& table,
+    const damp::array<FRFPoint<T>, NFreq>& table,
     const ModeExtractorSpec<T>&            spec,
-    FrfFeatureKind                         kind
+    FRFFeatureKind                         kind
 ) {
     ModeExtractorResult<MaxModes, T> result{};
     if constexpr (NFreq < 3 || MaxModes == 0) {
@@ -245,7 +245,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
         }
     }
 
-    if (kind == FrfFeatureKind::Peak) {
+    if (kind == FRFFeatureKind::Peak) {
         sort_by_gain_desc(candidates, n_cand);
     } else {
         sort_by_gain_asc(candidates, n_cand); // deepest valleys first

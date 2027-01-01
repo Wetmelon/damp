@@ -130,7 +130,7 @@ TEST_SUITE("MPC redesign") {
     TEST_CASE_TEMPLATE("another solver starts over on the new QP, with its settings", T, double, float) {
         const auto   one = damp::as<T>(on_state(1.0));
         const auto   four = damp::as<T>(on_state(4.0));
-        const auto   admm = AdmmSolver{AdmmSpec<T>{.rho = T{0.5}}};
+        const auto   admm = ADMMSolver{ADMMSpec<T>{.rho = T{0.5}}};
         MPC          law{one, admm};
         MPC          built{four, admm};
         ColVec<2, T> x{static_cast<T>(0.2), T{0}};

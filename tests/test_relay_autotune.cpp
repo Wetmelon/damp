@@ -208,7 +208,7 @@ TEST_SUITE("Relay Autotune Runtime") {
         CHECK(pid.gains.Kp > 0.0);
         CHECK(pid.gains.Ki > 0.0);
         CHECK(pid.gains.Kd > 0.0);
-        CHECK(design::detail::closed_loop_stable(ss2tf(plant), pid.gains));
+        CHECK(design::detail::closed_loop_stable(to_transfer_function(plant), pid.gains));
     }
 
     TEST_CASE("reset returns a finished tuner to Idle") {

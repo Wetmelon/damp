@@ -1201,8 +1201,8 @@ void check_filter_contract(const Res& res, const Res& redesign) {
             return LowPass{r};
         } else if constexpr (requires { r.sections; }) {
             return BiquadCascade{r};
-        } else if constexpr (requires { r.n_taps; }) {
-            return FirFilter{r};
+        } else if constexpr (requires { r.taps; }) {
+            return FIRFilter{r};
         } else if constexpr (requires { r.b2; }) {
             return Biquad{r};
         } else {

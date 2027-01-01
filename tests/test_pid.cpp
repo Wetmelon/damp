@@ -927,7 +927,7 @@ TEST_SUITE("PID Law") {
         //! Its limits are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kPI, float>> && !HoldsLimits<Law<kPI, float>>);
         static_assert(HoldsLimits<Law<kPI, float>::Tunable> && HoldsLimits<Law<kPI, float>::Dense>);
-        static_assert(SisoLaw<Law<kPI, float>, float>);
+        static_assert(SISOLaw<Law<kPI, float>, float>);
         CHECK(law.actuator_limits().upper[0] == 1.0f);
         CHECK(law.actuator_rate_limits().upper[0] == std::numeric_limits<float>::max()); // none given: unbounded
         CHECK(law.step(10.0f, 0.0f) == 1.0f);

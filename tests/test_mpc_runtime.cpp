@@ -503,8 +503,8 @@ TEST_CASE("the continuous-plant terminal cost is the cost-to-go of the period co
     // With NC = NP and V_f the exact cost-to-go of the stage the QP sums, the first move is the
     // infinite-horizon law whatever NP is (Bellman), if and only if the two costs agree.
     const design::MPCCost w{.Qy = 5.0, .Rdu = 0.2, .Ru = 0.1};
-    const auto            short_h = design::mpc<3, 3>(kDampedMass, 0.1, w, design::DareCost{}, design::TrackedOutputs{});
-    const auto            long_h = design::mpc<7, 7>(kDampedMass, 0.1, w, design::DareCost{}, design::TrackedOutputs{});
+    const auto            short_h = design::mpc<3, 3>(kDampedMass, 0.1, w, design::DARECost{}, design::TrackedOutputs{});
+    const auto            long_h = design::mpc<7, 7>(kDampedMass, 0.1, w, design::DARECost{}, design::TrackedOutputs{});
     REQUIRE(short_h.success);
     REQUIRE(long_h.success);
     const auto a = short_h.unconstrained_law(); // in [r; x]: the gains on u_prev, on x and, through the target, on r
@@ -558,7 +558,7 @@ TEST_CASE("suggest_mpc_horizon does not read a defective integrator as a slow po
 TEST_CASE("a measured disturbance with a terminal cost settles on r: the target is the steady state under d") {
     //! The target ignored d, so V_f pulled the plan toward the d = 0 steady state: y = 0.969 for r = 1.
     const StateSpace plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = 0.1};
-    const auto       art = design::mpc<10, 10>(plant, move_weight(0.1), design::DareCost{}, design::MeasuredDisturbance{Matrix{{0.1}}}, design::TrackedOutputs{});
+    const auto       art = design::mpc<10, 10>(plant, move_weight(0.1), design::DARECost{}, design::MeasuredDisturbance{Matrix{{0.1}}}, design::TrackedOutputs{});
     REQUIRE(art.success);
     MPC       law{art};
     double    x = 0.0;
@@ -660,7 +660,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
     CHECK(law.step(ColVec{1.0}, ColVec<3>{}) > 0.0);
 
     SUBCASE("a terminal cost weights the delay state, so it sees past the horizon") {
-        const auto res = design::mpc<1, 1>(delayed, move_weight(0.05), design::DareCost{}, design::TrackedOutputs{});
+        const auto res = design::mpc<1, 1>(delayed, move_weight(0.05), design::DARECost{}, design::TrackedOutputs{});
         REQUIRE(res.success);
         MPC with_terminal{res};
         CHECK(with_terminal.step(ColVec{1.0}, ColVec<3>{}) > 0.0);
@@ -1054,7 +1054,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
     static_assert(damp::is_same_v<decltype(hard_cap), const OutputLimits<1>> && hard_cap.softness.upper(0) == 0.0 && hard_cap.softness.lower(0) == 1.0);
     //! The terminal set's room is named, as its facet count is known only once the set is computed.
     static_assert(damp::is_same_v<decltype(design::InvariantSet<64>{.target_margin = 0.1}), design::InvariantSet<64, double>> && design::InvariantSet<64>{}.target_margin == 0.05);
-    static_assert(design::detail::terminal_rows<design::InvariantSet<64>> == 64 && design::detail::terminal_rows<design::DareCost> == 0);
+    static_assert(design::detail::terminal_rows<design::InvariantSet<64>> == 64 && design::detail::terminal_rows<design::DARECost> == 0);
     static_assert(design::QPIterations{40}.max_iterations == 40);
 }
 

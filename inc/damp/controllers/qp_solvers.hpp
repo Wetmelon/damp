@@ -51,7 +51,7 @@ namespace damp {
  * A solver of your own has the same call, `solver(H, f, A, b, max_iterations)`, and returns a
  * `QPResult`: the Solver section of `MPC` says how the law calls it.
  *
- * @see design::solve_qp(), WarmStartActiveSetSolver, AdmmSolver, InteriorPointSolver
+ * @see design::solve_qp(), WarmStartActiveSetSolver, ADMMSolver, InteriorPointSolver
  */
 struct ActiveSetSolver {
     /** @brief Solves the QP of H, f, A, and b, and returns its `QPResult`. */
@@ -79,13 +79,13 @@ struct ActiveSetSolver {
  * It keeps between ticks what the next solve can use. Its answer does not depend on the last tick: a
  * poor starting set costs iterations, never correctness.
  *
- * Name another solver when you build the law, as in `MPC law{res, AdmmSolver{}}`:
+ * Name another solver when you build the law, as in `MPC law{res, ADMMSolver{}}`:
  *
  * | Solver | Pick it when |
  * | --- | --- |
  * | `WarmStartActiveSetSolver` | by default |
  * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
- * | `AdmmSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
+ * | `ADMMSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
  * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
  *
  * With any of the others the law also holds both sides of every limit as rows of their own.
@@ -123,7 +123,7 @@ struct ActiveSetSolver {
  * set. On two-sided rows the scan forms each product @f$ a^\top x @f$ once for both sides. An `MHE`
  * runs the same method on the factor of its window's blocks, which it holds in place of a dense one.
  *
- * @see design::solve_qp(), ActiveSetSolver, AdmmSolver, InteriorPointSolver
+ * @see design::solve_qp(), ActiveSetSolver, ADMMSolver, InteriorPointSolver
  * @see "A numerically stable dual method for solving strictly convex quadratic programs"
  *      (Goldfarb & Idnani, 1983), Mathematical Programming 27, https://doi.org/10.1007/BF02591962
  */
@@ -252,23 +252,23 @@ private:
 };
 
 /**
- * @struct AdmmSpec
+ * @struct ADMMSpec
  * @brief Sets the penalty, the tolerances, and the relaxation of an ADMM solve.
  *
- * `design::solve_qp_admm` and `AdmmSolver` take it. The defaults follow OSQP's, with tighter
+ * `design::solve_qp_admm` and `ADMMSolver` take it. The defaults follow OSQP's, with tighter
  * tolerances: `eps_abs` and `eps_rel` are √ε of the scalar type, 1.5e-8 in `double` and 3.4e-4 in
  * `float`, which iterates in that type can reach. Loosen them, to 1e-4 for example, for a cheaper
  * solve.
  *
- * An `AdmmSolver` needs its settings in the scalar of its law:
- * `AdmmSolver{AdmmSpec<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
+ * An `ADMMSolver` needs its settings in the scalar of its law:
+ * `ADMMSolver{ADMMSpec<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
  * refuses every solve (`QPStatus::NonFinite`), and so does one out of its range below
  * (`QPStatus::Refused`).
  *
  * @tparam T Scalar type of the solve (`float` or `double`)
  */
 template<typename T = double>
-struct AdmmSpec {
+struct ADMMSpec {
     T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, each row's scaled to its size, > 0 (default 0.1). The solve adapts it from here, unless adapt_rho is false
     T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
     T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, above 0 and below 2 (default 1.6)
@@ -279,20 +279,20 @@ struct AdmmSpec {
     bool   adapt_rho{true};                      ///< Whether the solve adapts the penalties, ρ and the binding rows' weight, every adapt_every iterations; false keeps rho as given (default true)
 };
 
-/** @brief Stands for no settings given: AdmmSpec's defaults in the scalar of the QP solved (`AdmmSolver{}`). */
+/** @brief Stands for no settings given: ADMMSpec's defaults in the scalar of the QP solved (`ADMMSolver{}`). */
 template<>
-struct AdmmSpec<void> {};
+struct ADMMSpec<void> {};
 
 /**
  * @brief Solves a tick's QP by ADMM, the operator splitting of OSQP, to a set tolerance, starting from
  *        the last tick's solution.
  *
  * A solver policy of `MPC` and `MHE`, named without a size. The settings are in the law's scalar, and
- * left out they are the defaults of `AdmmSpec` in it.
+ * left out they are the defaults of `ADMMSpec` in it.
  *
  * @code
- * MPC law{res, AdmmSolver{}};
- * MHE estimator{res.as<float>(), AdmmSolver{AdmmSpec<float>{.rho = 0.5F}}};
+ * MPC law{res, ADMMSolver{}};
+ * MHE estimator{res.as<float>(), ADMMSolver{ADMMSpec<float>{.rho = 0.5F}}};
  * @endcode
  *
  * It solves the QP of `design::solve_qp`,
@@ -307,7 +307,7 @@ struct AdmmSpec<void> {};
  * design a `QPIterations`, or loosen `eps_abs` and `eps_rel`. It starts each tick from the last
  * solution, so a problem that changes little between ticks takes fewer iterations.
  *
- * `AdmmSolver<>::On<NV, NI, T>` is the solver itself, for a QP of `NV` variables and `NI` rows. Hold
+ * `ADMMSolver<>::On<NV, NI, T>` is the solver itself, for a QP of `NV` variables and `NI` rows. Hold
  * one to solve a QP of your own on each tick. H and A must stay the same from call to call, as they do
  * in an `MPC`. Call `reset()` when they change. Its members are under Object functions.
  *
@@ -381,7 +381,7 @@ struct AdmmSpec<void> {};
  * budget 1.5 times the cost of an iteration for each of the `max_iterations`, and a factorization for
  * every `adapt_every` of them.
  *
- * @see design::solve_qp_admm(), AdmmSpec, WarmStartActiveSetSolver
+ * @see design::solve_qp_admm(), ADMMSpec, WarmStartActiveSetSolver
  * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
  *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  * @see "Infeasibility detection in the alternating direction method of
@@ -391,12 +391,12 @@ struct AdmmSpec<void> {};
  *      https://doi.org/10.1007/s10957-019-01575-y
  */
 template<typename S = void>
-struct AdmmSolver {
-    AdmmSpec<S> settings{}; ///< Penalty, tolerances, and relaxation
+struct ADMMSolver {
+    ADMMSpec<S> settings{}; ///< Penalty, tolerances, and relaxation
 
-    constexpr AdmmSolver() = default;
+    constexpr ADMMSolver() = default;
     /** @brief Takes its settings from @p s, in the scalar of the law it runs in. */
-    constexpr explicit AdmmSolver(const AdmmSpec<S>& s) : settings(s) {}
+    constexpr explicit ADMMSolver(const ADMMSpec<S>& s) : settings(s) {}
 
     template<size_t NV, size_t NI, typename T = damp::conditional_t<damp::is_same_v<S, void>, double, S>>
     class On;
@@ -410,9 +410,9 @@ struct AdmmSolver {
  */
 template<typename S>
 template<size_t NV, size_t NI, typename T>
-class AdmmSolver<S>::On {
+class ADMMSolver<S>::On {
     // not a requires clause: clang 19 refuses one on a member template defined outside its class template
-    static_assert(damp::is_floating_point_v<T>, "AdmmSolver solves in a floating-point scalar.");
+    static_assert(damp::is_floating_point_v<T>, "ADMMSolver solves in a floating-point scalar.");
 
     // ---- members ------------------------------------------------------------------------
 
@@ -427,7 +427,7 @@ class AdmmSolver<S>::On {
     ColVec<NV, T>         x_{};                            // warm-started primal iterate
     ColVec<NI, T>         z_{};                            // warm-started auxiliary iterate
     ColVec<NI, T>         y_{};                            // warm-started dual iterate, ≥ 0
-    AdmmSpec<T>           settings_{};
+    ADMMSpec<T>           settings_{};
     bool                  factored_{false};
 
 public:
@@ -436,12 +436,12 @@ public:
     constexpr On() = default;
 
     /** @brief On the policy's settings, or on the defaults in T where it has none. */
-    constexpr explicit On(const AdmmSolver& policy) {
+    constexpr explicit On(const ADMMSolver& policy) {
         if constexpr (!damp::is_same_v<S, void>) {
             static_assert(
                 damp::is_same_v<S, T>,
-                "AdmmSolver{settings}: the settings are in another scalar than the QP. Give them in the law's own, "
-                "AdmmSolver{AdmmSpec<float>{...}} for a float law: their tolerances are its √ε."
+                "ADMMSolver{settings}: the settings are in another scalar than the QP. Give them in the law's own, "
+                "ADMMSolver{ADMMSpec<float>{...}} for a float law: their tolerances are its √ε."
             );
             settings_ = policy.settings;
         } else {
@@ -764,7 +764,7 @@ private:
             && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
     }
 
-    /** @brief Every setting, finite, in the range AdmmSpec gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, no negative tolerance, and ρ adapted every 1 or more iterations. */
+    /** @brief Every setting, finite, in the range ADMMSpec gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, no negative tolerance, and ρ adapted every 1 or more iterations. */
     [[nodiscard]] constexpr bool settings_in_range() const {
         return settings_.rho > T{0} && settings_.sigma > T{0} && settings_.alpha > T{0} && settings_.alpha < T{2}
             && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0} && settings_.adapt_every >= 1;
@@ -892,7 +892,7 @@ private:
  * is less. Each step factors a matrix of the size of H. The answer is to √ε of the scalar type, not
  * exact.
  *
- * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, AdmmSolver
+ * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, ADMMSolver
  */
 struct InteriorPointSolver {
     /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `QPResult`. */

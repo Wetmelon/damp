@@ -111,7 +111,7 @@ bool lands(auto& trajectory) {
 }
 
 // The opt-in robotics headers: each runtime ticks once on a constexpr design.
-constexpr auto kArm = design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
+constexpr auto kArm = design::scara_arm(SCARAGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.2, .z_stroke = 0.15});
 constexpr auto kPose = design::serial_arm_pose(
     kArm.chain,
     design::ArmPoseNoise{.angle_walk = 0.02, .length_walk = 0.05, .initial_length_std = 0.1, .angle_std = 0.01, .position_std = 0.005},

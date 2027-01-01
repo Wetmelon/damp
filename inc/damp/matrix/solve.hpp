@@ -18,9 +18,9 @@
  *   `mat::cholesky_solve(A, B)`, about half the work of LU;
  * - a symmetric A that is not definite, such as a KKT system: `mat::ldlt_solve(A, B)`;
  * - many right-hand sides that arrive at different times: factor once with `mat::cholesky` or
- *   `mat::lu_decomposition`, then solve each with the substitutions, `mat::forward_substitute`
+ *   `mat::lu`, then solve each with the substitutions, `mat::forward_substitute`
  *   and `mat::backward_substitute_transpose` on a Cholesky factor;
- * - more equations than unknowns, in the least-squares sense: `mat::qr_decompose(A)`, then
+ * - more equations than unknowns, in the least-squares sense: `mat::qr(A)`, then
  *   `mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * b)`, or `mat::pseudo_inverse(A)` when
  *   A may lose rank.
  *
@@ -35,7 +35,7 @@
  * // A line y = c0 + c1·t through three readings, in the least-squares sense
  * constexpr Matrix A{{1.0, 0.0}, {1.0, 1.0}, {1.0, 2.0}};
  * constexpr ColVec y{1.0, 2.9, 5.1};
- * constexpr auto   qr = mat::qr_decompose(A);
+ * constexpr auto   qr = mat::qr(A);
  * constexpr auto   c = mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * y); // optional: c0, c1
  * @endcode
  *
@@ -78,7 +78,7 @@ template<typename M, typename Fill>
  * @brief Solves Lx = b by forward substitution, without checking L's diagonal.
  *
  * For a factor already accepted: the L of `mat::cholesky`, or the unit lower-triangular L of
- * `mat::lu_decomposition`. Only the lower triangle and the diagonal are read. A zero diagonal entry
+ * `mat::lu`. Only the lower triangle and the diagonal are read. A zero diagonal entry
  * divides by zero; when the factor may be singular, call `mat::solve(L.lower_triangle(), b)`,
  * which returns an empty optional instead.
  *
@@ -329,7 +329,7 @@ solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>&
  * @brief Solves UX = B for an upper-triangular U by backward substitution.
  *
  * Pass the upper triangle of a named matrix as `M.upper_triangle()`, such as the R of
- * `mat::qr_decompose`: only the upper triangle and the diagonal are read. On a temporary,
+ * `mat::qr`: only the upper triangle and the diagonal are read. On a temporary,
  * `upper_triangle()` returns a full copy, which the general `solve(A, B)` takes instead. Returns
  * damp::nullopt when a diagonal entry is zero or not finite, under -ffast-math too.
  *
@@ -443,13 +443,13 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
 namespace detail {
 
 /**
- * @brief lu_solve() on the factors @p lu of A (lu_decomposition()): X with A X = B, B's rows
+ * @brief lu_solve() on the factors @p lu of A (lu()): X with A X = B, B's rows
  *        permuted, then the two substitutions
  *
  * One factorization for several right-hand sides that are not at hand together, as each step of
  * damp::detail::dare_sda() solves with one matrix for two.
  *
- * The factors are lu_decomposition()'s, which accepted every pivot of U (finite, and above its
+ * The factors are lu()'s, which accepted every pivot of U (finite, and above its
  * floor) and gave L a unit diagonal, so neither substitution tests its pivots again, and the result
  * always holds X. B is permuted through its storage, as the substitutions read theirs, and L Y = P B
  * is solved without dividing by L's diagonal: x / 1 is x, so Y is forward_solved()'s, bit for bit.
@@ -496,7 +496,7 @@ template<size_t N, size_t M, typename T>
  *        working precision; @p det, where given, is multiplied by det(zI − A), to a positive factor
  *
  * One point of a frequency response, which a design takes at hundreds of them: Gaussian elimination in
- * place, with lu_decomposition()'s pivoting and floors. An entry is measured by |Re| + |Im|, within
+ * place, with lu()'s pivoting and floors. An entry is measured by |Re| + |Im|, within
  * √2 of its magnitude and without a square root, and an exact zero below a pivot is skipped: a
  * companion form, a chain of delays, and blocks in series are mostly zeros. A and P are read through
  * their storage, as in forward_solved().
@@ -585,11 +585,11 @@ resolvent_solved(const Matrix<N, N, T>& A, const Matrix<N, M, damp::complex<T>>&
 /**
  * @brief Solves AX = B for a square A by LU with partial pivoting.
  *
- * Takes any square A, symmetric or not. Returns damp::nullopt when `lu_decomposition()` refuses
+ * Takes any square A, symmetric or not. Returns damp::nullopt when `lu()` refuses
  * A: singular to working precision, or a NaN or ±Inf entry.
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
- * @see lu_decomposition(), solve()
+ * @see lu(), solve()
  *
  * @param A Square matrix
  * @param B Right-hand sides, one per column
@@ -597,7 +597,7 @@ resolvent_solved(const Matrix<N, N, T>& A, const Matrix<N, M, damp::complex<T>>&
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    const auto lu = lu_decomposition(A);
+    const auto lu = mat::lu(A);
     if (!lu) {
         return damp::nullopt;
     }

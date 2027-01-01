@@ -30,7 +30,7 @@
  * by Householder reflections and plane rotations, then the implicit double-shift QZ iteration
  * drives A to quasi-triangular form while B stays triangular. Every transformation is
  * orthogonal, so the computed eigenvalues are exact for a pencil within a few ε of (A, B) in
- * norm. The arithmetic is real, as in `mat::compute_eigenvalues`: a complex conjugate pair comes
+ * norm. The arithmetic is real, as in `mat::eigenvalues`: a complex conjugate pair comes
  * out of a 2×2 diagonal block as an exact conjugate pair.
  *
  * A zero (or negligible) diagonal entry of B is an infinite eigenvalue. It is chased to the
@@ -952,7 +952,7 @@ constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
  * Hessenberg–triangular reduction by reflections and rotations, then the implicit double-shift QZ
  * iteration; each infinite eigenvalue is chased to the bottom of the active block and deflated
  * there. An iteration that runs out of steps starts again and also deflates an entry within the
- * roundoff of the reduction, as `mat::compute_eigenvalues` does.
+ * roundoff of the reduction, as `mat::eigenvalues` does.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real QZ: real A and B only
