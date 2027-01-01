@@ -180,6 +180,16 @@ TEST_CASE("project_affine is constexpr") {
     static_assert(res.u(1) - 0.5 < 1e-9 && res.u(1) - 0.5 > -1e-9);
 }
 
+TEST_CASE("ActionGovernor ticks under constant evaluation") {
+    static_assert([] {
+        ActionGovernor<2, 1, float> gov{Matrix{{1.0F, 1.0F}}, ColVec{1.0F}};
+        const auto                  res = gov.filter(ColVec{2.0F, 2.0F}); // onto u₀ + u₁ = 1
+        const ColVec                moved = gov.filter(ColVec{2.0F, 2.0F}, ColVec{3.0F}).u;
+        const ColVec                kept = gov(ColVec{0.25F, 0.5F});
+        return res.success && damp::abs(res.u(0) - 0.5F) < 1e-6F && damp::abs(moved(0) - 1.5F) < 1e-6F && kept == ColVec{0.25F, 0.5F};
+    }());
+}
+
 TEST_CASE("ActionGovernor runtime matches project_affine") {
     const Matrix                A{{1.f, 1.f}};
     const ColVec                b{1.f};

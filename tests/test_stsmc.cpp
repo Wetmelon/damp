@@ -59,15 +59,15 @@ TEST_SUITE("stsmc") {
             CHECK(r.gains.k1 == doctest::Approx(1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(1.1 * 4.0));
         }
-        SUBCASE("gain_margin scales both gains") {
-            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 2.0}, 1e-3);
+        SUBCASE("gain_factor scales both gains") {
+            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_factor = 2.0}, 1e-3);
             CHECK(r.gains.k1 == doctest::Approx(2.0 * 1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(2.0 * 1.1 * 4.0));
         }
         SUBCASE("rejects bad specs") {
             CHECK_FALSE(design::stsmc({.disturbance_bound = 0.0, .b0 = 1.0}, 1e-3).success);                     // L <= 0
             CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .k_lin = -1.0}, 1e-3).success);      // kl < 0
-            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 0.5}, 1e-3).success); // margin < 1
+            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_factor = 0.5}, 1e-3).success); // margin < 1
         }
         SUBCASE("the direct-gain form validates") {
             CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0}, 1e-3).success);
@@ -255,7 +255,7 @@ TEST_SUITE("stsmc") {
 
         const double nan = runtime_nan();
         CHECK(design::stsmc({.disturbance_bound = nan, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .gain_margin = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .gain_factor = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = -5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
@@ -304,7 +304,7 @@ TEST_SUITE("stsmc") {
         CHECK(damp::abs(v_on_rail) <= static_cast<T>(0.01)); // held, where it would have run to −4.4
         CHECK(damp::abs(sa) < static_cast<T>(0.05));
         CHECK(static_cast<double>(bounded.integral_state()) == doctest::Approx(-0.5).epsilon(0.1)); // v settles on −d
-        CHECK(bounded.last_command() == bounded.limits().actuator.saturate(bounded.last_command()));
+        CHECK(bounded.last_command() == detail::Access::limits(bounded).actuator.saturate(bounded.last_command()));
     }
 
     TEST_CASE("limits that are not a box are refused by the design, and leave a runtime built by hand invalid") {
@@ -354,13 +354,13 @@ TEST_SUITE("stsmc") {
         bad.k2 = 0.0;
         CHECK_FALSE(law.set_gains(bad));
         CHECK(law.gains().k2 == g.k2);
-        auto lim = law.limits();
-        lim.actuator = {.lower = -0.1, .upper = 0.1};
+        auto lim = law.actuator_limits();
+        lim = {.lower = -0.1, .upper = 0.1};
         REQUIRE(law.set_limits(lim));
         CHECK(damp::abs(law.step_sliding(5.0)) <= 0.1);
-        lim.actuator = {.lower = 0.1, .upper = -0.1};
+        lim = {.lower = 0.1, .upper = -0.1};
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == 0.1);
+        CHECK(law.actuator_limits().upper[0] == 0.1);
     }
 
     TEST_CASE("a constexpr super-twisting design's Law: its gains members, retuned with set_gains; Law holds them as constants of the type") {

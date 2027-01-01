@@ -279,7 +279,8 @@ template<size_t NU, typename T = double>
  *
  * // each tick, x and v read and u_des the law's command:
  * const auto  row = cbf_relative_degree_2(ColVec{-1.0F}, 0.0F, -v, 1.0F - x, 5.0F, 5.0F); // u ≤ −10·v + 25·(1 − x)
- * const float u = governor.filter(ColVec{u_des}, row.A, row.b).u(0);                      // the last safe command if it fails
+ * // the last safe command if it fails
+ * const float u = governor.filter(ColVec{u_des}, row.A, row.b).u(0);
  * @endcode
  *
  * @param LgLf_h Derivative of L_f h along the input, L_g L_f h (NU): how each input moves the second derivative of h.
