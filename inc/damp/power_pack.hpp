@@ -20,7 +20,7 @@
  * | three_level.hpp | `ThreeLevelLegs`: NPC, T-type, and ANPC legs, and the balance of their bus |
  * | pwm_compare.hpp, dead_time.hpp | A timer's compare levels, and a gate driver's `DeadTime` |
  * | fet_loss.hpp | `FETLossModel`: the heat of a leg's switches |
- * | network.hpp, junction.hpp, derating.hpp | `FosterNetwork`, `CauerNetwork`, `JunctionEstimator`, and `Derating`, in `damp/thermal/` |
+ * | network.hpp, junction.hpp, derating.hpp | `foster_network`, `cauer_network`, `JunctionEstimator`, and `Derating`, in `damp/thermal/` |
  * | concepts.hpp | What a map provides, for your own |
  *
  * Each header stands alone, for a build that needs one. The types are in `damp::power` and `damp::thermal`.

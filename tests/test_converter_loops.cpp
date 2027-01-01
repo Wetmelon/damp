@@ -582,6 +582,46 @@ TEST_SUITE("Converter loops") {
         CHECK(x[1] == doctest::Approx(pfc::kVbus).epsilon(0.01));
     }
 
+    TEST_CASE("a half and a full bridge hold a coil's current, and come back at once from one that the bus cannot drive") {
+        static constexpr double kL = 1e-3;
+        static constexpr double kR = 1.0;
+        static constexpr double kBus = 48.0;
+        static constexpr double kPeriod = 50e-6;
+        static constexpr auto   kCoil = design::pid(
+            TransferFunction{.num = {1.0}, .den = {kL, kR}}, kPeriod,
+            design::LoopShape{.crossover = 7e3, .phase_margin = 50.0, .mode = PIDMode::PI}, design::InputDelay{kPeriod}
+        );
+        const auto holds = [](const auto& bridge, double most) { // the largest voltage of the bridge
+            Law<kCoil, float> law;
+            ColVec<1>         x{};
+            ColVec<1>         d{0.5};
+            const auto        run = [&](double amps, double ms) {
+                for (int k = 0; k < static_cast<int>(std::lround(ms * 1e-3 / kPeriod)); ++k) {
+                    const float next = bridge(law, static_cast<float>(amps), static_cast<float>(x[0]));
+                    x = test::switched_period<1>([&](const ColVec<1>& i, const test::Switch& q) { return ColVec{((q[0] ? most : -most) - (kR * i[0])) / kL}; }, x, d, kPeriod).x;
+                    d[0] = static_cast<double>(next);
+                }
+                return x[0];
+            };
+            CHECK(run(10.0, 5.0) == doctest::Approx(10.0).epsilon(1e-2));
+            CHECK(run(-10.0, 5.0) == doctest::Approx(-10.0).epsilon(1e-2));
+            CHECK(run(2.0 * most, 20.0) == doctest::Approx(most).epsilon(0.05)); // the whole bus across the coil
+            CHECK(run(10.0, 2.0) == doctest::Approx(10.0).epsilon(1e-2));
+        };
+        holds([](auto& law, float i_ref, float i) {
+            constexpr HalfBridgeMap<> map{.duty_limits = {.lower = 0.0f, .upper = 1.0f}};
+            const auto                pwm = map.modulate({.v = law.step(i_ref, i)}, {.i = i, .v_dc = static_cast<float>(kBus)});
+            law.back_calculate(pwm.v_sat);
+            return pwm.duties[0];
+        }, 0.5 * kBus);
+        holds([](auto& law, float i_ref, float i) {
+            constexpr BipolarHBridges<1> map{};
+            const auto                   pwm = map.modulate(ColVec{law.step(i_ref, i)}, {.i = {i}, .v_dc = static_cast<float>(kBus)});
+            law.back_calculate(pwm.v_sat[0]);
+            return pwm.duties[0];
+        }, kBus);
+    }
+
     TEST_CASE("a three-phase converter holds its currents on a grid, and a bus too low for them winds nothing up") {
         struct Run {
             double largest{0.0}; // the largest current

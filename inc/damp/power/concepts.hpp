@@ -128,7 +128,7 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief Requires an output with the switch duties, `duties`, `clipped`, which tells that the command was not realized, and `v_sat`, the voltage applied. */
+/** @brief Requires an output with the switch duties, as `duties`, the voltage they apply, as `v_sat`, and `clipped`, which tells that the command was not realized. */
 template<typename O>
 concept HasSwitchDuties = requires(const O& o) {
     o.duties;

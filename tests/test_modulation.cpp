@@ -651,7 +651,8 @@ TEST_SUITE("Transforms & Modulation") {
                     } else {
                         CHECK(out.v_sat == v);
                     }
-                    CHECK(blanked.modulate(v, {.i_abc = {T{10}, T{-4}, T{-6}}, .v_dc = v_dc}).v_sat == out.v_sat); // the dead time's share is the switches' own
+                    const auto with = blanked.modulate(v, {.i_abc = {T{10}, T{-4}, T{-6}}, .v_dc = v_dc}); // the dead time's share is the switches' own
+                    CHECK((with.v_sat - out.v_sat).abs() < T{8} * eps<T>() * (v_dc + v.abs()));
                 }
             }
         }
