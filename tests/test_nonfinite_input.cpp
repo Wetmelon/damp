@@ -15,7 +15,7 @@
 #include <utility>
 
 #include "damp/estimation/kalman.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -125,14 +125,14 @@ TEST_SUITE("non-finite input to the factorizations") {
         }
     }
 
-    TEST_CASE_TEMPLATE("lu_decomposition refuses a pivot that a finite A overflows to NaN", T, float, double) {
+    TEST_CASE_TEMPLATE("mat::lu refuses a pivot that a finite A overflows to NaN", T, float, double) {
         // Row 1 reaches −Inf at step 0 and Inf − Inf = NaN at step 1. At -O1 and -O2 the
         // roundoff and floor tests let the NaN pivot through and solve returned NaN.
         volatile T            big_v = near_overflow<T>();
         const T               big = big_v;
         const Matrix<3, 3, T> A{{T(1), T(0), big}, {T(1), T(1), -big}, {T(1), T(2), -big}};
         const Matrix<3, 1, T> b{{T(1)}, {T(1)}, {T(1)}};
-        CHECK_FALSE(mat::lu_decomposition(A).has_value());
+        CHECK_FALSE(mat::lu(A).has_value());
         CHECK_FALSE(mat::lu_solve(A, b).has_value());
         CHECK_FALSE(mat::solve(A, b).has_value());
         CHECK_FALSE(mat::inverse(A).has_value());

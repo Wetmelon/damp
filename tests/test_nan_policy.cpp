@@ -25,10 +25,11 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/filters/moving_average.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/trig.hpp"
@@ -175,7 +176,7 @@ TEST_SUITE("NaN/Inf policy") {
     }
 
     TEST_CASE("UKF with alpha = 0 falls back to the plain unscented transform") {
-        UnscentedParams<float> p{};
+        design::SigmaPoints<float> p{};
         p.alpha = 0.0f;
         struct Still {
             ColVec<2, float> operator()(const ColVec<2, float>& /*x*/, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{}; }
@@ -183,7 +184,7 @@ TEST_SUITE("NaN/Inf policy") {
         struct First {
             ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
+        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, design::InitialEstimate{1.0f, 2.0f}, design::InitialCovariance{.P0 = Matrix<2, 2, float>::identity()}, p};
         ukf.predict({});
         CHECK(ukf.valid());
         ukf.update(First{}, ColVec{1.5f}, 0.1f);
@@ -195,14 +196,14 @@ TEST_SUITE("NaN/Inf policy") {
     TEST_CASE("MPC from a failed design holds its input instead of dividing by zero scales") {
         const auto refused = design::mpc<10, 3>(StateSpace<2, 1, 1, float>{}, design::MPCCost{}, design::TrackedOutputs{}); // a continuous plant: refused
         REQUIRE_FALSE(refused.success);
-        MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1}, float> mpc{refused};
+        MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1}, float> mpc{refused};
         CHECK_FALSE(mpc.valid());
         for (const float r : kEdges) {
             const auto u = mpc.step(ColVec<1, float>{r}, ColVec<2, float>{r, -r});
             CHECK(all_finite(u));
             CHECK(u == 0.0f);
         }
-        using OffsetFree = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1, .nd = 1}, float, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float>>;
+        using OffsetFree = MPC<MPCShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1, .nd = 1}, float, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float>>;
         const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, design::MPCCost{}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
         OffsetFree loaded{failed};
@@ -213,16 +214,16 @@ TEST_SUITE("NaN/Inf policy") {
         PIDController<float, PIDMode::PID> pid{design::PIDResult<float>{}};
         PRController<float>                pr{design::PRResult<float>{}};
         LeadLagController<float>           lead{design::LeadLagResult<float>{}};
-        ADRCController<2, float>           adrc{design::ADRCResult<2, float>{}};
+        ADRC                               adrc{design::adrc<2>({.bandwidth = 10.0f, .observer_bandwidth = 50.0f, .b0 = 0.0f}, 1e-3f)}; // b0 = 0: refused
         SMCController<float>               smc{design::SMCResult<float>{}};
         STSMCController<float>             stsmc{design::STSMCResult<float>{}};
         ExtremumSeekingController<float>   esc{design::ESCResult<float>{}};
         RepetitiveController<16, float>    rep{design::RepetitiveResult<float>{}};
         SmithPredictor<8, float>           smith{design::SmithPredictorResult<float>{}};
         PRController<float, 3>             harm{design::PRResult<float, 3>{}};
-        auto                               lqi = LQI{design::LQIResult<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>{}};
-        auto                               lqgi = LQGI{design::LQGIResult<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float, 2, 1>{}};
-        auto                               lqg = LQG{design::LQGResult<LqShape{.nx = 2, .nu = 1, .ny = 1}, float, 2, 1>{}};
+        auto                               lqi = LQI{design::LQIResult<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>{}};
+        auto                               lqgi = LQGI{design::LQGIResult<LQShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float, 2, 1>{}};
+        auto                               lqg = LQG{design::LQGResult<LQShape{.nx = 2, .nu = 1, .ny = 1}, float, 2, 1>{}};
         for (const float r : kEdges) {
             for (const float y : kEdges) {
                 CHECK(damp::isfinite(pid.step(r, y)));

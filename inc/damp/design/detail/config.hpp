@@ -8,8 +8,8 @@
 
 /**
  * @file config.hpp
- * @brief A field left out, and the size and matrix of a field whose type is its value's
- *        (weight_size, SquareWeight, square_matrix)
+ * @brief The size and matrix of a field whose type is its value's, or design::Unset left out
+ *        (is_unset, weight_size, SquareWeight, square_matrix)
  *
  * An option whose weight sizes it (IntegralAction) takes that weight's type as a template
  * parameter, so class template argument deduction reads it from its value: a scalar or a Matrix,
@@ -18,30 +18,10 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp::design::detail {
-
-/**
- * @brief A config field left out: that feature is off, or the weight takes its default.
- *
- * Bare braces in a field whose type is its value's reach the converting constructor, which does
- * not compile and says what to write instead.
- */
-struct Unset {
-    constexpr Unset() = default;
-
-    /** @brief Bare braces reach this: it does not compile, and says to write a value or name the struct. */
-    template<typename U>
-    constexpr Unset(const U& value) { // NOLINT(google-explicit-constructor): implicit, so bare braces reach the message
-        static_cast<void>(value);
-        static_assert(
-            sizeof(U) == 0,
-            "This field's type comes from its value, and bare braces carry none: write the weight as a scalar or a Matrix "
-            "(80.0, diag(1.0, 2.0), Matrix<2, 2>{...})."
-        );
-    }
-};
 
 /** @brief Whether a field was left out. */
 template<typename V>
@@ -68,28 +48,6 @@ template<typename TQ, typename TE>
         return weight_size<TQ>();
     }
 }
-
-/** @brief The scalar of a weight's value; double left out. */
-template<typename V>
-struct scalar_of {
-    using type = V; ///< A scalar is its own
-};
-
-/** @brief Left out. */
-template<>
-struct scalar_of<Unset> {
-    using type = double; ///< The default scalar
-};
-
-/** @brief A Matrix: its element. */
-template<size_t R, size_t C, typename T>
-struct scalar_of<Matrix<R, C, T>> {
-    using type = T; ///< The element type
-};
-
-/** @brief The scalar of a weight's value. */
-template<typename V>
-using scalar_of_t = scalar_of<V>::type;
 
 /** @brief A weight's value that is an N × N matrix: a square Matrix of that size, or a floating-point scalar for N = 1. */
 template<typename V, size_t N>
