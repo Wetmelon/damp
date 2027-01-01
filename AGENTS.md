@@ -186,6 +186,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The last command | `last_command()` (#590) | `applied()` |
 | Whether a limit holds the last command | `saturated()`, a bool, about what `last_command()` reads (#590). A law with a move limit keeps a flag for it, a word at most, and an LQR that keeps no command has none | a comparison of the command with `actuator_limits()` |
 | Whether a converter's map could not apply a command | `.clipped` in the map's output, beside its `.duties` (#468) | `is_clipped` |
+| The voltage a converter's map applied | `.v_sat` in the map's output, clipped or not, which a law's `back_calculate` takes every tick (#469) | |
+| Where a converter's model rests | `rest_point(v_out)`, a `design::OperatingPoint` for `design::linearize` (#469) | |
 | The integral's share of the command | `i_term()`, in u's units, an entry per input, on a PID and on an LQ law with integrators (#590) | `−K_ξ·ξ` by hand |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |

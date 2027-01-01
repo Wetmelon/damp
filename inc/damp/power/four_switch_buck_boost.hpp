@@ -139,8 +139,8 @@ static_assert(SingleCurrentConverter<FourSwitchBuckBoostMap<float>>);
  * The inputs are the duties of the high sides, Q1 in the buck leg and Q3 in the boost leg.
  *
  * It is the nonlinear model that `design::linearize` takes, with the point that `rest_point(v_out)` gives.
- * Every design for several inputs takes the result as its plant, and `BuckModel` shows the calls. In buck or in boost
- * operation one duty rests at 1, so give the design `ActuatorLimits` that hold it there.
+ * Every design for several inputs takes the result as its plant, and `BuckModel` shows the calls. In buck or
+ * in boost operation one duty rests at 1, the end of its range: give the design `ActuatorLimits` of 0 and 1.
  *
  * It leaves out the switching ripple and the losses. It follows the period's average while the currents and
  * the voltages change little inside a period, so up to a small part of the switching frequency.
