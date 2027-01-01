@@ -145,6 +145,7 @@ One table for each topic. The page of each design has its options and its limits
 | Estimate with readings that wrap (a heading, a bearing) or arrive at uneven times | `ExtendedKalmanFilter` or `UnscentedKalmanFilter`, with a `Measurement` that has a `residual(y, y_hat)`, and `predict(u, dt)` | [`test_kalman_gate.cpp`](../tests/test_kalman_gate.cpp) |
 | Estimate the state of a linear plant whose A changes at run time (a linear time-varying model, LTV) | `KalmanFilter`, with the transition of each period: `predict(u, Phi)` | [`test_kalman_time_varying.cpp`](../tests/test_kalman_time_varying.cpp) |
 | Estimate from a sensor that reports late by a fixed delay (a camera, a GPS fix, a reading over a bus: measurement latency) | `design::OutputDelay` on `design::kalman`, `design::observer`, or `design::mhe`, or on a law with a filter | [`test_delay_design.cpp`](../tests/test_delay_design.cpp) |
+| Apply readings that arrive late, by an age that varies, on a nonlinear model's filter (out-of-sequence measurements, latency compensation, `retrodict`, `retroCorrect`) | `LateReadings` around an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` | [`test_late_readings.cpp`](../tests/test_late_readings.cpp) |
 | Reconstruct the state from a log, with the readings after each step too | `sim::smooth(filter, u, readings)` on the host, with the firmware's `KalmanFilter`, `ExtendedKalmanFilter`, or `UnscentedKalmanFilter` | [`test_smoother.cpp`](../tests/test_smoother.cpp) |
 
 ### Attitude and navigation
@@ -158,6 +159,7 @@ One table for each topic. The page of each design has its options and its limits
 | Start an attitude filter at the orientation the sensors read at rest (an initial alignment, a tilt-compensated compass) | `align_orientation(accel, mag)`, then the filter's `set_orientation(*q0)` | [`test_topic_attitude_and_navigation.cpp`](../tests/test_topic_attitude_and_navigation.cpp) |
 | Read the compass heading, roll, pitch, and yaw of an orientation | `heading(q)` and `to_euler()` | [`test_topic_attitude_and_navigation.cpp`](../tests/test_topic_attitude_and_navigation.cpp) |
 | Navigate using IMU, GPS, and heading fixes | `design::ins_eskf` with a `design::INSNoise` → `INSNavigator` | [`ins_navigator/`](../examples/estimation/ins_navigator/) |
+| Navigate with GNSS fixes that arrive late (GPS latency, delayed fusion, PX4's EKF2) | `DelayedINSNavigator` around an `INSNavigator`, and each fix's age | [`test_delayed_ins.cpp`](../tests/test_delayed_ins.cpp) |
 | Dead reckoning: integrate an IMU into a position and a velocity without aiding (strapdown mechanization) | `mechanize_step(x, imu, dt, frame)` on an `INSState`, and `specific_force_at_rest` to simulate an IMU | [`test_ins_mechanization.cpp`](../tests/test_ins_mechanization.cpp) |
 | Turn a GNSS fix into local coordinates | `ned_from_geodetic(fix, origin)` or `enu_from_geodetic` | [`navigation.hpp`](../inc/damp/estimation/navigation.hpp) |
 

@@ -60,7 +60,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
 - A limit whose size is spelled, `ActuatorLimits<2>{.upper = {5.0}}`, does not compile with fewer entries than that: the others were 0, a limit nobody wrote (#588).
 - `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
-- `KalmanFilter::set_measurement_noise(R)`, and `set_process_noise(Q)` on `ErrorStateKalmanFilter` and `ESKFOrientationFilter`, replace the noise at run time, false with nothing changed for one that is not a covariance.
+- `KalmanFilter::set_measurement_noise(R)`, and `set_process_noise(Q)` on `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and `DelayedINSNavigator`, replace the noise at run time, false with nothing changed for one that is not a covariance.
 - `design::InitialEstimate{x0}` takes a `ColVec`, on every design and filter that takes the option.
 - `design::mhe` with a `RecursiveArrival` takes an `InitialCovariance`, the P₀ it starts from and `reset()` returns to, as `reset(x0, P0)` does at run time (#707).
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
@@ -69,6 +69,8 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
 - `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `INSNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).
 - `ExtendedKalmanFilter::step` and `UnscentedKalmanFilter::step` take an `InnovationGate` as their last argument (#540).
+- `LateReadings filter{ekf, Lookback<N>{}, h1, h2}` runs an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` whose readings may arrive late: `update(h, y, R, age)`, the age in seconds, applies one at the time it was taken, up to N predicts back, and gives the estimate the filter would have had with every reading on time (#534).
+- `DelayedINSNavigator nav{INSNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
 - `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
 - `design::smith_predictor` takes a `Handover`, its primary PID's: after a `track()` a P or a PD starts from the input applied and fades to its own command (#707).
 - [docs/stability.md](docs/stability.md) says what a version number promises from 1.0 on, for everything but motor control: what is covered, how a name is deprecated, and what a minor release may still change.
