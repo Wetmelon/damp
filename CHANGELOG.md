@@ -11,6 +11,23 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Added
 
+- The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
+- `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and at `Times` of your own a polynomial, or a spline through `Waypoints`. `Trajectory` plays it on a clock (#462).
+- A move under limits brakes within its `DecelerationLimit` and speeds up within its `AccelerationLimit` on every ramp, one that stops and turns back included (#499).
+- An S-curve takes an acceleration at both ends: it plans in the least time from the state an axis has to a position, a velocity, and an acceleration. A start past its velocity limit eases its braking where that arrives sooner (#568, #691).
+- `Law<kMove, float>` of a `constexpr` planned move, or of a cam, plays it from flash with only its clock, or its maps, in RAM, and `runtime_t<decltype(kMove), float>` names the player that holds the plan in RAM (#619).
+- `Trajectory::set_profile` with a move planned from the state commanded last, `StartBoundary{ref}`, takes a new target on any tick, and under a jerk limit the acceleration goes on without a step. A plan takes a capped number of steps, about 35 µs in `float` on a 168 MHz Cortex-M4F (#568).
+- Several axes go in a straight line from rest to rest, and from a moving start each on its own, in the first time that all of them can take; one `Trajectory` plays them, and takes new targets on any tick (#682, #684).
+- `design::SnapLimit` ramps an S-curve's jerk instead of stepping it, for the few machines that the steps excite: a move of 85 mm at 0.5 m/s takes the time of the usual 15-phase profile, and a short one 4 % more (#686).
+- `JerkLimitedAxis` follows a moving target online under the velocity, acceleration, deceleration, and jerk limits that a planned move takes, and `CamFollower` and `ElectronicGear` follow another axis (#463).
+- `design::input_shaper(mode, Ts, design::ZVD{})`, or `ZV`, `ZVDD`, or `EI`, filters a command so that a flexible mode is left at rest, and deploys as its `Law` (#463).
+- `design::cartesian_move` and `design::topp` plan a tool's path through your inverse kinematics within the `JointLimits`, slowed as a whole or time-optimal, and the move they give calls no inverse kinematics on the tick (#464). A path on which a joint jumps, as an angle that wraps at ±π does, is refused (#867).
+- `SerialArm` solves the forward and inverse kinematics and the Jacobian of an arm of any number of joints, from `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm`; `FiveBar`, `RotaryDelta`, `LinearDelta`, `CoreXY`, `PolarMap`, `CartesianMap`, and `StewartPlatform` solve the other machines (#465).
+- `design::serial_arm_pose` designs a filter that estimates an arm's joints from an IMU on each link, with sparse encoder, length, and position readings to correct it (#466).
+- `SerialArmPoseFilter` reports `nis()` and `log_likelihood()`, and `update_joint`, `update_position`, and `update_height` take an `InnovationGate{.max_nis}` last that rejects an outlier, a position whole (#649).
+- `examples/motion/vehicle_teleop/` drives a tracked rover and a mecanum base from their sticks through `JerkLimitedAxis` (#463).
+- `examples/motion/input_shaper/` stops a crane's load from swinging over a range of cable lengths, `examples/motion/coordinated_joints/` brings two motors to a line together and draws it in the least time, and `examples/motion/profile_gallery/` plots the profiles and the cams (#481).
+- `examples/motion/gantry_crane/` moves a crane's swinging load while it hoists, in still air and in a gust: an LQR on a planned swing-free path, and an MPC that takes only the target and stops at the end of the track.
 - `saturated()` on every law that keeps its last command says whether that command is at one of its limits, on u or on its rate. A law with an `ActuatorRateLimits` holds at most one more word for it (#590).
 - `InnovationGate{.max_nis = 6.63}` among the options of `design::state_feedback` and `design::mpc`, with a `KalmanNoise`, puts every reading of the law's filter behind the gate: a glitch costs that reading alone, and the integrators hold for that tick (#590).
 - `i_term()` on an LQ law with integral action reads the integrators' share of the command, as a PID's does (#590).

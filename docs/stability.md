@@ -15,6 +15,7 @@ Versions follow [Semantic Versioning](https://semver.org/):
 | Part | Headers | From 1.0 |
 | --- | --- | --- |
 | Core | What `damp/control.hpp` includes | Covered |
+| Motion pack | `damp/motion_pack.hpp`, `trajectory/`, `kinematics/` | Covered |
 | Host tools | `damp/workbench.hpp`, `matlab.hpp`, `analysis/`, `simulation/` | Covered |
 | Motor control (FOC) | `motor/` | Not covered yet |
 

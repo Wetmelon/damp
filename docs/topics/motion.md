@@ -1,0 +1,3 @@
+A move starts as a plan and ends as a setpoint per tick. [Trajectories](topic.trajectories.html) holds the plans, from a point-to-point S-curve to a path under joint limits, the clock that plays one, and an axis that follows a target nobody knows ahead. [Robot kinematics](topic.robot-kinematics.html) turns a tool's position into joint angles and back, and estimates an arm's joints from inertial sensors.
+
+They are one pack, `damp/motion_pack.hpp`, which `control.hpp` leaves out: include it, or the one header you use. The types are in `damp::trajectory` and `damp::kinematics`, and the design calls in `damp::design`, as everywhere. The laws that follow the setpoints are under [Control](group.control.html).

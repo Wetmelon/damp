@@ -29,7 +29,7 @@ static constinit Law<kLqi, float> lqi;
 
 ## Design functions
 
-These are in `damp::design`, and the runtimes, the objects you call every sample, are in `damp`. They come with `damp/control.hpp`.
+These are in `damp::design`, and the runtimes, the objects you call every sample, are in `damp`. They come with `damp/control.hpp`, all but the trajectories and the robot kinematics: those come with `damp/motion_pack.hpp`, and their runtimes are in `damp::trajectory` and `damp::kinematics`.
 
 - `state_feedback` designs every LQ controller. On its own it is an LQR, with an `IntegralAction` an LQI, with a filter (a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`) an LQG, and with both an LQGI.
 - The extended and the unscented Kalman filters have no design function. Build one from its model: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, opts...};`.
@@ -88,6 +88,6 @@ The `set_…` calls are on a `::Tunable` and a `::Dense`, and an MPC has its `se
 | A frequency | Hz | `frequency`, `cutoff`, `center` |
 | A loop's or an observer's speed | rad/s | `bandwidth`, `crossover`, `omega_n` |
 | A phase | degrees | `phase_margin`, `phase_boost` |
-| An angle | radians | An orientation's |
+| An angle | radians | A joint's, an orientation's |
 | A time | seconds | `Ts`, `tau`, a delay |
 | A rate limit | units of `u` per second | `ActuatorRateLimits` |
