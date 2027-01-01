@@ -11,7 +11,7 @@
  *        reference/disturbance and *all* its harmonics with one delay loop.
  *
  * Repetitive control embeds the internal model of a periodic signal: a positive-
- * feedback delay line of one fundamental period N = round(2π/(ω₀·Ts)). That single
+ * feedback delay line of one fundamental period N = round(1/(f·Ts)). That single
  * model puts (near-)infinite loop gain at the fundamental *and every harmonic*
  * simultaneously — the reason one repetitive block out-rejects a stack of
  * individual resonators. Targets: grid-tied inverters (track/clean a sinusoidal
@@ -54,6 +54,7 @@
 
 #include "damp/backend.hpp" // damp::array
 #include "damp/controllers/detail/repetitive_gains.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -72,14 +73,14 @@ namespace design {
  * @brief Specifies a repetitive controller's fundamental frequency, learning gain, robustness filter
  *        DC gain, and phase lead.
  *
- * Example: `design::repetitive({.w0 = 2.0 * numbers::pi_v<double> * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`
+ * Example: `design::repetitive({.frequency = 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`
  * at 1 kHz has a 50 Hz period of `N = 20` samples, and applies the correction one sample early.
  */
 template<typename T = double>
 struct RepetitiveSpec {
-    T w0{};       ///< Fundamental frequency ω₀ of the periodic reference or disturbance [rad/s], > 0; a period is N = round(2π/(ω₀·Ts)) samples
-    T gain{T{1}}; ///< Learning gain k_rc, in (0, 2], default 1; how much of that range is stable depends on the plant
-    T q{T{1}};    ///< Robustness filter's DC gain, in (0, 1], default 1: the scalar Q, or the scale of a BinomialFilter's taps
+    T frequency{}; ///< Fundamental frequency f of the periodic reference or disturbance [Hz], > 0; a period is N = round(1/(f·Ts)) samples
+    T gain{T{1}};  ///< Learning gain k_rc, in (0, 2], default 1; how much of that range is stable depends on the plant
+    T q{T{1}};     ///< Robustness filter's DC gain, in (0, 1], default 1: the scalar Q, or the scale of a BinomialFilter's taps
 
     /**
      * @brief Phase lead that offsets the plant's lag [s], ≥ 0, default 0; rounded to
@@ -131,7 +132,7 @@ struct RepetitiveGains {
 
     using scalar = scalar_type_t<T>;
 
-    size_t                        period{0};           ///< N = round(2π/(ω₀·Ts)), samples per fundamental period
+    size_t                        period{0};           ///< N = round(1/(f·Ts)), samples per fundamental period
     scalar                        gain{scalar{1}};     ///< k_rc, repetitive (learning) gain in (0, 2]; how much of that range is stable is the plant's
     scalar                        q_filter{scalar{1}}; ///< Q center tap q_0 (== scalar Q when q_half = 0)
     size_t                        lead_samples{0};     ///< m, the phase lead in whole samples (the spec's lead rounded at Ts; m + q_half < N)
@@ -147,7 +148,11 @@ struct RepetitiveGains {
         return dc;
     }
 
-    /** @brief Whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window in the past, and a filter that does not amplify (DC gain ≤ 1, to the rounding of its taps' sum). */
+    /**
+     * @brief Returns whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window
+     *        in the past, and a filter that does not amplify (DC gain ≤ 1, to the rounding of its
+     *        taps' sum).
+     */
     [[nodiscard]] constexpr bool valid() const {
         if (period < 2) {
             return false;
@@ -228,7 +233,7 @@ constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const Repet
     return out;
 }
 
-/** @brief The options design::repetitive takes: its robustness filter. A plug-in add-on is clamped with the law it adds to, and takes no limits. */
+/** @brief The options design::repetitive takes: its robustness filter. A plug-in add-on is clamped with the law it adds to, and takes no limits, point, or Handover. */
 using repetitive_options = option_set<kind::RobustnessFilter>;
 
 /** @brief The robustness filter's taps a repetitive design with the options @p Opts holds: a BinomialFilter's MaxHalfWidth, 0 for the scalar Q. */
@@ -250,7 +255,7 @@ inline constexpr size_t repetitive_taps = [] {
  * Designs a plug-in repetitive controller, which rejects a periodic reference or disturbance and all
  * its harmonics with one delay loop. The loop is the internal model of the periodic signal: a
  * positive-feedback delay line of one fundamental period,
- * @f$N = \operatorname{round}(2\pi / (\omega_0 T_s))@f$ samples. That one model puts infinite or
+ * @f$N = \operatorname{round}(1 / (f T_s))@f$ samples. That one model puts infinite or
  * nearly infinite loop gain at the fundamental and at every harmonic at once, so it rejects more than
  * a stack of individual resonators does. Use it where the disturbance has many harmonics, such as
  * a rectifier's load on an inverter or a cogging torque; for a few harmonics, a `design::pr` with
@@ -266,9 +271,9 @@ inline constexpr size_t repetitive_taps = [] {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
- * constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs, design::BinomialFilter{.half_width = 2}); // at 10 kHz: N = 200
- * static constinit Law<kRep, float> rc;                                   // delay buffer of N + 2 samples
+ * // at 10 kHz: N = 200
+ * constexpr auto kRep = design::repetitive({.frequency = 50.0}, kTs, design::BinomialFilter{.half_width = 2});
+ * static constinit Law<kRep, float> rc; // delay buffer of N + 2 samples
  * float u = base.step(r, y) + rc.step(r - y); // base: the loop's own law, such as a PR; rc adds its correction
  * @endcode
  *
@@ -280,13 +285,13 @@ inline constexpr size_t repetitive_taps = [] {
  * drops.
  *
  * @code
- * static const auto kRep = design::repetitive<256>({.w0 = w_measured}, kTs);
+ * static const auto kRep = design::repetitive<256>({.frequency = f_measured}, kTs);
  * Law<kRep, float>::Dense rc{kRep.as<float>()};
  * @endcode
  *
  * @tparam MaxPeriod Buffer capacity in samples: at least N plus the filter's half-width. 0 (default)
  *                   is for a `constexpr` design, whose Law sizes its buffer from N.
- * @param spec Fundamental frequency ω₀, learning gain k_rc, filter DC gain q, and phase lead (with m = round(lead/Ts) < N).
+ * @param spec Fundamental frequency [Hz], learning gain k_rc, filter DC gain q, and phase lead (with m = round(lead/Ts) < N).
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref RepetitiveResult) holding the period N, learning gain, robustness
@@ -296,6 +301,13 @@ inline constexpr size_t repetitive_taps = [] {
  * - `BinomialFilter`: the robustness filter, a zero-phase binomial FIR of half-width M, its taps
  *   scaled by the spec's `q`. The lead in samples plus M must be below N, and `N + M` within a
  *   `MaxPeriod` named.
+ *
+ * Its result has no `to_state_space()`, as its model would have a state for each sample of the period, so
+ * `design::loop_margins` takes no loop with it. The condition on its loop is under Algorithm.
+ *
+ * It takes no limits, `OperatingPoint`, or `Handover`, as it adds a correction to a law and never drives the plant alone:
+ * `u = law.step(r, y) + rep.step(r - y)`. Give the point and the `Handover` to that law's design, and the `ActuatorLimits` and
+ * `ActuatorRateLimits` too. Clamp the sum, and report that clamp to both with `back_calculate()`.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -323,19 +335,20 @@ inline constexpr size_t repetitive_taps = [] {
  * correction to @f$y@f$.
  *
  * @note Compare with MATLAB®, which has no single builtin: the internal model is a delay loop,
- *       `N = round(2 * pi / (w0 * Ts))`, `w(k) = q * w(k-N) + e(k)` and
+ *       `N = round(1 / (f * Ts))`, `w(k) = q * w(k-N) + e(k)` and
  *       `u_rc(k) = k_rc * q * w(k-N+m)`.
  * @see "Repetitive control system: a new type servo system for periodic exogenous signals"
  *      (Hara, Yamamoto, Omata & Nakano, 1988), IEEE Trans. Automatic Control 33(7),
  *      doi:10.1109/9.1274
  */
 template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr RepetitiveResult<T, detail::repetitive_taps<Opts...>, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::repetitive_options::check<Opts...>();
     constexpr size_t kTaps = detail::repetitive_taps<Opts...>;
     using scalar = scalar_type_t<T>;
     const auto   q = static_cast<scalar>(spec.q);
-    const size_t period = detail::repetitive_period(spec.w0, Ts);
+    const size_t period = detail::repetitive_period(spec.frequency, Ts);
     const auto   lead = detail::nearest_samples(spec.lead, Ts, period);
     size_t       half = 0;
     if constexpr (kTaps > 0) {
@@ -355,6 +368,14 @@ constexpr RepetitiveResult<T, detail::repetitive_taps<Opts...>, MaxPeriod> repet
         gains.q_side[i - 1] = q * static_cast<scalar>(detail::binomial_tap(half, i));
     }
     return detail::repetitive_result<MaxPeriod>(gains, Ts, lead.has_value());
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto repetitive(const RepetitiveSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return repetitive<MaxPeriod>(spec, T{0}, opts...);
 }
 
 } // namespace design
@@ -390,8 +411,7 @@ template<size_t M2, typename T, size_t M>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
- * static constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs); // at 10 kHz: N = 200
+ * static constexpr auto kRep = design::repetitive({.frequency = 50.0}, kTs); // at 10 kHz: N = 200
  * static constinit Law<kRep, float> rep;
  * // each tick, beside base, the loop's own law (a PI, a PR):
  * const float base_u = base.step(r, y);
@@ -409,12 +429,12 @@ template<size_t M2, typename T, size_t M>
  *
  * @par Changing gains and frequency
  * Read them, change them, and set them. They take effect at the next tick, and the buffer keeps
- * what it learned. `set_frequency(w0)` moves the period to a fundamental that drifts, a PLL's
+ * what it learned. `set_frequency(f)` moves the period to a fundamental that drifts, a PLL's
  * estimate of the grid's, in whole samples; a longer period needs a buffer that holds it:
  * @code
- * static constexpr auto kRep = design::repetitive<220>({.w0 = kGrid}, kTs, design::BinomialFilter{});
+ * static constexpr auto kRep = design::repetitive<220>({.frequency = 50.0}, kTs, design::BinomialFilter{});
  * static constinit Law<kRep, float>::Tunable rep; // room for 45 Hz and up at 10 kHz
- * if (!rep.set_frequency(w_grid)) { } // a PLL's 2π·f̂: refused past the buffer, nothing changed
+ * if (!rep.set_frequency(pll.frequency())) { } // in Hz: refused past the buffer, nothing changed
  * @endcode
  *
  * @par Clamping
@@ -436,7 +456,8 @@ template<size_t M2, typename T, size_t M>
  * | track(u, e) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, `u_ff` the base controller's command |
  * | gains(), set_gains(g) | the period, the learning gain, the filter's taps, and the lead (`design::RepetitiveGains`); changes them at run time |
- * | set_frequency(w0) | moves the period to the fundamental w0 |
+ * | set_gains(res) | installs another design that fits the buffer, at the same sample period, and keeps what was learned |
+ * | set_frequency(f) | moves the period to the fundamental f [Hz] |
  * | last_command(), sample_time() | the last correction; the sample period |
  * | valid(), reset() | whether it runs a design; clears what was learned |
  *
@@ -473,6 +494,7 @@ private:
     size_t                              write_idx_{0}; ///< The ring's slot the next step() writes
     T                                   e_last_{};     ///< The error the last step() stored
     T                                   u_cmd_{};      ///< The correction the last step() returned
+
 
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};
@@ -645,25 +667,54 @@ public:
     }
 
     /**
-     * @brief Moves the period to the fundamental @p w0, for a grid frequency that drifts.
+     * @brief Installs another design of `design::repetitive`, in any scalar, from the next tick on,
+     *        and keeps what was learned.
      *
-     * The period is N = round(2π/(ω₀·Ts)), and the gain, the filter, and the lead in samples stay.
+     * Its period and filter have to fit this buffer, whatever `MaxPeriod` and largest half-width the
+     * design named. The buffer holds the last `MaxPeriod` samples, so a new period reads the memory
+     * one period back as it is. A controller that is not `valid()`, such as one default-constructed,
+     * starts on the design.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or one
+     *         that does not fit the buffer
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U, size_t M, size_t P>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::RepetitiveResult<U, M, P>& result) {
+        // In place, not through detail::install_redesign: that one starts a law on a copy, which here is a whole buffer of stack.
+        const auto design = damp::as<T>(result);
+        const auto gains = detail::repetitive_gains_in<MaxQHalf>(design.gains);
+        if (!design.success || !fits(gains) || (valid_ && design.Ts != sample_time())) {
+            return false;
+        }
+        k_.set.gains = gains;
+        k_.set.Ts = design.Ts;
+        valid_ = true;
+        return true;
+    }
+
+    /**
+     * @brief Moves the period to the fundamental @p frequency [Hz], for a grid frequency that drifts.
+     *
+     * The period is N = round(1/(f·Ts)), and the gain, the filter, and the lead in samples stay.
      * The internal model moves in whole samples: a drift of less than half a sample changes
      * nothing. It is `set_gains` with the period alone changed, and refused as it is, also for a
-     * @p w0 that is not finite and positive. A longer period needs a buffer to hold it: name one,
+     * @p frequency that is not finite and positive. A longer period needs a buffer to hold it: name one,
      * `design::repetitive<MaxPeriod>(spec, kTs)`.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      *
-     * @param w0 The new fundamental [rad/s], a PLL's estimate of the grid's
+     * @param frequency The new fundamental [Hz], such as a PLL's `frequency()`
      * @return Whether the period moved to it
      */
-    [[nodiscard]] constexpr bool set_frequency(scalar w0)
+    [[nodiscard]] constexpr bool set_frequency(scalar frequency)
         requires kHeld
     {
         auto g = gains();
-        g.period = detail::repetitive_period(w0, k_.set.Ts);
+        g.period = detail::repetitive_period(frequency, k_.set.Ts);
         return set_gains(g);
     }
 
