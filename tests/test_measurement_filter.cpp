@@ -11,8 +11,10 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <sstream>
 #include <type_traits>
 
+#include "damp/analysis/design_report.hpp"
 #include "damp/control.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -270,6 +272,10 @@ TEST_SUITE("Measurement filter") {
         const auto carried = design::pid(model, kTs, design::SIMC{.tau_c = 0.1}, filter, design::Require{.phase_margin = 45});
         CHECK(carried.success);
         CHECK(carried.margins.phase_margin == design::loop_margins(model, carried, filter).phase_margin);
+
+        // The report recomputes the same margins from the plant and the filter.
+        std::ostringstream os;
+        CHECK(analysis::write_report<float>(os, "filtered", res, kLag<double>, filter, design::Require{.phase_margin = 58}));
 
         // Any law on the output: an LQG that knows nothing of the filter.
         const auto lqg = design::state_feedback(kLag<double>, kTs, design::LQRCost{.Q = 100.0, .R = 1.0}, design::KalmanNoise{.Q = 1.0, .R = 1e-3});
