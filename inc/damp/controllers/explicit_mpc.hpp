@@ -288,14 +288,15 @@ struct [[nodiscard]] ExplicitMPCResult {
  *
  * @code
  * constexpr double kTs = 0.01; // [s]
- * const auto res = design::mpc<10, 2>(plant, kTs, MPCCost{.Qy = 1.0, .Rdu = 0.1}, ActuatorLimits{.lower = -1.0, .upper = 1.0});
+ * const auto res = design::mpc<10, 2>(plant, kTs, MPCCost{.Qy = 1.0, .Rdu = 0.1}, ActuatorLimits{.lower = -1.0, .upper = 1.0}, TrackedOutputs{});
  * const auto ex = design::explicit_mpc<32, 12>(res, ExplicitRange{
- *     .state = {.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
- *     .input = {.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
- *     .reference = {.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+ *     .state = Bounds{.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
+ *     .input = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+ *     .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
  * });
+ *
  * MPC law{ex};
- * const float u = law.step(r, y); // a lookup, the same command as the online MPC's
+ * const double u = law.step(r, x); // a lookup, the same command as the online MPC's
  * @endcode
  *
  * The law runs on the design's limits: `set_limits` refuses a change of the u, Δu, output, state,
