@@ -11,7 +11,6 @@
 
 #include <cstddef>
 #include <limits>
-#include <type_traits>
 
 #include "damp/analysis/norms.hpp"
 #include "damp/backend.hpp"
@@ -29,7 +28,7 @@ namespace analysis {
  *
  * The loop stays stable for every multiplicative perturbation f of L inside the disk
  * D(α, σ) = { (1 + (1−σ)δ/2) / (1 − (1+σ)δ/2) : |δ| < α }: gain variations in
- * [gain_low, gain_high] and phase variations of ± phase_margin_deg, also applied together.
+ * [gain_low, gain_high] and phase variations of ± phase_margin, also applied together.
  */
 template<typename T = double>
 struct [[nodiscard]] DiskMarginResult {
@@ -38,8 +37,8 @@ struct [[nodiscard]] DiskMarginResult {
     T    gain_low{1};                ///< Smallest gain factor tolerated (linear, ≥ 0)
     T    gain_high{1};               ///< Largest gain factor tolerated (linear); the largest finite T when gain_high_unbounded
     bool gain_high_unbounded{false}; ///< The gain can grow without bound (MATLAB®'s Inf)
-    T    phase_margin_deg{0};        ///< Phase variation tolerated, ± degrees
-    T    frequency{0};               ///< [rad/s] Where |S + (σ−1)/2| peaks; the largest finite T when the peak is approached as ω → ∞
+    T    phase_margin{0};            ///< Phase variation tolerated, ± degrees
+    T    omega{0};                   ///< [rad/s] Where |S + (σ−1)/2| peaks; the largest finite T when the peak is approached as ω → ∞
     bool stable{false};              ///< Nominal closed loop (unity negative feedback) stable
     bool success{false};             ///< The margin was computed: stable, and the peak of |S + (σ−1)/2| converged
 };
@@ -65,12 +64,15 @@ namespace detail {
  * A − B(I + D)⁻¹C, B(I + D)⁻¹, −(I + D)⁻¹C, (I + D)⁻¹, by solves with I + D; nullopt when
  * I + D is singular (the loop is not well posed).
  */
-template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, N, N, T>> sensitivity_realization(const StateSpace<NX, N, N, T, NW, NV>& loop) {
+template<StateSpaceModel Sys>
+    requires(Sys::inputs == Sys::outputs)
+[[nodiscard]] constexpr damp::optional<StateSpace<Sys::states, Sys::inputs, Sys::inputs, typename Sys::scalar>> sensitivity_realization(const Sys& loop) {
+    constexpr size_t N = Sys::inputs;
+    using T = Sys::scalar;
     const Matrix<N, N, T> I = Matrix<N, N, T>::identity();
     const Matrix<N, N, T> M = I + loop.D;
     const auto            MinvC = mat::solve(M, loop.C);
-    const auto            MinvT_Bt = mat::solve(Matrix<N, N, T>(M.transpose()), Matrix<N, NX, T>(loop.B.transpose()));
+    const auto            MinvT_Bt = mat::solve(Matrix<N, N, T>(M.transpose()), Matrix<N, Sys::states, T>(loop.B.transpose()));
     const auto            Minv = mat::solve(M, I);
     if (!MinvC || !MinvT_Bt || !Minv) {
         return damp::nullopt;
@@ -92,7 +94,7 @@ constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& pea
         return out;
     }
     out.success = true;
-    out.frequency = peak.frequency;
+    out.omega = peak.omega;
     out.alpha = T{1} / peak.gain;
 
     //! Gain margins where the disk meets the real axis, phase margin where it meets the unit circle.
@@ -103,13 +105,16 @@ constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& pea
     out.gain_high = out.gain_high_unbounded ? std::numeric_limits<T>::max() : (T{2} + (a * (T{1} - skew))) / den_high;
     const T den_phase = T{4} + (a * a * (T{1} - (skew * skew)));
     const T cos_phi = den_phase > T{0} ? damp::clamp((T{4} - (a * a * (T{1} + (skew * skew)))) / den_phase, T{-1}, T{1}) : T{-1};
-    out.phase_margin_deg = damp::acos(cos_phi) * T{180} / damp::numbers::pi_v<T>;
+    out.phase_margin = damp::acos(cos_phi) * T{180} / damp::numbers::pi_v<T>;
     return out;
 }
 
 /** @brief Channel @p i of a sensitivity realization plus the disk offset (σ − 1)/2: S_ii + (σ − 1)/2. */
-template<size_t NX, size_t N, typename T>
-[[nodiscard]] constexpr StateSpace<NX, 1, 1, T> disk_channel(const StateSpace<NX, N, N, T>& S, size_t i, T skew) {
+template<StateSpaceModel Sys>
+    requires(Sys::inputs == Sys::outputs)
+[[nodiscard]] constexpr StateSpace<Sys::states, 1, 1, typename Sys::scalar> disk_channel(const Sys& S, size_t i, typename Sys::scalar skew) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     StateSpace<NX, 1, 1, T> out{.A = S.A, .Ts = S.Ts};
     for (size_t k = 0; k < NX; ++k) {
         out.B(k, 0) = S.B(k, i);
@@ -153,8 +158,9 @@ template<size_t NX, size_t N, typename T>
  * @param skew   Disk skew σ (default 0, the balanced disk), finite
  * @return Disk margin α, gain interval, phase margin, and critical frequency; success false for a non-finite skew
  */
-template<size_t NX, size_t NW, size_t NV, typename T>
-constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>& loop, std::type_identity_t<T> skew = T{0}) {
+template<SISOModel Sys>
+constexpr DiskMarginResult<typename Sys::scalar> disk_margin(const Sys& loop, typename Sys::scalar skew = typename Sys::scalar{0}) {
+    using T = Sys::scalar;
     const auto S = detail::sensitivity_realization(loop);
     if (!S || !stability::is_stable(*S)) {
         return DiskMarginResult<T>{.skew = skew};
@@ -192,11 +198,14 @@ constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>&
  * @param skew Disk skew σ (default 0, the balanced disk), finite
  * @return Per-channel disk margins, nominal stability, and success (false for a non-finite skew)
  */
-template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
-constexpr LoopDiskMarginResult<N, T> loop_at_a_time_disk_margin(
-    const StateSpace<NX, N, N, T, NW, NV>& loop,
-    std::type_identity_t<T>                skew = T{0}
+template<StateSpaceModel Sys>
+    requires(Sys::inputs == Sys::outputs)
+constexpr LoopDiskMarginResult<Sys::inputs, typename Sys::scalar> loop_at_a_time_disk_margin(
+    const Sys&           loop,
+    typename Sys::scalar skew = typename Sys::scalar{0}
 ) {
+    constexpr size_t N = Sys::inputs;
+    using T = Sys::scalar;
     LoopDiskMarginResult<N, T> out{};
     for (auto& ch : out.channel) {
         ch.skew = skew;

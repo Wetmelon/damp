@@ -11,9 +11,9 @@
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/held_motion.hpp"
 
 namespace damp::sim {
 
@@ -85,6 +85,8 @@ struct [[nodiscard]] FsalStep {
 
 namespace detail {
 
+using ::damp::detail::held_motion;
+
 /** @brief The step that failed: the start state, success false. */
 template<size_t NX, typename T>
 constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
@@ -94,7 +96,7 @@ constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
 /**
  * @brief I − s·A for an implicit step, a diagonal entry that is the roundoff of its two terms stored as 0
  *
- * 1 − s·aᵢᵢ within 16·eps·(1 + |s·aᵢᵢ|) of zero (the floor lu_decomposition() uses for one term)
+ * 1 − s·aᵢᵢ within 16·eps·(1 + |s·aᵢᵢ|) of zero (the floor lu() uses for one term)
  * cannot be told from 0: 1 − 0.1·10 is 0, or −5.6e-17 when the multiply and subtract are fused.
  * Stored as 0, an I − s·A singular to working precision is refused by the solve on every target,
  * which measures cancellation against the entries it is given, not the terms that formed them.
@@ -186,7 +188,7 @@ concept FsalPair = requires(const I& i, ColVec<NX, T> (*f)(T, const ColVec<NX, T
 template<size_t NX, typename T = double>
 struct Discrete {
     /**
-     * @brief Advance an already-discrete system one step: x_{n+1} = A x_n + B u_n
+     * @brief Advances an already-discrete system one step: x_{n+1} = A x_n + B u_n.
      *
      * No integration is performed; A and B are treated as discrete-time
      * matrices (e.g. already produced by @ref damp::discretize).
@@ -221,7 +223,7 @@ template<size_t NX, typename T = double>
 struct Exact {
 
     /**
-     * @brief Evolve LTI system state exactly over step h
+     * @brief Evolves an LTI system's state exactly over step h
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -234,24 +236,11 @@ struct Exact {
      */
     template<size_t NU>
     constexpr IntegrationResult<NX, T> evolve(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T h) const {
-        // Augmented matrix
-        Matrix<NX + NU, NX + NU, T> M = Matrix<NX + NU, NX + NU, T>::zeros();
-
-        mat::block<NX, NX>(M, 0, 0) = A;
-        mat::block<NX, NU>(M, 0, NX) = B;
-
-        // Matrix exponential
-        const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * h));
-        if (!expM) {
+        const auto motion = detail::held_motion(Matrix<NX, NX + NU, T>(hcat(A, B) * h)); // [e^{Ah}, ∫₀^h e^{Aτ}dτ·B]
+        if (!motion) {
             return detail::failed_step(x);
         }
-
-        // Extract blocks
-        auto expAh = mat::block<NX, NX>(*expM, 0, 0);
-        auto Gamma = mat::block<NX, NU>(*expM, 0, NX);
-
-        // Exact update
-        ColVec<NX, T> x_next = expAh * x + Gamma * u;
+        const ColVec<NX, T> x_next = (mat::block<NX, NX>(*motion, 0, 0) * x) + (mat::block<NX, NU>(*motion, 0, NX) * u);
 
         return {x_next, {}};
     }
@@ -277,7 +266,7 @@ template<size_t NX, typename T = double>
 struct ForwardEuler {
 
     /**
-     * @brief Evolve nonlinear system state using Forward Euler
+     * @brief Evolves a nonlinear system's state by Forward Euler
      *
      * @param f     Right-hand side function: dx/dt = f(t, x)
      * @param x     Current state
@@ -291,7 +280,7 @@ struct ForwardEuler {
     }
 
     /**
-     * @brief Evolve LTI system state using Forward Euler: x_{n+1} = x_n + h(A x_n + B u_n)
+     * @brief Evolves an LTI system's state by Forward Euler: x_{n+1} = x_n + h(A x_n + B u_n)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -334,7 +323,7 @@ struct SymplecticEuler {
     static constexpr size_t NQ = NX / 2;
 
     /**
-     * @brief Evolve LTI mechanical system one symplectic-Euler step
+     * @brief Evolves an LTI mechanical system one symplectic-Euler step
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -351,7 +340,7 @@ struct SymplecticEuler {
     }
 
     /**
-     * @brief Evolve nonlinear mechanical system one symplectic-Euler step
+     * @brief Evolves a nonlinear mechanical system one symplectic-Euler step
      *
      * @param f     Right-hand side: dx/dt = f(t, x) = [v_expected; a]; only `a` is used
      * @param x     Current state [q; v]
@@ -397,7 +386,7 @@ template<size_t NX, typename T = double>
 struct BackwardEuler {
 
     /**
-     * @brief Evolve LTI system state using Backward Euler: (I − hA)x_{n+1} = x_n + hBu_n
+     * @brief Evolves an LTI system's state by Backward Euler: (I − hA)x_{n+1} = x_n + hBu_n
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -415,7 +404,7 @@ struct BackwardEuler {
     }
 
     /**
-     * @brief Evolve nonlinear system state using Backward Euler, solved by
+     * @brief Evolves a nonlinear system's state by Backward Euler, solved by
      *        fixed-point iteration on y_{n+1} = x_n + h f(t_{n+1}, y_{n+1})
      *
      * @param f     Right-hand side function: dx/dt = f(t, x)
@@ -462,7 +451,7 @@ struct BDF2 {
     static constexpr T c2 = T{2} / T{3};  ///< Coefficient for h·f
 
     /**
-     * @brief Evolve LTI system state using BDF2
+     * @brief Evolves an LTI system's state by BDF2
      *
      * First step falls back to Backward Euler (no x_{n-1} history yet);
      * subsequent steps use the BDF2 formula above, solved implicitly since
@@ -501,7 +490,7 @@ struct BDF2 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using BDF2, solved by fixed-point
+     * @brief Evolves a nonlinear system's state by BDF2, solved by fixed-point
      *        iteration on y_{n+1} = (4/3)x_n − (1/3)x_{n-1} + (2/3)h f(t_{n+1}, y_{n+1})
      *
      * First step falls back to Backward Euler (no x_{n-1} history yet).
@@ -582,7 +571,7 @@ struct TRBDF2 {
     static constexpr int error_order = 3;
 
     /**
-     * @brief Evolve LTI system state using TR-BDF2
+     * @brief Evolves an LTI system's state by TR-BDF2
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -624,7 +613,7 @@ struct TRBDF2 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using TR-BDF2 with embedded error
+     * @brief Evolves a nonlinear system's state by TR-BDF2 with embedded error
      *
      * @param f     Right-hand side function: dx/dt = f(t, x)
      * @param x     Current state
@@ -702,7 +691,7 @@ private:
 template<size_t NX, typename T = double>
 struct Trapezoidal {
     /**
-     * @brief Evolve LTI system state using the trapezoidal rule:
+     * @brief Evolves an LTI system's state by the trapezoidal rule:
      *        (I − ½hA)x_{n+1} = (I + ½hA)x_n + hBu_n
      *
      * @param A     System matrix
@@ -723,7 +712,7 @@ struct Trapezoidal {
     }
 
     /**
-     * @brief Evolve nonlinear system state using the (implicit) trapezoidal rule
+     * @brief Evolves a nonlinear system's state by the (implicit) trapezoidal rule
      *
      * Solves x_{n+1} = x_n + (h/2)(f(t_n, x_n) + f(t_n+h, x_{n+1})) by
      * fixed-point iteration from an explicit-Euler predictor, so it agrees with
@@ -760,7 +749,7 @@ struct Trapezoidal {
 template<size_t NX, typename T = double>
 struct RK4 {
     /**
-     * @brief Evolve LTI system state using RK4 (wraps the ODE form below)
+     * @brief Evolves an LTI system's state by RK4 (wraps the ODE form below)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -778,7 +767,7 @@ struct RK4 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using RK4
+     * @brief Evolves a nonlinear system's state by RK4
      *
      *     k1 = f(t, x)
      *     k2 = f(t+h/2, x+h/2 k1)
@@ -836,7 +825,7 @@ struct DP45 {
     static constexpr int error_order = 5;
 
     /**
-     * @brief Evolve LTI system state using DP45 (wraps the ODE form below)
+     * @brief Evolves an LTI system's state by DP45 (wraps the ODE form below)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -854,7 +843,7 @@ struct DP45 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using the Dormand-Prince 5(4) pair,
+     * @brief Evolves a nonlinear system's state by the Dormand-Prince 5(4) pair,
      *        returning the 5th-order solution and the embedded error estimate
      *
      * @param f     Right-hand side function: dx/dt = f(t, x)
@@ -937,7 +926,7 @@ struct DP45 {
      * @note Compare with MATLAB®'s ntrp45() and SciPy's RK45 dense output, which use the same extension.
      * @see "Some practical Runge-Kutta formulas" (Shampine, 1986), Math. Comp. 46(173), §5
      */
-    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 7>& step, T theta) {
+    static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 7>& step, T theta) {
         // b_i(θ) = θ (p1 + θ (p2 + θ (p3 + θ p4))); b_2 = 0 for every θ.
         const auto weight = [theta](double p1, double p2, double p3, double p4) {
             return theta * (static_cast<T>(p1) + theta * (static_cast<T>(p2) + theta * (static_cast<T>(p3) + theta * static_cast<T>(p4))));
@@ -967,7 +956,7 @@ struct DP45 {
 template<size_t NX, typename T = double>
 struct Heun {
     /**
-     * @brief Evolve LTI system state using Heun's method (wraps the ODE form below)
+     * @brief Evolves an LTI system's state by Heun's method (wraps the ODE form below)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -984,7 +973,7 @@ struct Heun {
     }
 
     /**
-     * @brief Evolve nonlinear system state using Heun's method
+     * @brief Evolves a nonlinear system's state by Heun's method
      *
      *     k1 = f(t, x)
      *     k2 = f(t+h, x+h k1)
@@ -1030,7 +1019,7 @@ struct RK23 {
     static constexpr int error_order = 3;
 
     /**
-     * @brief Evolve LTI system state using RK23 (wraps the ODE form below)
+     * @brief Evolves an LTI system's state by RK23 (wraps the ODE form below)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -1047,7 +1036,7 @@ struct RK23 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using RK23, returning both the
+     * @brief Evolves a nonlinear system's state by RK23, returning both the
      *        3rd-order solution and a 2nd/3rd-order error estimate
      *
      * @param f     Right-hand side function: dx/dt = f(t, x)
@@ -1116,7 +1105,7 @@ struct RK23 {
      * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.6
      * @see "A 3(2) pair of Runge-Kutta formulas" (Bogacki & Shampine, 1989)
      */
-    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 4>& step, T theta) {
+    static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 4>& step, T theta) {
         const ColVec<NX, T> delta = step.result.x - x;
         const T             s1 = theta - T{1};
         return x + theta * delta + (theta * s1) * ((T{1} - T{2} * theta) * delta + (s1 * h) * step.k[0] + (theta * h) * step.k[3]);
@@ -1135,7 +1124,7 @@ struct RK23 {
 template<size_t NX, typename T = double>
 struct RK3 {
     /**
-     * @brief Evolve LTI system state using RK3 (wraps the ODE form below)
+     * @brief Evolves an LTI system's state by RK3 (wraps the ODE form below)
      *
      * @param A     System matrix
      * @param B     Input matrix
@@ -1152,7 +1141,7 @@ struct RK3 {
     }
 
     /**
-     * @brief Evolve nonlinear system state using classical RK3
+     * @brief Evolves a nonlinear system's state by classical RK3
      *
      *     k1 = f(t, x)
      *     k2 = f(t+h/2, x+h/2 k1)

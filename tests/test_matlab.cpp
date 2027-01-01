@@ -494,7 +494,7 @@ TEST_SUITE("matlab") {
         const double pi = damp::numbers::pi_v<double>;
         const double sum = 0.5 + (1.08 / pi);
         REQUIRE(b.success);
-        REQUIRE(b.n_taps == 5);
+        REQUIRE(b.taps == 5);
         CHECK(b.b[0] == doctest::Approx(0.0).scale(1.0));
         CHECK(b.b[1] == doctest::Approx((0.54 / pi) / sum));
         CHECK(b.b[2] == doctest::Approx(0.5 / sum));
@@ -502,16 +502,16 @@ TEST_SUITE("matlab") {
 
         // design::fir's taps at f_c = Wn/(2·Ts) Hz.
         constexpr double Ts = 1e-3;
-        const auto       hz = design::fir<32>({.taps = 16, .cutoff = 0.3 / (2.0 * Ts), .window = design::FirWindow::Hann}, Ts);
-        const auto       wn = matlab::fir1<32>(15, 0.3, design::FirType::Lowpass, design::FirWindow::Hann);
-        REQUIRE(hz.n_taps == wn.n_taps);
-        for (size_t i = 0; i < hz.n_taps; ++i) {
+        const auto       hz = design::fir<32>({.taps = 16, .cutoff = 0.3 / (2.0 * Ts), .window = design::FIRWindow::Hann}, Ts);
+        const auto       wn = matlab::fir1<32>(15, 0.3, design::FIRType::Lowpass, design::FIRWindow::Hann);
+        REQUIRE(hz.taps == wn.taps);
+        for (size_t i = 0; i < hz.taps; ++i) {
             CHECK(test::within_ulps(hz.b[i], wn.b[i], 64.0, 1.0));
         }
 
         // A high-pass of odd order takes the next even one, as MATLAB's does; a band of two Wn.
-        CHECK(matlab::fir1<32>(5, 0.3, design::FirType::Highpass).n_taps == 7);
-        CHECK(matlab::fir1<32>(20, 0.2, 0.4, design::FirType::Bandpass).success);
+        CHECK(matlab::fir1<32>(5, 0.3, design::FIRType::Highpass).taps == 7);
+        CHECK(matlab::fir1<32>(20, 0.2, 0.4, design::FIRType::Bandpass).success);
         CHECK(matlab::fir1<32>(20, 1.0).status == design::DesignStatus::invalid_parameter); // Wn on (0, 1)
     }
 
@@ -561,7 +561,7 @@ TEST_SUITE("matlab") {
         mat::block<2, 2>(Acl, 0, 2) = B * rsys.C;
         mat::block<2, 2>(Acl, 2, 0) = rsys.B * C;
         mat::block<2, 2>(Acl, 2, 2) = rsys.A + rsys.B * D * rsys.C;
-        auto                ev = mat::compute_eigenvalues(Acl).values;
+        auto                ev = mat::eigenvalues(Acl).values;
         std::vector<double> re;
         for (std::size_t i = 0; i < 4; ++i) {
             CHECK(std::abs(ev[i].imag()) < 1e-9);
@@ -852,8 +852,8 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         static_assert(std::is_same_v<decltype(track), decltype(track_direct)>);
         REQUIRE(track.success);
         CHECK((track.K - track_direct.K).norm() <= 1e-12 * track_direct.K.norm());
-        CHECK((track.observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
-        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+        CHECK((track.estimator.M - track_direct.estimator.M).norm() <= 1e-12 * track_direct.estimator.M.norm());
+        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).estimator.M - track_direct.estimator.M).norm() <= 1e-12 * track_direct.estimator.M.norm());
 
         //! A Ci that does not pick one output per row is not an IntegralAction's list.
         CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_index_lists);
@@ -927,7 +927,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         constexpr auto one = design::state_feedback(sys, w, bound, noise);
         constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
         static_assert(std::is_same_v<decltype(one), decltype(halves)>);
-        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.observer.M == one.observer.M);
+        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.estimator.M == one.estimator.M);
         static_assert(halves.limits.actuator.upper(0) == 2.0); // the regulator's limits
         LQG    a{one};
         LQG    b{halves};
@@ -965,7 +965,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         constexpr auto kest = design::kalman(sys, noise);
         constexpr auto bare = matlab::lqgreg(kest, one.K);
         static_assert(std::is_same_v<decltype(one), decltype(bare)>);
-        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.observer.M == one.observer.M);
+        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.estimator.M == one.estimator.M);
         CHECK(bare.S.norm() == 0.0); // no Riccati equation
         const auto given = design::state_feedback(sys, design::Gain{.K = one.K}, noise);
         REQUIRE(given.success);
