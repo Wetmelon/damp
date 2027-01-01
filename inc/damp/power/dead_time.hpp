@@ -69,7 +69,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/power/concepts.hpp"
@@ -77,7 +76,6 @@
 namespace damp::power {
 
 namespace detail {
-using ::damp::detail::convert;            ///< The core's as<U>() conversion, named once in the power pack
 using ::damp::detail::invertible;         ///< The core's divisor test, named once in the power pack
 using ::damp::detail::smooth_sign_scaled; ///< The core's smooth sign by a reciprocal band, named once in the power pack
 } // namespace detail
