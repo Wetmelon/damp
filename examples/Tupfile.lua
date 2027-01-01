@@ -52,6 +52,11 @@ local product_dirs = {
     'estimation/fo_plant_inertia',
     'estimation/joint_inertia',
     'estimation/resonance_notch',
+    'motion/coordinated_joints',
+    'motion/gantry_crane',
+    'motion/input_shaper',
+    'motion/profile_gallery',
+    'motion/vehicle_teleop',
     'motor/foc',
 }
 for _, dir in ipairs(product_dirs) do
@@ -127,6 +132,13 @@ local plot_outputs = {
         'plots/control/workflow_end_to_end_loop.html',
     },
     grid_sync_sil = {'plots/control/grid_sync.html'},
+    coordinated_joints_sil = {'plots/motion/coordinated_joints.html'},
+    gantry_crane_sil = {
+        'plots/motion/gantry_crane.html',
+        'plots/motion/gantry_crane_3d.html',
+    },
+    input_shaper_sil = {'plots/motion/input_shaper.html'},
+    profile_gallery = {'plots/motion/profile_gallery.html'},
     foc_sil = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',
