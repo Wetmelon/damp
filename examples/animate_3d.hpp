@@ -13,6 +13,10 @@
  * orbiting fights the camera (snap / freeze). three.js updates line buffers
  * independently of OrbitControls, so play + pan/rotate work together.
  *
+ * A scene holds lines, solid bodies with a pose per frame, and beads that grow as a tool lays them
+ * (write_animated_scene). The page interpolates between the frames on every refresh of the screen, so about
+ * 60 frames a second of data play smoothly on a 60 Hz screen and on a faster one.
+ *
  * Not part of the embeddable library. CDN three.js (no submodule).
  */
 
@@ -137,26 +141,68 @@ struct SceneBox {
     return dash != "solid" && !dash.empty();
 }
 
-/**
- * @param path    e.g. plots/foo.html
- * @param styles  one style per trace
- * @param frames  frames[t][trace] = polyline
- * @param times_s slider / label times
- * @param dt_s    sim step used for wall-clock real-time play
- * @param title   page title
- * @param box     axis-ish extents + initial camera (Z-up scene)
- */
-inline void write_animated_scatter3d(
-    const std::filesystem::path&               path,
-    const std::vector<TraceStyle>&             styles,
-    const std::vector<std::vector<Polyline3>>& frames,
-    const std::vector<double>&                 times_s,
-    double                                     dt_s,
-    const std::string&                         title,
-    const SceneBox&                            box = {}
-) {
+/** A box or a cylinder, in the frame of the body it is part of. */
+struct Solid {
+    enum class Shape { box,
+                       cylinder };
+    Shape                 shape{Shape::box};
+    std::array<double, 3> size{}; ///< A box's along x, y, and z; a cylinder's radius at its bottom and at its top, and its length along z
+    Pose<double>          at{};   ///< Its center in the body's frame
+    std::string           color{"#888888"};
+    bool                  glows{false}; ///< Drawn at its full color, without light or shadow
+};
+
+/** Solids that move as one. */
+struct Body {
+    std::vector<Solid>        solids{};
+    std::vector<Pose<double>> track{}; ///< A pose per frame, or one alone for a body that stands still
+};
+
+/** What a tool lays down as it moves: a segment between each two points, colored by a value at its end. */
+struct Bead {
+    double                    width{0};
+    double                    height{0};
+    double                    start{0}; ///< [s], when the first point is laid
+    double                    dt{0};    ///< [s], from each point to the next
+    std::vector<Vec3<double>> points{};
+    std::vector<double>       values{}; ///< One per point, on the scene's color scale
+};
+
+/** Text that floats at a point of the scene. */
+struct Label {
+    std::string  text{};
+    Vec3<double> at{};
+};
+
+/** What the page says from a time on, until the next one. */
+struct Caption {
+    double      from{0}; ///< [s]
+    std::string text{};
+};
+
+/** One animation: everything but the lines may be left out. */
+struct Scene {
+    std::string                         title{};
+    double                              dt{0};    ///< [s], from each frame to the next: about 1/60
+    size_t                              count{0}; ///< Frames
+    std::vector<TraceStyle>             styles{}; ///< One per line
+    std::vector<std::vector<Polyline3>> lines{};  ///< lines[frame][line]
+    std::vector<Body>                   bodies{};
+    std::vector<Bead>                   beads{};
+    std::string                         scale{};      ///< What the beads' colors show, with its unit
+    double                              scale_max{1}; ///< The value of the last color
+    std::vector<Label>                  labels{};
+    std::vector<Caption>                captions{};
+    SceneBox                            box{}; ///< axis-ish extents + initial camera (Z-up scene)
+};
+
+/** Writes a page that plays the scene in real time, e.g. to plots/foo.html. */
+inline void write_animated_scene(const std::filesystem::path& path, const Scene& scene_in) {
     namespace fs = std::filesystem;
-    if (frames.empty() || styles.empty() || frames[0].size() != styles.size()) {
+    const auto& styles = scene_in.styles;
+    const auto& frames = scene_in.lines;
+    const auto& box = scene_in.box;
+    if (scene_in.count == 0 || !(scene_in.dt > 0.0) || (!styles.empty() && (frames.size() != scene_in.count || frames[0].size() != styles.size()))) {
         return;
     }
     if (!path.parent_path().empty()) {
@@ -165,6 +211,51 @@ inline void write_animated_scatter3d(
 
     const size_t n_tr = styles.size();
     const size_t n_fr = frames.size();
+
+    // 0.01 mm and 1e-5 of a turn: a smaller file
+    const auto round5 = [](double v) { return damp::nearbyint(1e5 * v) / 1e5; };
+    const auto flat = [&round5](json& out, const Pose<double>& p) {
+        for (size_t i = 0; i < 3; ++i) {
+            out.push_back(round5(p.translation[i]));
+        }
+        for (const double v : {p.orientation.x(), p.orientation.y(), p.orientation.z(), p.orientation.w()}) { // three.js's order
+            out.push_back(round5(v));
+        }
+    };
+    json bodies = json::array();
+    for (const Body& b : scene_in.bodies) {
+        json solids = json::array();
+        for (const Solid& solid : b.solids) {
+            json at = json::array();
+            flat(at, solid.at);
+            solids.push_back({{"box", solid.shape == Solid::Shape::box}, {"size", solid.size}, {"at", at}, {"color", solid.color}, {"glows", solid.glows}});
+        }
+        json track = json::array();
+        for (const auto& pose : b.track) {
+            flat(track, pose);
+        }
+        bodies.push_back({{"solids", solids}, {"track", track}});
+    }
+    json beads = json::array();
+    for (const Bead& b : scene_in.beads) {
+        json points = json::array();
+        json values = json::array();
+        for (size_t i = 0; i < b.points.size(); ++i) {
+            for (size_t a = 0; a < 3; ++a) {
+                points.push_back(round5(b.points[i][a]));
+            }
+            values.push_back(damp::nearbyint(1e3 * b.values[i] / scene_in.scale_max) / 1e3);
+        }
+        beads.push_back({{"width", b.width}, {"height", b.height}, {"start", b.start}, {"dt", b.dt}, {"points", points}, {"values", values}});
+    }
+    json labels = json::array();
+    for (const Label& l : scene_in.labels) {
+        labels.push_back({{"text", l.text}, {"at", {l.at[0], l.at[1], l.at[2]}}});
+    }
+    json captions = json::array();
+    for (const Caption& c : scene_in.captions) {
+        captions.push_back({{"from", c.from}, {"text", c.text}});
+    }
 
     // Per-trace metadata + initial geometry; per-frame dynamic xyz only.
     json                traces_meta = json::array();
@@ -212,7 +303,8 @@ inline void write_animated_scatter3d(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>)") + title + R"(</title>
+  <title>)") + scene_in.title
+                     + R"(</title>
   <style>
     :root, [data-theme="light"] {
       --bg: #f4f4f5;
@@ -254,7 +346,12 @@ inline void write_animated_scatter3d(
       border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--fg);
     }
     #bar button:hover { background: var(--btn-hover); }
-    #tlabel { font-size: 13px; min-width: 7em; }
+    #tlabel { font-size: 13px; min-width: 7em; font-variant-numeric: tabular-nums; }
+    #caption { position: absolute; z-index: 10; left: 12px; bottom: 44px; font-size: 16px; pointer-events: none; }
+    @media (max-width: 900px) { #hint { display: none; } }
+    .label { position: absolute; z-index: 5; font-size: 14px; font-weight: 600; pointer-events: none; transform: translate(-50%, -100%); white-space: nowrap; }
+    #scale b { display: block; height: 10px; margin: 4px 0 2px; border-radius: 2px; }
+    #scale span { display: flex; justify-content: space-between; }
     #hint { font-size: 12px; color: var(--muted); }
     #scrubWrap {
       position: absolute; z-index: 10; left: 12px; right: 12px; bottom: 8px;
@@ -291,9 +388,10 @@ inline void write_animated_scatter3d(
     <span id="hint">Space = play/pause · left-drag orbit · right-drag pan · scroll zoom</span>
   </div>
   <div id="legend"></div>
+  <div id="caption"></div>
   <canvas id="c"></canvas>
   <div id="scrubWrap">
-    <input type="range" id="scrub" min="0" max="0" value="0" step="1" />
+    <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="Time" />
   </div>
   <script type="module">
     import * as THREE from 'three';
@@ -305,13 +403,23 @@ inline void write_animated_scatter3d(
                      + json_js_literal(frames_xyz) + R"(;
     const dynIdx = )" + json_js_literal(dyn_idx)
                      + R"(;
-    const times = )" + json_js_literal(json(times_s))
+    const bodies = )"
+                     + json_js_literal(bodies) + R"(;
+    const beads = )" + json_js_literal(beads)
                      + R"(;
-    const dtSec = )" + std::to_string(dt_s)
+    const scale = )" + json_js_literal({{"text", scene_in.scale}, {"max", scene_in.scale_max}})
+                     + R"(;
+    const labels = )"
+                     + json_js_literal(labels) + R"(;
+    const captions = )"
+                     + json_js_literal(captions) + R"(;
+    const dtSec = )" + json(scene_in.dt).dump()
                      + R"(;
     const sceneBox = )"
                      + json_js_literal(scene) + R"(;
-    const nFrames = framesXyz.length;
+    const nFrames = )"
+                     + std::to_string(scene_in.count)
+                     + R"(;
 
     const canvas = document.getElementById('c');
     const scrub = document.getElementById('scrub');
@@ -320,7 +428,8 @@ inline void write_animated_scatter3d(
 
     // Theme: system (default) → light → dark → system …
     const THEME_KEY = 'damp-anim-3d-theme';
-    let themePref = localStorage.getItem(THEME_KEY) || 'system'; // system | light | dark
+    let themePref = 'system'; // system | light | dark
+    try { themePref = localStorage.getItem(THEME_KEY) || themePref; } catch { /* a page in a sandbox has no storage */ }
     let gridHelper = null;
 
     function resolvedTheme() {
@@ -381,8 +490,27 @@ inline void write_animated_scatter3d(
     controls.screenSpacePanning = true;
     controls.update();
 
-    // Soft light so lines stay visible
-    scene3.add(new THREE.AmbientLight(0xffffff, 0.85));
+    // The sky, and a sun whose shadows cover the scene
+    scene3.add(new THREE.HemisphereLight(0xffffff, 0x8a8a92, 1.6));
+    const mid = [(sceneBox.x[0] + sceneBox.x[1]) / 2, (sceneBox.y[0] + sceneBox.y[1]) / 2, (sceneBox.z[0] + sceneBox.z[1]) / 2];
+    if (bodies.length > 0) {
+      const across = Math.hypot(spanX, spanY, spanZ) / 2;
+      const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+      const seen = camera.position.clone().sub(controls.target).setZ(0).normalize(); // it shines over the viewer's left shoulder
+      sun.position.set(mid[0] + (seen.x + 0.7 * seen.y) * across, mid[1] + (seen.y - 0.7 * seen.x) * across, mid[2] + 2.0 * across);
+      sun.target.position.set(mid[0], mid[1], mid[2]);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.normalBias = 0.002 * across;
+      Object.assign(sun.shadow.camera, { left: -across, right: across, top: across, bottom: -across, near: 0.5 * across, far: 4 * across });
+      scene3.add(sun, sun.target);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(20 * across, 20 * across), new THREE.ShadowMaterial({ opacity: 0.25 }));
+      ground.position.set(mid[0], mid[1], sceneBox.z[0]);
+      ground.receiveShadow = true;
+      scene3.add(ground);
+    }
 
     function makeGrid() {
       const gx0 = sceneBox.x[0], gx1 = sceneBox.x[1];
@@ -429,27 +557,99 @@ inline void write_animated_scatter3d(
       return line;
     }
 
-    function setPositions(obj, x, y, z) {
-      const pos = flatPositions(x, y, z);
-      const attr = obj.geometry.getAttribute('position');
-      if (!attr || attr.count !== pos.length / 3) {
-        obj.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      } else {
-        attr.array.set(pos);
-        attr.needsUpdate = true;
+    // A line between the frames a and b, at the share w of the way. One that grows from a to b shows a.
+    function setLine(obj, a, b, w) {
+      const n = Math.min(a.x.length, a.y.length, a.z.length);
+      if (b.x.length !== n) b = a;
+      let attr = obj.geometry.getAttribute('position');
+      if (!attr || attr.count !== n) {
+        attr = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+        obj.geometry.setAttribute('position', attr);
       }
-      obj.geometry.computeBoundingSphere();
-      if (obj.material && obj.material.isLineDashedMaterial) {
+      for (let i = 0; i < n; i++) {
+        attr.array[i * 3] = a.x[i] + w * (b.x[i] - a.x[i]);
+        attr.array[i * 3 + 1] = a.y[i] + w * (b.y[i] - a.y[i]);
+        attr.array[i * 3 + 2] = a.z[i] + w * (b.z[i] - a.z[i]);
+      }
+      attr.needsUpdate = true;
+      if (obj.material.isLineDashedMaterial) {
         obj.computeLineDistances();
       }
     }
 
     const objects = traces.map(makeObject);
-    objects.forEach((o) => scene3.add(o));
+    objects.forEach((o) => { o.frustumCulled = false; scene3.add(o); });
+
+    // A body: its solids in a group, which its track moves
+    const groups = bodies.map((body) => {
+      const group = new THREE.Group();
+      body.solids.forEach((s) => {
+        // three.js's cylinder stands along y
+        const geo = s.box ? new THREE.BoxGeometry(...s.size) : new THREE.CylinderGeometry(s.size[1], s.size[0], s.size[2], 40).rotateX(Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, s.glows ? new THREE.MeshBasicMaterial({ color: s.color }) : new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.55, metalness: 0.15 }));
+        mesh.position.fromArray(s.at);
+        mesh.quaternion.fromArray(s.at, 3);
+        mesh.castShadow = mesh.receiveShadow = !s.glows;
+        group.add(mesh);
+      });
+      group.position.fromArray(body.track);
+      group.quaternion.fromArray(body.track, 3);
+      scene3.add(group);
+      return group;
+    });
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+    function setBody(group, track, i, j, w) {
+      if (track.length <= 7) return;
+      group.position.lerpVectors(pa.fromArray(track, 7 * i), pb.fromArray(track, 7 * j), w);
+      group.quaternion.slerpQuaternions(qa.fromArray(track, 7 * i + 3).normalize(), qb.fromArray(track, 7 * j + 3).normalize(), w);
+    }
+
+    // A bead: one instance of a short rod per segment, and only those laid so far are drawn
+    const ramp = ['#dfe7ee', '#f2a541', '#a3122a'].map((c) => new THREE.Color(c));
+    const rampColor = (v) => (v < 0.5 ? ramp[0].clone().lerp(ramp[1], 2 * v) : ramp[1].clone().lerp(ramp[2], 2 * Math.min(v, 1) - 1));
+    const laid = beads.map((bead) => {
+      const n = bead.values.length - 1;
+      const rod = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 8).rotateZ(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.6 }), Math.max(n, 1));
+      const m = new THREE.Matrix4(), along = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+      for (let i = 0; i < n; i++) {
+        pa.fromArray(bead.points, 3 * i);
+        pb.fromArray(bead.points, 3 * (i + 1));
+        along.subVectors(pb, pa);
+        const length = along.length();
+        if (length > 0) along.divideScalar(length); else along.set(1, 0, 0);
+        side.set(0, 0, 1).cross(along).normalize();
+        up.crossVectors(along, side);
+        m.makeBasis(along.multiplyScalar(length + 0.25 * bead.width), side.multiplyScalar(bead.width), up.multiplyScalar(bead.height));
+        m.setPosition(pa.add(pb).multiplyScalar(0.5));
+        rod.setMatrixAt(i, m);
+        rod.setColorAt(i, rampColor(bead.values[i + 1]));
+      }
+      rod.castShadow = rod.receiveShadow = true;
+      rod.frustumCulled = false;
+      scene3.add(rod);
+      return rod;
+    });
+
+    const tags = labels.map((l) => {
+      const div = document.createElement('div');
+      div.className = 'label';
+      div.textContent = l.text;
+      document.body.appendChild(div);
+      return div;
+    });
+    function placeLabels() {
+      labels.forEach((l, k) => {
+        pa.fromArray(l.at).project(camera);
+        tags[k].style.left = (pa.x + 1) * 50 + '%';
+        tags[k].style.top = (1 - pa.y) * 50 + '%';
+        tags[k].hidden = pa.z > 1;
+      });
+    }
 
     // Legend
     const leg = document.getElementById('legend');
-    traces.forEach((tr) => {
+    traces.forEach((tr, k) => {
+      if (traces.findIndex((other) => other.name === tr.name) < k) return; // a second line of one name
       const row = document.createElement('div');
       const i = document.createElement('i');
       i.style.borderTopColor = tr.color;
@@ -458,6 +658,16 @@ inline void write_animated_scatter3d(
       row.appendChild(document.createTextNode(tr.name));
       leg.appendChild(row);
     });
+    if (beads.length > 0) {
+      const row = document.createElement('div');
+      row.id = 'scale';
+      row.style.display = 'block';
+      row.append(scale.text, document.createElement('b'), document.createElement('span'));
+      row.children[0].style.background = 'linear-gradient(to right,' + ramp.map((c) => '#' + c.getHexString()).join(',') + ')';
+      row.children[1].append(...['0', String(scale.max)].map((t) => { const e = document.createElement('i'); e.style.cssText = 'all:unset'; e.textContent = t; return e; }));
+      leg.appendChild(row);
+    }
+    leg.hidden = leg.childElementCount === 0;
 
     gridHelper = makeGrid();
     scene3.add(gridHelper);
@@ -468,39 +678,37 @@ inline void write_animated_scatter3d(
         case 'light':  themePref = 'dark'; break;
         default:       themePref = 'system'; break;
       }
-      localStorage.setItem(THEME_KEY, themePref);
+      try { localStorage.setItem(THEME_KEY, themePref); } catch { /* not kept */ }
       applyTheme();
     };
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
       if (themePref === 'system') applyTheme();
     });
 
-    let frameIndex = 0;
+    // Time is continuous: the page shows the scene where it is at each refresh, between two frames
+    const tEnd = (nFrames - 1) * dtSec;
+    let time = 0;
     let playing = false;
-    let playOriginWall = 0;
-    let playOriginFrame = 0;
+    let lastWall = 0;
 
-    function tText(i) {
-      const t = (times && times.length > i) ? times[i] : (i * dtSec);
-      return 't = ' + Number(t).toFixed(2) + ' s';
-    }
-
-    function setChrome(i) {
-      document.getElementById('tlabel').textContent = tText(i);
-      if (document.activeElement !== scrub) {
-        scrub.value = String(i);
-      }
-    }
-
-    function showFrame(i) {
-      if (nFrames === 0) return;
-      i = ((i % nFrames) + nFrames) % nFrames;
-      frameIndex = i;
-      setChrome(i);
-      const fr = framesXyz[i];
+    function show(t) {
+      time = Math.min(Math.max(t, 0), tEnd);
+      const f = time / dtSec;
+      const i = Math.min(Math.floor(f), nFrames - 1);
+      const j = Math.min(i + 1, nFrames - 1);
+      const w = f - i;
       for (let k = 0; k < dynIdx.length; k++) {
-        const ti = dynIdx[k];
-        setPositions(objects[ti], fr[k].x, fr[k].y, fr[k].z);
+        setLine(objects[dynIdx[k]], framesXyz[i][k], framesXyz[j][k], w);
+      }
+      groups.forEach((g, k) => setBody(g, bodies[k].track, i, j, w));
+      laid.forEach((rod, k) => {
+        rod.count = Math.min(Math.max(Math.floor((time - beads[k].start) / beads[k].dt), 0), beads[k].values.length - 1);
+      });
+      const said = captions.filter((c) => c.from <= time).pop();
+      document.getElementById('caption').textContent = said ? said.text : '';
+      document.getElementById('tlabel').textContent = 't = ' + time.toFixed(2) + ' s';
+      if (document.activeElement !== scrub || playing) {
+        scrub.value = String(i);
       }
     }
 
@@ -509,10 +717,9 @@ inline void write_animated_scatter3d(
     }
 
     function play() {
-      if (playing || nFrames === 0) return;
+      if (playing || nFrames < 2) return;
       playing = true;
-      playOriginWall = performance.now();
-      playOriginFrame = frameIndex;
+      lastWall = performance.now();
     }
 
     function togglePlayPause() {
@@ -540,26 +747,21 @@ inline void write_animated_scatter3d(
     });
     scrub.addEventListener('input', () => {
       pause();
-      showFrame(Number(scrub.value) || 0);
+      show((Number(scrub.value) || 0) * dtSec);
     });
 
-    showFrame(0);
+    show(0);
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) play();
 
     function loop(now) {
-      if (playing && nFrames > 0) {
-        const elapsedSec = (now - playOriginWall) * 0.001;
-        let i = playOriginFrame + Math.floor(elapsedSec / dtSec);
-        if (i >= nFrames) {
-          i = i % nFrames;
-          playOriginWall = now;
-          playOriginFrame = i;
-        }
-        if (i !== frameIndex) {
-          showFrame(i);
-        }
+      if (playing) {
+        const next = time + Math.max(now - lastWall, 0) * 0.001;
+        lastWall = now;
+        show(next > tEnd ? 0 : next); // and again from the start
       }
       controls.update();
       renderer.render(scene3, camera);
+      placeLabels();
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
@@ -570,6 +772,29 @@ inline void write_animated_scatter3d(
 
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << html;
+}
+
+/**
+ * Writes an animation of lines alone.
+ *
+ * @param path    e.g. plots/foo.html
+ * @param styles  one style per trace
+ * @param frames  frames[t][trace] = polyline
+ * @param dt_s    the time from each frame to the next, for real-time play
+ * @param title   page title
+ * @param box     axis-ish extents + initial camera (Z-up scene)
+ */
+inline void write_animated_scatter3d(
+    const std::filesystem::path&               path,
+    const std::vector<TraceStyle>&             styles,
+    const std::vector<std::vector<Polyline3>>& frames,
+    double                                     dt_s,
+    const std::string&                         title,
+    const SceneBox&                            box = {}
+) {
+    if (!styles.empty()) {
+        write_animated_scene(path, {.title = title, .dt = dt_s, .count = frames.size(), .styles = styles, .lines = frames, .box = box});
+    }
 }
 
 /** Body-axis triad at a pose (body → parent via pose). */
