@@ -1133,7 +1133,7 @@ public:
      * @brief Move the operating point to @p op (any scalar): the commands from then on are about it,
      *        the gains, the limits (absolute) and the memory kept
      *
-     * For a law whose point is found at start-up (trimmed and linearized there) or a point that moves
+     * For a law scheduled at start-up (a point trimmed and linearized there) or a point that moves
      * while the gain holds: the law takes x, y and y_ref in absolute units and returns u, about the new
      * point. @p op is the plant's point, as every runtime's set_operating_point takes it. A field
      * left out is 0 (x and u); a law that reads the point's y (one with a filter, a

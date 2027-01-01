@@ -346,7 +346,7 @@ private:
     static constexpr bool kBoxed = (ND > 0) && Store::boxed;                   ///< d̂ is clamped into the observer's own box after each update taken
     static constexpr bool kBoxHeld = kBoxed && !Store::constant;               ///< The box is a member, which set_limits moves
     static constexpr bool kFitted = Store::fitted;                             ///< The whitener of a Kalman design's innovation covariance is held: nis() and a gate
-    static constexpr bool kReadKept = kFitted;                                 ///< Whether a reading was taken is remembered: for log_likelihood()
+    static constexpr bool kReadKept = kFitted || (ND > 0 && !Store::constant); ///< Whether a reading was taken is remembered: for log_likelihood(), and for refit()
     static constexpr bool kStartHeld = !Store::constant;                       ///< x̂₀ is a member, on every store but a Law's constants
     static constexpr bool kStartMoves = kStartHeld && Store::point;            ///< The point moves under x̂₀: an InitialEstimate's stays absolute, and the point itself is the start without one
 
@@ -1137,8 +1137,117 @@ private:
     }
 
     /**
+     * @brief Whether the stores have a place for a scheduled blend (Scheduled, through detail::Access):
+     *        @p model and @p M finite and on a masked store's pattern, and where the observer reports
+     *        the NIS, the whitener @p W too (an observer that reports none takes an empty one)
+     */
+    template<size_t NW>
+    [[nodiscard]] constexpr bool schedule_admits(const StateSpace<NX, NU, NY, T>& model, const Matrix<NX, NY, T>& M, const Matrix<NW, NW, T>& W) const
+        requires(!Store::constant)
+    {
+        bool fits = model_admits(model) && detail::store_admits<typename Store::Gain>(M);
+        if constexpr (kFitted) {
+            static_assert(NW == NY, "A scheduled filter that reports the NIS blends its whitener too.");
+            fits = fits && detail::store_admits<typename Store::Whitener>(W);
+        } else {
+            static_cast<void>(W);
+        }
+        return fits;
+    }
+
+    /**
+     * @brief Installs a scheduled blend, all or none: the model, the gain, and where the observer
+     *        reports the NIS, the whitener. The estimate, the anchor, the point, and the start stay:
+     *        only the next prediction and correction change. False, nothing changed, where
+     *        schedule_admits is false
+     */
+    template<size_t NW>
+    [[nodiscard]] constexpr bool take_schedule(const StateSpace<NX, NU, NY, T>& model, const Matrix<NX, NY, T>& M, const Matrix<NW, NW, T>& W)
+        requires(!Store::constant)
+    {
+        if (!schedule_admits(model, M, W)) {
+            return false;
+        }
+        if constexpr (kFitted) {
+            W_ = Whitener(W);
+        }
+        carry_anchor(model);
+        sys_ = model_store(model);
+        M_ = typename Store::Gain(M);
+        return true;
+    }
+
+    /**
+     * @brief Moves the estimate, ahead of a table's switch to the model @p next about the plant's point
+     *        @p at (Scheduled, through detail::Access), so that the next model predicts what this one does
+     *        under the input @p u it holds: the same motion x̂⁺ − x̂, and the same readings ŷ
+     *
+     * d̂ is what the model in force leaves out of the plant, so it fits that model alone. Kept across a
+     * switch, it moves a loop at rest: a lag of gain 1 at y = 1 under u = 0.526 reads d̂ = 0.474, and a
+     * model of gain 3 holds y there under the same u with d̂ = −0.193. The [x̂; d̂]′ of the next model
+     * solves
+     *
+     * @f[
+     *   \begin{bmatrix} A' - I & B_d' \\ C' & C_d' \end{bmatrix} \begin{bmatrix} \hat x \\ \hat d \end{bmatrix}' =
+     *   \begin{bmatrix} \hat x^+ - \hat x - B' u \\ \hat y - D' u \end{bmatrix}
+     * @f]
+     *
+     * whose matrix has full column rank on every design with a disturbance model, the condition under
+     * which a filter estimates d at all (design's augment_detectable). Where a d̂′ alone gives the motion,
+     * as at the input of a plant whose gain moves, x̂ stays. It moves too with a disturbance on a reading,
+     * with one on a delayed input, whose delay states hold u + d, and where a state that is not read rests
+     * elsewhere on the next model. With fewer disturbances than readings the equations outnumber the
+     * unknowns, and where nothing meets them all this is their least squares, in the model's units.
+     *
+     * Each difference of the two models is formed first, so between equal ones the estimate keeps its bits.
+     * An estimate that no reading has corrected (has_read) stays too: it is the start the application gave,
+     * nothing this model has read, and at start-up the first switch comes before the first reading.
+     *
+     * @param next     The next model.
+     * @param u        The input the next predict holds, a measured disturbance after it.
+     * @param inverse  The pseudoinverse of that matrix (schedule_tables.hpp's motion_inverse), of the next model.
+     * @param at       The next model's point, the plant's (about one).
+     *
+     * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings, 2003), AIChE Journal 49(2)
+     */
+    constexpr void refit(
+        const StateSpace<NX, NU, NY, T>&               next,
+        const ColVec<NU, T>&                           u,
+        const Matrix<NX, NXE + NY, T>&                 inverse,
+        const design::OperatingPoint<NXP, NUP, NY, T>& at = {}
+    )
+        requires(ND > 0 && !Store::constant)
+    {
+        if (!has_read()) {
+            return;
+        }
+        const StateSpace<NX, NU, NY, T> now = model();
+        ColVec<NX, T>                   z = x_; // [x̂; d̂], and u after it, as this model reads them: from its point
+        ColVec<NU, T>                   v = u;
+        if constexpr (kAnchored) {
+            z += detail::stacked(anchor_.x, anchor_.d);
+        }
+        if constexpr (Store::point) {
+            v = detail::formed(detail::minus_column(u, point_.u));
+        }
+        ColVec<NXE, T> motion = detail::leading<NXE>(ColVec<NX, T>(((now.A - next.A) * z) + ((now.B - next.B) * v)));
+        ColVec<NY, T>  reading = ((now.C - next.C) * z) + ((now.D - next.D) * v);
+        if constexpr (Store::point) { // and how far the next model's point is from this one's
+            const auto           to = detail::filter_point<NXE, NU>(at, Store::plant);
+            const auto           from = point_.on_model();
+            const ColVec<NXE, T> dx = detail::formed(ColVec<NXE, T>(to.x - from.x));
+            const ColVec<NU, T>  du = detail::formed(ColVec<NU, T>(to.u - from.u));
+            const ColVec<NX, T>  dz = detail::stacked(dx, ColVec<ND, T>{});
+            motion += detail::leading<NXE>(ColVec<NX, T>((next.A * dz) + (next.B * du))) - dx;
+            reading += detail::formed(ColVec<NY, T>(from.y - to.y)) + (next.C * dz) + (next.D * du);
+        }
+        x_ += inverse * detail::stacked(motion, reading);
+    }
+
+    /**
      * @brief Whether a reading was taken or rejected since the start or a reset; true on a store that does not
-     *        remember it
+     *        remember it, which no switch moves. The estimate does not say so: at rest on a plant that is the
+     *        model, d̂ and the innovation can both be exactly 0.
      */
     [[nodiscard]] constexpr bool has_read() const {
         if constexpr (kReadKept) {

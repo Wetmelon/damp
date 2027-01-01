@@ -247,6 +247,9 @@ constexpr DesignStatus cascade_status(const Result& out) {
     if (!damp::finite_positive(out.Ts) || !same_period(law_period(out.outer), static_cast<T>(out.inner_ticks) * out.Ts) || !ticks_meet(out.inner_ticks, out.inner)) {
         return DesignStatus::invalid_sample_time;
     }
+    if (!one_tracked_map(out.inner)) {
+        return DesignStatus::not_schedulable;
+    }
     return (tracked_feeds_through(out.inner, out.references) || !points_agree(out.outer, out.inner, out.references)) ? DesignStatus::invalid_parameter : DesignStatus::ok;
 }
 
@@ -312,6 +315,8 @@ constexpr DesignStatus cascade_status(const Result& out) {
  * - `margins_not_met`: with a `Separation`, the inner loop is not that many times faster than the outer one (the result's
  *   `separation` says how many), or one of the two has no bandwidth. `invalid_parameter` for a ratio that is not finite and above 0, and
  *   `not_stabilizable` where the outer law does not hold the closed inner loop.
+ * - `not_schedulable`: the inner law is a table of designs (`design::schedule`) on a measured state, and the outputs its references
+ *   hold are another map of that state at another point.
  * - Any status of the outer law's design, the inner law's, or the closed loop's that failed, the outer law's first.
  *
  * @par Algorithm

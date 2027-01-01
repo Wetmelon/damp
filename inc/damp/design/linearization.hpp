@@ -351,8 +351,8 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
  * So a design that builds a law or a filter about the point (`state_feedback`, `observer`,
  * `kalman`, `mpc`, `mhe`, `state_feedforward`, `output_inverse`) refuses a linearization that is
  * not `at_rest()`, with `DesignStatus::not_at_rest`. `design::linearize` itself succeeds at any
- * point. The Jacobians are valid there, and an analysis (poles, a frequency response, a local
- * model away from rest) reads them through `to_state_space()`.
+ * point. The Jacobians are valid there, and an analysis (poles, a frequency response, the local
+ * model of a gain schedule) reads them through `to_state_space()`.
  *
  * `Parts` records whether an `OperatingPoint` was given (`Holds::point`). Without one, the model is linearized at the
  * origin and the result is about no point: a design on it is the plain design on
