@@ -197,6 +197,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
+| A gate driver's dead time | `DeadTime`, the `.dead_time` of every inverter and bridge, off where left out (#470) | |
 | A PWM's frequency | `pwm_frequency`, in Hz, on a `power::DeadTime` and a `power::FETLossModel` (#468) | `f_sw` |
 | A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663) | `wc`, `w0`, `wo`, `natural_frequency` |
 | A pair of poles | `omega_n`, in rad/s, and `damping_ratio`; where every pole is at one place, a `bandwidth` | `omega`, `zeta`, `damping` |

@@ -29,7 +29,7 @@ static constinit Law<kLqi, float> lqi;
 
 ## Design functions
 
-These are in `damp::design`, and the runtimes, the objects you call every sample, are in `damp`. They come with `damp/control.hpp`, all but the trajectories and the robot kinematics: those come with `damp/motion_pack.hpp`, and their runtimes are in `damp::trajectory` and `damp::kinematics`. The power pack, `damp/power/` and `damp/thermal/`, has the models and the duty maps of DC-DC converters, an inverter's modulation, and its thermal models, each header included by name.
+These are in `damp::design`, and the runtimes, the objects you call every sample, are in `damp`. They come with `damp/control.hpp`, all but the trajectories and the robot kinematics: those come with `damp/motion_pack.hpp`, and their runtimes are in `damp::trajectory` and `damp::kinematics`. The power pack, `damp/power/` and `damp/thermal/`, has the models and the duty maps of DC-DC converters, the modulation of two-level and three-level inverters, and their thermal models, each header included by name.
 
 - `state_feedback` designs every LQ controller. On its own it is an LQR, with an `IntegralAction` an LQI, with a filter (a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`) an LQG, and with both an LQGI.
 - The extended and the unscented Kalman filters have no design function. Build one from its model: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, opts...};`.
