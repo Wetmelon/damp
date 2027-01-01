@@ -511,3 +511,77 @@ TEST_SUITE("serial_arm") {
         CHECK(left < arm.forward(seed).translation.distance(far.translation));
     }
 }
+
+// ---- joint angles from the links' orientations (#877) ----------------------------------------
+
+namespace {
+
+/// The joints read back from what ideal orientation sensors on the links of @p arm read at @p q.
+template<size_t N, typename T>
+constexpr damp::array<T, N> read_back(const SerialArm<N, T>& arm, const damp::array<T, N>& q) {
+    return joint_angles_from_frame_orientations(arm.chain(), frame_orientations(arm, q));
+}
+
+/// Whether two sets of joints are @p tol apart at most, an angle the short way around.
+template<size_t N, typename T>
+constexpr bool near_joints(const damp::array<T, N>& a, const damp::array<T, N>& b, T tol) {
+    for (size_t j = 0; j < N; ++j) {
+        if (!(damp::abs(damp::wrap_pi(a[j] - b[j])) <= tol)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TEST_SUITE("joint angles from the links' orientations") {
+    TEST_CASE_TEMPLATE("a spherical wrist's joints, which have twists and an offset, come back from its links' orientations", T, float, double) {
+        const SerialArm<6, T> arm{wrist_arm<T>()};
+        bool                  twisted = false;
+        bool                  offset = false;
+        for (const auto& joint : arm.chain().joints) {
+            twisted = twisted || joint.alpha != T{0};
+            offset = offset || joint.theta_offset != T{0};
+        }
+        REQUIRE((twisted && offset)); // or this tests neither
+        for (int k = 0; k < 200; ++k) {
+            CAPTURE(k);
+            damp::array<T, 6> q{};
+            for (size_t j = 0; j < 6; ++j) {
+                q[j] = T(3.1) * std::sin(static_cast<T>(k) * (T(0.7) + (T(0.3) * static_cast<T>(j)))); // near ±π on some
+            }
+            CHECK(near_joints(read_back(arm, q), q, T(64) * eps<T>()));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a prismatic joint reads 0, and the joints around it their angles", T, float, double) {
+        const SerialArm<4, T>   arm{scara<T>()};
+        const damp::array<T, 4> q{T(0.3), T(-1.2), T(0.07), T(2.9)};
+        const auto              read = read_back(arm, q);
+        REQUIRE(arm.chain().joints[2].type == JointType::prismatic);
+        CHECK(read[2] == T{0});
+        CHECK(near_joints(read, {q[0], q[1], T{0}, q[3]}, T(64) * eps<T>()));
+    }
+
+    TEST_CASE_TEMPLATE("revolute_angle_about_axis is the turn of the child in the parent, in both directions and near ±π", T, float, double) {
+        const auto parent = *Quaternion<T>::from_axis_angle(Vec3<T>{T(0.6), T(0), T(0.8)}, T(1.1)); // the joint turns with its parent
+        for (const Vec3<T>& axis : {Vec3<T>{T(0), T(0), T(1)}, Vec3<T>{T(0.6), T(-0.8), T(0)}}) {
+            for (const T angle : {T(0), T(0.4), T(-0.4), T(1.7), T(-1.7), T(3.1), T(-3.1)}) {
+                CAPTURE(angle);
+                const auto child = parent * *Quaternion<T>::from_axis_angle(axis, angle);
+                CHECK(std::abs(revolute_angle_about_axis(parent, child, axis) - angle) <= T(32) * eps<T>());
+                CHECK(std::abs(revolute_angle_about_axis(child, parent, axis) + angle) <= T(32) * eps<T>());
+            }
+        }
+    }
+
+    TEST_CASE("both are constant-evaluable") {
+        constexpr SerialArm              arm{scara<double>()};
+        constexpr damp::array<double, 4> q{0.3, -1.2, 0.0, 0.9};
+        static_assert(near_joints(read_back(arm, q), q, 1e-14));
+        constexpr Vec3<double> z{0.0, 0.0, 1.0};
+        constexpr double       angle = revolute_angle_about_axis(Quaternion<double>::identity(), *Quaternion<double>::from_axis_angle(z, 0.5), z);
+        static_assert(angle > 0.5 - 1e-14 && angle < 0.5 + 1e-14);
+    }
+}
