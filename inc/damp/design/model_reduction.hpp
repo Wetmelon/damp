@@ -354,7 +354,7 @@ constexpr BalancedReductionResult<NR, Sys> balanced_reduction(
  *
  * @param sys    Model to reduce, continuous or discrete.
  * @param method How the states are eliminated: `MatchDC` (default) or `Truncate`.
- * @return The reduced model as a `StateSpace`, or an empty optional when `MatchDC` finds no steady
+ * @return The reduced model, a `StateSpace` in an optional. It is empty when `MatchDC` finds no steady
  *         state for the eliminated states (an integrator is among them), or when `sys.Ts` is negative
  *         or not finite under `MatchDC`. `Truncate` always returns a model.
  *

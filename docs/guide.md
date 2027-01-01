@@ -204,10 +204,10 @@ Every law in these tables takes an `ActuatorLimits` and an `ActuatorRateLimits`,
 | `PRController` (one resonance), `PRController<T, NH>` (`Harmonics{1, 5, 7}`) | `step(r, y)` or `step(e)` | `IntegralLimits`, on the sum of the resonant terms | The resonant terms give back what the tick added, in the order listed and never more in all than the clamp cut off. With an `AntiWindup{.tracking_time}` they unwind instead |
 | `RepetitiveController` | `step(e)` | No limits at all: it adds to another law's command, and the clamp is on the sum | A sample that the clamp cut off is not learned |
 | `SmithPredictor` | `step(r, y)` | Its primary law's: the getters and `set_limits()` forward to it | The primary law's memory holds, and the internal models run on the input reported |
-| `ADRC` (the `StateFeedback` of `design::adrc`) | `step(r, y)` | `disturbance` | The observer runs on the clamped command, so f̂ does not take the clamp for a load |
+| `ADRC` (the `StateFeedback` of `design::adrc`) | `step(r, y)` | `DisturbanceLimits` | The observer runs on the clamped command, so f̂ does not take the clamp for a load |
 | `SMCController` | `step(r, y)` | None (its output is also within `±k/b₀`) | Nothing to hold: it keeps only the last error |
 | `STSMCController` | `step(r, y)`, or `step_sliding(s)` on a sliding variable | None | The integral state `v` holds |
-| `ExtremumSeekingController` | `step(J, valid)` | `optimum`, on `û` alone. `actuator` is on `û + dither`, and it takes no `ActuatorRateLimits`, which would clip the dither | `û` stays inside its limits, and follows a clamp reported with `back_calculate()` |
+| `ExtremumSeekingController` | `step(J, valid)` | `OptimumLimits`, on `û` alone. Its `ActuatorLimits` is on `û + dither`, and it takes no `ActuatorRateLimits`, which would clip the dither | `û` stays inside its limits, and follows a clamp reported with `back_calculate()` |
 
 Where there is nothing to hold, `back_calculate()` only sets the input that the next move limit starts from.
 
