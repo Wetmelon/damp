@@ -21,10 +21,11 @@
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::place_filter_gain)
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -73,7 +74,7 @@ inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::re
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
 bool has_spectrum(const Matrix<N, N>& A, const std::array<Cplx, N>& want, double tol) {
-    const auto ev = mat::compute_eigenvalues(A);
+    const auto ev = mat::eigenvalues(A);
     if (!ev.success) {
         return false;
     }
@@ -148,11 +149,11 @@ TEST_SUITE("design::observer: the placed filter") {
         REQUIRE(res.success);
         const auto law = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
         REQUIRE(law.success);
-        static_assert(same_type<decltype(res), decltype(law.observer)>);
-        CHECK((res.M - law.observer.M).norm() <= 1e-10 * law.observer.M.norm()); // M reaches 250: the placement's rounding grows with it
-        CHECK((res.L - law.observer.L).norm() <= 1e-10 * law.observer.L.norm());
-        CHECK((res.sys.A - law.observer.sys.A).norm() <= 1e-15 * res.sys.A.norm());
-        CHECK((res.sys.C - law.observer.sys.C).norm() <= 1e-15 * res.sys.C.norm());
+        static_assert(same_type<decltype(res), decltype(law.estimator)>);
+        CHECK((res.M - law.estimator.M).norm() <= 1e-10 * law.estimator.M.norm()); // M reaches 250: the placement's rounding grows with it
+        CHECK((res.L - law.estimator.L).norm() <= 1e-10 * law.estimator.L.norm());
+        CHECK((res.sys.A - law.estimator.sys.A).norm() <= 1e-15 * res.sys.A.norm());
+        CHECK((res.sys.C - law.estimator.sys.C).norm() <= 1e-15 * res.sys.C.norm());
         const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         static_assert(same_type<decltype(res.sys), decltype(kf.sys)>);   // design::kalman's model
         static_assert(!decltype(res)::kKalman && decltype(kf)::kKalman); // the kinds apart
@@ -229,8 +230,8 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK(in.M(2, 0) == 0.0);
         CHECK(in.M(3, 0) == 0.0);
         const auto in_law = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<2>{0.015});
-        static_assert(same_type<decltype(in), decltype(in_law.observer)>);
-        CHECK((in.M - in_law.observer.M).norm() <= 1e-12 * in.M.norm());
+        static_assert(same_type<decltype(in), decltype(in_law.estimator)>);
+        CHECK((in.M - in_law.estimator.M).norm() <= 1e-12 * in.M.norm());
 
         //! With an InputDisturbance d rides through the delay states: they take d's correction.
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
@@ -261,8 +262,8 @@ TEST_SUITE("design::observer: the placed filter") {
         //! A law's placed filter is on the same model.
         const auto late_bias_law = design::state_feedback(kLags, kTs, kWeights, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.005});
         REQUIRE(late_bias_law.success);
-        CHECK((late_bias_law.observer.sys.A - late_bias_kf.sys.A).norm() <= 1e-15 * late_bias.sys.A.norm());
-        CHECK((late_bias_law.observer.M - late_bias.M).norm() <= 1e-12 * late_bias.M.norm());
+        CHECK((late_bias_law.estimator.sys.A - late_bias_kf.sys.A).norm() <= 1e-15 * late_bias.sys.A.norm());
+        CHECK((late_bias_law.estimator.M - late_bias.M).norm() <= 1e-12 * late_bias.M.norm());
     }
 
     TEST_CASE("a measured disturbance: known inputs after u, the gain the same, the estimate exact under it") {
@@ -324,9 +325,9 @@ TEST_SUITE("design::observer: the placed filter") {
             x = (kCartD.A * x) + (kCartD.B * ColVec{u_held + load});
         }
         CHECK(apart <= 1e-4); // the same arithmetic in float, the zeros of the constants skipped
-        CHECK(obs.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-9));
+        CHECK(obs.disturbance_estimate() == doctest::Approx(load).epsilon(1e-9));
         CHECK(obs.state_estimate()[0] == doctest::Approx(x_read[0]).epsilon(1e-9));
-        CHECK(law.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-2)); // float: the reading's rounding over Ts²/2
+        CHECK(law.disturbance_estimate() == doctest::Approx(load).epsilon(1e-2)); // float: the reading's rounding over Ts²/2
     }
 
     TEST_CASE("refusals at run time: a pole that is not finite, an unobservable mode, a plant in the other domain") {
@@ -489,9 +490,9 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         const auto placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         const auto given = design::state_feedback(kCart, kTs, kWeights, design::ObserverGain{.M = kPlacedCart.M});
         REQUIRE(given.success);
-        static_assert(same_type<decltype(given.observer), decltype(kGivenCart)>);
+        static_assert(same_type<decltype(given.estimator), decltype(kGivenCart)>);
         CHECK((given.K - placed.K).norm() <= 1e-12 * placed.K.norm());
-        CHECK(given.observer.M == kPlacedCart.M);
+        CHECK(given.estimator.M == kPlacedCart.M);
         LQG lqg{given};
         CHECK(lqg.valid());
         CHECK(lqg.estimator.gains() == kPlacedCart.M);
@@ -504,9 +505,9 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(lqg_dist.valid());
 
         //! An MPC's filter.
-        const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
+        const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
         REQUIRE(mpc.success);
-        CHECK(mpc.observer.M == kPlacedCart.M);
+        CHECK(mpc.estimator.M == kPlacedCart.M);
         MPC law{mpc};
         CHECK(law.valid());
 
@@ -622,7 +623,7 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
         CHECK(worst_tick <= rounding);
         CHECK(worst_jump <= rounding);
         CHECK(stale > 1e-3);
-        CHECK(static_cast<double>(encoder.disturbance_estimate()[0]) == doctest::Approx(load).epsilon(std::is_same_v<T, float> ? 1e-2 : 1e-6));
+        CHECK(static_cast<double>(encoder.disturbance_estimate()) == doctest::Approx(load).epsilon(std::is_same_v<T, float> ? 1e-2 : 1e-6));
     }
 
     TEST_CASE("readings at no fixed interval: the recursive Kalman filter sizes each gain from the time since the last") {
@@ -652,10 +653,10 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
 
         //! The filter on [x; d] reads them apart, as FixedGainObserver does: the plant's estimate, then d̂.
         static_assert(std::is_same_v<decltype(KalmanFilter{kEncoderKalman}), KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
-        static_assert(std::is_same_v<decltype(filter.state_estimate()), ColVec<2>> && std::is_same_v<decltype(filter.disturbance_estimate()), ColVec<1>>);
+        static_assert(std::is_same_v<decltype(filter.state_estimate()), ColVec<2>> && std::is_same_v<decltype(filter.disturbance_estimate()), double>);
         CHECK(filter.state_estimate()[1] == filter.state()[1]);
-        CHECK(filter.disturbance_estimate()[0] == filter.state()[2]);
-        CHECK(filter.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-6));
+        CHECK(filter.disturbance_estimate() == filter.state()[2]);
+        CHECK(filter.disturbance_estimate() == doctest::Approx(load).epsilon(1e-6));
         static_assert(std::is_same_v<decltype(KalmanFilter{kKalmanCart}.disturbance_estimate()), ColVec<0>>); // no disturbance model: no entries
     }
 }
