@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 
@@ -75,7 +76,7 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
         Matrix{{1.0, 0.0}, {0.0, 1.0}}, Matrix{{1.0}}
     );
     CHECK(within_ulps(res.K, gain.K, 64.0));                                                                  // two instantiations of one design: to rounding
-    static_assert(!std::is_constructible_v<LQR<LqShape{.nx = 2, .nu = 1}, double>, design::LQRResult<2, 1>>); // no runtime takes the bare gain
+    static_assert(!std::is_constructible_v<LQR<LQShape{.nx = 2, .nu = 1}, double>, design::LQRResult<2, 1>>); // no runtime takes the bare gain
 
     auto ctrl = LQR{res}; // from the design
 
@@ -102,14 +103,14 @@ constexpr auto ctad_res = design::state_feedback(
 constinit auto ctad_law = LQR{ctad_res.as<float>()}; // sizes and scalar deduced from the result
 
 // The scalar comes from the result: a double design does not narrow to the float default.
-static_assert(std::is_same_v<decltype(LQR{ctad_res}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(LQR{ctad_res.as<float>()}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
-static_assert(std::is_same_v<decltype(ctad_law), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.as<float>()}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(ctad_law), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 // From a gain matrix (explicit constructor, direct-initialization).
-static_assert(std::is_same_v<decltype(LQR{ctad_res.K}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
-static_assert(std::is_same_v<decltype(LQR{ctad_res.K.as<float>()}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.K}), LQR<LQShape{.nx = 2, .nu = 1}, double>>);
+static_assert(std::is_same_v<decltype(LQR{ctad_res.K.as<float>()}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 // Explicit arguments still convert.
-static_assert(std::is_same_v<decltype(LQR<LqShape{.nx = 2, .nu = 1}, float>{ctad_res}), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(LQR<LQShape{.nx = 2, .nu = 1}, float>{ctad_res}), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 } // namespace
 
 TEST_CASE("LQR deduces sizes and scalar from its design") {
@@ -137,7 +138,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output a
     static constexpr auto res = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{0}});
     static_assert(res.success);
     static constinit LQR law{res.as<float>()};
-    static_assert(std::is_same_v<decltype(law), LQR<LqShape{.nx = 2, .nu = 1, .nz = 1}, float>>);
+    static_assert(std::is_same_v<decltype(law), LQR<LQShape{.nx = 2, .nu = 1, .nz = 1}, float>>);
 
     // The target: x* = Nₓ·r = [r, 0], u* = Nᵤ·r = 4r (the spring's force at x = r).
     CHECK(res.target.target_y_ref(0, 0) == doctest::Approx(1.0));
@@ -219,7 +220,7 @@ TEST_CASE("LQRResult::to_state_space closed around the plant has the design's po
     const auto cl = feedback(*loop, positive);
     REQUIRE(cl.has_value());
 
-    const auto poles = mat::compute_eigenvalues(cl->A).values;
+    const auto poles = mat::eigenvalues(cl->A).values;
     for (size_t i = 0; i < 2; ++i) {
         double nearest = std::numeric_limits<double>::max();
         for (size_t j = 0; j < 2; ++j) {
@@ -241,76 +242,36 @@ TEST_CASE("LQRResult::as<float>() round-trips every field") {
     CHECK(res_f.e[0].abs() == doctest::Approx(static_cast<float>(res_d.e[0].abs())));
 }
 
-TEST_CASE_TEMPLATE("the weights and the noise per step refuse a period that is not finite and positive (#515)", T, float, double) {
+TEST_CASE_TEMPLATE("the weights and the noise per step refuse a period that is not finite and positive, and an overflow (#515)", T, float, double) {
     //! Ts = −0.1 gave negative weights in a filled optional.
-    const Matrix<1, 1, T>          zero{{T{0}}};
-    const Matrix<1, 1, T>          one{{T{1}}};
-    const StateSpace<1, 1, 1, T>   integrator{.A = zero, .B = one, .C = one};
-    const design::LQRCost<1, 1, T> cost{.Q = one, .R = one};
-    REQUIRE(design::discretize_lqr_cost(integrator, static_cast<T>(0.1), cost).success);
-    REQUIRE(design::discretize_process_noise(zero, one, one, static_cast<T>(0.1)).has_value());
+    const Matrix<1, 1, T> zero{{T{0}}};
+    const Matrix<1, 1, T> one{{T{1}}};
+    REQUIRE(design::detail::cost_per_step(zero, one, one, one, static_cast<T>(0.1)).has_value());
+    REQUIRE(design::detail::noise_per_step(zero, one, one, static_cast<T>(0.1)).has_value());
     for (const T Ts : {static_cast<T>(-0.1), T{0}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
-        CHECK(design::discretize_lqr_cost(integrator, Ts, cost).status == design::DesignStatus::invalid_sample_time);
-        CHECK_FALSE(design::discretize_process_noise(zero, one, one, Ts).has_value());
-    }
-}
-
-TEST_CASE_TEMPLATE("discretize_lqr_cost(plant, Ts, cost) converts the cost's scalar, and refuses a plant or a weight that is not finite, an overflow, and a discrete plant (#547)", T, float, double) {
-    using design::DesignStatus;
-    const Matrix<1, 1, T>        one{{T{1}}};
-    const StateSpace<1, 1, 1, T> integrator{.A = Matrix<1, 1, T>{{T{0}}}, .B = one, .C = one};
-    const T                      Ts = static_cast<T>(0.1);
-
-    //! A cost in double on a plant in T designs in T, as state_feedback reads it.
-    const auto from_double = design::discretize_lqr_cost(integrator, Ts, design::LQRCost{.Q = 1.0, .R = 1.0});
-    const auto in_t = design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = one});
-    static_assert(std::is_same_v<decltype(from_double), const design::LQRCostResult<1, 1, T>>);
-    REQUIRE((from_double.success && in_t.success && from_double.status == DesignStatus::ok));
-    CHECK(from_double.cost.Q == in_t.cost.Q);
-    CHECK(from_double.cost.R == in_t.cost.R);
-    CHECK(from_double.cost.N == in_t.cost.N);
-    const auto as_float = damp::as<float>(from_double);
-    CHECK(as_float.success);
-    CHECK(as_float.cost.R(0, 0) == doctest::Approx(static_cast<float>(from_double.cost.R(0, 0))));
-
-    //! A weight NaN or +Inf, built at run time: bad_weights; a model entry: non_finite_model, before the weights.
-    for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
-        const Matrix<1, 1, T> b{{bad}};
-        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = b, .R = one}).status == DesignStatus::bad_weights);
-        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = b}).status == DesignStatus::bad_weights);
-        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = one, .N = b}).status == DesignStatus::bad_weights);
-        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
-        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = one, .B = b, .C = one}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
-        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = one, .B = one, .C = b}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
-        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, design::LQRCost<1, 1, T>{.Q = b, .R = one}).status == DesignStatus::non_finite_model);
+        CHECK_FALSE(design::detail::cost_per_step(zero, one, one, one, Ts).has_value());
+        CHECK_FALSE(design::detail::noise_per_step(zero, one, one, Ts).has_value());
     }
 
-    //! An unstable mode e^{a·Ts} past the range of T over the period: not_converged.
-    const StateSpace<1, 1, 1, T> fast{.A = Matrix<1, 1, T>{{T{1000}}}, .B = one, .C = one};
-    const auto                   overflowed = design::discretize_lqr_cost(fast, T{10}, in_t.cost);
-    CHECK(overflowed.status == DesignStatus::not_converged);
-    CHECK_FALSE(overflowed);
-
-    //! A discrete plant's cost is per step already: invalid_sample_time, as a design with Ts refuses it.
-    const StateSpace<1, 1, 1, T> sampled{.A = one, .B = one, .C = one, .Ts = Ts};
-    CHECK(design::discretize_lqr_cost(sampled, Ts, in_t.cost).status == DesignStatus::invalid_sample_time);
+    //! An unstable mode e^{a·Ts} past the range of T over the period.
+    const Matrix<1, 1, T> fast{{T{1000}}};
+    CHECK_FALSE(design::detail::cost_per_step(fast, one, one, one, T{10}).has_value());
+    CHECK_FALSE(design::detail::noise_per_step(fast, one, one, T{10}).has_value());
 }
 
-TEST_CASE("discretize_lqr_cost matches closed-form for A=0 integrator") {
+TEST_CASE("the weights per step match the closed form of an integrator") {
     //! ẋ = u (A=0,B=1), x(τ)=x0+uτ over a sample h gives exact weights:
     //!   Qd = h,  Nd = h²/2,  Rd = h + h³/3
-    constexpr double     h = 0.1;
-    constexpr StateSpace integrator{.A = Matrix{{0.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
-    constexpr auto       step = design::discretize_lqr_cost(integrator, h, design::LQRCost{.Q = 1.0, .R = 1.0});
-    static_assert(step.success && step.status == design::DesignStatus::ok);
-    const auto& cost = step.cost;
+    constexpr double h = 0.1;
+    constexpr Matrix one{{1.0}};
+    constexpr auto   cost = design::detail::cost_per_step(Matrix{{0.0}}, one, one, one, h).value();
 
     CHECK(cost.Q(0, 0) == doctest::Approx(h));
     CHECK(cost.N(0, 0) == doctest::Approx(h * h / 2.0));
     CHECK(cost.R(0, 0) == doctest::Approx(h + h * h * h / 3.0));
 }
 
-TEST_CASE_TEMPLATE("discretize_lqr_cost and lqr(sys, Ts, w) keep a fast stable mode", T, float, double) {
+TEST_CASE_TEMPLATE("the weights per step and lqr(sys, Ts, w) keep a fast stable mode", T, float, double) {
     //! A = [[−1, 1], [0, a]] sampled at Ts = 1. One exponential of the Van Loan block holds e^{|a|·Ts}
     //! and its product cancels: in double a = −40 gave Nd₂ = −0.0154 and a wrong-sign gain, a = −200
     //! Rd = −6.6e63; in float a = −20 gave Nd₂ 19× too large and a = −200 NaN, all as values.
@@ -328,11 +289,11 @@ TEST_CASE_TEMPLATE("discretize_lqr_cost and lqr(sys, Ts, w) keep a fast stable m
         CAPTURE(c.a);
         const StateSpace               sys{.A = Matrix<2, 2, T>{{T{-1}, T{1}}, {T{0}, static_cast<T>(c.a)}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
         const design::LQRCost<2, 1, T> w{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
-        const auto                     step = design::discretize_lqr_cost(sys, T{1}, w);
-        REQUIRE(step.success);
-        CHECK(static_cast<double>(step.cost.R(0, 0)) == doctest::Approx(c.Rd).epsilon(tol));
-        CHECK(static_cast<double>(step.cost.N(0, 0)) == doctest::Approx(c.Nd0).epsilon(tol));
-        CHECK(static_cast<double>(step.cost.N(1, 0)) == doctest::Approx(c.Nd1).epsilon(10.0 * tol));
+        const auto                     cost = design::detail::cost_per_step(sys.A, sys.B, w.Q, w.R, T{1});
+        REQUIRE(cost);
+        CHECK(static_cast<double>(cost->R(0, 0)) == doctest::Approx(c.Rd).epsilon(tol));
+        CHECK(static_cast<double>(cost->N(0, 0)) == doctest::Approx(c.Nd0).epsilon(tol));
+        CHECK(static_cast<double>(cost->N(1, 0)) == doctest::Approx(c.Nd1).epsilon(10.0 * tol));
         const auto res = design::state_feedback(sys, T{1}, w);
         REQUIRE(res.success);
         CHECK(static_cast<double>(res.K(0, 0)) == doctest::Approx(c.K0).epsilon(tol));
@@ -544,7 +505,7 @@ constexpr design::LQRCost<2, 1> kDiW{.Q = Matrix<2, 2>::identity(), .R = 1.0};
 constexpr auto kSampled = design::state_feedback(kDiPlant, 0.2, design::LQRCost{.Q = kDiW.Q, .R = kDiW.R});
 static_assert(kSampled.success && kSampled.status == design::DesignStatus::ok && kSampled.Ts == 0.2);
 constinit auto kSampledLaw = LQR{kSampled.as<float>()};
-static_assert(std::is_same_v<decltype(kSampledLaw), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+static_assert(std::is_same_v<decltype(kSampledLaw), LQR<LQShape{.nx = 2, .nu = 1}, float>>);
 
 // Row 4 at compile time: a discrete plant plus Ts is refused, even at the plant's own Ts.
 constexpr auto kTwice = design::state_feedback(kDiDiscrete, 0.1, kDiW);
@@ -664,4 +625,101 @@ TEST_SUITE("design::state_feedback dispatch table") {
         CHECK_FALSE(design::state_feedback(plant, 0.0, w).success);
         CHECK(design::state_feedback(plant, 0.01, w).success);
     }
+}
+
+namespace {
+
+/// The cost of the law u = −K x from a random start, xᵀQx + uᵀRu summed over every tick, in double
+template<size_t N>
+double cost_of(const Matrix<N, N>& A, const Matrix<N, 1>& B, const Matrix<N, N>& Q, double R, const Matrix<1, N>& K) {
+    Matrix<N, N> X = Q + K.t() * K * R;
+    Matrix<N, N> F = A - B * K;
+    for (int k = 0; k < 40; ++k) { // the first 2ᵏ ticks, then twice as many
+        X = Matrix<N, N>(X + F.t() * X * F);
+        F = Matrix<N, N>(F * F);
+    }
+    double sum = 0.0;
+    for (size_t i = 0; i < N; ++i) {
+        sum += X(i, i);
+    }
+    return sum;
+}
+
+/// Numbers in [0, 1) for random plants, the same with every compiler
+struct Draws {
+    uint32_t state{1};
+
+    double operator()() {
+        state = (state * 1664525U) + 1013904223U;
+        return static_cast<double>(state >> 8U) / 16777216.0;
+    }
+};
+
+} // namespace
+
+TEST_CASE("an LQR in float has the gain of the design in double on a plant whose input barely reaches a mode (#799)") {
+    // The solver's S passed its certificate, and the gain that rests on a small part of it was 25.2 and 39.6
+    constexpr StateSpace<2, 1, 1, float> plant{
+        .A = {{0.975190997F, -0.0357390083F}, {0.0172387343F, 1.02480364F}},
+        .B = {{1.86729527F}, {-1.17651427F}},
+        .C = {{1.0F, 0.0F}},
+        .Ts = 0.01F
+    };
+    constexpr design::LQRCost cost{.Q = Matrix{{0.39957723F, 0.0F}, {0.0F, 0.0147811249F}}, .R = 3.78224564F};
+    static constexpr auto     kRes = design::state_feedback(plant, cost);
+    static_assert(kRes.success);
+
+    const auto exact = design::state_feedback(damp::as<double>(plant), damp::as<double>(cost));
+    REQUIRE(exact.success);
+    CHECK(exact.K(0, 0) == doctest::Approx(4.42654).epsilon(1e-3));
+    CHECK(exact.K(0, 1) == doctest::Approx(6.63876).epsilon(1e-3));
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK(static_cast<double>(kRes.K(0, i)) == doctest::Approx(exact.K(0, i)).epsilon(0.02));
+        CHECK(static_cast<double>(kRes.e[i].abs()) == doctest::Approx(exact.e[i].abs()).epsilon(1e-3)); // the poles are the refined gain's
+    }
+    // At run time the rounding depends on the build: refused, or the same gain
+    const auto here = design::state_feedback(plant, cost);
+    CHECK((!here.success || static_cast<double>(here.K(0, 0)) == doctest::Approx(exact.K(0, 0)).epsilon(0.02)));
+}
+
+TEST_CASE("an LQR in float costs what the design in double does on random plants (#799)") {
+    Draws draw{};
+    int   designs = 0;
+    int   over = 0;
+    for (int n = 0; n < 2000; ++n) {
+        constexpr size_t N = 4;
+        Matrix<N, N>     modes = Matrix<N, N>::identity() * 2.0;
+        Matrix<N, N>     move{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                modes(i, j) += (2.0 * draw()) - 1.0;
+            }
+            move(i, i) = std::exp(((draw() < 0.3) ? 1.0 : -1.0) * std::pow(10.0, (3.0 * draw()) - 4.0));
+        }
+        const auto inverse = mat::solve(modes, Matrix<N, N>::identity());
+        if (!inverse) {
+            continue;
+        }
+        StateSpace<N, 1, 1, float>   plant{.A = damp::as<float>(modes * move * *inverse), .Ts = 1.0F};
+        design::LQRCost<N, 1, float> cost{.Q = Matrix<N, N, float>{}, .R = static_cast<float>(std::pow(10.0, (6.0 * draw()) - 4.0))};
+        plant.C(0, 0) = 1.0F;
+        for (size_t i = 0; i < N; ++i) {
+            plant.B(i, 0) = static_cast<float>((2.0 * draw()) - 1.0);
+            cost.Q(i, i) = static_cast<float>(std::pow(10.0, -4.0 * draw()));
+        }
+        const auto res = design::state_feedback(plant, cost);
+        const auto exact = design::state_feedback(damp::as<double>(plant), damp::as<double>(cost));
+        if (!res.success || !exact.success) {
+            continue;
+        }
+        ++designs;
+        const auto   A = damp::as<double>(plant.A);
+        const auto   B = damp::as<double>(plant.B);
+        const auto   Q = damp::as<double>(cost.Q);
+        const double R = static_cast<double>(cost.R(0, 0));
+        const double extra = damp::abs((cost_of(A, B, Q, R, damp::as<double>(res.K)) / cost_of(A, B, Q, R, exact.K)) - 1.0);
+        over += (extra > 0.01) ? 1 : 0;
+    }
+    CHECK(designs > 1300);
+    CHECK(over == 0); // the largest is 0.2 %, by the compiler's flags; 33 were over before, one by 16 times
 }

@@ -7,7 +7,9 @@
 
 /**
  * @file lqgi.hpp
- * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain) and an IntegralAction, and LQGIResult
+ * @brief Runs the linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of
+ *        design::state_feedback with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain)
+ *        and an IntegralAction, and LQGIResult.
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}][, .paired_inputs = {j, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(y_ref, y) is predict, update(y), control(y_ref). The low-latency tick is
@@ -23,7 +25,7 @@
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
 #include "damp/estimation/observer.hpp"                // IWYU pragma: export
-#include "damp/holds.hpp"                              // IWYU pragma: export (LQGI<LqShape{…, .parts = Holds::handover}, …>)
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQGI<LQShape{…, .parts = Holds::handover}, …>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -31,7 +33,7 @@ namespace damp {
 namespace design {
 
 /** @brief Names the result of an LQGI design with a `KalmanNoise`: the gain on [x; ξ], the Kalman filter, and the integral action. */
-template<LqShape S, typename T = double, size_t NW = S.nxl(), size_t NV = S.ny>
+template<LQShape S, typename T = double, size_t NW = S.nxl(), size_t NV = S.ny>
     requires(S.ni > 0)
 using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.nxl(), .nu = S.nu + S.nm, .ny = S.ny, .nw = NW, .nv = NV}, T>>;
 
@@ -55,11 +57,11 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  *
  * The integrators ξ accumulate `y_ref − Ci·y` on the last reading. The law is
  * `u = u* − K·[x̂ − x*; ξ]`, where `(x*, u*)` is the steady state for `y_ref` at the design's
- * `IntegralAction::reference_weight`. `predict()` advances ξ and the estimator. A planned
+ * `SetpointWeights::b`, 1 without one. `predict()` advances ξ and the estimator. A planned
  * trajectory goes after `y_ref`: `step(y_ref, x_ref, u_ref, y)`.
  *
  * `predict()` moves the estimator on the clamped command, and holds the integrators against the
- * clamps on the command and on its move. ξ stays inside `IntegralAction::limits`. Call
+ * clamps on the command and on its move, and their share of the command in the design's `IntegralLimits`. Call
  * `back_calculate(u_sat)` before it where a stage after the law clamps.
  *
  * With a `MeasuredDisturbance`, each form takes d before the measurement. The law feeds d forward
@@ -75,7 +77,7 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  *
  * @note Compare with MATLAB®'s `lqgtrack`.
  *
- * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ * @tparam S     The sizes and parts (LQShape): states, inputs, outputs, held outputs, input delay
  *               states, the filter's disturbance states (Est's), measured disturbances, move limits,
  *               the operating point's outputs, demand caps, and a Handover's fade: at least one
  *               integrator (.ni), and y_ref of .nz entries, or of .ni with .nz 0
@@ -84,8 +86,8 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename Est, typename T, typename Store = detail::held_gains_t<S.nc>>
-    requires(S.ni > 0 && detail::runs_filter<Est>)
+template<LQShape S, typename Est, typename T, typename Store = detail::HeldGains>
+    requires(S.ni > 0 && S.family == LQFamily::state_feedback && detail::runs_filter<Est>)
 using LQGI = StateFeedback<S, Est, T, Store>;
 
 } // namespace damp
