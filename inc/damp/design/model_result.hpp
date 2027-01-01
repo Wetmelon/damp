@@ -7,7 +7,8 @@
 
 /**
  * @file model_result.hpp
- * @brief Results of designs whose product is a model: a transfer function or a state-space system
+ * @brief Holds the result of a design whose product is a model: a transfer function or a
+ *        state-space system.
  *
  * Filter prototypes (design::lowpass_1st(design::CutoffSpec{.cutoff = fc}), design::lowpass<3>(…), …) and model
  * builders such as design::sogi return the model with the same success / status pair the
@@ -81,9 +82,9 @@ constexpr TransferFunctionResult<Nnum, Nden, T> designed(const TransferFunction<
 }
 
 /** @brief A successful StateSpaceResult holding @p sys. */
-template<size_t NX, size_t NU, size_t NY, typename T>
-constexpr StateSpaceResult<NX, NU, NY, T> designed(const StateSpace<NX, NU, NY, T>& sys) {
-    return StateSpaceResult<NX, NU, NY, T>{sys, true, DesignStatus::ok};
+template<StateSpaceModel Sys>
+constexpr StateSpaceResult<Sys::states, Sys::inputs, Sys::outputs, typename Sys::scalar> designed(const Sys& sys) {
+    return {sys, true, DesignStatus::ok};
 }
 
 } // namespace detail

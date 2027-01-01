@@ -38,6 +38,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -91,9 +92,9 @@ struct JacobianStep {
  * nothing.
  *
  * Entries are absolute, in x's units per second for `.drift` and in y's units for `.output`. The
- * counts come from flat brace lists or from `ColVec`s: `RestTolerance{.drift = {1e-6, 1e-6}}` for
- * two states, or `RestTolerance{.drift = {}, .output = {1e-3}}` for one output alone. A field left
- * out is 0, which leaves the bound alone. A count other than the model's states or outputs does not
+ * counts come from flat brace lists, numbers for one entry, or `ColVec`s:
+ * `RestTolerance{.drift = {1e-6, 1e-6}}` for two states, or
+ * `RestTolerance{.drift = {}, .output = 1e-3}` for one output alone. A field left out is 0, which leaves the bound alone. A count other than the model's states or outputs does not
  * compile, and neither does an `.output` on a trim without a measurement. An entry that is negative
  * or not finite is refused with `DesignStatus::invalid_parameter`.
  *
@@ -102,7 +103,8 @@ struct JacobianStep {
  *
  * @code
  * // ẋ = (c + p) − c − x with c = 1e8: x = p rests, but c + p rounds at c's resolution, 1.5e-8 in double
- * const auto lin = design::linearize(f, design::OperatingPoint{.x = {0.3}, .u = {0.0}}, design::RestTolerance{.drift = {1e-7}});
+ * const auto lin = design::linearize(
+ *     f, design::OperatingPoint{.x = 0.3, .u = 0.0}, design::RestTolerance{.drift = 1e-7});
  * @endcode
  *
  * @note Compare with MATLAB®'s findop and python-control's find_operating_point, which take only
@@ -138,33 +140,16 @@ struct RestTolerance {
     }
 };
 
-// From braces, `RestTolerance{.drift = {…}, .output = {…}}`, and from ColVecs in hand, as an
-// OperatingPoint's guides take its fields: by position, one guide per list of fields in use, a
-// field left out ahead of a given one written `{}`. The first field given gives the scalar.
-
-/** @brief Sizes and scalar from the braces: the drift's. */
-template<size_t NX, typename SX>
-RestTolerance(const SX (&)[NX]) -> RestTolerance<NX, 0, detail::literal_scalar_t<SX>>;
-
-/** @brief Sizes and scalar from the braces: the drift's and the outputs'. */
-template<size_t NX, size_t NY, typename SX, typename SY>
+// Sizes and scalar from the fields, each a braced list, a number, a ColVec, or `{}`, by position, as an
+// OperatingPoint's. The first field given gives the scalar.
+template<detail::FieldValue VX = detail::NotGiven, detail::FieldValue VY = detail::NotGiven>
+RestTolerance(VX, VY = {}) -> RestTolerance<detail::field_size<VX>, detail::field_size<VY>, detail::first_scalar_t<detail::field_scalar_t<VX>, detail::field_scalar_t<VY>>>;
+template<size_t NX, typename SX, detail::FieldValue VY = detail::NotGiven>
+RestTolerance(const SX (&)[NX], VY = {}) -> RestTolerance<NX, detail::field_size<VY>, detail::literal_scalar_t<SX>>;
+template<detail::FieldValue VX = detail::NotGiven, size_t NY, typename SY>
+RestTolerance(VX, const SY (&)[NY]) -> RestTolerance<detail::field_size<VX>, NY, detail::first_scalar_t<detail::field_scalar_t<VX>, detail::literal_scalar_t<SY>>>;
+template<size_t NX, typename SX, size_t NY, typename SY>
 RestTolerance(const SX (&)[NX], const SY (&)[NY]) -> RestTolerance<NX, NY, detail::literal_scalar_t<SX>>;
-
-/** @brief Sizes and scalar from the braces: the outputs', with `.drift = {}`. */
-template<size_t NY, typename SY>
-RestTolerance(detail::NotGiven, const SY (&)[NY]) -> RestTolerance<0, NY, detail::literal_scalar_t<SY>>;
-
-/** @brief Sizes and scalar from ColVecs: the drift's. */
-template<size_t NX, typename T>
-RestTolerance(Matrix<NX, 1, T>) -> RestTolerance<NX, 0, T>;
-
-/** @brief Sizes and scalar from ColVecs: the drift's and the outputs'. */
-template<size_t NX, size_t NY, typename T>
-RestTolerance(Matrix<NX, 1, T>, Matrix<NY, 1, T>) -> RestTolerance<NX, NY, T>;
-
-/** @brief Sizes and scalar from ColVecs: the outputs', with `.drift = {}`. */
-template<size_t NY, typename T>
-RestTolerance(detail::NotGiven, Matrix<NY, 1, T>) -> RestTolerance<0, NY, T>;
 
 namespace detail {
 
@@ -357,8 +342,8 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Result of nonlinear operating-point linearization: Jacobians A, B, C, D, operating point,
- *        drift ẋ = f(x_op, u_op), and status.
+ * @brief Holds the linearization of a nonlinear model about an operating point: the Jacobians A, B,
+ *        C, and D, the point, the drift ẋ = f(x_op, u_op), and the status.
  *
  * Near the operating point the nonlinear model is
  * @f$\dot x \approx \text{drift} + A(x - x_{op}) + B(u - u_{op})@f$. A design on the linearization
@@ -366,8 +351,8 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
  * So a design that builds a law or a filter about the point (`state_feedback`, `observer`,
  * `kalman`, `mpc`, `mhe`, `state_feedforward`, `output_inverse`) refuses a linearization that is
  * not `at_rest()`, with `DesignStatus::not_at_rest`. `design::linearize` itself succeeds at any
- * point. The Jacobians are valid there, and an analysis (poles, a frequency response, the local
- * model of a gain schedule) reads them through `to_state_space()`.
+ * point. The Jacobians are valid there, and an analysis (poles, a frequency response, a local
+ * model away from rest) reads them through `to_state_space()`.
  *
  * `Parts` records whether an `OperatingPoint` was given (`Holds::point`). Without one, the model is linearized at the
  * origin and the result is about no point: a design on it is the plain design on
@@ -419,8 +404,9 @@ struct [[nodiscard]] LinearizationResult {
     }
 
     /**
-     * @brief Whether the point is an equilibrium of the model: each |driftᵢ| within the rounding of
-     *        the terms that form ẋᵢ there, or within the RestTolerance linearize was given
+     * @brief Returns whether the point is an equilibrium of the model: each |driftᵢ| within the
+     *        rounding of the terms that form ẋᵢ there, or within the RestTolerance linearize was
+     *        given.
      *
      * The test is relative to the data, as design::trim's certificate is: |driftᵢ| ≤ 128·(NX + NU)·ε·sᵢ,
      * with sᵢ = Σⱼ |Aᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Bᵢⱼ|·max(|uⱼ|, 1) the size of the terms of ẋᵢ at the
@@ -459,9 +445,9 @@ struct [[nodiscard]] LinearizationResult {
     }
 
     /**
-     * @brief Whether y = h(x, u) at the point is 0 to the rounding of the terms that form it, or
-     *        within the RestTolerance linearize was given: what a design on a linearization about
-     *        no point needs, since its law reads y as it is
+     * @brief Returns whether y = h(x, u) at the point is 0 to the rounding of the terms that form
+     *        it, or within the RestTolerance linearize was given: what a design on a linearization
+     *        about no point needs, since its law reads y as it is.
      *
      * Each |yᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.output[i]`), with
      * sᵢ = Σⱼ |Cᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Dᵢⱼ|·max(|uⱼ|, 1), the bound at_rest() holds the drift to.
@@ -634,7 +620,7 @@ template<ModelOutput Output, typename F, typename H, typename... Opts>
  *
  * // At the origin, hanging still: about no point, y = x
  * constexpr auto hanging = design::linearize(pendulum);
- * constexpr auto poles = mat::compute_eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
+ * constexpr auto poles = mat::eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
  *
  * // Held at 0.5 rad by the torque that balances gravity there: a law about that point
  * constexpr double kHold = kInertia * kGL * damp::sin(0.5); // I·(g/ℓ)·sin 0.5 [N·m]

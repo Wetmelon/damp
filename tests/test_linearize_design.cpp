@@ -138,7 +138,7 @@ TEST_SUITE("Linearize into a design") {
         // The design took the upright plant: continuous, with the sample time its own
         static_assert(kUpright.to_state_space().Ts == 0.0);
         static_assert(kLqg.success && kLqg.is_stable());
-        CHECK(kLqg.observer.sys.Ts == kTs);
+        CHECK(kLqg.estimator.sys.Ts == kTs);
     }
 
     TEST_CASE("a coordinate the model does not read is an exact 0, and the Law keeps it as structure") {
@@ -155,6 +155,6 @@ TEST_SUITE("Linearize into a design") {
         static_assert(holds<detail::nonzero_pattern<Filter::kA>>(kAd));
 
         CHECK(law.valid());
-        CHECK(law.limits().actuator.upper[0] == 5.0f);
+        CHECK(law.actuator_limits().upper[0] == 5.0f);
     }
 }

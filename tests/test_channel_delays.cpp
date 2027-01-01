@@ -221,9 +221,9 @@ TEST_SUITE("Delay per channel and on the measurement") {
         static_assert(damp::is_same_v<decltype(design::OutputDelay{0.4}), design::OutputDelay<1, double>>);
         static_assert(damp::is_same_v<decltype(design::OutputDelay{ColVec{0.1, 0.2}}), design::OutputDelay<1, ColVec<2>>>);
         using Both = decltype(discretize(two_by_two(), kTs, design::InputDelay<2>{0.1}, design::OutputDelay<3>{0.1}));
-        static_assert(damp::is_same_v<Both, DiscretizationResult<3 + (2 * 2) + (3 * 2), 2, 2, double, 3, 2>>);
+        static_assert(damp::is_same_v<Both, DiscretizationResult<StateSpace<3 + (2 * 2) + (3 * 2), 2, 2, double, 3, 2>>>);
         using Late = decltype(discretize(two_by_two(), kTs, design::OutputDelay<2>{0.1}));
-        static_assert(damp::is_same_v<Late, DiscretizationResult<3 + (2 * 2), 2, 2, double, 3, 2>>);
+        static_assert(damp::is_same_v<Late, DiscretizationResult<StateSpace<3 + (2 * 2), 2, 2, double, 3, 2>>>);
     }
 
     TEST_CASE("an output delay reads what the continuous plant read that long ago: whole samples and fractions") {
@@ -380,7 +380,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
     TEST_CASE("MPC counts an output delay's dead time: a horizon the move cannot reach is refused, the suggestion covers it") {
         constexpr StateSpace lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
         constexpr auto       model = discretize(lag, kTs, design::OutputDelay<5>{5.0 * kTs}).value();
-        design::MPCCost      w{.Rdu = 0.05};
+        design::MPCCost      w{.Qy = {}, .Rdu = 0.05};
         //! The reach check is the plain cost's (TerminalCost); the terminal cost, the default, sees past NP.
         CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).success);
