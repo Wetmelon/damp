@@ -93,6 +93,8 @@ plots/
 
 The pages whose names end in `_3d` are animations: `arm_on_rail_3d`, `corexy_3d`, `excavator_3d`, `flight_simulator_3d`, `six_axis_arm_3d`, and `gantry_crane_3d` under `motion/`, and `eskf_3d` and `ins_navigator_3d` under `estimation/`. Each plays in real time, moves on every refresh of the screen, and turns under the mouse. They load three.js from unpkg.com, so they need a network connection. A SIL writes one with `write_animated_scene` of [`animate_3d.hpp`](animate_3d.hpp), from a pose per frame for each body.
 
+Record saves an animation as an MP4 at 60 frames a second, with the legend and the captions, under 10 MB to go in a comment on GitHub. It plays the animation once, from where you turned the camera, and drops no frame on a busy computer: it takes longer there. On a live page it records until you press the button again.
+
 The excavator's and the flight simulator's SILs can also run live. Start one with `--live`, open the address it prints, and drive the machine with a gamepad or the keyboard. The program then runs the firmware's tick in real time and moves the same 3D scene:
 
 ```bash
