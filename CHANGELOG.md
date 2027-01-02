@@ -269,6 +269,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - An `OperatingPoint` given to `design::series`, `augment`, `feedforward`, or `actuator_map` is refused with a message that points to the law's design, where it gave an extremum-seeking law's (#707).
 - The pages of `design::series` and `augment` say that a `Require` on the law's own design does not cover the filter or the terms, and how to check the loop with the filter in it (#707).
 - In `float`, an `InputDisturbance` on a heavy plant is estimated, where the design refused it with `not_detectable`: at 1 kHz a cart of 10 tonnes with its force in N. The answer no longer depends on the units (#819).
+- `design::fit_friction` refuses forces at three speeds that show a dip as `singular` with every compiler flag. At `-O3 -ffast-math` g++ could return a straight line through them as a success (#948).
 
 ## [0.7.1] — 2026-12-24
 

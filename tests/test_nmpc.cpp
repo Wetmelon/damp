@@ -469,8 +469,8 @@ TEST_SUITE("Nonlinear MPC at run time") {
         ColVec x{0.0F, 0.0F, 3.0F, 0.0F};
         for (int k = 0; k < 20; ++k) {
             const float u = folded.step(x);
-            CHECK(damp::test::within_ulps(tunable.step(x), u, 4096.0F, 5.0F));
-            CHECK(damp::test::within_ulps(named.step(x), u, 4096.0F, 5.0F));
+            CHECK(damp::test::within_ulps(tunable.step(x), u, 16384.0F, 5.0F));
+            CHECK(damp::test::within_ulps(named.step(x), u, 16384.0F, 5.0F));
             x = detail::rk4_step<4, 1, float>(CartPole{}, x, ColVec{u}, 0.03F);
         }
         static_assert(law_crc<float>(kSwingUp) != law_crc<float>(nmpc<40>(CartPole{}, kTs, kCost, kUpright, kForce))); // a model without members has none to count

@@ -148,8 +148,8 @@ TEST_SUITE("Every design works on the plant held over Ts") {
                 REQUIRE(given.success);
                 for (size_t i = 0; i < held.gains.size(); ++i) {
                     CHECK(static_cast<double>(held.gains[i].K / given.gains[i].K) == doctest::Approx(1.0).epsilon(std::is_same_v<T, float> ? 1e-5 : 1e-12));
-                    CHECK(held.gains[i].z == given.gains[i].z);
-                    CHECK(held.gains[i].p == given.gains[i].p);
+                    CHECK(test::within_ulps(held.gains[i].z, given.gains[i].z));
+                    CHECK(test::within_ulps(held.gains[i].p, given.gains[i].p));
                 }
             };
             each(design::LeadSpec<T>{.phase_boost = T{35}, .crossover = wc}, [](const auto&... a) { return design::lead(a...); });

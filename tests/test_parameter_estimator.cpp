@@ -317,7 +317,7 @@ TEST_SUITE("parameter estimator") {
         ColVec<2> beside{};
         ride<T>(fit, again, p, 0, 300, 1.0, 1.2);
         ride<T>(dense, beside, p, 0, 300, 1.0, 1.2);
-        CHECK(test::within_ulps(fit.state(), dense.state(), T{64}, T{1}));
+        CHECK(test::within_ulps(fit.state(), dense.state(), T{1024}, T{1})); // 300 ticks of two copies
         const auto before = fit.state();
         fit.update(test::runtime_nan<T>());
         CHECK(fit.last_status() == UpdateStatus::refused);

@@ -377,7 +377,7 @@ TEST_CASE_TEMPLATE("solve_qp keeps a free part far below the pull on a variable 
         const auto dtol = static_cast<double>(tol);
         CHECK(tilted.status == QPStatus::Success);
         CHECK(std::fabs(static_cast<double>(tilted.x(1)) - free) <= dtol);
-        CHECK(std::fabs(static_cast<double>(tilted.x(0)) + (t * free)) <= dtol * t); // the row met to its own terms
+        CHECK(std::fabs(static_cast<double>(tilted.x(0)) + (t * free)) <= dtol); // to the solve's ε·‖x‖∞, as x₁ is 0.99
     }
 }
 
