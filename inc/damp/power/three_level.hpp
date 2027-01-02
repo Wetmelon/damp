@@ -57,11 +57,15 @@ namespace damp::power {
  * all the legs moves time between O and a rail, and so that current, while the voltages between the legs
  * stay what they were.
  *
- * It is off where left out, and a `gain` of 2 suits most converters. A low one is worse than it looks. A
- * current loop holds the currents whatever the midpoint does, so each half of the bus feeds a constant power,
- * and the half with less voltage is drained faster. While power flows out of the bus, the gain of a
- * three-phase converter has to exceed 0.8 to 1.35 times its peak phase voltage over V_dc/2, by the power
- * factor, or the midpoint runs off to a rail. A gain of 2 exceeds it up to V_dc/√3.
+ * It is off where left out, and a `gain` of 2 suits most converters. What it is there for depends on the wiring:
+ *
+ * - On a three-phase converter with three wires, whose loops hold the voltages between the phases, the midpoint comes
+ *   back slowly by itself while power flows out of the bus, and drifts slowly off while power flows in. A load on one half
+ *   of the bus pushes it off for good. A gain of 0.6 was enough against these in simulations.
+ * - Where a loop holds each leg's own voltage from the midpoint, as with the load's neutral wired there, each half of the
+ *   bus feeds a constant power, and the half with less voltage is drained faster. While power flows out of the
+ *   bus, the gain then has to exceed 0.8 to 1.35 times the peak phase voltage over V_dc/2, by the power factor, or the
+ *   midpoint runs off to a rail. A gain of 2 exceeds it up to V_dc/√3.
  */
 template<typename T = float>
 struct NeutralPointBalance {
