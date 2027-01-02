@@ -386,7 +386,7 @@ TOPIC_HINTS = {
     "Adaptive control": "gain scheduling",
     "Stability margins": "design reports",
     "Nonlinear control": "sliding mode",
-    "Overactuated systems": "spare motors and joints",
+    "Overactuated systems": "redundancy",
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
