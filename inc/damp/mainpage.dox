@@ -28,8 +28,8 @@
  * the name map is `docs/guide.md`.
  *
  * The domain packs are opt-in headers outside `control.hpp`: the motion pack, `damp/motion_pack.hpp`
- * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power/` and `damp/thermal/`, and the
- * motor FOC slice, `damp/motor/`.
+ * (`damp/trajectory/` and `damp/kinematics/`), the power pack, `damp/power_pack.hpp` (`damp/power/` and
+ * `damp/thermal/`), and the motor FOC slice, `damp/motor/`.
  *
  * @section main_did Design Is Deploy
  *

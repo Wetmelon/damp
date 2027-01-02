@@ -89,6 +89,6 @@ struct HalfBridgeMap {
     }
 };
 
-static_assert(SingleCurrentConverter<HalfBridgeMap<float>>);
+static_assert(HardSwitchingConverter<HalfBridgeMap<float>>);
 
 } // namespace damp::power

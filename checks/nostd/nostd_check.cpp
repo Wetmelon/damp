@@ -13,21 +13,7 @@
 #include "damp/motion_pack.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/spm.hpp"
-#include "damp/power/boost.hpp"
-#include "damp/power/buck.hpp"
-#include "damp/power/cuk.hpp"
-#include "damp/power/fet_loss.hpp"
-#include "damp/power/four_switch_buck_boost.hpp"
-#include "damp/power/half_bridge.hpp"
-#include "damp/power/modulation.hpp"
-#include "damp/power/pwm_compare.hpp"
-#include "damp/power/sepic.hpp"
-#include "damp/power/three_level.hpp"
-#include "damp/power/totem_pole.hpp"
-#include "damp/power/zeta.hpp"
-#include "damp/thermal/derating.hpp"
-#include "damp/thermal/junction.hpp"
-#include "damp/thermal/network.hpp"
+#include "damp/power_pack.hpp"
 
 using namespace damp;
 using namespace damp::kinematics;
@@ -186,7 +172,7 @@ bool robotics_run() {
     return arm_ok && rig_ok && maps_ok;
 }
 
-// The opt-in power headers: an inverter's duties at the timer, and the derating on its junction temperature.
+// The power pack: an inverter's duties at the timer, the voltage it applies past the hexagon (V_dc·2/3 on an axis), and the derating on its junction temperature.
 constexpr auto kModule = *discretize(*thermal::foster_network(damp::array<double, 2>{0.4, 0.2}, damp::array<double, 2>{0.01, 0.1}), 1e-3, DiscretizationMethod::ZOH);
 
 static constinit thermal::JunctionEstimator junction{power::FETLossModel<float>{.rds_on = 5e-3F}, kModule.as<float>()};
@@ -196,7 +182,7 @@ bool power_runs() {
     const auto                        pwm = vsi.modulate({10.0F, 0.0F}, {.i_abc = {5.0F, -2.5F, -2.5F}, .v_dc = 48.0F});
     const auto                        ccrs = power::pwm_center_aligned_ccrs(pwm.duties, uint16_t{4000});
     const thermal::Derating<2, float> limits{thermal::derate_window(100.0F, 120.0F), 125.0F};
-    return !pwm.clipped && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
+    return !pwm.clipped && damp::abs(vsi.modulate({60.0F, 0.0F}, {.i_abc = {}, .v_dc = 48.0F}).v_sat.alpha - 32.0F) < 1e-3F && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
 }
 
 // The DC-DC converters: each model at rest, and each map at the model's duty.

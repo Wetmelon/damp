@@ -7,15 +7,17 @@
 
 /**
  * @file switched_converter.hpp
- * @brief Simulates the DC-DC converters switch by switch, to hold their averaged models and duty maps against.
+ * @brief Simulates converters switch by switch, to hold their averaged models, their duty maps, and the loops around them against.
  *
  * Each circuit is written from its schematic: the node voltages that its switches set, Kirchhoff's laws
  * at the nodes, and L·di/dt and C·dv/dt of its own parts. None of it is an averaged equation or is taken
  * from the models of damp/power/, whose component values alone it reads. The schematics are those of
  * "Fundamentals of Power Electronics" (Erickson & Maksimović, 2020), Ch. 2 and Ch. 6, with ideal
- * switches: a closed one has no voltage across it, and an open one no current.
+ * switches: a closed one has no voltage across it, and an open one no current. The line of a corrector and of a
+ * three-phase converter is a source of its own, at one value over a period: give it the one in the period's middle.
  */
 
+#include <algorithm>
 #include <cstddef>
 
 #include "damp/backend.hpp"
@@ -64,13 +66,16 @@ void integrate(const F& f, double span, PeriodRun<NX>& run, ColVec<NX>& area) {
  */
 template<size_t NL, typename Circuit, size_t NX, size_t NQ>
 PeriodRun<NX> switched_period(const Circuit& circuit, const ColVec<NX>& x0, const ColVec<NQ>& d, double Ts) {
-    static_assert(NQ == 1 || NQ == 2);
-    const double  wide = (NQ == 1) ? d[0] : damp::max(d[0], d[NQ - 1]);
-    const double  narrow = (NQ == 1) ? d[0] : damp::min(d[0], d[NQ - 1]);
-    const double  edges[] = {0.0, 0.5 * (1.0 - wide), 0.5 * (1.0 - narrow), 0.5 * (1.0 + narrow), 0.5 * (1.0 + wide), 1.0};
+    constexpr size_t        NE = (2 * NQ) + 2;
+    damp::array<double, NE> edges{0.0, 1.0};
+    for (size_t j = 0; j < NQ; ++j) {
+        edges[2 + (2 * j)] = 0.5 * (1.0 - d[j]);
+        edges[3 + (2 * j)] = 0.5 * (1.0 + d[j]);
+    }
+    std::sort(edges.begin(), edges.end());
     PeriodRun<NX> run{.x = x0, .average = {}, .i_least = 1e9};
     ColVec<NX>    area{};
-    for (size_t k = 0; k + 1 < 6; ++k) {
+    for (size_t k = 0; k + 1 < NE; ++k) {
         if (edges[k + 1] <= edges[k]) {
             continue;
         }
@@ -170,6 +175,55 @@ auto zeta_circuit(const Parts& p) {
         const double v_b = v_a + x[2];
         const double i_c1 = q[0] ? -x[1] : x[0]; // into b: i₂ leaves through C₁, or i₁ returns by the diode through C₁
         return ColVec{v_a / p.L1, (v_b - x[3]) / p.L2, i_c1 / p.C1, (x[1] - (x[3] / p.R)) / p.C2};
+    };
+}
+
+/// Totem-pole corrector at the line voltage @p v_ac: L from the line to the middle of the fast leg, and the neutral to the
+/// middle of the slow leg, both between the bus and ground. The bus has a capacitor and the converter it feeds, which takes the power @p P.
+/// The state is the line's current and the bus voltage, and the switches are the legs' high sides, the fast one first.
+template<typename Parts>
+auto totem_pole_circuit(const Parts& p, double v_ac, double P) {
+    return [p, v_ac, P](const ColVec<2>& x, const TwoLegs& q) {
+        const double v_fast = q[0] ? x[1] : 0.0;
+        const double v_slow = q[1] ? x[1] : 0.0;
+        const double i_bus = (q[0] ? x[0] : 0.0) - (q[1] ? x[0] : 0.0); // in through the fast leg's high side, and back out through the slow leg's
+        return ColVec{(v_ac - (v_fast - v_slow)) / p.L, (i_bus - (P / x[1])) / p.C};
+    };
+}
+
+/// The currents of three inductors from a converter's legs, at @p v_leg, to the three phases of a grid, at @p grid, whose neutral is not connected.
+template<typename Parts>
+ColVec<3> grid_currents_rate(const Parts& p, const ColVec<3>& i, const ColVec<3>& v_leg, const ColVec<3>& grid) {
+    const double v_neutral = (v_leg[0] + v_leg[1] + v_leg[2] - grid[0] - grid[1] - grid[2]) / 3.0; // where the three currents add up to 0
+    ColVec<3>    rate{};
+    for (size_t k = 0; k < 3; ++k) {
+        rate[k] = (v_leg[k] - v_neutral - grid[k] - (p.R * i[k])) / p.L;
+    }
+    return rate;
+}
+
+/// Three-phase converter on a stiff bus @p v_dc: each leg's middle to the bus or to ground. The state is the currents, out of the legs.
+template<typename Parts>
+auto two_level_circuit(const Parts& p, double v_dc, const ColVec<3>& grid) {
+    return [p, v_dc, grid](const ColVec<3>& x, const damp::array<bool, 3>& q) {
+        return grid_currents_rate(p, x, ColVec<3>{q[0] ? v_dc : 0.0, q[1] ? v_dc : 0.0, q[2] ? v_dc : 0.0}, grid);
+    };
+}
+
+/// The same with three-level legs on a bus split by two capacitors of @p p.C each: a leg is at the bus with S1 on, at the midpoint
+/// with S2 alone, and at ground with neither. The state is the currents and the midpoint's voltage.
+template<typename Parts>
+auto three_level_circuit(const Parts& p, double v_dc, const ColVec<3>& grid) {
+    return [p, v_dc, grid](const ColVec<4>& x, const damp::array<bool, 6>& q) {
+        ColVec<3> v_leg{};
+        double    i_mid = 0.0; // out of the midpoint
+        for (size_t k = 0; k < 3; ++k) {
+            const bool middle = q[3 + k] && !q[k];
+            v_leg[k] = q[k] ? v_dc : (middle ? x[3] : 0.0);
+            i_mid += middle ? x[k] : 0.0;
+        }
+        const ColVec<3> rate = grid_currents_rate(p, ColVec<3>{x[0], x[1], x[2]}, v_leg, grid);
+        return ColVec{rate[0], rate[1], rate[2], -i_mid / (2.0 * p.C)};
     };
 }
 

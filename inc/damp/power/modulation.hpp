@@ -443,7 +443,8 @@ struct VSIFeedback {
  * @ref DeadTime and it adds the average blanking correction to each duty from
  * the phase currents in its feedback (after the zero-sequence, clamped to
  * [0, 1]; a leg parked on a rail does not switch and is left alone). @c clipped
- * still reports only over-modulation of the command.
+ * still reports only over-modulation of the command, and @c v_sat is the voltage
+ * that the legs apply, for the current loop's `back_calculate`.
  *
  * The budget is the scheme's linear limit (@ref linear_voltage_limit(): V_dc/2
  * for SPWM, V_dc/√3 otherwise) times @c max_modulation. Values above 1 offer
@@ -458,6 +459,11 @@ struct VSIFeedback {
  * };
  * const float Vmax = vsi.vmax(Vdc);                 // budget for the dq current loop
  * const auto  pwm  = vsi.modulate(Vab, {.i_abc = Iabc, .v_dc = Vdc}); // αβ volts → duties
+ *
+ * // The voltage applied, for the loop of each axis, with what was added ahead of it
+ * const auto v_sat = park_transform(pwm.v_sat, theta);
+ * d_loop.back_calculate(v_sat.d, ahead.d);
+ * q_loop.back_calculate(v_sat.q, ahead.q);
  * @endcode
  */
 template<typename T = float>
@@ -465,9 +471,15 @@ struct ThreePhaseVSI {
     using scalar = T;                       ///< Scalar type
     static constexpr size_t num_duties = 3; ///< Duty channels
 
-    using Command = AlphaBeta<T>;       ///< αβ voltage command [V] (amplitude-invariant)
-    using Feedback = VSIFeedback<T>;    ///< Phase currents and bus voltage
-    using Output = ModulationDuties<T>; ///< Leg duties {a, b, c} and the over-modulation flag
+    using Command = AlphaBeta<T>;    ///< αβ voltage command [V] (amplitude-invariant)
+    using Feedback = VSIFeedback<T>; ///< Phase currents and bus voltage
+
+    /** @brief Holds the legs' duties, and what was applied. */
+    struct Output {
+        ColVec<num_duties, T> duties{};       ///< Duties of the legs a, b, and c, in [0, 1]
+        bool                  clipped{false}; ///< True if the command was past what the bus gives, or the bus or the command cannot be used
+        AlphaBeta<T>          v_sat{};        ///< Voltage applied, without the dead time's correction [V]: the command, or what the duties give where it clipped
+    };
 
     PWMScheme   scheme = PWMScheme::SVPWM; ///< Active carrier scheme
     T           max_modulation{T{1}};      ///< [-] fraction of the scheme's linear limit offered as budget
@@ -488,11 +500,19 @@ struct ThreePhaseVSI {
      * @brief Returns the duties that apply an αβ voltage command.
      * @param v_ab αβ voltage command [V]
      * @param fb   phase currents (used only for dead-time compensation) and bus voltage
-     * @return Clamped duties + clip flag (mid-rail and clipped if v_dc ≤ 0)
+     * @return The duties and the voltage they apply (mid-rail, clipped, and 0 V if v_dc ≤ 0)
      */
     [[nodiscard]] constexpr Output modulate(const Command& v_ab, const Feedback& fb) const {
-        Output out = modulation_duty_cycles(v_ab, fb.v_dc, scheme);
-        if (!damp::finite_positive(fb.v_dc) || !dead_time.enabled()) {
+        const auto pwm = modulation_duty_cycles(v_ab, fb.v_dc, scheme);
+        Output     out{.duties = pwm.duties, .clipped = pwm.clipped, .v_sat = v_ab};
+        if (!damp::finite_positive(fb.v_dc)) {
+            out.v_sat = {};
+            return out;
+        }
+        if (pwm.clipped) {
+            out.v_sat = clarke_transform(ColVec<num_duties, T>(pwm.duties * fb.v_dc)); // what the legs have in common drops out
+        }
+        if (!dead_time.enabled()) {
             return out;
         }
         const ColVec<num_duties, T> delta = dead_time.leg_duties(fb.i_abc);
@@ -535,10 +555,11 @@ struct BipolarHBridges {
         T            v_dc{}; ///< [V] DC bus voltage
     };
 
-    /** @brief Holds the leg-A duties and the over-modulation flag. */
+    /** @brief Holds the leg-A duties, and what was applied. */
     struct Output {
         ColVec<N, T> duties{};       ///< [0,1] leg-A duty per bridge (leg B is its complement)
         bool         clipped{false}; ///< True if a bridge voltage exceeded ±V_dc, or the bus or a command cannot be used
+        ColVec<N, T> v_sat{};        ///< Voltage applied by each bridge, without the dead time's correction [V]: the command, or ±V_dc where it clipped
     };
 
     T           max_modulation{T{1}}; ///< [-] fraction of V_dc offered as budget
@@ -554,7 +575,7 @@ struct BipolarHBridges {
      * @brief Returns the leg-A duties that apply the bridge voltages.
      * @param v  bridge voltage commands [V]
      * @param fb bridge currents (used only for dead-time compensation) and bus voltage
-     * @return Clamped duties + clip flag (mid-rail and clipped if v_dc ≤ 0)
+     * @return The duties and the voltages they apply (mid-rail, clipped, and 0 V if v_dc ≤ 0)
      */
     [[nodiscard]] constexpr Output modulate(const Command& v, const Feedback& fb) const {
         constexpr T            kMid = static_cast<T>(0.5);
@@ -568,6 +589,7 @@ struct BipolarHBridges {
             const auto d = detail::limited_duty(detail::bridge_duty(v[k], inv_2vdc), kFull, has_bus, kMid);
             out.duties[k] = has_bus ? detail::compensate_leg(d.duty, delta[k]) : d.duty;
             out.clipped = out.clipped || d.clipped;
+            out.v_sat[k] = d.clipped ? ((d.duty - kMid) * T{2} * (has_bus ? fb.v_dc : T{0})) : v[k];
         }
         return out;
     }

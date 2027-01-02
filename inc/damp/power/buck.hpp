@@ -39,13 +39,14 @@ namespace damp::power {
  * @code
  * constexpr float kTs = 10e-6f;
  * constexpr auto kPi = design::pid(TransferFunction{.num = {1.0f}, .den = {100e-6f, 0.0f}}, kTs,
- *                                  design::PolePlacement{.omega_n = 2e4f, .damping_ratio = 1.0f});
+ *                                  design::LoopShape{.crossover = 4e4f, .phase_margin = 50.0f, .mode = PIDMode::PI},
+ *                                  design::InputDelay{kTs}); // the timer loads the duty a period after the sample
  * static constinit Law<kPi, float> current;
  * constexpr power::BuckMap<float> kBuck{.duty_limits = {.lower = 0.0f, .upper = 0.95f}};
  *
  * float tick(float i_ref, const power::DCDCFeedback<float>& y) {
  *     const auto pwm = kBuck.modulate({.v = current.step(i_ref, y.i)}, y);
- *     current.back_calculate(pwm.v_sat); // what the duty limit left of the command
+ *     current.back_calculate(pwm.v_sat); // what the duty applies, so that the integral does not wind up on a limit
  *     return pwm.duties[0];
  * }
  * @endcode
@@ -93,7 +94,7 @@ struct BuckMap {
     }
 };
 
-static_assert(SingleCurrentConverter<BuckMap<float>>);
+static_assert(HardSwitchingConverter<BuckMap<float>>);
 
 /**
  * @brief Models a buck converter with a resistive load, averaged over a PWM period: x = [i_L, vₒ] and u = [d].

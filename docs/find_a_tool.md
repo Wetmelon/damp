@@ -261,9 +261,11 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 
 ### Modulation and PWM
 
+These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp` leaves out.
+
 | Goal | Use | Example |
 | --- | --- | --- |
-| Turn a current loop's voltage into an inverter's duties (SVPWM, SPWM, THIPWM, DPWM, space-vector modulation) | `power::ThreePhaseVSI`, in `damp/power/modulation.hpp`, which `control.hpp` leaves out | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
+| Turn a current loop's voltage into an inverter's duties (SVPWM, SPWM, THIPWM, DPWM, space-vector modulation) | `power::ThreePhaseVSI` | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
 | Drive a brushed DC motor or a stepper through H-bridges | `power::BipolarHBridges<N>` | [`test_dead_time.cpp`](../tests/test_dead_time.cpp) |
 | Compensate the dead time of a gate driver | `power::DeadTime`, the `.dead_time` of either of them | [`test_dead_time.cpp`](../tests/test_dead_time.cpp) |
 | Turn duties into a timer's compare levels (CCR, center-aligned PWM) | `power::pwm_center_aligned_ccrs(duties, arr)` | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
@@ -273,17 +275,19 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Goal | Use | Example |
 | --- | --- | --- |
 | Model a switching converter to design its controller (buck, boost, buck-boost, four-switch, Ćuk, SEPIC, Zeta, averaged model, small-signal model) | `power::BoostModel` and its siblings → `design::linearize(model, model.rest_point(v_out))` → any design | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
-| Control an inductor's current at any input and output voltage (average current mode control, duty feedforward, PFC) | `design::pid` on 1/(L·s) → `power::BuckMap`, `BoostMap`, `BuckBoostMap`, or `FourSwitchBuckBoostMap` | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
+| Regulate a converter's output voltage and limit its current (average current mode control, voltage loop around a current loop, CC/CV) | `design::cascade` of two `design::pid`, the outer on `design::close_loop` of the model behind its duty map | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
+| Control an inductor's current at any input and output voltage (a charger, duty feedforward) | `design::pid` on 1/(L·s) → `power::BuckMap`, `BoostMap`, `BuckBoostMap`, or `FourSwitchBuckBoostMap` | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
 | Find a converter's right-half-plane zeros | `transmission_zeros(lin.to_state_space())` on its linearization | [`test_dcdc_models.cpp`](../tests/test_dcdc_models.cpp) |
 
 ### Bridges and three-level legs
 
 | Goal | Use | Example |
 | --- | --- | --- |
-| Turn a voltage into the duties of an NPC, a T-type (TNPC), or an ANPC inverter (three-level, multilevel, neutral-point clamped) | `power::ThreeLevelLegs<N>`, in `damp/power/three_level.hpp` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
+| Turn a voltage into the duties of an NPC, a T-type (TNPC), or an ANPC inverter (three-level, multilevel, neutral-point clamped) | `power::ThreeLevelLegs<N>` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
 | Keep the midpoint of a split bus balanced (neutral-point voltage) | `power::NeutralPointBalance`, the `.balance` of the legs | [`test_three_level.cpp`](../tests/test_three_level.cpp) |
 | Run a single-phase inverter | `power::BipolarHBridges<1>` for a full bridge (H-bridge), or `power::HalfBridgeMap` against the middle of the bus | [`test_half_bridge.cpp`](../tests/test_half_bridge.cpp) |
-| Run a totem-pole bridgeless PFC | `power::TotemPoleMap` behind a current loop on signed quantities | [`test_totem_pole.cpp`](../tests/test_totem_pole.cpp) |
+| Run a totem-pole bridgeless PFC (power-factor correction, active front end) | `power::TotemPoleMap` behind a current loop on signed quantities, and a loop on the bus voltage that commands the power | [`test_converter_loops.cpp`](../tests/test_converter_loops.cpp) |
+| Control a three-phase converter's currents on a grid (dq current control, decoupling, grid-tied inverter) | `design::pll`, a `design::pid` for each axis, and `power::ThreePhaseVSI` or `power::ThreeLevelLegs<3>` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
 
 ### Losses and temperature
 

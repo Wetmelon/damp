@@ -39,9 +39,10 @@ namespace damp::power {
  * loop behind it is the same at every input and output voltage: its plant is L alone, di/dt = v/L.
  *
  * A Ćuk, a SEPIC, and a Zeta have two inductors, and both see this voltage while the coupling capacitor is
- * at its voltage at rest. So the loop may run on either current. What the map leaves out is the resonance of
- * that capacitor with the inductors, which the models have: put the crossover well above it, or design on
- * the model.
+ * at its voltage at rest. What the map leaves out is the resonance of that capacitor with the inductors,
+ * which the loop has to damp. Close it on the current of L₁, with a crossover above twice √(d/(L₂·C₁)): at
+ * most values that damps it. A loop on the current of L₂ usually drives it up until the converter runs away.
+ * `design::close_loop`, on the converter's model with this map in front, refuses a loop that does not hold.
  *
  * `BuckMap` shows a loop around a map of this kind.
  */
@@ -89,7 +90,7 @@ struct BuckBoostMap {
     }
 };
 
-static_assert(SingleCurrentConverter<BuckBoostMap<float>>);
+static_assert(HardSwitchingConverter<BuckBoostMap<float>>);
 
 /**
  * @brief Models an inverting buck-boost converter with a resistive load, averaged over a PWM period: x = [i_L, vₒ] and u = [d].

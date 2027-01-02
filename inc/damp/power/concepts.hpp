@@ -11,9 +11,16 @@
  *
  * A map turns the voltage a law commands into the duties that apply it, from the measurements of the
  * same tick. It holds its settings and no state, and it does not regulate: the law in front of it does.
- * Every map is a HardSwitchingConverter. One with a single voltage and a single current, such as a DC-DC
- * converter's, is a SingleCurrentConverter, and one that says what voltage it can apply, which a machine's
- * or a grid converter's current loop stays inside, is a VoltageSourceStage.
+ * So the tick of every converter has the same three steps, whatever the law is:
+ *
+ * @code
+ * const float v = law.step(v_ref, y.v_out, y.i); // the voltage to apply
+ * const auto  pwm = kMap.modulate({.v = v}, y);  // the duties that apply it
+ * law.back_calculate(pwm.v_sat);                 // the voltage they do apply, so that no integral winds up
+ * @endcode
+ *
+ * Every map is a HardSwitchingConverter. One that also says ahead of the tick what voltage it can apply,
+ * which a machine's field weakening needs, is a VoltageSourceStage.
  */
 
 #include "damp/backend.hpp"
@@ -119,10 +126,11 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief Requires an output with the switch duties, `duties`, and `clipped`, which tells that the command was not realized. */
+/** @brief Requires an output with the switch duties, as `duties`, the voltage they apply, as `v_sat`, and `clipped`, which tells that the command was not realized. */
 template<typename O>
 concept HasSwitchDuties = requires(const O& o) {
     o.duties;
+    o.v_sat;
     { o.clipped } -> damp::convertible_to<bool>;
 };
 
@@ -132,7 +140,7 @@ concept HasSwitchDuties = requires(const O& o) {
  * A map provides:
  * - @c scalar, the arithmetic type, and @c num_duties, the duty channels;
  * - @c Command and @c Feedback, the voltage command and the measurements it is realized with;
- * - @c Output, with HasSwitchDuties;
+ * - @c Output, with HasSwitchDuties, whose `v_sat` is in the command's form;
  * - `modulate(cmd, fb)`, which returns an Output;
  * - `valid()`, whether its settings can be run.
  */
@@ -144,19 +152,6 @@ concept HardSwitchingConverter = requires(P p, const P cp, const typename P::Com
     { p.modulate(cmd, fb) } -> damp::same_as<typename P::Output>;
     requires HasSwitchDuties<typename P::Output>;
     { cp.valid() } -> damp::convertible_to<bool>;
-};
-
-/**
- * @brief Requires a HardSwitchingConverter with one voltage and one current, which a single current loop drives.
- *
- * It adds `Command::v`, the averaged voltage command [V], `Feedback::i`, the period-average current [A],
- * and `Output::v_sat`, the voltage applied [V], for the loop's anti-windup.
- */
-template<typename P>
-concept SingleCurrentConverter = HardSwitchingConverter<P> && requires(const typename P::Command& cmd, const typename P::Feedback& fb, const typename P::Output& out) {
-    { cmd.v } -> damp::convertible_to<typename P::scalar>;
-    { fb.i } -> damp::convertible_to<typename P::scalar>;
-    { out.v_sat } -> damp::convertible_to<typename P::scalar>;
 };
 
 /**
