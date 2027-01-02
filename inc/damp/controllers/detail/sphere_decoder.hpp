@@ -159,11 +159,13 @@ public:
             tree.lower(r) = (b.lower(r) > -big / T{4}) ? b.lower(r) - at : -big;
             tree.roundoff(r) = T{64} * norms_.weight(r) * x_max;
         }
-        for (size_t a = 0; a < result.active && a < NV; ++a) {
-            const size_t        v = last_[Sides::row(result.rows[a])];
-            const ColVec<NV, T> normal = sides.normal(result.rows[a]);
-            for (size_t c = 0; c <= v; ++c) {
-                tree.price(v, c) -= result.lambda[a] * normal(c);
+        if constexpr (NI > 0) {
+            for (size_t a = 0; a < result.active && a < NV; ++a) {
+                const size_t        v = last_[Sides::row(result.rows[a])];
+                const ColVec<NV, T> normal = sides.normal(result.rows[a]);
+                for (size_t c = 0; c <= v; ++c) {
+                    tree.price(v, c) -= result.lambda[a] * normal(c);
+                }
             }
         }
 
