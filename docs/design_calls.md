@@ -281,6 +281,7 @@ A filter built from its model takes options too, in its constructor, after the m
 | Option | `serial_arm_pose` |
 | --- | --- |
 | `LinkAttitude` | ✓ |
+| `LinkLevels` | ✓ |
 | `IMUMounts` | ✓ |
 <!-- /option-matrix -->
 
