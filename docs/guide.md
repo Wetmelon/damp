@@ -434,7 +434,7 @@ What a law computes per tick is fixed when you design it, but for an MPC or an M
 - A processor at 168 MHz executes at most 168 instructions in a microsecond. It executes fewer where flash has wait states, and a division takes 14 cycles. So read the table as a lower bound on the time, and measure your own tick on your board.
 - `-O3` pays for the laws that loop over matrices, an MPC, an MHE, and a large filter. The others are straight-line code at either level.
 
-`python tools/run_ticks.py mine.cpp` counts a tick of your own, in an emulator: a file with one `extern "C" float tick__mine(const float* x)`.
+`python tools/run_ticks.py mine.cpp` counts a tick of your own, in an emulator: a file with one `extern "C" float tick__mine(const float* x)`. It also [compares the commands](#checks-by-other-tools) with the same tick built for your PC.
 
 ## A design report for review
 
@@ -466,6 +466,22 @@ For each law the report gives:
 - a `PASS` or `FAIL` line per check: the design succeeded, the poles are inside the unit circle, the margins meet the `design::Require` given to the report, and the margins a design given a `Require` carries agree with the report's. The report recomputes each check from the plant rather than reading it from the result, and returns false when one fails.
 
 A deployed value is written with as many digits as read back to the same `float` or `double` (`%.9g`, `%.17g`): exact, and readable in a diff, where a hex-float would be exact but not readable. A pole or a margin is written to six digits, since the host computes it at run time and may round its last bits differently. A family the report does not name yet still gets its status, its sample time, and its checksum.
+
+### Checks by other tools
+
+The report checks a design with Damp's own code. Three more checks do not rely on it:
+
+- **The loop, in python-control.** Under each loop's margins the report has the plant and the law as matrices. `python tools/check_report.py product_report.txt` reads them, closes the loop again, and compares the poles, the gain, phase, and delay margins at each input, Ms, the disk margin, and the bandwidth. It needs `pip install control`.
+- **The command, as your target computes it.** `python tools/run_ticks.py mine.cpp` builds a tick with `arm-none-eabi-g++` and runs it in an emulator of a Cortex-M4F. It builds the same tick with your PC's g++, calls both on the same inputs, and prints how far the two commands are apart, relative to the largest. On the laws of [the table above](#what-a-tick-costs) that is 2e-6 at most.
+- **What your tests run, in gcov.** The compiler runs a `constexpr` design, so the program holds only the law's tick, and gcov counts which of its lines and branches your test ran. Put the law and its test in a file of their own, and build it without optimization:
+
+```bash
+g++ -std=c++20 -O0 -fno-inline --coverage -Iinc law_test.cpp -o law_test
+./law_test
+gcov -b -c *.gcda
+```
+
+gcov prints the share for each header, and writes a copy of each header with the count beside its lines, `#####` where none of your tests went. Lines that often show up there are the filter's refusal of a reading that is not finite, and a limit that the test never reached.
 
 ### The checksum
 

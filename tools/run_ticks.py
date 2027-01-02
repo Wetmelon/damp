@@ -9,6 +9,8 @@ hundred times in Unicorn, on inputs that move. For each it prints:
   vdiv, vsqrt    how many of the slowest tick's are divisions and square roots, of 14 cycles each
   stack          the deepest stack of a call [bytes]
   state          the RAM that the law keeps between its ticks, .data and .bss [bytes]
+  off            the same ticks built with the host's g++ and called on the same inputs: the largest difference of the two commands,
+                 relative to the largest command. Rounding is near 1e-7 on a filter or a gain, and more where a QP stops at a tolerance.
 
 It counts instructions and not cycles: no flash wait states, no caches, and no pipeline. A tick's time on a board is #380's.
 
@@ -39,19 +41,33 @@ CODE, RAM, STACK, INPUTS, BACK = 0x00010000, 0x20000000, 0x30000000, 0x40000000,
 STACK_SIZE, MARK = 0x40000, 0xA5
 
 
-def compiled(source: Path, level: str, work: Path) -> tuple[Path, str, int]:
-    """The tick linked as an image, its name, and how many arrays it reads."""
+def compiled(source: Path, level: str, work: Path) -> tuple[Path, str, str, int]:
+    """The tick linked as an image, what it returns, its name, and how many arrays it reads."""
     text = source.read_text(encoding="utf-8")
-    m = re.search(r'extern "C" \w+ (tick__\w+)\(([^)]*)\)', text)
-    if m is None or not all(re.fullmatch(r"\s*const float\*\s*\w+\s*", a) for a in m.group(2).split(",")):
+    m = re.search(r'extern "C" (\w+) (tick__\w+)\(([^)]*)\)', text)
+    if m is None or not all(re.fullmatch(r"\s*const float\*\s*\w+\s*", a) for a in m.group(3).split(",")):
         sys.exit(f'run_ticks: {source} has no extern "C" T tick__<name>(const float* a, ...)')
     image = work / f"{source.stem}.elf"
     includes = f"-I{ROOT / 'checks'} -I{ROOT / 'checks' / 'codegen'} -I{ROOT / 'inc'} -isystem{ROOT / 'libs'} -isystem{ROOT / 'libs' / 'etl' / 'include'}"
-    link = f"-nostartfiles -specs=nosys.specs -Wl,--gc-sections,-e,{m.group(1)},-Ttext={CODE:#x},-Tdata={RAM:#x}"
+    link = f"-nostartfiles -specs=nosys.specs -Wl,--gc-sections,-e,{m.group(2)},-Ttext={CODE:#x},-Tdata={RAM:#x}"
     run = subprocess.run(["arm-none-eabi-g++", str(source), f"-{level}", *CORE.split(), *FLAGS.split(), *includes.split(), *link.split(), "-o", str(image)], capture_output=True, text=True)
     if run.returncode != 0:
         sys.exit(f"run_ticks: {source.name} does not compile:\n{run.stderr[-2000:]}")
-    return image, m.group(1), len(m.group(2).split(","))
+    return image, m.group(1), m.group(2), len(m.group(3).split(","))
+
+
+def on_the_host(source: Path, level: str, name: str, calls: list[list[list[float]]], work: Path) -> list[float]:
+    """What the same tick returns on the same @p calls, built by the host's g++."""
+    arity = len(calls[0])
+    program, main = work / f"{source.stem}.host.exe", work / f"{source.stem}.host.cpp"
+    arrays = ", ".join(f"x + {16 * i}" for i in range(arity))
+    main.write_text(f'#include "{source.resolve().as_posix()}"\n#include <cstdio>\nint main() {{\n    float x[{16 * arity}];\n    while (std::scanf("%f", x) == 1) {{\n        for (int i = 1; i < {16 * arity}; ++i) {{\n            static_cast<void>(std::scanf("%f", x + i));\n        }}\n        std::printf("%.9g\\n", static_cast<double>({name}({arrays})));\n    }}\n}}\n', encoding="utf-8")
+    includes = f"-I{ROOT / 'checks'} -I{ROOT / 'checks' / 'codegen'} -I{ROOT / 'inc'} -isystem{ROOT / 'libs'} -isystem{ROOT / 'libs' / 'etl' / 'include'}"
+    run = subprocess.run(["g++", str(main), f"-{level}", *FLAGS.split(), *includes.split(), "-static", "-o", str(program)], capture_output=True, text=True)
+    if run.returncode != 0:
+        sys.exit(f"run_ticks: {source.name} does not compile for the host:\n{run.stderr[-2000:]}")
+    given = "\n".join(" ".join(f"{v:.9g}" for a in call for v in a) for call in calls)
+    return [float(v) for v in subprocess.run([str(program)], input=given, capture_output=True, text=True, check=True).stdout.split()]
 
 
 def sections(image: Path) -> tuple[list[tuple[int, bytes]], int, int]:
@@ -118,22 +134,28 @@ class Machine:
 
 
 def measure(source: Path, level: str, calls: int, work: Path) -> list[str]:
-    image, name, arity = compiled(source, level, work)
+    image, returns, name, arity = compiled(source, level, work)
     if arity > 4:
         sys.exit(f"run_ticks: {name} reads {arity} arrays, and the emulated call has room for 4")
     machine = Machine(image)
     machine.mu.mem_write(STACK, bytes([MARK]) * STACK_SIZE)
     draw = random.Random(1)
-    runs = []
+    runs, given, back = [], [], []
     at = [[0.0] * 16 for _ in range(arity)]
     for k in range(calls):
         kick = 1.0 if k % 50 == 0 else 0.02  # every 50th tick jumps, so that a law meets its limits and a QP works
         at = [[(0.97 * v) + (kick * draw.uniform(-1.0, 1.0)) for v in a] for a in at]
         runs.append(machine.call(at))
+        given.append(at)
+        back.append(struct.unpack("<f", struct.pack("<I", machine.mu.reg_read(machine.reg.UC_ARM_REG_S0)))[0])
     used = machine.mu.mem_read(STACK, STACK_SIZE)
     deepest = STACK_SIZE - next((i for i, b in enumerate(used) if b != MARK), STACK_SIZE)
     most = max(runs)
-    return [name.removeprefix("tick__"), f"{statistics.median(r[0] for r in runs):.0f}", str(most[0]), str(most[1]), str(most[2]), str(deepest), str(machine.state)]
+    off = "-"
+    if returns == "float" and shutil.which("g++") is not None:
+        here = on_the_host(source, level, name, given, work)
+        off = f"{max(abs(a - b) for a, b in zip(here, back)) / max(max(map(abs, here)), 1e-30):.0e}"
+    return [name.removeprefix("tick__"), f"{statistics.median(r[0] for r in runs):.0f}", str(most[0]), str(most[1]), str(most[2]), str(deepest), str(machine.state), off]
 
 
 def main() -> int:
@@ -150,7 +172,7 @@ def main() -> int:
     if shutil.which("arm-none-eabi-g++") is None:
         sys.exit("run_ticks: no arm-none-eabi-g++ on PATH")
     sources = [Path(t) if t.endswith(".cpp") else TICKS / f"{t}.cpp" for t in args.ticks] or sorted(TICKS.glob("*.cpp"))
-    head = ["tick", "median", "most", "vdiv", "vsqrt", "stack", "state"]
+    head = ["tick", "median", "most", "vdiv", "vsqrt", "stack", "state", "off"]
     print(f"{head[0]:<14}" + "".join(f"{h:>9}" for h in head[1:]), flush=True)
     with tempfile.TemporaryDirectory(prefix="run-ticks-") as work:
         for s in sources:

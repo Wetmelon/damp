@@ -13,6 +13,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 - The docs have a [gallery](https://wetmelon.github.io/damp/gallery.html) of the examples' 3D animations: an excavator, a flight simulator, a welding arm, and others, played in the browser (#929).
 - The guide says [what a tick costs](https://wetmelon.github.io/damp/guide.html#what-a-tick-costs): the instructions that ten laws and filters execute on a Cortex-M4F, with their stack and RAM. `tools/run_ticks.py` counts a tick of your own (#380).
+- A design report has each loop as matrices too, and `tools/check_report.py` checks its poles and margins again in python-control. `tools/run_ticks.py` compares the commands of a tick built for a Cortex-M4F with those of your PC's build (#565).
 - `analysis::write_report` checks the loop at each point of a gain schedule and halfway between each two, its poles and its margins, on the plant that a function gives there, and names a nonlinear MPC's design (#565).
 - The docs have a page of [errors](https://wetmelon.github.io/damp/errors.html): every `DesignStatus`, and every call that Damp refuses at compile time with the same call put right. A compiler's message pasted into the search finds it (#179).
 - `design::nmpc<NP>` designs a nonlinear MPC, which plans on the plant's own equations inside its limits on every tick, in `float` and with a bounded amount of work (#458). `examples/control/swing_up/` swings a pendulum up with it.
