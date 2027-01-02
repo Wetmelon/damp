@@ -89,7 +89,7 @@ LISTS_PARTS = {"per_channel"}  # design functions whose pack is what they list, 
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
-DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
+DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "PMSMModel", "Matrix", "ColVec"}
 # The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
 # CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
@@ -293,6 +293,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Losses and temperature", []),
         ("DC-DC converters", []),
         ("Motor models", []),
+        ("Motor estimators", ["flux_observer"]),
         ("Motor currents", []),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
@@ -319,6 +320,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("System identification", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter"]),
         ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
         ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
+        ("Motor estimators", ["FluxObserver"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
@@ -371,6 +373,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
         ("Robot kinematics", ["DHChain", "SphericalWristGeometry", "SCARAGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
+        ("Motor estimators", ["FluxObserverSpec"]),
         ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
@@ -407,7 +410,7 @@ TOPIC_ORDER = {
 }
 # What llms-full.txt holds: the docs, and the pages of the core's main designs, options, and specs. The packs outside control.hpp and the
 # test signals stay out, whatever room there is, and llms.txt links their pages.
-LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Motor models", "Motor currents", "Test signals"}
+LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Motor models", "Motor estimators", "Motor currents", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "nmpc": "nonlinear model", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -447,7 +450,7 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Identification", ["System identification", "Test signals"]),
     ("Motion", ["Trajectories", "Robot kinematics"]),
     ("Power electronics", ["DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature"]),
-    ("Motor control", ["Motor models", "Motor currents"]),
+    ("Motor control", ["Motor models", "Motor estimators", "Motor currents"]),
     ("Analysis and simulation", ["Analysis and simulation"]),
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
@@ -537,7 +540,7 @@ GROUP_NOTES = {
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
     "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power_pack.hpp`, which `control.hpp` leaves out.",
-    "Motor control": "Models of electric motors to design a drive on, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
+    "Motor control": "Models of electric motors to design a drive on, estimators of their angle and load, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
     "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.
@@ -569,6 +572,7 @@ CATEGORY_NOTES = {
     "DC-DC converters": "Models of seven converters, from a buck to a SEPIC, to design a voltage or a current loop on, and the maps from an inductor voltage to the duty.",
     "Bridges and three-level legs": "Turn the voltage a law asks for into the duties of a half bridge, a totem-pole power-factor corrector, or NPC, T-type, and ANPC legs, whose bus it keeps balanced.",
     "Motor models": "Models of synchronous, induction, DC, and stepper motors, and of what they turn, to design a current, a speed, or a position loop on.",
+    "Motor estimators": "Find a motor's angle and speed without a sensor, and its position, speed, and load torque from an encoder.",
     "Motor currents": "Turn a torque into the currents that make it with the least loss, at any speed and inside the limits of the inverter and the battery. Regulate them with field-oriented control, or commutate on Hall sensors.",
     "Losses and temperature": "Estimate the junction temperature of a converter's switches from their loss and a case reading, and derate the current on it.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sines to test a plant with.",
@@ -607,6 +611,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
         "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
+        "Motor estimators": "How fast a flux observer corrects its flux and follows its angle.",
         "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
         "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",

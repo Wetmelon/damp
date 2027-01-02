@@ -74,7 +74,7 @@
  * The error-state filters, the ESO, the StateVariableFilter, and the EncoderTracker have no table: 10
  * alone is checked on them here. The PlantParameterEstimator's contract is in
  * tests/test_parameter_estimator.cpp. It takes no operating point (4), as its model is the plant itself, and no
- * set_gains(res) (5), as the filter it runs on takes none.
+ * set_gains(res) (5), as the filter it runs on takes none. The motor pack's FluxObserver's is in tests/test_flux_observer.cpp.
  */
 
 #include <cstddef>

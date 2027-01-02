@@ -15,6 +15,7 @@
 #include "damp/motor/commutation.hpp"
 #include "damp/motor/current_limits.hpp"
 #include "damp/motor/dc_motor.hpp"
+#include "damp/motor/flux_observer.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/induction_motor.hpp"
 #include "damp/motor/mechanical_load.hpp"
@@ -218,6 +219,18 @@ bool bridges_run() {
     return half.duties[0] > 0.6F && pfc.duties[1] > 0.5F && !legs.clipped && legs.offset > 0.0F && legs.v_sat[0] > 99.0F;
 }
 
+// A flux observer's design, and its Law over a few ticks
+constexpr motor::PMSMModel kSensorless{.R = 0.1F, .Ld = 0.2e-3F, .Lq = 0.5e-3F, .lambda = 0.01F, .pole_pairs = 4};
+constexpr auto             kObserver = design::flux_observer(kSensorless, 1e-4F, {.flux_bandwidth = 300.0F, .omega_n = 400.0F});
+bool                       flux_observer_runs() {
+    Law<kObserver, float> observer{};
+    for (int k = 0; k < 3; ++k) {
+        observer.step({.alpha = 0.0F, .beta = 1.0F}, {.alpha = 0.0F, .beta = 0.5F});
+    }
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float> shaft{};
+    return observer.valid() && observer.speed() > 0.0F && motor::take_position(shaft) == TurnStep{0.0F};
+}
+
 // The motors: each model at rest, and the current for a torque past the base speed
 bool motors_run() {
     constexpr motor::PMSMModel           pmsm{.R = 0.02F, .Ld = 0.2e-3F, .Lq = 0.5e-3F, .lambda = 0.05F, .pole_pairs = 4, .J = 5e-3F};
@@ -258,5 +271,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && motors_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && motors_run() && flux_observer_runs() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

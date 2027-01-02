@@ -66,7 +66,7 @@ namespace design {
  */
 template<typename T = double>
 struct PLLSpec {
-    T                        frequency{};         ///< Nominal frequency f [Hz], finite and > 0: the loop starts at it, and Δf is the offset from it
+    T                        frequency{};         ///< Nominal frequency f [Hz], finite and > 0, or any in a band that reaches 0 Hz or below: the loop starts at it, and Δf is the offset from it
     damp::type_identity_t<T> omega_n{};           ///< Linearized phase-loop natural frequency ωn [rad/s], finite and > 0
     damp::type_identity_t<T> damping_ratio{T{1}}; ///< Linearized phase-loop damping ratio ζ, finite and > 0 (default 1)
 
@@ -301,9 +301,32 @@ struct PLLGainSet {
     [[nodiscard]] static constexpr bool admits(const Input<T>& in) { return W == Washout::held || !pll_rejects_dc(in); }
 };
 
+/** @brief The band [Hz] a PLL on @p input is clamped into (tracked_band). */
+template<typename T, typename Input>
+[[nodiscard]] constexpr damp::optional<Bounds<1, T>> pll_band(const design::FrequencyLimits<T>& limits, T frequency, const Input& /*input*/, T highest) {
+    return tracked_band(limits, frequency, highest);
+}
+
+/**
+ * @brief The same of a three-phase input, which has no quadrature generator to tune, so the vector may stand still or turn either
+ *        way: a band whose lower end is 0 or below holds the frequency within ± @p highest, and the nominal one is any in it
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<Bounds<1, T>> pll_band(const design::FrequencyLimits<T>& limits, T frequency, const design::ThreePhase<T>& /*input*/, T highest) {
+    if (!limits.valid() || limits.lower > T{0}) {
+        return tracked_band(limits, frequency, highest);
+    }
+    const T lower = damp::max(limits.lower, -highest);
+    const T upper = damp::min(limits.upper, highest);
+    if (!damp::isfinite(frequency) || !damp::isfinite(highest) || !(lower < upper) || !(frequency >= lower) || !(frequency <= upper)) {
+        return damp::nullopt;
+    }
+    return Bounds<1, T>{.lower = ColVec<1, T>{lower}, .upper = ColVec<1, T>{upper}};
+}
+
 /**
  * @brief The box [Hz] on the loop filter's output, the offset about nominal, that holds the frequency
- *        in the band: @p limits (tracked_band) less f
+ *        in the band: @p limits (pll_band) less f
  *
  * nullopt for what design::pll refuses as invalid_parameter, and for a @p Ts that is not finite and
  * positive: the one check of the design, the constructors, set_gains, and set_limits.
@@ -313,7 +336,7 @@ template<typename T, template<typename> class Input>
     if (!pll_loop_gains(spec, Ts)) {
         return damp::nullopt;
     }
-    const auto band = tracked_band(limits, spec.frequency, highest_pll_frequency(input, Ts));
+    const auto band = pll_band(limits, spec.frequency, input, highest_pll_frequency(input, Ts));
     if (!band) {
         return damp::nullopt;
     }
@@ -386,17 +409,20 @@ struct pll_result<T, Input<U>> {
  *   integral holds against that clamp, back-calculated with the tracking time Tᵢ = Kp/Kᵢ. Without
  *   this option the limits are half the nominal frequency either side of it, 25 to 75 Hz about
  *   50 Hz. The upper end is held to the highest frequency the input's front end runs at: 90 % of a
- *   quadrature generator's stability bound, or half the sample rate on a `ThreePhase` input.
+ *   quadrature generator's stability bound, or half the sample rate on a `ThreePhase` input. With a
+ *   lower end of 0 or below, which only a `ThreePhase` input takes, the PLL follows a signal that
+ *   stands still or turns either way, such as a motor's, and the nominal frequency may be 0.
  * - `ThreePhase`: the default, a balanced three-phase input.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `frequency`, `omega_n`, or `damping_ratio` is not finite and positive, or
  *   the pair they set oscillates at or above the Nyquist frequency;
- *   `FrequencyLimits` has an end that is not finite, a lower end that is not positive, or nothing
- *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
- *   at; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
- *   and positive.
+ *   `FrequencyLimits` has an end that is not finite, or nothing between its ends; a `SinglePhase` or a
+ *   `PositiveSequence` has a lower limit of 0 Hz or below, where its quadrature generator cannot run;
+ *   the nominal frequency is above the upper end or above what the front end runs at, or outside limits
+ *   that reach 0 Hz or below; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a
+ *   `sogi_gain` is not finite and positive.
  *
  * @par Algorithm
  * The loop filter is a PI from the per-unit phase error @f$e = \sin(\theta - \hat\theta)@f$ to the
@@ -648,6 +674,20 @@ protected:
         phase_ = TurnPhase<T>{};
         frequency_ = start_frequency();
         last_status_ = UpdateStatus::ok;
+    }
+
+    /** @brief The same at a known phase and frequency: the loop filter's integral holds the frequency's offset. False, nothing changed, for a frequency the band does not hold. */
+    [[nodiscard]] constexpr bool restart(TurnPhase<T> theta, T frequency) {
+        const auto offset = detail::Access::limits(loop_).actuator; // the band less nominal
+        const T    off = formed(frequency - k_->gains.frequency);
+        if (!valid() || !damp::isfinite(frequency) || !(off >= offset.lower(0)) || !(off <= offset.upper(0))) {
+            return false;
+        }
+        restart();
+        loop_.set_i_term(off);
+        phase_ = theta;
+        frequency_ = frequency;
+        return true;
     }
 
     /** @brief The loop filter's integral less the share of it that a @p leak [1/s] bleeds over @p Ts: emptied by a late sample's, not past zero. */
@@ -905,7 +945,7 @@ public:
     constexpr TurnPhase<T> step(const damp::ColVec<3, T>& abc) {
         const T Ts = this->sample_time();
         if (this->take_sample(detail::entries_finite(abc), Ts)) {
-            tick<detail::TickRate::fixed>(abc, Ts);
+            tick<detail::TickRate::fixed>(clarke_transform(abc), Ts);
         }
         return this->phase_;
     }
@@ -921,7 +961,31 @@ public:
      */
     constexpr TurnPhase<T> step(const damp::ColVec<3, T>& abc, const T Ts) {
         if (this->take_sample(detail::entries_finite(abc), Ts)) {
-            tick<detail::TickRate::measured>(abc, Ts);
+            tick<detail::TickRate::measured>(clarke_transform(abc), Ts);
+        }
+        return this->phase_;
+    }
+
+    /**
+     * @brief Advances the PLL one sample at the design's Ts on the signal's vector αβ, and returns the phase estimate θ̂ of that sample.
+     *
+     * For a signal that is a vector to begin with: a sine and cosine encoder's two tracks, or a motor's flux. It is otherwise the
+     * step on three phases.
+     *
+     * @param v_ab The vector αβ, as `clarke_transform(v_abc)` gives it, in any unit
+     */
+    constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab) {
+        const T Ts = this->sample_time();
+        if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
+            tick<detail::TickRate::fixed>(v_ab, Ts);
+        }
+        return this->phase_;
+    }
+
+    /** @brief The same step over the measured @p Ts [s], for a sample that varies, as `step(v_abc, Ts)` takes it. */
+    constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab, const T Ts) {
+        if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
+            tick<detail::TickRate::measured>(v_ab, Ts);
         }
         return this->phase_;
     }
@@ -929,16 +993,26 @@ public:
     /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0, which the first step advances from, and the loop filter and the last status cleared. */
     constexpr void reset() { this->restart(); }
 
+    /**
+     * @brief Restarts on a signal whose phase and frequency are known, so that the loop starts locked.
+     *
+     * @param theta     The signal's phase at the sample before the next step's.
+     * @param frequency Its frequency [Hz].
+     * @return True when the loop restarted. False, with nothing changed, on a PLL that is not valid(), or for a frequency that is not
+     *         finite or is outside the limits.
+     */
+    [[nodiscard]] constexpr bool reset(TurnPhase<T> theta, T frequency) { return this->restart(theta, frequency); }
+
 private:
     /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
     template<detail::TickRate Rate>
-    constexpr void tick(const damp::ColVec<3, T>& abc, T Ts) {
+    constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
         // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
-        detail::correct_estimate(this->phase_, [this, abc, Ts](TurnPhase<T>& theta) {
+        detail::correct_estimate(this->phase_, [this, v_ab, Ts](TurnPhase<T>& theta) {
             // θ̂ advanced to this sample; the q-axis projection on it, over |v|, is the phase error; the
             // PI loop filter (with anti-windup) turns it into the frequency, which the next step integrates.
             this->advance_phase(theta, Ts);
-            this->template lock<Rate>(detail::normalized_phase_error(clarke_park_transform(abc, theta)), Ts);
+            this->template lock<Rate>(detail::normalized_phase_error(park_transform(v_ab, theta)), Ts);
         });
     }
 };
@@ -1171,7 +1245,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     [[nodiscard]] static constexpr auto gain_set() {
         using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input) ? Washout::held : Washout::none, Checked::where_declared>;
         const auto d = damp::as<T>(Res);
-        return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
+        return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional<Set>{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
     }
     /** @brief The loop filter's design. */
     template<size_t I>

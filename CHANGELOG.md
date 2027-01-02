@@ -124,6 +124,9 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `power::HalfBridgeMap` and `power::TotemPoleMap` turn a voltage into the duties of a half-bridge inverter and of a totem-pole power-factor corrector, whose current loop keeps one sign convention through the whole line cycle (#470).
 - `thermal::cauer_ambient_network` models a stack of layers in absolute temperature, for a `design::kalman` that estimates the junction from a reading elsewhere (#468).
 - `motor::PMSMModel`, `InductionMotorModel`, `DCMotorModel`, `SEPEXModel`, and `StepperModel` are models of motors for `design::linearize`, whose result every design takes as its plant, and `motor::RigidLoad` and `TwoMassLoad` are what they turn (#472).
+- `design::flux_observer` finds a synchronous motor's angle and speed from its voltages and currents, without a sensor, with or without saliency ([Motor estimators](https://wetmelon.github.io/damp/topic.motor-estimators.html)) (#473).
+- `motor::take_position` moves the position out of a filter into a `MultiTurn`, so a shaft's position stays exact in `float` over any number of turns (#473).
+- `design::pll` on three phases follows a signal through 0 Hz with a `FrequencyLimits` whose `.lower` is 0 or below, and `ThreePhasePLL` takes the vector αβ in `step`, and a phase and a frequency to start from in `reset` (#473).
 - `current_reference(torque, speed, limit)` of a motor's model gives the current that makes a torque with the least loss, and weakens the field above the base speed, inside the inverter's voltage and current; `peak_torque` gives the torque-speed curve (#472).
 - `motor::bus_current_ceiling` keeps a battery's current inside its limits, `motor::HallDecoder` and `six_step` run a brushless motor on Hall sensors, and `motor::CoggingCalibration` measures a cogging torque for a feedforward (#472).
 

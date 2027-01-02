@@ -302,7 +302,15 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 | --- | --- | --- |
 | Model a motor to design its controller (PMSM, SPM, IPM, BLDC, synchronous reluctance, induction, ACIM, brushed DC, SEPEX, stepper) | `motor::PMSMModel` and its siblings → `design::linearize(model, model.rest_point(speed))` → any design | [`test_topic_motor_models.cpp`](../tests/test_topic_motor_models.cpp) |
 | Turn a datasheet's Kv, torque constant, or holding torque into a flux linkage | `motor::flux_from_Kv`, `motor::flux_from_torque_constant`, or `motor::flux_from_holding_torque` | [`test_motor_maps.cpp`](../tests/test_motor_maps.cpp) |
-| Estimate a shaft's speed and its load torque from an encoder, or the twist of a springy shaft | `motor::RigidLoad` or `motor::TwoMassLoad` → `design::kalman`, with a `design::InputDisturbance` | [`test_motor_models.cpp`](../tests/test_motor_models.cpp) |
+
+### Motor estimators
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Run a motor without an encoder (sensorless FOC, sensorless control, back-EMF observer, flux observer, active flux) | `design::flux_observer(motor, kTs, {.flux_bandwidth, .omega_n})` → `motor::FluxObserver`, in `damp/motor/flux_observer.hpp` | [`test_topic_motor_estimators.cpp`](../tests/test_topic_motor_estimators.cpp) |
+| Estimate a shaft's speed and its load torque from an encoder (load torque observer) | `motor::RigidLoad` → `design::kalman`, with a `design::InputDisturbance` | [`test_topic_motor_estimators.cpp`](../tests/test_topic_motor_estimators.cpp) |
+| The same behind a belt or a springy shaft, with the load's side and the twist | `motor::TwoMassLoad` → `design::kalman`, with a `design::CustomDisturbance` on the load's side | [`test_motor_models.cpp`](../tests/test_motor_models.cpp) |
+| Keep a shaft's position exact over many turns in `float` | `motor::take_position(filter)` → `MultiTurn` | [`test_topic_motor_estimators.cpp`](../tests/test_topic_motor_estimators.cpp) |
 
 ### Motor currents
 
