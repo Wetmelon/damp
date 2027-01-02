@@ -12,8 +12,11 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/margins.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/identification/frequency_response.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matlab.hpp"
@@ -655,6 +658,95 @@ TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
         CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_placeable);
         CHECK(design::pid(kLag1, kTs / 10.0, near_nyquist).success);
         CHECK(design::pid(kLag1, kTs, design::LoopShape<double>{.crossover = 330.0, .phase_margin = 20.0}).status == DesignStatus::invalid_parameter); // above Nyquist
+    }
+}
+
+TEST_SUITE("PID Design - LoopShape on a measured frequency response") {
+    /// The response of 1/(s + 1)³, held over kTs, at @p N frequencies from @p lo to @p hi Hz, evenly spaced in their logarithm.
+    template<size_t N, typename T>
+    damp::array<FRFPoint<T>, N> response_of_lag(double lo, double hi) {
+        const auto                  sys = *discretize(kLag3, kTs);
+        damp::array<FRFPoint<T>, N> table{};
+        for (size_t i = 0; i < N; ++i) {
+            const double f = lo * std::pow(hi / lo, N > 1 ? static_cast<double>(i) / static_cast<double>(N - 1) : 0.0);
+            const double w = 2.0 * std::numbers::pi * f;
+            const auto   P = (*eval_frf(sys, damp::complex{std::cos(w * kTs), std::sin(w * kTs)}))(0, 0);
+            table[i] = {static_cast<T>(f), static_cast<T>(std::hypot(P.real(), P.imag())), static_cast<T>(std::atan2(P.imag(), P.real()) * 180.0 / std::numbers::pi), T(1), true};
+        }
+        return table;
+    }
+
+    TEST_CASE("at a point of the table it is the plant's own design") {
+        const double wc = 1.2;
+        const auto   point = response_of_lag<1, double>(wc / (2.0 * std::numbers::pi), 1.0);
+        for (const double pm : {40.0, 60.0}) {
+            const auto from_plant = design::pid(kLag3, kTs, design::LoopShape{.crossover = wc, .phase_margin = pm}, design::DerivativeFilter{.Tf = 0.02});
+            const auto measured = design::pid(point, kTs, design::LoopShape{.crossover = wc, .phase_margin = pm}, design::DerivativeFilter{.Tf = 0.02});
+            const auto at_its_frequency = design::pid(point, kTs, design::LoopShape{.phase_margin = pm}, design::DerivativeFilter{.Tf = 0.02});
+            REQUIRE(from_plant.success);
+            REQUIRE(measured.success);
+            CHECK(measured.gains.Kp == doctest::Approx(from_plant.gains.Kp).epsilon(1e-9));
+            CHECK(measured.gains.Ki == doctest::Approx(from_plant.gains.Ki).epsilon(1e-9));
+            CHECK(measured.gains.Kd == doctest::Approx(from_plant.gains.Kd).epsilon(1e-9));
+            CHECK(at_its_frequency.gains.Kp == doctest::Approx(from_plant.gains.Kp).epsilon(1e-9));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("between the points the loop has the margin asked for, to a degree", T, float, double) {
+        const auto table = response_of_lag<16, T>(0.02, 2.0); // eight points a decade, over −180°, where the phase wraps
+        for (const double wc : {0.5, 0.9, 1.4, 2.0}) {
+            CAPTURE(wc);
+            const auto res = design::pid(table, static_cast<T>(kTs), design::LoopShape{.crossover = wc, .phase_margin = 50.0});
+            REQUIRE(res.success);
+            const auto margins = design::loop_margins(kLag3, res.template as<double>());
+            CHECK(margins.stable);
+            CHECK(margins.phase_margin == doctest::Approx(50.0).epsilon(0.02));
+            CHECK(margins.gain_crossover == doctest::Approx(wc).epsilon(0.01));
+        }
+    }
+
+    TEST_CASE("from the plant's samples, through the estimator in float") {
+        constexpr design::SteppedSineSpec kSweep{.frequencies = {0.1, 0.16, 0.25, 0.4}, .amplitude = 0.5, .cycles_per_freq = 4, .settle_cycles = 4};
+        SteppedSine                       excitation{design::stepped_sine(kSweep, kTs).as<float>()};
+        FrequencyResponseEstimator        frf{design::frequency_response_estimator(kSweep, kTs).as<float>()};
+        const auto                        held = *discretize(kLag3, kTs);
+        ColVec<3>                         x{};
+        for (int k = 0; k < 2000000 && !frf.done(); ++k) {
+            const float u = excitation.step();
+            static_cast<void>(frf.push(u, static_cast<float>((held.C * x)(0))));
+            x = held.A * x + held.B * ColVec{static_cast<double>(u)};
+        }
+        REQUIRE(frf.done());
+        const auto res = design::pid(frf.table(), static_cast<float>(kTs), design::LoopShape{.crossover = 1.3F, .phase_margin = 50.0F});
+        REQUIRE(res.success);
+        const auto margins = design::loop_margins(kLag3, res.as<double>());
+        CHECK(margins.stable);
+        CHECK(margins.phase_margin == doctest::Approx(50.0).epsilon(0.04));
+    }
+
+    TEST_CASE("it does not extrapolate, and leaves out a point that is not valid") {
+        auto         table = response_of_lag<5, double>(0.1, 0.4);
+        const auto   status = [&](double wc) { return design::pid(table, kTs, design::LoopShape{.crossover = wc, .phase_margin = 50.0}).status; };
+        const double first = 2.0 * std::numbers::pi * 0.1;
+        CHECK(status(first) == DesignStatus::ok); // the ends are in it
+        CHECK(status(2.0 * std::numbers::pi * 0.4) == DesignStatus::ok);
+        CHECK(status(0.99 * first) == DesignStatus::invalid_parameter);
+        CHECK(status(2.0 * std::numbers::pi * 0.41) == DesignStatus::invalid_parameter);
+        CHECK(status(0.0) == DesignStatus::invalid_parameter);
+        CHECK(status(runtime_nan()) == DesignStatus::invalid_parameter);
+        table[2].valid = false; // the points beside it stand in
+        CHECK(status(2.0 * std::numbers::pi * 0.2) == DesignStatus::ok);
+        table[0].phase = runtime_nan(); // and one that is not finite is none
+        CHECK(status(first) == DesignStatus::invalid_parameter);
+        CHECK(design::pid(table, kTs, design::LoopShape{.crossover = 2.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable); // past −120° a PI cannot lead
+        CHECK(design::pid(table, 0.0, design::LoopShape{.crossover = 1.3}).status == DesignStatus::invalid_sample_time);
+    }
+
+    TEST_CASE("constexpr, and about an operating point") {
+        constexpr damp::array kTable{FRFPoint<double>{1.0, 0.8, -60.0, 1.0, true}, FRFPoint<double>{4.0, 0.2, -100.0, 1.0, true}}; // −1 a decade: 0.4 at 2 Hz, −80°
+        constexpr auto        kRes = design::pid(kTable, 1e-3, design::LoopShape{.crossover = 4.0 * std::numbers::pi, .phase_margin = 60.0, .mode = PIDMode::PI}, design::OperatingPoint{.x = {}, .u = {1.0}, .y = {2.0}});
+        static_assert(kRes.success && kRes.gains.Kp > 1.9 && kRes.gains.Kp < 1.93); // |C| = 1/0.4 at −40°: 2.5·cos 40°
+        static_assert(design::detail::measured_response(kTable, 4.0 * std::numbers::pi).has_value());
     }
 }
 
