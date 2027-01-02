@@ -399,10 +399,10 @@ namespace design {
  *   Algorithm).
  * - `QPIterations`: the QP's iteration budget each tick. Left out, it is ten times the sum of the
  *   moves, both ends of every limit over the horizon, the terminal rows, and two for the slack
- *   where there are output, state, or coupled limits. With an `IntegerInputs` it counts relaxations, and is 16
- *   for each integer move.
- * - `IntegerInputs`: the listed inputs take integer values, and each tick searches the integer plans by
- *   branch and bound. It goes with every other option but an `InvariantSet`, which does not compile
+ *   where there are output, state, or coupled limits. With an `IntegerInputs` it counts
+ *   what the search visits, and is 16 relaxations for each integer move, or with every input an integer 256 nodes.
+ * - `IntegerInputs`: the listed inputs take integer values, and each tick searches the integer plans, by a
+ *   sphere decoder where every input is listed and by branch and bound where one is not. It goes with every other option but an `InvariantSet`, which does not compile
  *   beside it. The steady state of `y_ref` that the plan is posed about, and an operating point's `u`,
  *   need not be integers.
  * - `HoldSteps`: the periods each of the `NC` planned moves is held, `NP` together: a long horizon with
@@ -978,7 +978,7 @@ struct ExplicitMPCResult;
  *
  * With any of the others the law also holds both sides of every limit as rows of their own.
  *
- * A design with an `IntegerInputs` runs a branch and bound on its own active-set solver, and does not
+ * A design with an `IntegerInputs` searches its integer plans with its own solver, and does not
  * compile with another. A tick starts from the factor of H, and keeps nothing else from the last one.
  *
  * The QP has `NZ1` variables, the `NC·NU` moves and one slack where there are output, state, or
@@ -1037,7 +1037,7 @@ struct ExplicitMPCResult;
  * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP, and with an `IntegerInputs` |
  * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
  * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, `refused` where it was not finite, or `rejected` by an `InnovationGate` | an estimator |
- * | `last_iterations()` | the iterations of the last solve: with an `IntegerInputs`, the relaxations of its search | Always |
+ * | `last_iterations()` | the iterations of the last solve: with an `IntegerInputs`, the relaxations or the nodes of its search | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
  * | `reset()` | returns the input applied to 0, or to the operating point's u, clears what the last solve reported, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
