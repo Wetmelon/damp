@@ -27,14 +27,11 @@
  * loop may ask for (@c vmax), the duty map, and the compensation of the gate driver's dead time. The
  * free functions it runs on can be called alone, and none of them has a state.
  *
- * @see A. M. Hava, R. J. Kerkman, T. A. Lipo, "Simple analytical and graphical
- *      methods for carrier-based PWM-VSI drives," IEEE Trans. Power Electron.,
- *      vol. 14, no. 1, pp. 49–61, 1999. doi:10.1109/63.737592
- * @see A. M. Hava, R. J. Kerkman, T. A. Lipo, "A high-performance generalized
- *      discontinuous PWM algorithm," IEEE Trans. Ind. Appl., vol. 34, no. 5,
- *      pp. 1059–1071, 1998. doi:10.1109/28.720446
- * @see D. G. Holmes, T. A. Lipo, "Pulse Width Modulation for Power Converters:
- *      Principles and Practice," IEEE Press / Wiley, 2003, ch. 5–6.
+ * @see "Simple analytical and graphical methods for carrier-based PWM-VSI drives" (Hava, Kerkman & Lipo, 1999),
+ *      IEEE Trans. Power Electron. 14(1), pp. 49–61. doi:10.1109/63.737592
+ * @see "A high-performance generalized discontinuous PWM algorithm" (Hava, Kerkman & Lipo, 1998),
+ *      IEEE Trans. Ind. Appl. 34(5), pp. 1059–1071. doi:10.1109/28.720446
+ * @see "Pulse Width Modulation for Power Converters: Principles and Practice" (Holmes & Lipo, 2003), ch. 5 and 6
  */
 
 #include "damp/backend.hpp"
@@ -158,11 +155,9 @@ template<typename T = float>
  * @return Zero-sequence offset to add to every phase [V]
  *
  * @see https://en.wikipedia.org/wiki/Space_vector_modulation
- * @see A. M. Hava, R. J. Kerkman, T. A. Lipo, "Simple analytical and graphical
- *      methods for carrier-based PWM-VSI drives," IEEE Trans. Power Electron.,
- *      vol. 14, no. 1, pp. 49-61, 1999. doi:10.1109/63.737592
- * @see D. G. Holmes, T. A. Lipo, "Pulse Width Modulation for Power Converters:
- *      Principles and Practice," IEEE Press, 2003, ch. 3.
+ * @see "Simple analytical and graphical methods for carrier-based PWM-VSI drives" (Hava, Kerkman & Lipo, 1999),
+ *      IEEE Trans. Power Electron. 14(1), pp. 49–61. doi:10.1109/63.737592
+ * @see "Pulse Width Modulation for Power Converters: Principles and Practice" (Holmes & Lipo, 2003), ch. 3
  */
 template<typename T = float>
 [[nodiscard]] constexpr T svpwm_zero_sequence(const ColVec<3, T>& v_abc) {
