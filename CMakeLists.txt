@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(damp
-    VERSION 0.7.1
+    VERSION 0.8.0
     LANGUAGES CXX
     DESCRIPTION "Header-only C++20 control systems library for embedded systems"
 )
