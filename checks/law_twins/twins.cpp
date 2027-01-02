@@ -15,6 +15,7 @@
 #include "damp/control.hpp"
 #include "damp/motion_pack.hpp"
 #include "damp/motor/flux_observer.hpp"
+#include "damp/motor/foc.hpp"
 
 using namespace damp;
 
@@ -186,6 +187,9 @@ static constexpr auto kRes = design::eso<2>({.bandwidth = pick(20.0, 80.0), .b0 
 }
 namespace pll {
 static constexpr auto kRes = design::pll({.frequency = 50.0, .omega_n = pick(60.0, 200.0), .damping_ratio = 0.7}, 1e-4, design::SinglePhase{});
+}
+namespace foc {
+static constexpr auto kRes = design::foc(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.bandwidth = pick(500.0, 2000.0)});
 }
 namespace flux_observer {
 static constexpr auto kRes = design::flux_observer(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.flux_bandwidth = 100.0, .omega_n = pick(200.0, 400.0)});
@@ -361,6 +365,7 @@ TwinRun run_all() {
     TWIN_CASE(mhe, estimate);
     TWIN_CASE(eso, ([](auto& eso, int k) { return eso.step(wave(k), wave(k + 3))[0]; }));
     TWIN_CASE(pll, ([](auto& pll, int k) { pll.step(std::cos(0.0331F * static_cast<float>(k))); return pll.frequency(); }));
+    TWIN_CASE(foc, ([](auto& loops, int k) { return loops.step({.d = 0.0F, .q = 5.0F}, {.d = 0.0F, .q = wave(k)}, 10.0F, 24.0F).q; }));
     TWIN_CASE(flux_observer, ([](auto& observer, int k) { const float at = 0.0331F * static_cast<float>(k); observer.step({-3.0F * std::sin(at), 3.0F * std::cos(at)}, {-std::sin(at), std::cos(at)}); return observer.speed(); }));
     TWIN_CASE(sogi_fll, ([](auto& fll, int k) { fll.step(std::cos(0.0331F * static_cast<float>(k))); return fll.frequency(); }));
     TWIN_CASE(tracker, ([](auto& tracker, int k) { tracker.predict(1e-4F); tracker.update(SplitReal<float>{std::floor(0.5F * static_cast<float>(k))}, 1e-4F); return tracker.velocity(); }));

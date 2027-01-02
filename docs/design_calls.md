@@ -357,6 +357,16 @@ A filter built from its model takes options too, in its constructor, after the m
 - An entry is a number for one axis, or a `ColVec` for several. A limit that is a number is then along the line, and one that is a `ColVec` holds each axis.
 - Under limits, a derivative left out at an end is 0. A `StartBoundary{ref}` of the state commanded last gives as many as the move holds.
 
+### Motor control
+
+<!-- option-matrix: foc -->
+| Option | `foc` |
+| --- | --- |
+| `SetpointWeights` | ✓ |
+<!-- /option-matrix -->
+
+- `foc` takes the motor's model, `Ts`, and its `{.bandwidth}`. The longest voltage is no option of it but an argument of the tick, as the bus moves.
+
 ### Nonlinear models
 
 <!-- option-matrix: linearize trim -->

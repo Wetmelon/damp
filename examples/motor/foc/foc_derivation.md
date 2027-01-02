@@ -1,7 +1,7 @@
 # PMSM FOC current loop (PI vs I-P)
 
 Notes for [`foc_sil.cpp`](foc_sil.cpp) / [`foc_controller.hpp`](foc_controller.hpp).
-Implementation: `damp/motor/foc.hpp` (`FOController`).
+Implementation: `damp/motor/foc.hpp` (`design::foc` → `motor::FOController`).
 
 ---
 
@@ -42,7 +42,7 @@ header; $`\omega_e`$ is the SIL's scenario.
 | $`p`$ | `pole_pairs` | $`7`$ | Pole pairs |
 | $`\lambda`$ | `lambda_pm` | from $`K_t`$ | PM flux [Wb] |
 | $`V_{\mathrm{dc}}`$ | `Vdc` | $`24`$ V | DC bus |
-| $`\omega_e`$ | `omega_e` | $`600`$ rad/s | Fixed electrical speed |
+| $`\omega_e`$ | `omega_e` | $`600`$ rad/s | Fixed electrical speed, $`13.6`$ turns/s of the shaft |
 | $`f_{\mathrm{sw}}`$ | `fsw` | $`20`$ kHz | Sample rate |
 | $`T_s`$ | `Ts` | $`1/f_{\mathrm{sw}}`$ | Control period |
 | $`\omega_{\mathrm{bw}}`$ | `bw` | $`2\pi f_{\mathrm{sw}}/13`$ | Current-loop bandwidth |
@@ -136,7 +136,7 @@ A = -\frac{R}{L},\qquad B = \frac{1}{L},\qquad C = 1,\qquad D = 0
 ```
 
 Transfer function $`G(s) = C(sI-A)^{-1}B + D = 1/(L s + R)`$. That is the plant
-`current_loop_pi`'s gains are set on, through `design::pid`.
+`design::foc` sets each axis's gains on, through `motor::current_loop_pi` and `design::pid`.
 
 ---
 
@@ -151,7 +151,7 @@ v_q^{\mathrm{ff}} &= \omega_e (L_d\, i_d^* + \lambda)
 \end{aligned}
 ```
 
-(`decoupling_feedforward`, $`R = 0`$, on the **references**.) Applied voltages are
+It is computed from the **references**: with the readings it would be a loop of its own, which a wrong inductance or a late PWM can make unstable at high speed. Applied voltages are
 
 ```math
 u =
@@ -178,9 +178,6 @@ u &= K_p\bigl(b\, r - y\bigr) + I \\
 | $`1`$ | PI | on error $`r - y`$ |
 | $`0`$ | I-P | on measurement $`-y`$ only |
 
-Optional plant-inversion FF ($`R i + L \Delta i / T_s`$) exists in the header but
-is off here.
-
 ### Voltage circle and anti-windup
 
 The linear SVPWM limit on the $`dq`$ voltage vector is
@@ -189,9 +186,11 @@ The linear SVPWM limit on the $`dq`$ voltage vector is
 V_{\max} = \frac{V_{\mathrm{dc}}}{\sqrt{3}}.
 ```
 
-In code that is `voltage_circle_radius(Vdc)`. If $`\|v_{dq}^*\| > V_{\max}`$, the
-command is scaled onto the circle and both PI integrators are back-calculated
-so they do not wind up against the rail.
+In code that is `power::linear_voltage_limit(Vdc, scheme)`, and in a drive
+`ThreePhaseVSI::vmax(v_dc)` on each tick, as the bus moves. If $`\|v_{dq}^*\| > V_{\max}`$,
+the d axis keeps its part and the q axis gets what is left of the circle,
+$`\sqrt{V_{\max}^2 - v_d^2}`$, so that the flux stays under control. Both PIs are told
+what was applied (`back_calculate`), so they do not wind up against the limit.
 
 ---
 
@@ -204,7 +203,7 @@ K_p = w L\,\frac{x}{e^x - 1},\qquad
 K_i = w R
 ```
 
-They tend to ODrive's formula, $`K_p = \omega_{\mathrm{bw}} L`$ and $`K_i = \omega_{\mathrm{bw}} R`$, as $`T_s \to 0`$. The PI's zero cancels the plant pole, and the PI's reference response is $`\omega_{\mathrm{bw}}/(s + \omega_{\mathrm{bw}})`$ at the samples: first order, no overshoot. The I-P's is $`\omega_{\mathrm{bw}}(R/L)/((s + R/L)(s + \omega_{\mathrm{bw}}))`$, slowed by the plant pole it no longer cancels. The integrator holds against the voltage circle (conditional integration; no tracking time). $`\omega_{\mathrm{bw}} \approx 2\pi f_{\mathrm{sw}}/13`$ leaves margin for the wait of the PWM's register load, which the gains do not count. `FOController` takes the two axes' designs, and `set_gains(d, q)` retunes both from new ones.
+They tend to ODrive's formula, $`K_p = \omega_{\mathrm{bw}} L`$ and $`K_i = \omega_{\mathrm{bw}} R`$, as $`T_s \to 0`$. The PI's zero cancels the plant pole, and the PI's reference response is $`\omega_{\mathrm{bw}}/(s + \omega_{\mathrm{bw}})`$ at the samples: first order, no overshoot. The I-P's is $`\omega_{\mathrm{bw}}(R/L)/((s + R/L)(s + \omega_{\mathrm{bw}}))`$, slowed by the plant pole it no longer cancels. The integrator holds against the voltage circle (conditional integration; no tracking time). $`\omega_{\mathrm{bw}} \approx 2\pi f_{\mathrm{sw}}/13`$ leaves margin for the wait of the PWM's register load, which the gains do not count. `FOController::set_gains(res)` installs another design, for a motor measured again.
 
 Same loop for PI and I-P; only $`b`$ differs (`SetpointWeights{.b}` among the options): identical linear disturbance rejection. The step response differs: PI applies a full $`K_p \Delta r`$ kick; I-P ramps only through the integral.
 
@@ -214,15 +213,15 @@ Same loop for PI and I-P; only $`b`$ differs (`SetpointWeights{.b}` among the op
 
 1. $`i_d^* = 0`$, $`i_q^*`$ steps $`0 \to 8`$ A at $`t = 0.5`$ ms.
 2. Unmodeled $`v_q`$ disturbance $`-1`$ V at $`t = 3`$ ms.
-3. Two runs: $`b = 1`$ (PI, `kLoopD`/`kLoopQ`, the sketch's) and $`b = 0`$
-   (I-P, `kLoopD_IP`/`kLoopQ_IP`), each through the sketch's tick:
-   `current_regulator(d, q)` in float, `step(…, Ts, Vmax)`.
+3. Two runs: $`b = 1`$ (PI, `kLoops`, the sketch's) and $`b = 0`$
+   (I-P, `kSoftLoops`), each through the sketch's tick: `Law<kLoops, float>`,
+   `step(i_ref, i, speed, Vmax)`.
 
 Plots: `examples/plots/motor/foc_current_loop.html`,
 `examples/plots/motor/foc_id_iq.html`.
 
 | File | Role |
 | ---- | ---- |
-| [`foc_controller.hpp`](foc_controller.hpp) | Nameplate, rates, the PI and I-P designs, the float regulator |
+| [`foc_controller.hpp`](foc_controller.hpp) | Nameplate, rates, the PI and I-P designs |
 | [`foc_sil.cpp`](foc_sil.cpp) | The windings at a fixed speed under the sketch's tick, PI vs I-P |
-| [`foc_sketch.cpp`](foc_sketch.cpp) | The firmware loop: the regulator's `step` tick |
+| [`foc_sketch.cpp`](foc_sketch.cpp) | The firmware loop: the law's `step` tick |

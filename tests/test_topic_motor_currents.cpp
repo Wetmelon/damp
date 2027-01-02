@@ -29,33 +29,27 @@ constexpr float            kIMax = 120.0f;                            // [A] of 
 constexpr Bounds<1, float> kBattery{.lower = -20.0f, .upper = 60.0f}; // [A] taken back, and given
 
 // The current loops, at 1500 rad/s
-constinit motor::FOController<float> foc{
-    {kMotorF.Ld, kMotorF.Lq},
-    kMotorF.R,
-    kMotorF.lambda,
-    motor::current_loop_pi(kMotor.Ld, kMotor.R, 1500.0, kTs),
-    motor::current_loop_pi(kMotor.Lq, kMotor.R, 1500.0, kTs)
-};
+static constexpr auto               kLoops = design::foc(kMotor, kTs, {.bandwidth = 1500.0});
+static constinit Law<kLoops, float> foc;
 
 // Takes up what the model has wrong above the base speed: plans with less voltage while the current loop asks for too much
 static constexpr auto              kTrim = design::pid(design::Parallel{.Kp = 0.0, .Ki = 200.0}, kTs, design::ActuatorLimits{.lower = -5.0, .upper = 0.0});
 static constinit Law<kTrim, float> trim;
 
 constexpr power::ThreePhaseVSI<float> kInverter{};
-constinit DirectQuadrature<float>     v{}; // the last voltage
 
 // Each tick: the torque asked for [N·m], the phase currents, the shaft's angle, and its speed in turns/s. The torque made comes back.
 float torque_tick(float torque, const ColVec<3, float>& i_abc, TurnPhase<float> shaft, float speed, float v_dc, ColVec<3, float>& duties) {
     const auto  at = sincos_turns(shaft.electrical(kMotorF.pole_pairs));
     const auto  i = clarke_park_transform(i_abc, at);
+    const auto  v = foc.last_command(); // what the motor has had since the last tick
     const float v_max = kInverter.vmax(v_dc);
 
     const float v_plan = 0.95f * v_max;
     const float i_bus = motor::bus_current_ceiling(i.abs(), kMotorF.power(v, i), kMotorF.copper_loss(i), v_dc, kBattery);
     const auto  ref = kMotorF.current_reference(torque, speed, {.v_max = v_plan + trim.step(v_plan, v.abs()), .i_max = min(kIMax, i_bus)});
 
-    v = foc.step(ref.i, i, kMotorF.omega_e(speed), static_cast<float>(kTs), v_max).Vdq;
-    duties = kInverter.modulate(inverse_park_transform(v, at), {.v_dc = v_dc}).duties;
+    duties = kInverter.modulate(inverse_park_transform(foc.step(ref.i, i, speed, v_max), at), {.v_dc = v_dc}).duties;
     return ref.torque; // for the back_calculate of a speed loop
 }
 
@@ -82,7 +76,6 @@ TEST_CASE("Topic example: Motor currents") {
         CAPTURE(at.torque);
         foc.reset();
         trim.reset();
-        v = {};
         std::array<double, 2> i{};
         double                position = 0.0;
         double                bus = 0.0;
@@ -109,6 +102,6 @@ TEST_CASE("Topic example: Motor currents") {
         } else {
             CHECK(bus == doctest::Approx(at.i_bus).epsilon(0.03));
         }
-        CHECK(v.abs() <= kInverter.vmax(48.0F) * 1.0001F);
+        CHECK(foc.last_command().abs() <= kInverter.vmax(48.0F) * 1.0001F);
     }
 }

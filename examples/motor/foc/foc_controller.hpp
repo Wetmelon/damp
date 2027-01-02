@@ -15,8 +15,8 @@
  *   foc_derivation.md   — the dq model, the gains, and the scenario
  *
  * Copy this header + sketch onto target; replace the current and speed reads and the voltage
- * write. The designs run at compile time; the firmware ticks current_regulator(kLoopD, kLoopQ)
- * at Ts, inside the voltage circle Vmax.
+ * write. The designs run at compile time; the firmware ticks Law<kLoops, float> at Ts, with the
+ * voltage that the inverter has.
  */
 
 #pragma once
@@ -26,6 +26,7 @@
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/pmsm.hpp"
+#include "damp/power/modulation.hpp"
 
 namespace damp::examples_foc {
 
@@ -48,39 +49,18 @@ inline constexpr double bw = 2.0 * numbers::pi_v<double> * fsw / 13.0;
 
 // Plant flux linkage recovered from the datasheet Kt.
 inline constexpr double lambda_pm = flux_from_torque_constant(Kt_spec, pole_pairs);
-inline constexpr double Vmax = voltage_circle_radius(Vdc);
+inline constexpr double Vmax = power::linear_voltage_limit(Vdc, power::PWMScheme::SVPWM); // [V] the longest voltage, Vdc/√3
 
 // The motor as the library's model has it: its torque, its voltage, and the current for a torque
 inline constexpr PMSMModel kMotor{.R = Rs, .Ld = Ls, .Lq = Ls, .lambda = lambda_pm, .pole_pairs = pole_pairs};
 
-// Inductance in DQ frame
-inline constexpr DirectQuadrature<double> Ldq{Ls, Ls};
-
-// Each axis's current-loop PI, about Kp = bw·L and Ki = bw·R, on the axis held over Ts.
-inline constexpr auto kLoopD = current_loop_pi(Ldq.d, Rs, bw, Ts);
-inline constexpr auto kLoopQ = current_loop_pi(Ldq.q, Rs, bw, Ts);
+// Each axis's current-loop PI, about Kp = bw·L and Ki = bw·R, on the axis held over Ts, and the voltages that the speed adds
+inline constexpr auto kLoops = design::foc(kMotor, Ts, {.bandwidth = bw});
 
 // The same gains as I-P, P on the measurement alone: the reference sees the R/L pole the PI
 // cancels, so the step is slower and asks less voltage. The SIL runs it against the PI.
-inline constexpr design::SetpointWeights<double> kIP{.b = 0.0};
-inline constexpr auto                            kLoopD_IP = current_loop_pi(Ldq.d, Rs, bw, Ts, kIP);
-inline constexpr auto                            kLoopQ_IP = current_loop_pi(Ldq.q, Rs, bw, Ts, kIP);
+inline constexpr auto kSoftLoops = design::foc(kMotor, Ts, {.bandwidth = bw}, design::SetpointWeights{.b = 0.0});
 
-/**
- * @brief The current regulator on this motor in float, as the firmware deploys it: the
- *        decoupling feedforward on L and λ, and each axis's PI from its design
- *
- * Its tick is step(Idq_ref, Idq, ω_e, Ts, Vmax), in float. A failed design does not
- * compile where the regulator is constant-initialized (constinit).
- */
-[[nodiscard]] constexpr FOController<float> current_regulator(const design::PIDResult<double>& d, const design::PIDResult<double>& q) {
-    return FOController<float>{
-        DirectQuadrature<float>{static_cast<float>(Ldq.d), static_cast<float>(Ldq.q)},
-        static_cast<float>(Rs),
-        static_cast<float>(lambda_pm),
-        d,
-        q,
-    };
-}
+static_assert(kLoops.success && kSoftLoops.success);
 
 } // namespace damp::examples_foc

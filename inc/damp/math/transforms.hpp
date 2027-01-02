@@ -280,7 +280,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
     if constexpr (C == Convention::PowerInvariant) {
         return (abc[0] + abc[1] + abc[2]) * damp::numbers::inv_sqrt3_v<T>;
     } else {
-        return (abc[0] + abc[1] + abc[2]) / T{3};
+        return (abc[0] + abc[1] + abc[2]) * (T{1} / T{3});
     }
 }
 
@@ -312,7 +312,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
         };
     } else {
         return {
-            .alpha = ((T{2} * abc[0]) - abc[1] - abc[2]) / T{3},
+            .alpha = ((T{2} * abc[0]) - abc[1] - abc[2]) * (T{1} / T{3}), // no division on a tick
             .beta = (abc[1] - abc[2]) * damp::numbers::inv_sqrt3_v<T>,
         };
     }

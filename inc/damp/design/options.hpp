@@ -981,7 +981,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::SetpointWeights>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "SetpointWeights is an option of design::pid, smith_predictor, and state_feedback with an IntegralAction, not of this design "
+            "SetpointWeights is an option of design::pid, smith_predictor, foc, and state_feedback with an IntegralAction, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {

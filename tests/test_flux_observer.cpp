@@ -100,7 +100,7 @@ struct Drive {
         : observer(damp::as<float>(design::flux_observer(told, kTs, {.flux_bandwidth = flux_bandwidth, .omega_n = 400.0}))), i_ref(i) {
         const auto m = model_of(coils);
         motor.coils = coils;
-        foc = {{static_cast<float>(m.Ld), static_cast<float>(m.Lq)}, static_cast<float>(m.R), static_cast<float>(m.lambda), motor::current_loop_pi(m.Ld, m.R, 2000.0, kTs), motor::current_loop_pi(m.Lq, m.R, 2000.0, kTs)};
+        foc = design::foc(m, kTs, {.bandwidth = 2000.0});
         x = motor.with_currents({0, 0, 0}, 0.0, 2 * kPi * speed);
         REQUIRE(observer.reset(TurnPhase<float>{}, static_cast<float>(speed)));
     }
@@ -112,8 +112,7 @@ struct Drive {
         const ColVec i_abc{static_cast<float>(i[0]), static_cast<float>(i[1]), static_cast<float>(i[2])};
         const auto   theta = observer.step(late ? before_.v_sat : last_.v_sat, clarke_transform(i_abc));
         error = turned(theta.as<double>(), 4 * x[3]);
-        const float omega = static_cast<float>(2 * kPi * 4) * observer.speed();
-        const auto  v = foc.step(i_ref, clarke_park_transform(i_abc, theta), omega, static_cast<float>(kTs), vsi.vmax(static_cast<float>(kVdc))).Vdq;
+        const auto v = foc.step(i_ref, clarke_park_transform(i_abc, theta), observer.speed(), vsi.vmax(static_cast<float>(kVdc)));
         before_ = last_;
         last_ = vsi.modulate(inverse_park_transform(v, observer.phase_after(static_cast<float>(late ? 1.5 * kTs : 0.5 * kTs))), {.i_abc = i_abc, .v_dc = static_cast<float>(kVdc)});
         const auto& d = (late ? before_ : last_).duties;

@@ -11,16 +11,7 @@
 
 #include "damp/control.hpp"
 #include "damp/motion_pack.hpp"
-#include "damp/motor/cogging.hpp"
-#include "damp/motor/commutation.hpp"
-#include "damp/motor/current_limits.hpp"
-#include "damp/motor/dc_motor.hpp"
-#include "damp/motor/flux_observer.hpp"
-#include "damp/motor/foc.hpp"
-#include "damp/motor/induction_motor.hpp"
-#include "damp/motor/mechanical_load.hpp"
-#include "damp/motor/pmsm.hpp"
-#include "damp/motor/stepper.hpp"
+#include "damp/motor_pack.hpp"
 #include "damp/power_pack.hpp"
 
 using namespace damp;
