@@ -70,6 +70,27 @@ static constinit LQG                       lqg{kLqg.as<float>()};
 static constinit Law<kLqr, float>          lqr_on_constants; // the same law, its gains constants of the type
 static constinit Law<kLqg, float>::Tunable lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
 
+// The Laws of the filters and of the laws that hold another, whose numbers are checked where they are declared.
+constexpr design::ActuatorLimits kVolts{.lower = -12.0, .upper = 12.0};
+constexpr auto                   kNotch = design::notch({.center = 20.0, .Q = 1.0}, 0.01);
+constexpr auto                   kLag = design::lowpass_1st({.cutoff = 5.0}, 0.01);
+constexpr auto                   kPll = design::pll({.frequency = 50.0, .omega_n = 60.0, .damping_ratio = 0.707}, 1e-3);
+constexpr auto                   kRepeat = design::repetitive({.frequency = 5.0}, 0.01);
+constexpr auto                   kNotched = design::series(kPid, kNotch, kVolts);
+constexpr auto                   kValve = design::actuator_map(kPid, design::DeadZone{.lower = -0.2, .upper = 0.2}, kVolts);
+
+static constinit Law<kNotch, float>   notch;
+static constinit Law<kLag, float>     lag;
+static constinit Law<kPll, float>     pll;
+static constinit Law<kRepeat, float>  repeat;
+static constinit Law<kNotched, float> notched;
+static constinit Law<kValve, float>   valve;
+
+bool laws_run() {
+    static_cast<void>(pll.step(ColVec{1.0F, -0.5F, -0.5F}));
+    return damp::isfinite(notch.step(1.0F) + lag.step(1.0F) + pll.frequency() + repeat.step(1.0F)) && notched.step(1.0F, 0.0F) > 0.0F && valve.step(1.0F, 0.0F) > 0.0F;
+}
+
 // A planned profile of each family and its clock.
 constexpr design::StartBoundary     kFrom{0.0};
 constexpr design::EndBoundary       kTo{1.0};
@@ -212,5 +233,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && friction_runs() && power_runs() && converters_run() && bridges_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }
