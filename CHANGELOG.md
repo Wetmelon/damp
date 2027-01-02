@@ -119,6 +119,8 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `thermal::JunctionEstimator` estimates a junction temperature from a case reading, a `power::FETLossModel`, and a thermal network (`thermal::foster_network` or `thermal::cauer_network`), and `thermal::Derating` derates a current on it (#468).
 - `power::BuckModel` and six other DC-DC converters (boost, inverting and four-switch buck-boost, Ćuk, SEPIC, and Zeta) are averaged models for `design::linearize`, whose result every design takes as its plant (#469).
 - `power::BuckMap`, `BoostMap`, `BuckBoostMap`, and `FourSwitchBuckBoostMap` turn the average voltage across the inductor into the duty, so a current loop has one plant at every input and output voltage (#469).
+- `power::ThreeLevelLegs` runs the PWM of one or more NPC, T-type, or ANPC legs on a split bus, two duties for each leg, and its `NeutralPointBalance` keeps the midpoint at half the bus without taking voltage from a command (#470, #479).
+- `power::HalfBridgeMap` and `power::TotemPoleMap` turn a voltage into the duties of a half-bridge inverter and of a totem-pole power-factor corrector, whose current loop keeps one sign convention through the whole line cycle (#470).
 - `thermal::cauer_ambient_network` models a stack of layers in absolute temperature, for a `design::kalman` that estimates the junction from a reading elsewhere (#468).
 
 ### Changed

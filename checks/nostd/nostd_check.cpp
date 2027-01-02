@@ -18,9 +18,12 @@
 #include "damp/power/cuk.hpp"
 #include "damp/power/fet_loss.hpp"
 #include "damp/power/four_switch_buck_boost.hpp"
+#include "damp/power/half_bridge.hpp"
 #include "damp/power/modulation.hpp"
 #include "damp/power/pwm_compare.hpp"
 #include "damp/power/sepic.hpp"
+#include "damp/power/three_level.hpp"
+#include "damp/power/totem_pole.hpp"
 #include "damp/power/zeta.hpp"
 #include "damp/thermal/derating.hpp"
 #include "damp/thermal/junction.hpp"
@@ -214,6 +217,14 @@ bool converters_run() {
         && converter_rests(power::BuckBoostMap<float>{}, power::ZetaModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F);
 }
 
+// The bridges: a half bridge, a totem-pole corrector, and three NPC, T-type, or ANPC legs that balance their bus.
+bool bridges_run() {
+    const auto half = power::HalfBridgeMap<float>{}.modulate({.v = 50.0F}, {.i = 1.0F, .v_dc = 400.0F});
+    const auto pfc = power::TotemPoleMap<float>{}.modulate({.v = 0.0F}, {.i = -1.0F, .v_ac = -100.0F, .v_dc = 400.0F, .positive = false});
+    const auto legs = power::ThreeLevelLegs<3, float>{.balance = {.gain = 2.0F}}.modulate({100.0F, -50.0F, -50.0F}, {.i = {10.0F, -5.0F, -5.0F}, .v_dc = 800.0F, .v_mid = 390.0F});
+    return half.duties[0] > 0.6F && pfc.duties[1] > 0.5F && !legs.clipped && legs.offset > 0.0F && legs.v_sat[0] > 99.0F;
+}
+
 bool friction_runs() {
     LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
     const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
@@ -231,5 +242,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

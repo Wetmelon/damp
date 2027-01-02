@@ -276,6 +276,15 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Control an inductor's current at any input and output voltage (average current mode control, duty feedforward, PFC) | `design::pid` on 1/(L·s) → `power::BuckMap`, `BoostMap`, `BuckBoostMap`, or `FourSwitchBuckBoostMap` | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
 | Find a converter's right-half-plane zeros | `transmission_zeros(lin.to_state_space())` on its linearization | [`test_dcdc_models.cpp`](../tests/test_dcdc_models.cpp) |
 
+### Bridges and three-level legs
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Turn a voltage into the duties of an NPC, a T-type (TNPC), or an ANPC inverter (three-level, multilevel, neutral-point clamped) | `power::ThreeLevelLegs<N>`, in `damp/power/three_level.hpp` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
+| Keep the midpoint of a split bus balanced (neutral-point voltage) | `power::NeutralPointBalance`, the `.balance` of the legs | [`test_three_level.cpp`](../tests/test_three_level.cpp) |
+| Run a single-phase inverter | `power::BipolarHBridges<1>` for a full bridge (H-bridge), or `power::HalfBridgeMap` against the middle of the bus | [`test_half_bridge.cpp`](../tests/test_half_bridge.cpp) |
+| Run a totem-pole bridgeless PFC | `power::TotemPoleMap` behind a current loop on signed quantities | [`test_totem_pole.cpp`](../tests/test_totem_pole.cpp) |
+
 ### Losses and temperature
 
 | Goal | Use | Example |
