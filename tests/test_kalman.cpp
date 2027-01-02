@@ -934,21 +934,24 @@ TEST_CASE("a Kalman design in float on two late readings of states in units far 
     //! Two lags that one noise drives, the second in a unit 100 times smaller. The first sensor reads their
     //! difference, which the noise moves only as the lags part, or not at all, and the terms of its variance
     //! cancelled to no digit: the design refused the plant.
-    const auto check = [](const Matrix<2, 2>& A, const Matrix<2, 2>& C, const ColVec<2, float>& late) {
+    const auto check = [](const Matrix<2, 2>& A, const Matrix<2, 2>& C, const ColVec<2, float>& late, double rounding) {
         const StateSpace plant{.A = A, .B = Matrix{{1.0}, {0.0}}, .C = C, .G = Matrix{{2.0}, {200.0}}, .H = Matrix<2, 2>::identity()};
         const auto       want = design::kalman(plant, 0.01, design::KalmanNoise{.Q = Matrix{{1.0}}, .R = Matrix{{0.01, 0.0}, {0.0, 0.01}}}, design::OutputDelay{damp::as<double>(late)});
         const auto       res = design::kalman(plant.as<float>(), 0.01F, design::KalmanNoise{.Q = Matrix{{1.0F}}, .R = Matrix{{0.01F, 0.0F}, {0.0F, 0.01F}}}, design::OutputDelay{late});
         REQUIRE(want.success);
         REQUIRE(res.status == design::DesignStatus::ok);
         CHECK(KalmanFilter{res}.valid());
+        const auto terms = [&](size_t i) { // the deviation of a state, or of the two terms of a reading
+            return i < 2 ? damp::sqrt(want.Q(i, i)) : (damp::abs(C(i - 2, 0)) * damp::sqrt(want.Q(0, 0))) + (damp::abs(C(i - 2, 1)) * damp::sqrt(want.Q(1, 1)));
+        };
         for (size_t i = 0; i < 4; ++i) { // the noise per step, over its standard deviations
             for (size_t j = 0; j < 4; ++j) {
-                CHECK(damp::abs(static_cast<double>(res.Q(i, j)) - want.Q(i, j)) <= 1e-4 * damp::sqrt(want.Q(i, i) * want.Q(j, j)));
+                CHECK(damp::abs(static_cast<double>(res.Q(i, j)) - want.Q(i, j)) <= (1e-4 * damp::sqrt(want.Q(i, i) * want.Q(j, j))) + (rounding * terms(i) * terms(j)));
             }
         }
     };
-    check(Matrix{{-2.0, 0.0}, {100.0, -2.0}}, Matrix{{0.1, -0.001}, {1.0, 0.001}}, ColVec{0.004F, 0.004F});
-    check(Matrix{{-1.0, 0.0}, {0.0, -1.0}}, Matrix{{1.0, -0.01}, {1.0, 0.01}}, ColVec{0.002F, 0.007F});
+    check(Matrix{{-2.0, 0.0}, {100.0, -2.0}}, Matrix{{0.1, -0.001}, {1.0, 0.001}}, ColVec{0.004F, 0.004F}, 0.0);
+    check(Matrix{{-1.0, 0.0}, {0.0, -1.0}}, Matrix{{1.0, -0.01}, {1.0, 0.01}}, ColVec{0.002F, 0.007F}, static_cast<double>(damp::eps<float>())); // no noise in the first reading: 0, to the rounding of its terms
 }
 
 TEST_CASE_TEMPLATE("reading_variance: a reading's variance from its noise density and its filter's noise bandwidth", T, float, double) {
