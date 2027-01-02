@@ -13,6 +13,10 @@ build="$root/docs/site/build"
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "site-publish: publish from main" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "site-publish: the tree has changes: the site would not be main's" >&2; exit 1; }
 
+for f in $(grep -o 'gallery/[a-z0-9_]*\.html' "$build/gallery.html" | sort -u); do
+    [ -f "$build/$f" ] || { echo "site-publish: $f is not built: run make, then make site" >&2; exit 1; }
+done
+
 old=$(git ls-remote origin refs/heads/gh-pages | cut -f1) # empty the first time
 
 pages=$(mktemp -d) # a worktree outside the repo: tup reads a nested one as a variant
