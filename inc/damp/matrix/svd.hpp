@@ -29,10 +29,12 @@
  * @endcode
  *
  * A singular value counts as zero when it is at most `rel_tol` times the largest, max(M, N)·ε by
- * default, as MATLAB® does. Each call reports `success`, or returns an empty optional, for a NaN or
+ * default, as NumPy's `matrix_rank` does. MATLAB®'s `rank` takes max(M, N)·eps(σₘₐₓ), the spacing of the
+ * numbers at σₘₐₓ, which is up to twice smaller. Each call reports `success`, or returns an empty optional, for a NaN or
  * ±Inf entry or when the sweeps did not converge. The sweeps iterate, a number that depends on the
  * data, under a fixed cap: call these in a design or an analysis, not on a tick. The small singular
- * values of a graded matrix keep their relative accuracy, in float as in double.
+ * values of a graded matrix keep their relative accuracy, in float as in double, down to about 1e-31
+ * of the largest in float and 1e-292 in double, below which one comes back 0.
  *
  * @par Algorithm
  * The one-sided Jacobi SVD is chosen over the bidiagonal Golub–Kahan SVD because it is simple,
@@ -111,7 +113,7 @@ struct [[nodiscard]] SingularValuesResult {
 
 namespace detail {
 
-/** @brief Default relative rank threshold max(M, N)·eps (MATLAB® rank / pinv / null). */
+/** @brief Default relative rank threshold max(M, N)·eps, NumPy's matrix_rank's. */
 template<size_t M, size_t N, typename T>
 [[nodiscard]] constexpr scalar_type_t<T> svd_default_rel_tol() {
     return static_cast<scalar_type_t<T>>(M > N ? M : N) * damp::eps<T>();
@@ -130,7 +132,7 @@ template<size_t M, size_t N, typename T>
  * the result is a genuine full SVD even when A is rank-deficient.
  *
  * A pair of columns is rotated while its cosine |⟨a_p, a_q⟩| / (‖a_p‖‖a_q‖)
- * exceeds P·eps (Demmel–Veselić), so every nonzero column — however small —
+ * exceeds √P·eps (Demmel–Veselić), so every nonzero column — however small —
  * ends orthogonal to working precision and becomes its own left vector.
  *
  * Nothing is squared. Each column is held as a unit vector times its norm (a scaled norm,
@@ -157,7 +159,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
     static_assert(P >= Q, "jacobi_svd_core requires P >= Q (transpose wide inputs)");
     using real_t = scalar_type_t<T>;
     using result_t = damp::conditional_t<Want == Vectors::computed, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>;
-    const real_t tol = static_cast<real_t>(P) * damp::eps<T>();
+    const real_t tol = damp::sqrt(static_cast<real_t>(P)) * damp::eps<T>();
     // Below min/eps a column norm has lost relative precision: its direction is noise.
     const real_t tiny = damp::numeric_limits<real_t>::min() / damp::eps<T>();
 
@@ -623,7 +625,7 @@ constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
  * Does not iterate.
  *
  * @param result SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε).
  * @return The rank; 0 for a failed SVD (a non-finite entry, or the sweeps did not converge), so a
  *         full-rank test refuses it.
  */
@@ -641,7 +643,7 @@ template<size_t M, size_t N, typename T>
  * For a caller that reads the same SVD for more (the rank, the null space). Does not iterate.
  *
  * @param s SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®), as in `rank_from_svd`.
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε), as in `rank_from_svd`.
  * @return Pseudoinverse (N×M), or damp::nullopt for a failed SVD.
  */
 template<size_t M, size_t N, typename T>
@@ -693,7 +695,7 @@ template<size_t M, size_t N, typename T>
  * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @param A Input matrix (any shape).
- * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε).
  * @return Pseudoinverse (N×M), or damp::nullopt when the SVD fails (a non-finite entry in A, or
  *         the sweeps did not converge).
  */
@@ -725,7 +727,7 @@ struct [[nodiscard]] NullSpace {
  * For a caller that reads the same SVD for more (the pseudoinverse). Does not iterate.
  *
  * @param s SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®), as in `rank_from_svd`.
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε), as in `rank_from_svd`.
  * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt for a failed SVD.
  */
 template<size_t M, size_t N, typename T>
@@ -754,7 +756,7 @@ template<size_t M, size_t N, typename T>
  * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @param A Input matrix (any shape).
- * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε).
  * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt
  *         when the SVD fails (a non-finite entry in A, or the sweeps did not converge).
  */

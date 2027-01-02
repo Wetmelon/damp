@@ -43,7 +43,7 @@ DelaySpec(T) -> DelaySpec<detail::literal_scalar_t<T>>;
  * @brief Approximates a time delay by a first-order transfer function in s.
  *
  * Approximates a time delay by a first-order rational transfer function (Padé). The gain is exactly 1 at
- * every frequency. The phase is within 5° of the delay's up to ω·delay = 1 rad. `design::pade_delay_2nd`
+ * every frequency. The phase is within 5° of the delay's up to @f$\omega@f$·delay = 1 rad. `design::pade_delay_2nd`
  * is closer at higher frequencies.
  *
  * Use it to analyze a loop with a delay in s, where the delay itself is not a rational function. A design
@@ -123,7 +123,7 @@ constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spe
  * @brief Approximates a time delay by a second-order transfer function in s.
  *
  * Approximates a time delay by a second-order rational transfer function (Padé). The gain is exactly 1 at
- * every frequency. The phase is within 2° of the delay's up to ω·delay = 2 rad. `design::pade_delay_1st`
+ * every frequency. The phase is within 2° of the delay's up to @f$\omega@f$·delay = 2 rad. `design::pade_delay_1st`
  * has one state less.
  *
  * Use it to analyze a loop with a delay in s, where the delay itself is not a rational function. A design

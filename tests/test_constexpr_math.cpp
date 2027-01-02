@@ -12,6 +12,7 @@
 #include <limits>
 #include <numbers>
 #include <type_traits>
+#include <utility>
 
 #include "damp/math/complex.hpp"
 #include "damp/math/constexpr_math.hpp"
@@ -93,6 +94,18 @@ TEST_SUITE("constexpr_math") {
             CHECK(length(T{0}, -unit) == unit);
         }
         CHECK(length(T{0}, T{0}) == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("damp::hypot and the modulus of a complex number pass a NaN on (#870)", T, float, double) {
+        const T nan = test::runtime_nan<T>();
+        for (const auto& [x, y] : {std::pair{nan, T{0}}, std::pair{T{0}, nan}, std::pair{nan, nan}}) {
+            CHECK_FALSE(damp::isfinite(damp::hypot(x, y)));
+            CHECK_FALSE(damp::isfinite(damp::abs(damp::complex<T>{x, y})));
+        }
+#if !defined(__FAST_MATH__) // clang drops a NaN beside a larger number there
+        CHECK_FALSE(damp::isfinite(damp::hypot(nan, T{3})));
+        CHECK_FALSE(damp::isfinite(damp::hypot(T{3}, nan)));
+#endif
     }
 
     TEST_CASE("damp::cbrt matches std::cbrt") {

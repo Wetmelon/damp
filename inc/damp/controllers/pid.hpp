@@ -426,7 +426,7 @@ using ::damp::detail::PIDLimits;
  * - b=1, c=0: PI-D (D on measurement - no derivative kick)
  * - b=0, c=0: I-PD (P and D on measurement - no setpoint kick)
  *
- * @see Astrom & Hagglund, "Advanced PID Control" (2006), Sec. 4.4
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §4.4
  */
 template<typename T = double>
 struct [[nodiscard]] PIDGains {
@@ -580,7 +580,7 @@ private:
  * @tparam Parts What the design holds beyond its gains and limits (damp::Holds): its operating point, its Handover's fade time
  *
  * @see design::pid
- * @see Åström & Hägglund, "Advanced PID Control" (2006), Sec. 3.3
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.3
  */
 template<typename T = double, Holds Parts = Holds::none>
 struct [[nodiscard]] PIDResult {

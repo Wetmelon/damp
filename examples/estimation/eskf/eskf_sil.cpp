@@ -58,7 +58,7 @@ static constinit ESKFOrientationFilter filt{kDesign.as<float>()};
 int main() {
     constexpr double t_end = 30.0;
     constexpr int    n = static_cast<int>((t_end / kTs) + 0.5);
-    constexpr int    frame_every = 4; // animate at 25 frames a second
+    constexpr int    frame_every = 4; // 25 frames a second, which the page interpolates
 
     fmt::print("===== MARG attitude ESKF (host SIL) =====\n\n");
     fmt::print("{:.0f} Hz, gyro {:.4f} rad/s/√Hz, accelerometer {:.2f} m/s², magnetometer {:.1f} µT (1σ)\n", 1.0 / kTs, kGyroDensity, kAccelStd, kMagStd);
@@ -81,7 +81,6 @@ int main() {
     const double                        initial_error = angle_between(q, Quaternion<double>{filt.orientation()});
     double                              error_after_1s = 0.0; // the largest attitude error from 1 s on
     double                              error_at_rest = 0.0;  // the largest attitude error over the last 10 s, at rest
-    std::vector<double>                 times;
     std::vector<std::vector<Polyline3>> frames;
     const auto                          world = world_axes(0.55);
 
@@ -115,7 +114,6 @@ int main() {
             const auto truth_axes = body_axes_at(q, Vec3<double>{}, 0.45);
             const auto est_axes = body_axes_at(q_est, Vec3<double>{}, 0.42);
             const auto gyro_axes = body_axes_at(q_gyro, Vec3<double>{}, 0.39);
-            times.push_back(t);
             frames.push_back({
                 world[0],
                 world[1],
@@ -169,7 +167,6 @@ int main() {
         "plots/estimation/eskf_3d.html",
         styles,
         frames,
-        times,
         frame_every * kTs,
         "MARG ESKF — true body (solid), the filter from a wrong start (dashed), the biased gyro alone (dotted)",
         box
