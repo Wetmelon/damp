@@ -17,9 +17,9 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/power/detail/shared.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp::power {
@@ -52,8 +52,6 @@ struct SwitchDuties {
 };
 
 namespace detail {
-
-using ::damp::detail::convert; ///< The core's as<U>() conversion, named once in the power pack
 
 /** @brief Duty limits a map can run: finite and 0 ≤ lower < upper ≤ 1. An end left out is unbounded, so it is not one. */
 template<typename T>
