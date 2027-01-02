@@ -161,6 +161,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | How much faster an inner loop is than its outer one | `Separation{.min_ratio}`, on `cascade` with the closed loop: a ratio of `loop_margins`' bandwidths, a miss `margins_not_met` as a `Require`'s (#88) | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
+| Where the spare joints of an arm belong | `Posture{.joints, .weights}`, in `SerialArm::inverse` and `follow`, or for each point of a path in the follower's call | |
 | Noise | `KalmanNoise{.Q, .R}`, on the linear, the nonlinear, and the error-state filters, with `.Q` alone where each reading brings its R | `Qc`, `ErrorStateKalmanFilterSpec` |
 | Where an estimator starts | `InitialEstimate{x0}` and `InitialCovariance{.P0}`, among the options of a design and of a filter built from its model alike | an x0 and a P0 by position |
 | An unscented filter's points | `SigmaPoints{.alpha, .beta, .kappa}`, an option of the filter, read with `sigma_points()` | `UnscentedSpec`, `params()` |

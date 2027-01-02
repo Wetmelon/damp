@@ -121,6 +121,7 @@ BLOCKS: dict[str, list[str]] = {
     "Trajectory types": ["trajectory/trajectory_types.hpp", "trajectory/joint_path.hpp", "trajectory/jerk_limited_axis.hpp"],
     "Cams and rise laws": ["trajectory/cam.hpp"],
     "Poses and solutions": ["kinematics/pose.hpp", "kinematics/solution.hpp"],
+    "Arm posture": ["kinematics/posture.hpp"],
     "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/five_bar.hpp", "kinematics/stewart.hpp"],
     "Delta geometry": ["kinematics/delta.hpp"],
     "Arm readings and simulated IMUs": ["kinematics/serial_arm_pose.hpp"],
@@ -189,7 +190,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"], "Overactuated systems": ["Arm posture"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
@@ -249,6 +250,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Adaptive control", ["schedule", "adaptive", "parameter_estimator", "first_order_plant_estimator", "parameter_drift_monitor"]),
         ("Stability margins", ["loop_margins"]),
         ("Nonlinear control", ["smc", "stsmc", "esc", "esc_mppt"]),
+        ("Overactuated systems", []),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator"]),
         ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
@@ -384,6 +386,7 @@ TOPIC_HINTS = {
     "Adaptive control": "gain scheduling",
     "Stability margins": "design reports",
     "Nonlinear control": "sliding mode",
+    "Overactuated systems": "redundancy",
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
@@ -399,7 +402,7 @@ PLAYERS = {"trajectory": "Trajectory", "cartesian_move": "Trajectory", "topp": "
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Linear algebra", ["Matrices", "Scalar math and rotations"]),
     ("Plant models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
-    ("Control", ["Laws and limits", "Single-loop control", "State feedback", "Model predictive control", "Cascade control", "Adaptive control", "Stability margins", "Nonlinear control"]),
+    ("Control", ["Laws and limits", "Single-loop control", "State feedback", "Model predictive control", "Cascade control", "Adaptive control", "Stability margins", "Nonlinear control", "Overactuated systems"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
     ("Identification", ["System identification", "Test signals"]),
@@ -509,6 +512,7 @@ CATEGORY_NOTES = {
     "Adaptive control": "Controllers for a plant that changes: schedule the gains on a speed or a pressure you measure, or estimate the plant while it runs and design the controller again.",
     "Stability margins": "The gain, phase, and delay margins of a controller on its plant, a design that fails when it misses them, and a report of the gains for a review.",
     "Nonlinear control": "Sliding mode for a plant you model poorly, extremum seeking to find the best operating point, and safety filters that keep a command inside its constraints.",
+    "Overactuated systems": "Machines with more actuators than motions to control: share a force among motors inside their limits, and place the spare joints of an arm on a rail or beside a rotating bed.",
     "Kalman filters and observers": "Estimate a plant's states and the load on it from noisy readings: Kalman filters for linear and nonlinear plants, observers, moving-horizon estimation, disturbance observers, and speed from an encoder.",
     "Attitude and navigation": "Orientation from an IMU, with or without a magnetometer, and position and velocity from an IMU and GNSS.",
     "First order": "First-order low-pass and high-pass filters: an RC filter, an exponential average, or a DC block.",
