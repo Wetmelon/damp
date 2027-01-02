@@ -22,6 +22,7 @@
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp" // IWYU pragma: export
+#include "damp/motor/detail/shared.hpp"
 #include "damp/motor/detail/weakening.hpp"
 #include "damp/motor/induction_motor.hpp" // IWYU pragma: export
 #include "damp/motor/pmsm.hpp"            // IWYU pragma: export
@@ -276,12 +277,8 @@ namespace motor {
 
 namespace detail {
 
-using ::damp::detail::Checked;      ///< Where a runtime's design is checked, named once in the motor pack
-using ::damp::detail::design_runs;  ///< Whether a runtime starts on its design, the same
-using ::damp::detail::foc_set;      ///< What a current regulator's tick reads, the same
-using ::damp::detail::FOCSet;       ///< Its type, the same
-using ::damp::detail::gain_store_t; ///< A runtime's gain store, the same
-using ::damp::detail::Validity;     ///< Whether a runtime has a design to run, the same
+using ::damp::detail::foc_set; ///< What a current regulator's tick reads, named once in the motor pack
+using ::damp::detail::FOCSet;  ///< Its type, the same
 
 } // namespace detail
 

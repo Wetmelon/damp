@@ -22,6 +22,7 @@
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp" // IWYU pragma: export
 #include "damp/math/turns.hpp"      // IWYU pragma: export
+#include "damp/motor/detail/shared.hpp"
 #include "damp/motor/detail/weakening.hpp"
 #include "damp/motor/pmsm.hpp" // IWYU pragma: export
 
@@ -220,13 +221,9 @@ namespace motor {
 
 namespace detail {
 
-using ::damp::detail::Checked;           ///< Where a runtime's design is checked, named once in the motor pack
-using ::damp::detail::correct_estimate;  ///< The fence around a measurement update, the same
-using ::damp::detail::design_runs;       ///< Whether a runtime starts on its design, the same
+using ::damp::detail::correct_estimate;  ///< The fence around a measurement update, named once in the motor pack
 using ::damp::detail::flux_observer_set; ///< What a flux observer's tick reads, the same
 using ::damp::detail::FluxObserverSet;   ///< Its type, the same
-using ::damp::detail::gain_store_t;      ///< A runtime's gain store, the same
-using ::damp::detail::Validity;          ///< Whether a runtime has a design to run, the same
 
 } // namespace detail
 
