@@ -376,8 +376,8 @@ TEST_SUITE("Pay for what you use") {
         static_assert(Law<kMpcDistBare, T>::NI1 == 0 && Law<kMpcDistBare, T>::Tunable::NI1 == 0 && Law<kMpcDistBare, T>::Dense::NI1 == 3);
         static_assert(std::is_empty_v<decltype(kMpcBox.mpc.integer_inputs)> && !std::is_empty_v<decltype(kMpcSteps.mpc.integer_inputs)>); // without an IntegerInputs, no list held
         using Steps = Law<kMpcSteps, T>;
-        static_assert(sizeof(Steps) >= sizeof(damp::detail::IntegerSearch<Steps::NZ1, Steps::NI1, 3, T>) + sizeof(T) * Steps::NZ1 * Steps::NZ1); // its branch and bound works in the law, beside the factor, not on the stack
-        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); });                                             // no QP to solve: the first move is a gain on its gradient
+        static_assert(sizeof(Steps) < sizeof(typename Steps::Dense) && sizeof(Steps) <= sizeof(Box)); // every input an integer: its search keeps nothing but what the design gives
+        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); });  // no QP to solve: the first move is a gain on its gradient
         Bare law;
         refuses_left_out(law);
         typename Law<kMpcDistBare, T>::Tunable filtered;

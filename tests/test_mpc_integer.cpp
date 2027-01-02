@@ -10,6 +10,7 @@
  *        filters, delays, soft limits, and operating points it runs beside.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
@@ -231,6 +232,50 @@ constexpr design::OperatingPoint kFarPoint{.x = {4096.0, -4096.0}, .u = {4096.25
 constexpr auto                   kFar = designed(design::ActuatorLimits{.lower = {4094.0, 4094.5}, .upper = {4098.0, 4099.7}}, kFarPoint);
 static_assert(kFar.success);
 
+/// Both inputs in steps, each from -1 to 2: a move of one step at most, and output 1 under a limit that the steps to y_ref pass.
+template<typename... Opts>
+constexpr auto all_steps(const Opts&... opts) {
+    return design::mpc<kNP, kNC>(
+        kPlant, kWeights, design::IntegerInputs{0, 1}, design::TrackedOutputs{}, design::TerminalCost{}, design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {2.0, 2.0}},
+        design::ActuatorRateLimits{.lower = {-10.0, -10.0}, .upper = {10.0, 10.0}}, opts...
+    );
+}
+constexpr double kCeiling = 0.9;
+constexpr auto   kSteps = all_steps();
+constexpr auto   kStepsHard = all_steps(design::OutputLimits{.outputs = {1}, .upper = {kCeiling}, .softness = {.upper = {0.0}}});
+constexpr auto   kStepsSoft = all_steps(design::OutputLimits{.outputs = {1}, .upper = {kCeiling}}, design::SlackWeight{20.0});
+static_assert(kSteps.success && kStepsHard.success && kStepsSoft.success);
+static_assert(std::is_same_v<damp::detail::integer_solver_t<decltype(kStepsSoft.mpc)::shape, float>, damp::detail::SphereDecoder<7, decltype(kStepsSoft.mpc)::NI1, 6, float>>); // six moves and the slack
+
+/** @brief The least cost of any plan of kSteps from @p x, tried one by one and simulated from the cost's definition, with the input held at @p before: of those whose first input is @p first where one is given. */
+double least_of_steps(const ColVec<2>& x, const ColVec<2>& before, const ColVec<2>& y_ref, bool hard, double slack_weight, const ColVec<2>* first = nullptr) {
+    double least = kMax;
+    for (int p = 0; p < 729; ++p) { // a move of -1, 0, or 1 on each input, three times
+        ColVec<2> at = x;
+        ColVec<2> u = before;
+        double    J = 0.0;
+        double    slack = 0.0;
+        bool      allowed = true;
+        int       code = p;
+        for (size_t k = 0; k < kNP; ++k) {
+            ColVec<2> du{};
+            if (k < kNC) {
+                du = ColVec{static_cast<double>((code % 3) - 1), static_cast<double>(((code / 3) % 3) - 1)};
+                code /= 9;
+            }
+            u = u + du;
+            allowed = allowed && u(0) >= -1.0 && u(0) <= 2.0 && u(1) >= -1.0 && u(1) <= 2.0 && (k > 0 || first == nullptr || u == *first);
+            at = next(at, u);
+            const ColVec<2> e = at - y_ref;
+            J += e.dot(kWeights.Qy * e) + du.dot(kWeights.Rdu * du);
+            slack = std::fmax(slack, at(1) - kCeiling);
+        }
+        allowed = allowed && !(hard && slack > 1e-6);
+        least = allowed ? std::fmin(least, J + (slack_weight * slack * slack)) : least;
+    }
+    return least;
+}
+
 constexpr auto kBinary = designed(kTwoLevel);
 constexpr auto kUnbounded = designed();
 static_assert(kBinary.success && kUnbounded.success);
@@ -264,6 +309,69 @@ TEST_SUITE("MPC with integer inputs") {
             REQUIRE(law.set_limits(lim));
             against_every_plan(law, Oracle{.u = {.lower = {-2.0, -1.0}, .upper = {2.0, 2.0}}}, tol);
         }
+    }
+
+    TEST_CASE_TEMPLATE("with every input an integer, each tick's command starts a plan that costs the least, under a hard and a soft output limit too", T, double, float) {
+        const auto loop = [](const auto& res, bool hard, double slack_weight) {
+            MPC       law{damp::as<T>(res)};
+            ColVec<2> x{};
+            ColVec<2> before{};
+            int       moved = 0;
+            int       held_back = 0;
+            size_t    most = 0;
+            for (int k = 0; k < 80; ++k) {
+                CAPTURE(k);
+                const ColVec<2>    y_ref = ((k / 20) % 2 == 0) ? ColVec{1.1, 1.3} : ColVec{-0.6, -0.2};
+                const ColVec<2, T> u = law.step(ColVec<2, T>{damp::as<T>(y_ref)}, ColVec<2, T>{damp::as<T>(x)});
+                const ColVec<2>    ud{damp::as<double>(u)};
+                const double       least = least_of_steps(x, before, y_ref, hard, slack_weight);
+                if (least < kMax) { // past a hard limit no plan may meet it
+                    REQUIRE(law.last_qp_status() == QPStatus::Success);
+                    CHECK(least_of_steps(x, before, y_ref, hard, slack_weight, &ud) <= least + (1e-5 * (1.0 + least)));
+                    held_back += (least > least_of_steps(x, before, y_ref, false, 0.0) + 1e-6) ? 1 : 0;
+                }
+                CHECK((whole(u(0)) && whole(u(1))));
+                most = std::max(most, law.last_iterations());
+                moved += (ud != before) ? 1 : 0;
+                before = ud;
+                x = next(x, ud) + ColVec{0.02 * std::sin(1.7 * k), 0.03 * std::cos(2.3 * k)};
+            }
+            CHECK(moved >= 5);
+            CHECK(most < 600); // of the 1,548 nodes there are with a slack
+            return held_back;
+        };
+        CHECK(loop(kSteps, false, 0.0) == 0);
+        CHECK(loop(kStepsHard, true, 0.0) > 5); // the limit changed the best plan
+        CHECK(loop(kStepsSoft, false, 20.0) > 5);
+    }
+
+    TEST_CASE("a sphere decoder out of nodes applies the best plan it has, and ticks at compile time") {
+        for (const size_t nodes : {1U, 4U, 6U, 9U, 20U}) {
+            CAPTURE(nodes);
+            MPC       law{all_steps(design::QPIterations{nodes})};
+            ColVec<2> x{};
+            ColVec<2> before{};
+            size_t    cut = 0;
+            for (int k = 0; k < 60; ++k) {
+                const ColVec<2> u = law.step(ColVec{1.1, 1.3}, x);
+                CHECK(law.last_iterations() <= nodes);
+                cut += (law.last_qp_status() == QPStatus::MaxIterations) ? 1U : 0U;
+                CHECK((whole(u(0)) && whole(u(1)) && u(0) >= -1.0 && u(0) <= 2.0 && u(1) >= -1.0 && u(1) <= 2.0));
+                CHECK(std::fabs(u(0) - before(0)) <= 1.0);
+                CHECK(std::fabs(u(1) - before(1)) <= 1.0);
+                before = u;
+                x = next(x, u);
+            }
+            CHECK(cut > 0);
+            CHECK(std::fabs(x(0) - 1.1) < 0.5); // it still tracks, to about a step's worth
+            CHECK(std::fabs(x(1) - 1.3) < 0.5);
+        }
+
+        static_assert([] {
+            MPC        law{kStepsSoft};
+            const auto u = law.step(ColVec{1.1, 1.3}, ColVec{0.0, 0.0});
+            return law.last_qp_status() == QPStatus::Success && u == ColVec{1.0, 1.0};
+        }());
     }
 
     TEST_CASE_TEMPLATE("about an operating point off the integers the absolute command is one, and the plan the best, at 0.4 and at 4096.4", T, double, float) {
