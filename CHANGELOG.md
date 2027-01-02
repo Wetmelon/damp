@@ -11,6 +11,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Added
 
+- The docs have a page of [errors](https://wetmelon.github.io/damp/errors.html): every `DesignStatus`, and every call that Damp refuses at compile time with the same call put right. A compiler's message pasted into the search finds it (#179).
 - `design::nmpc<NP>` designs a nonlinear MPC, which plans on the plant's own equations inside its limits on every tick, in `float` and with a bounded amount of work (#458). `examples/control/swing_up/` swings a pendulum up with it.
 - The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
 - `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and at `Times` of your own a polynomial, or a spline through `Waypoints`. `Trajectory` plays it on a clock (#462).
