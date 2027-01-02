@@ -254,6 +254,39 @@ TEST_SUITE("Design report") {
         CHECK(static_cast<T>(std::stod(k)) == static_cast<T>(kLqr.K(0, 0)));
     }
 
+    TEST_CASE("a schedule's report has the loop at each of its points, on the plant there") {
+        const auto         plant_at = [](double p) { return StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0 / (1.0 + p)}}, .C = Matrix{{1.0}}}; };
+        std::ostringstream os;
+        CHECK(analysis::write_report<float>(os, "table", kTable, plant_at, design::Require{.phase_margin = 45}));
+        const std::string r = os.str();
+        for (size_t i = 0; i < 3; ++i) {
+            const std::string at = " (point " + std::to_string(i) + ")";
+            CHECK(r.find("PASS closed-loop poles inside the unit circle" + at) != std::string::npos);
+            CHECK(r.find("PASS margins meet Require: phase margin >= 45 deg" + at) != std::string::npos);
+            // the margins of that point's own loop
+            const auto m = design::loop_margins(plant_at(kTable.points(i, 0)), kTable.designs[i]);
+            CHECK(r.substr(r.find("point " + std::to_string(i) + " at")).find("phase margin " + analysis::detail::rounded(m.phase_margin)) != std::string::npos);
+        }
+        // a point that misses is named
+        os.str("");
+        CHECK_FALSE(analysis::write_report<float>(os, "table", kTable, [](double p) { return StateSpace{.A = Matrix{{p - 1.5}}, .B = Matrix{{1e-3}}, .C = Matrix{{1.0}}}; }));
+        CHECK(os.str().find("PASS closed-loop poles inside the unit circle (point 0)") != std::string::npos);
+        CHECK(os.str().find("FAIL closed-loop poles inside the unit circle (point 2)") != std::string::npos);
+    }
+
+    TEST_CASE("a nonlinear MPC's report has its law near the point, its limits, and its point") {
+        struct Lever {
+            constexpr ColVec<2, double> operator()(const ColVec<2, double>& x, const ColVec<1, double>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+            constexpr ColVec<2, float>  operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+        };
+        constexpr auto     kPlan = design::nmpc<8>(Lever{}, 0.05, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = 0.0}, design::ActuatorLimits{.lower = -2.0, .upper = 2.0});
+        std::ostringstream os;
+        CHECK(analysis::write_report<float>(os, "lever", kPlan));
+        CHECK(line_of(os.str(), "design:") == "design: design::nmpc");
+        CHECK(line_of(os.str(), "actuator:") == "actuator: [-2, 2]");
+        CHECK(line_of(os.str(), "K (near the operating point") != "");
+    }
+
     TEST_CASE_TEMPLATE("Each further family's report: its name, its values, and a checksum that moves with a gain", T, double, float) {
         std::ostringstream os;
         const auto         report = [&os](const auto& res, const auto&... plant) {

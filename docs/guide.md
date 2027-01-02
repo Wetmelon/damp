@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-Run it in the build. A change of a design fails it until the committed copy is rewritten with `--write`, and that file's diff is the review. [`examples/control/cart_pole/cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) is the whole program, and `make reports` rewrites its [`cart_pole_report.txt`](../examples/control/cart_pole/cart_pole_report.txt).
+Run it in the build. A change of a design fails it until the committed copy is rewritten with `--write`, and that file's diff is the review. [`examples/control/cart_pole/cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) is such a program, and `make reports` rewrites its [`cart_pole_report.txt`](../examples/control/cart_pole/cart_pole_report.txt). For a gain schedule, give a function in place of the plant, the plant at each value of the scheduling variable: the report then has the loop at every point, as in [`scheduled_speed_report.cpp`](../examples/control/scheduled_speed/scheduled_speed_report.cpp).
 
 For each law the report gives:
 

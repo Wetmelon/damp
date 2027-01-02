@@ -195,6 +195,14 @@ concept ScheduleReport = requires(const R& r) {
     r.designs;
 };
 
+/** @brief A nonlinear MPC's result: its model, and the LQR it is near its point. */
+template<typename R>
+concept NmpcReport = requires(const R& r) {
+    r.model;
+    r.terminal;
+    r.K;
+};
+
 /** @brief An LQ law's result. */
 template<typename R>
 concept LqReport = requires { typename lq_design_of<R>::Scalar; };
@@ -341,6 +349,8 @@ template<typename R>
         }
     } else if constexpr (MpcReport<R>) {
         return "design::mpc";
+    } else if constexpr (NmpcReport<R>) {
+        return "design::nmpc";
     } else if constexpr (ExplicitMpcReport<R>) {
         return "design::explicit_mpc, " + std::to_string(res.regions.regions) + " regions";
     } else if constexpr (CompositeReport<R>) {
@@ -600,6 +610,9 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
         if constexpr (requires { r.estimator.L; }) {
             gains(os, indent, r.estimator);
         }
+    } else if constexpr (NmpcReport<R>) {
+        os << indent << "QP: at most " << r.max_iterations << " iterations a tick\n";
+        value(os, indent, "K (near the operating point, no limit active)", r.K);
     } else if constexpr (requires { r.b0; r.a1; }) {
         os << indent << "coefficients:\n";
         value(os, in, "b0", r.b0);
@@ -906,7 +919,18 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
         }
         for (size_t i = 0; i < D::kPoints; ++i) {
             const std::string name = "point " + std::to_string(i);
-            write_part<T>(os, indent, checks, name + " at " + exact(deployed.points(i, 0)), name, res.designs[i]);
+            const std::string heading = name + " at " + exact(deployed.points(i, 0));
+            if constexpr (sizeof...(Rest) > 0) {
+                [&](const auto& plant_at, const auto&... opts) {
+                    constexpr bool kFunction = requires { plant_at(res.points(i, 0)); };
+                    static_assert(kFunction, "The report of a schedule takes the plant as the schedule's own design function does, a function of the scheduling variable: write_report<T>(os, name, table, plant_at, opts...).");
+                    if constexpr (kFunction) {
+                        write_part<T>(os, indent, checks, heading, name, res.designs[i], plant_at(res.points(i, 0)), opts...);
+                    }
+                }(rest...);
+            } else {
+                write_part<T>(os, indent, checks, heading, name, res.designs[i]);
+            }
         }
         return;
     } else if constexpr (ExplicitMpcReport<D>) {
@@ -976,6 +1000,7 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * - with a plant, for a linear law (design::pid, pr, lead_lag, adrc, smith_predictor,
  *   state_feedback, or mpc): the closed loop's poles on that plant at the law's period, and its
  *   margins (design::loop_margins); without one, a filter's or an estimator's own poles;
+ * - with a function that gives the plant at each value of the scheduling variable, for a schedule: the same at each of its points;
  * - a line per check, PASS or FAIL: the design succeeded, the poles are inside the stability
  *   boundary, the margins meet the Require given here, and the margins a design given a Require
  *   carries agree with the ones computed here.
@@ -992,7 +1017,7 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * @param os   Where to write
  * @param name The law's name in the product, the report's heading
  * @param res  The design's result
- * @param rest Optional: the plant the law was designed on, then design::Require and the design's
+ * @param rest Optional: the plant the law was designed on (a schedule's as a function of the scheduling variable), then design::Require and the design's
  *             InputDelay, OutputDelay, and MeasurementFilter
  * @return Whether every check passed.
  *
