@@ -8,6 +8,7 @@ Which method to use depends on what you want from the model:
 | A PID on a plant that settles | A step test, fitted with [`design::fit_fopdt`](design.fit_fopdt.html) | Its `FOPDT` to `design::pid` with `SIMC` |
 | A PID on a plant that is hard to model, such as a flexible axis | A sine sweep into a [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html) | Its table to `design::pid` with `LoopShape` |
 | A resonance | A [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html), then [`design::extract_modes`](design.extract_modes.html) | `design::notch` |
+| A swing or a ringing, on a machine that cannot run a sweep | The machine left to ring after a move or a push, fitted with [`design::fit_ring_down`](design.fit_ring_down.html) | Its `.mode` to [`design::input_shaper`](design.input_shaper.html), or its frequency to `design::notch` |
 | A loop's margins, measured | A `FrequencyResponseEstimator` | [`design::margins_from_frf`](design.margins_from_frf.html) |
 | Friction | The steady forces of a speed sweep, in [`design::fit_friction`](design.fit_friction.html) | `stribeck_force`, as feedforward |
 | Other parameters that drift in service | [`RLS`](runtime.RLS.html) on your own regression, with derivatives from a [`StateVariableFilter`](runtime.StateVariableFilter.html) | Your own redesign |

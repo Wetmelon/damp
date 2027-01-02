@@ -75,7 +75,7 @@ def blocks(header: Path):
 def prelude(header: Path) -> str:
     """What the reader of @p header has above an example: the header that has it, and the namespaces."""
     folder = header.relative_to(ROOT / "inc" / "damp").parts[0]
-    packs = {"motor": ["motor/foc.hpp", "motor/modulation.hpp", "motor/spm.hpp"], "trajectory": ["motion_pack.hpp"], "kinematics": ["motion_pack.hpp"], "motion_pack.hpp": ["motion_pack.hpp"]}
+    packs = {"motor": ["motor/foc.hpp", "motor/modulation.hpp", "motor/spm.hpp"], "trajectory": ["motion_pack.hpp"], "kinematics": ["motion_pack.hpp"], "identification": ["motion_pack.hpp"], "motion_pack.hpp": ["motion_pack.hpp"]}
     includes = ["workbench.hpp", *packs.get(folder, [])]
     spaces = {"trajectory": "trajectory", "kinematics": "kinematics", "motor": "motor", "simulation": "sim", "analysis": "analysis"}
     return "".join(f'#include "damp/{i}"\n' for i in includes) + "#include <fstream>\n#include <iostream>\n#include <sstream>\nusing namespace damp;\n" + (
