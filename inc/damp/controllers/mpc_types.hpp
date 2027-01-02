@@ -400,22 +400,31 @@ struct CoupledLimits {
  * // each tick: const auto u = law.step(T_ref, T); // u(1) is 0, 1, 2, or 3
  * @endcode
  *
- * Each tick the law searches the integer plans over the `NC` moves by branch and bound, the method of
- * `design::solve_miqp`. Its cost grows quickly with the integer moves, `NC` for each listed input, so
- * keep them few: 8 to 15. One integer input beside a continuous one takes about as many relaxations as
- * it has moves on an average tick, each a QP. Where every input is an integer the search is far longer:
- * two such inputs over 4 moves can take thousands. `QPIterations` caps the relaxations a tick solves,
- * and left out it is 16 for each integer move. A search that runs out of them applies the best integer plan it found, with
+ * Each tick the law searches the integer plans over the `NC` moves for the one of least cost. The
+ * search grows quickly with the integer moves, `NC` for each listed input, so keep them few: 8 to 15.
+ * Which search runs depends on the inputs:
+ *
+ * | Inputs | Search | One of `QPIterations` | Left out |
+ * | --- | --- | --- | --- |
+ * | every one an integer | a sphere decoder: one QP, then a tree of partial plans | a node, a few products | 256 for each move |
+ * | some continuous | branch and bound, the method of `design::solve_miqp` | a relaxation, a whole QP | 16 for each integer move |
+ *
+ * Two integer inputs of three levels over 4 moves visit 30 nodes on an average tick and some hundreds at
+ * most, and 12 moves a few thousand at most. One integer input beside a continuous one takes about as many
+ * relaxations as it has moves on an average tick.
+ *
+ * A search that runs out of `QPIterations` applies the best integer plan it found, with
  * `QPStatus::MaxIterations`. With none found, it rounds the plan of the QP without the integer
  * condition, or holds the input where a hard output or state limit refuses that plan.
  *
- * The worst case of a tick is the relaxations times the changes of the active set each may take,
- * `10·(3n + 2m)` for a QP with `n` variables (the moves, and the slack of soft limits) and `m` rows. The
- * design above has 8 variables, 8 rows, and 64 relaxations, so its bound is 64·400 = 25,600 changes. The
- * same design without `IntegerInputs` stops at 240. Size the tick on the bound, or lower `QPIterations`.
+ * A QP changes its active set at most `10·(3n + 2m)` times, with `n` variables (the moves, and the slack of
+ * soft limits) and `m` rows. The worst case of a tick is that for each relaxation. The design above has 8
+ * variables, 8 rows, and 64 relaxations, so its bound is 64·400 = 25,600 changes, where the same design
+ * without `IntegerInputs` stops at 240. With every input an integer there is one such QP, of at most
+ * `10·(n + 2m)` changes, and the nodes. Size the tick on the bound, or lower `QPIterations`.
  *
- * The law holds the room for the search as a member, so `sizeof` counts it: a copy of the QP's rows
- * and up to two waiting subproblems for each integer move.
+ * The branch and bound's room is a member of the law, so `sizeof` counts it: a copy of the QP's rows
+ * and up to two waiting subproblems for each integer move. The sphere decoder needs none.
  *
  * On a listed input:
  * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `actuator_limits()`
@@ -439,6 +448,8 @@ struct CoupledLimits {
  * @note Compare with MATLAB®'s `mpc` `ManipulatedVariables` `Type`, `'integer'` and `'binary'`.
  * @see "Control of systems integrating logic, dynamics, and constraints" (Bemporad & Morari, 1999),
  *      Automatica 35(3)
+ * @see "Multistep Finite Control Set Model Predictive Control for Power Electronics" (Geyer and Quevedo,
+ *      2014), IEEE Transactions on Power Electronics 29(12), for the sphere decoder
  *
  * @tparam NUI Number of inputs that take integer values
  */
@@ -870,7 +881,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief What the plan reads of a measured disturbance over the horizon, where a DisturbancePreview lets a tick give it. */
     [[no_unique_address]] detail::maybe<(S.nmp > 0), detail::MPCDisturbancePreview<detail::mpc_bounded_shape<S, S.nu>, T>, detail::LqSlot::mpc_preview> preview{};
 
-    size_t max_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
+    size_t max_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound, or the nodes of the sphere decoder
 
     Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
     Matrix<S.nu, NXL + S.nu, T>       K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
