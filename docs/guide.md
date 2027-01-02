@@ -427,7 +427,7 @@ What a law computes per tick is fixed when you design it, but for an MPC or an M
 | An update of a 15-state INS filter by a position, with its lever arm | 11,013 | 4,408 | 1,928 | 1,876 |
 | An MPC on that LQG's filter: 10 steps, 5 moves, and two outputs limited | 22,000, 33,200 at most | 11,300, 19,300 at most | 1,568 | 424 |
 | An MHE over 10 steps: 4 states, 4 readings, and a state limited | 15,400, 71,200 at most | 9,800, 50,100 at most | 10,420 | 608 |
-| A nonlinear MPC of a cart-pole over 10 steps, its force and its track limited | 238,000, 287,000 at most | 122,000, 149,000 at most | 2,812 | 2,324 |
+| A nonlinear MPC of a cart-pole over 10 steps, its force and its track limited | 226,000, 275,000 at most | 114,000, 141,000 at most | 2,812 | 2,324 |
 
 - The first number is the median over a few hundred ticks on inputs that move and jump, and "at most" the largest of them.
 - The stack is the larger of the two levels'. The RAM is what the law keeps from tick to tick. The gains of a `Law<kRes, float>` are constants in flash, and take none.
