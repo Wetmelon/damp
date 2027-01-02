@@ -15,8 +15,7 @@
  *
  * @see modulation.hpp for continuous SVPWM duty generation
  * @see dead_time.hpp for average volt-second compensation
- * @see D. G. Holmes, T. A. Lipo, "Pulse Width Modulation for Power Converters,"
- *      IEEE Press, 2003, ch. 6 (dead-time / blanking).
+ * @see "Pulse Width Modulation for Power Converters: Principles and Practice" (Holmes & Lipo, 2003), ch. 6, on dead time
  */
 
 #include "damp/backend.hpp"
