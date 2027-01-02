@@ -21,6 +21,7 @@
  * | machine_maps.hpp | `CartesianMap`, `CoreXY`, and `PolarMap`: machines with one closed form |
  * | serial_arm_pose.hpp | `design::serial_arm_pose` and `SerialArmPoseFilter`: an arm's joints from an IMU on each link |
  * | pose.hpp, solution.hpp | `Pose`, and what every solve returns |
+ * | posture.hpp | `Posture`: where an arm with spare joints, such as one on a rail, keeps them |
  *
  * Each header stands alone, for a build that needs one. The types are in `damp::trajectory` and
  * `damp::kinematics`, and the design calls in `damp::design`.
@@ -36,6 +37,7 @@
 #include "damp/kinematics/five_bar.hpp"        // IWYU pragma: export
 #include "damp/kinematics/machine_maps.hpp"    // IWYU pragma: export
 #include "damp/kinematics/pose.hpp"            // IWYU pragma: export
+#include "damp/kinematics/posture.hpp"         // IWYU pragma: export
 #include "damp/kinematics/scara.hpp"           // IWYU pragma: export
 #include "damp/kinematics/serial_arm.hpp"      // IWYU pragma: export
 #include "damp/kinematics/serial_arm_pose.hpp" // IWYU pragma: export

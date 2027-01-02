@@ -321,8 +321,8 @@ struct FrfSums {
  * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
  * holds one `FRFPoint` per frequency: `.frequency`, `.magnitude` (|G|, in units of y per unit of u),
  * `.phase`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
- * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
- * an open loop.
+ * to `design::pid` for a PID tuned at a crossover, to `design::extract_modes` for the resonances, or
+ * to `design::margins_from_frf` for the margins of an open loop.
  *
  * - From a stepped sine's spec, the estimator measures one point after another, in step with the
  *   `SteppedSine` designed from the same spec and `Ts`: `push()` returns true as each point is
@@ -624,8 +624,8 @@ constexpr FRFFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @brief Finds the gain crossover and the phase crossover of the table, and the margin at each.
  *
  * Computes the gain and phase margins of a loop from its measured frequency response. Give it the
- * open loop L, the controller times the plant. A table of the plant alone gives the margins of unity
- * feedback around it. To measure L on the running loop, add the excitation at the plant's input and
+ * open loop @f$L@f$, the controller times the plant. A table of the plant alone gives the margins of unity
+ * feedback around it. To measure @f$L@f$ on the running loop, add the excitation at the plant's input and
  * push the controller's output negated, as `FrequencyResponseEstimator` says. For the margins of a
  * model rather than a measurement, use `analysis::bode` or `analysis::disk_margin` on the host.
  *

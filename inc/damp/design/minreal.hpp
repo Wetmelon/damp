@@ -57,8 +57,8 @@
  * @note Compare with MATLAB®'s minreal(sys).
  * @see balanced_realization(), balanced_reduction() for Hankel-based order reduction; eliminate_states() to eliminate chosen states
  * @see stability::controllability_matrix(), stability::observability_matrix()
- * @see Kailath, "Linear Systems" (1980), §6.4 (Kalman decomposition)
- * @see Chen, "Linear System Theory and Design" (3rd ed.), §6.4–6.5
+ * @see "Linear Systems" (Kailath, 1980), §6.4 (the Kalman decomposition)
+ * @see "Linear System Theory and Design" (Chen, 1999), 3rd ed., §6.4–6.5
  */
 
 

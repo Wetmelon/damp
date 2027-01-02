@@ -25,9 +25,11 @@
  *
  * Usage:
  * @code
- *   auto sim = simulate(...);
- *   auto fig = plot::plot_simulation(sim, "Pendulum Response");
- *   plot::write_html(fig, "plots/pendulum.html");
+ * // pendulum(x, u): its derivative; angle(x): the reading; tick(t, y): the law's command
+ * const auto run = sim::simulate_sampled(
+ *     pendulum, angle, tick, sim::FixedStepSolver(sim::RK4<2>{}, kTs / 10.0), kTs, ColVec{0.2, 0.0}, {0.0, 2.0});
+ *
+ * plot::write_html(plot::plot_simulation(run, "Pendulum response"), "plots/pendulum.html");
  * @endcode
  */
 

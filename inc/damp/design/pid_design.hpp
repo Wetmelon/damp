@@ -61,6 +61,7 @@
 #include "damp/design/poles.hpp"            // IWYU pragma: export
 #include "damp/design/setpoint_weights.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/identification/frequency_response_types.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -208,6 +209,10 @@ struct AMIGO {
  * at the phase margin, and the setpoint weights do not move the crossover. The loop is not certified,
  * because one point is all of the plant the design has. Use a PD or a PID there: a PI cannot add the
  * lead the point needs, and a P is K_u itself, on the stability boundary.
+ *
+ * On a measured frequency response, the table of a `FrequencyResponseEstimator`, `.crossover` lies between
+ * two of the measured frequencies, and the setpoint weights do not move it. The loop is not certified there
+ * either, because the design knows the plant at those points alone.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc, pidtuneOptions('PhaseMargin', pm)).
  * @tparam T Scalar type of crossover (converted to the model's scalar type)
@@ -484,6 +489,53 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
     } else {
         return res;
     }
+}
+
+/**
+ * @brief Tunes a PID by `LoopShape` on a frequency response measured on the plant, for a crossover inside the table, deployed at Ts.
+ *
+ * It takes the table of a FrequencyResponseEstimator, so a plant needs no model. It reads the plant at the
+ * crossover, between the two valid points next to it, and fits the law to the margin there, as it does on a
+ * model. The estimator measures from the command to the reading, so the table already has the hold, the
+ * loop's delay, and a filter on the reading in it.
+ *
+ * The loop is not certified: the points say nothing of the frequencies between and beyond them. Measure the
+ * loop again with the law in it, as FrequencyResponseEstimator says, and read its margins with
+ * `design::margins_from_frf`. The plant is taken as direct-acting, its output rising with its input. For
+ * one that acts in reverse, push the input to the estimator with its sign changed, and negate the gains.
+ *
+ * @code
+ * constexpr float kTs = 1e-3f;
+ * // frf: a FrequencyResponseEstimator whose table holds the plant, from the command to the reading
+ * if (frf.done()) {
+ * const auto res = design::pid(frf.table(), kTs, design::LoopShape{.crossover = 60.0f, .phase_margin = 50.0f});
+ *
+ *     if (!pid.set_gains(res)) { } // pid: the loop's PIDController<float>; refused, it keeps its gains
+ * }
+ * @endcode
+ *
+ * @param response The plant's measured response, `frf.table()`: an array of FRFPoint, in any order. A point that is not `valid` is left out.
+ * @param Ts Controller sample period [s], finite and positive: the one the response was measured at.
+ * @param rule `LoopShape`. Its `.crossover` may stay 0 on a table of one point, which is then the crossover.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a `.crossover` that is not finite and positive, that is above 0.99 of the Nyquist
+ *   frequency, or that has no valid point of the table on each side of it: the design does not extrapolate.
+ * - `not_placeable`: the law cannot add the phase that the margin asks for at that crossover.
+ *
+ * @par Algorithm
+ * Between two points the magnitude is interpolated as a power of the frequency and the phase by the
+ * logarithm of the frequency. The fit is that of the other forms of `LoopShape`, at the one point.
+ *
+ * @note Compare with MATLAB®'s pidtune on an frd model.
+ */
+template<size_t N, typename T, typename Rule, typename... Opts>
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const damp::array<FRFPoint<T>, N>& response, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    detail::check_measured_required<Opts...>();
+    return detail::pid_about(detail::pid_of(response, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**

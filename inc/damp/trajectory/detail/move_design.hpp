@@ -26,6 +26,7 @@
 #include "damp/trajectory/spline.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 #include "damp/trajectory/trapezoidal.hpp"
+#include "damp/trajectory/waypoint_move.hpp"
 
 namespace damp::design {
 
@@ -164,7 +165,7 @@ template<typename T, size_t K, typename... D>
 
 /** @brief The options design::trajectory takes, after the move's two ends. */
 using trajectory_options = option_set<
-    needs<kind::Waypoints, kind::Times>, one_of<kind::Times, needs<kind::VelocityLimit, kind::AccelerationLimit>>, needs<kind::AccelerationLimit, kind::VelocityLimit>,
+    kind::Waypoints, needs<kind::CornerRadius, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit>, one_of<kind::Times, needs<kind::VelocityLimit, kind::AccelerationLimit>>, needs<kind::AccelerationLimit, kind::VelocityLimit>,
     needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>, needs<kind::JerkLimit, kind::VelocityLimit, kind::AccelerationLimit>,
     needs<kind::SnapLimit, kind::JerkLimit>>;
 
@@ -197,6 +198,7 @@ enum class MoveFault : uint8_t {
     end_past_limits, ///< A derivative at an end that the profile cannot hold
     uneven_ends,     ///< In a given time, ends of different derivatives
     order,           ///< In a given time, more derivatives than a polynomial or a spline is there for
+    via_limits,      ///< Waypoints under limits that are not along the path, on one axis, with a SnapLimit, or not from rest to rest
     times_count      ///< Not one time per point after the start
 };
 
@@ -275,6 +277,8 @@ struct MoveCall {
             constexpr bool per_axis = kAxes > 0 && ((!LimitValue<Opts>::is_limit || LimitValue<Opts>::axes == kAxes) && ...);
             if constexpr (!kNumbers && !per_axis) {
                 return MoveFault::limit_shapes;
+            } else if constexpr (kVia && (kAxes == 0 || !kNumbers || kProfile == MoveProfile::snap_limited || (!Start::is_state && Start::given > 1) || (!End::is_state && End::given > 1))) {
+                return MoveFault::via_limits;
             } else if constexpr ((!Start::is_state && Start::given > kHolds) || (!End::is_state && End::given > kHolds)) {
                 return MoveFault::end_past_limits;
             } else {
@@ -315,6 +319,11 @@ consteval void refuse_move() {
         kFault != MoveFault::end_past_limits,
         "design::trajectory: an end gives more than the limits can hold. A trapezoidal move holds a position and a velocity, and so does a "
         "snap-limited one. An acceleration needs a JerkLimit and no SnapLimit."
+    );
+    static_assert(
+        kFault != MoveFault::via_limits,
+        "design::trajectory: a move through Waypoints under limits goes in straight lines, from rest to rest. Give the two positions alone, each a ColVec, limits that are numbers, "
+        "which hold along the path, and no SnapLimit. One axis has no corners: plan a move to each point where it turns back."
     );
     static_assert(
         kFault != MoveFault::uneven_ends, "design::trajectory: in a given time both ends give the same derivatives, which set the curve's order. kZero is 0 on every axis."
@@ -581,6 +590,22 @@ constexpr MoveGroupResult<N, Profile> joined(const damp::array<Profile, N>& axes
     return group;
 }
 
+/** @brief The points of a call on the axis @p i, its two ends included. */
+template<typename Call, typename Start, typename End, typename... Opts>
+[[nodiscard]] constexpr damp::array<typename Call::T, Call::kPoints> points_on(size_t i, const Start& start, const End& end, const Opts&... opts) {
+    using T = typename Call::T;
+    damp::array<T, Call::kPoints> points{};
+    points[0] = detail::end_on<T, 1>(start, i)[0];
+    points[Call::kPoints - 1] = detail::end_on<T, 1>(end, i)[0];
+    if constexpr (Call::kVia) {
+        const auto& via = the<kind::Waypoints>(opts...);
+        for (size_t k = 0; k + 2 < Call::kPoints; ++k) {
+            points[k + 1] = detail::entry_on<T>(via.points[k], i);
+        }
+    }
+    return points;
+}
+
 /** @brief The move of a call in the least time that its limits allow. */
 template<typename Call, typename Start, typename End, typename... Opts>
 [[nodiscard]] constexpr auto limited_move(const Start& start, const End& end, const Opts&... opts) {
@@ -598,27 +623,29 @@ template<typename Call, typename Start, typename End, typename... Opts>
         limits[i] = detail::limits_on<T>(i, opts...);
         snaps[i] = detail::snap_on<T>(i, opts...);
     }
-    if constexpr (Call::kAxes == 0) {
+    if constexpr (Call::kVia) {
+        bool                                          rests = true;
+        damp::array<damp::array<T, N>, Call::kPoints> points{};
+        for (size_t i = 0; i < N; ++i) {
+            for (const T d : {starts[i].velocity, starts[i].acceleration, ends[i].velocity, ends[i].acceleration}) {
+                rests = rests && damp::isfinite(d) && !(damp::abs(d) > T{0});
+            }
+            const auto on_axis = detail::points_on<Call>(i, start, end, opts...);
+            for (size_t k = 0; k < Call::kPoints; ++k) {
+                points[k][i] = on_axis[k];
+            }
+        }
+        T radius{0};
+        if constexpr (option_count<kind::CornerRadius, Opts...> > 0) {
+            radius = static_cast<T>(the<kind::CornerRadius>(opts...).radius);
+        }
+        constexpr WaypointProfile kWays = (Call::kProfile == MoveProfile::scurve) ? WaypointProfile::scurve : WaypointProfile::trapezoidal;
+        return detail::waypoint_move<kWays>(points, rests ? limits[0] : AxisLimits<T>{}, radius); // no limits are refused
+    } else if constexpr (Call::kAxes == 0) {
         return detail::least_time<Call::kProfile>(starts[0], ends[0], limits[0], snaps[0]);
     } else {
         return detail::least_time_axes<Call::kProfile, Call::kNumbers ? EntryKind::number : EntryKind::per_axis>(starts, ends, limits, snaps);
     }
-}
-
-/** @brief The points of a call on the axis @p i, its two ends included. */
-template<typename Call, typename Start, typename End, typename... Opts>
-[[nodiscard]] constexpr damp::array<typename Call::T, Call::kPoints> points_on(size_t i, const Start& start, const End& end, const Opts&... opts) {
-    using T = typename Call::T;
-    damp::array<T, Call::kPoints> points{};
-    points[0] = detail::end_on<T, 1>(start, i)[0];
-    points[Call::kPoints - 1] = detail::end_on<T, 1>(end, i)[0];
-    if constexpr (Call::kVia) {
-        const auto& via = the<kind::Waypoints>(opts...);
-        for (size_t k = 0; k + 2 < Call::kPoints; ++k) {
-            points[k + 1] = detail::entry_on<T>(via.points[k], i);
-        }
-    }
-    return points;
 }
 
 /** @brief The curve of a call in the time that it gives. */

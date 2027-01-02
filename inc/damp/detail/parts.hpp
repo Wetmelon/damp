@@ -15,6 +15,7 @@
  * nothing where it is read. What a store or a result holds is one parameter of a parts enum, each part
  * a bit named for what it holds, and `none` the empty set:
  * @code
+ * // sketch
  * enum class ObserverParts : uint8_t { none = 0, box = 1U << 0, whitener = 1U << 1 };
  * template<>
  * inline constexpr bool is_parts<ObserverParts> = true;
