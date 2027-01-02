@@ -1,6 +1,6 @@
 # Migrating to 0.8
 
-Version 0.8 is not released yet. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.6, start with [migrating_0.7.md](migrating_0.7.md).
+This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.6, start with [migrating_0.7.md](migrating_0.7.md).
 
 Check these first. The unit changed with the name, so a value carried over compiles and **means another frequency, another phase, or another limit**:
 
