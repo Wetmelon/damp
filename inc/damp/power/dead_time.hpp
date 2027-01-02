@@ -70,6 +70,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/power/concepts.hpp"
+#include "damp/power/detail/shared.hpp"
 
 namespace damp::power {
 
