@@ -191,7 +191,7 @@ constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
  *
  * Designs a mixed second- and third-order generalized integrator (MSTOGI) as a state-space model, which
  * band-passes a signal about one frequency and gives the same signal 90° behind, free of the input's DC
- * offset. The quadrature of a `design::sogi` passes an offset with the gain α, which corrupts a phase
+ * offset. The quadrature of a `design::sogi` passes an offset with the gain @f$\alpha@f$, which corrupts a phase
  * read from the pair. This one tracks the offset with a third integrator and subtracts it. Its input is
  * the signal `v`, and its two outputs are the band-passed signal `v′` and the quadrature. Both have unity
  * gain at the center frequency. The model is for simulation and analysis. On a target, run an `MSTOGI`,
@@ -523,6 +523,10 @@ struct SOGIFLLSpec {
  *
  * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
  * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
+ *
+ * A three-phase signal can stand still and turn either way, a motor's for one. With a `.lower` of 0 or below, a
+ * `ThreePhase` PLL follows it there, and the nominal frequency may be 0 too. The other PLLs and the SOGI-FLL refuse such a
+ * limit: their quadrature generators need a frequency to run at.
  */
 template<typename T = double>
 struct FrequencyLimits {
@@ -530,11 +534,11 @@ struct FrequencyLimits {
 
     detail::NamedEnds<damp::type_identity_t<T>> named{}; ///< Refuses an end without its name; nothing to set. Its T is not deduced from one
 
-    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
+    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 but on a `ThreePhase` PLL (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()}; ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
-    /** @brief Returns whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
-    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }
+    /** @brief Returns whether the limits are a band: its ends finite, and the lower below the upper. */
+    [[nodiscard]] constexpr bool valid() const { return damp::isfinite(lower) && damp::isfinite(upper) && lower < upper; }
 
     /** @brief Returns the same limits in another scalar: an end left out stays one. */
     template<typename U>
@@ -575,7 +579,7 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> tracked_band(const design::FrequencyLimits<T>& limits, T frequency, T highest) {
-    if (!limits.valid() || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
+    if (!limits.valid() || !damp::finite_positive(limits.lower) || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
         return damp::nullopt;
     }
     const T upper = damp::min(limits.upper, highest);

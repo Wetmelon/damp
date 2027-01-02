@@ -411,7 +411,7 @@ template<typename Inner, typename... Rest>
  * @code
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{5.0}}, .C = Matrix{{1.0}}}; // 5/(s + 10): 0.5 at DC
- * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 5.0});
+ * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 20.0});
  * constexpr auto       kDrive = design::feedforward(kSpeed, 1.0 / 0.5, design::ActuatorLimits{.lower = -12.0, .upper = 12.0});
  *
  * static constinit Law<kDrive, float> drive; // both designs and the limits are constants of the type

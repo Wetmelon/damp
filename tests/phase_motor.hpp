@@ -6,11 +6,13 @@
 /**
  * @file phase_motor.hpp
  * @brief AC motors in the coordinates of their windings, for the tests of damp/motor/: coils with an inductance matrix that
- *        depends on the rotor's angle, a voltage across each, and the torque from the co-energy. No transform, and no dq.
+ *        depends on the rotor's angle, a voltage across each, and the torque from the co-energy. No transform, and no dq. And the
+ *        three legs of an inverter that drive them, each of which blanks between its two switches.
  */
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -154,9 +156,64 @@ struct SynchronousCoils {
     [[nodiscard]] double resistance(size_t /*k*/) const { return R; }
 
     // What a dq model calls the same machine
-    [[nodiscard]] double Ld() const { return leakage + (static_cast<double>(M) / 2 * (even + second)); }
-    [[nodiscard]] double Lq() const { return leakage + (static_cast<double>(M) / 2 * (even - second)); }
+    [[nodiscard]] constexpr double Ld() const { return leakage + (static_cast<double>(M) / 2 * (even + second)); }
+    [[nodiscard]] constexpr double Lq() const { return leakage + (static_cast<double>(M) / 2 * (even - second)); }
 };
+
+/**
+ * @brief The state after one PWM period of three legs on a star of windings, each leg's pulse centered in the period
+ *
+ * Both of a leg's switches are off for @p dead_time [s] after either one opens. The current then holds the leg where its diodes put it:
+ * low for a current out of the leg, so the rising edge is late, and high for one into it, so the falling edge is. The sign is the
+ * current's at that edge, ripple included. A leg at a duty of 0 or 1 does not switch.
+ */
+template<typename Coils>
+typename PhaseMotor<3, Coils>::State pwm_period(
+    const PhaseMotor<3, Coils>& motor, typename PhaseMotor<3, Coils>::State x, const std::array<double, 3>& duties, double v_dc, double dead_time, double Ts
+) {
+    enum Waits { rise,
+                 delayed_rise,
+                 fall,
+                 delayed_fall,
+                 nothing };
+    std::array<double, 3> pole{};
+    std::array<double, 3> edge{};
+    std::array<Waits, 3>  waits{};
+    for (size_t k = 0; k < 3; ++k) {
+        const bool switches = duties[k] > 0 && duties[k] < 1;
+        edge[k] = switches ? (1 - duties[k]) * Ts / 2 : Ts;
+        waits[k] = switches ? rise : nothing;
+        pole[k] = (duties[k] >= 1) ? v_dc : 0;
+    }
+    for (double t = 0; t < Ts;) {
+        const auto   k = static_cast<size_t>(std::min_element(edge.begin(), edge.end()) - edge.begin());
+        const double until = std::min(edge[k], Ts);
+        const double star = (pole[0] + pole[1] + pole[2]) / 3; // of a balanced winding
+        const int    steps = 1 + static_cast<int>((until - t) / 2.5e-5);
+        for (int j = 0; j < steps && until > t; ++j) {
+            x = rk4([&](double /*t*/, const auto& z) { return motor.derivative(z, {pole[0] - star, pole[1] - star, pole[2] - star}); }, 0.0, x, (until - t) / steps);
+        }
+        t = until;
+        if (t >= Ts) {
+            break;
+        }
+        const double i = motor.currents(x)[k];
+        const bool   blanks = dead_time > 0 && ((waits[k] == rise && i > 0) || (waits[k] == fall && i < 0));
+        if (blanks) {
+            edge[k] = t + dead_time;
+            waits[k] = (waits[k] == rise) ? delayed_rise : delayed_fall;
+        } else if (waits[k] == rise || waits[k] == delayed_rise) {
+            pole[k] = v_dc;
+            edge[k] = (1 + duties[k]) * Ts / 2;
+            waits[k] = fall;
+        } else {
+            pole[k] = 0;
+            edge[k] = Ts;
+            waits[k] = nothing;
+        }
+    }
+    return x;
+}
 
 /** @brief An induction machine's three stator and three rotor windings, the rotor's shorted and with the stator's turns. */
 struct InductionCoils {

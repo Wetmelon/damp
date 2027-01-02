@@ -7,7 +7,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle. [A
 | API stability | 0.x: breaking renames allowed. From 1.0 [the policy](stability.md) covers everything but power electronics and motor control (FOC) |
 | Example coverage | The demos teach the main paths. There is not one example per `REFERENCE.md` entry |
 | H∞ synthesis / `mixsyn`, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins are included |
-| Motor pack | Models, current references, and the current loop, without iron losses or saturation. The estimators without a sensor and the drive around them are still to come (#473, #474) |
+| Motor pack | Models, estimators, current references, and the current loop, without iron losses or saturation. `design::flux_observer` needs the motor to turn, and refuses a synchronous reluctance motor. The drive around them is still to come (#474) |
 | No C++ standard headers | The core compiles without them; `damp/workbench.hpp` does not: [below](#no-c-standard-headers) |
 | Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
 | Limits and anti-windup | One contract for every law, with the gaps [below](#limits-and-anti-windup) |
@@ -113,6 +113,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
 
 ## Implementation notes
 
+- **An ill-conditioned `mat::solve`:** `mat::solve`, `mat::lu`, and `mat::lu_solve` refuse a matrix whose pivot is lost in the rounding of the terms that formed it, 64·N·ε of them, and return an empty optional. Random matrices start to be refused at a condition number of about 1e5 in `float` (1 % at 1e5, and about 60 % at 1e6) and 1e14 in `double` (5 to 10 %). Scale the units of the unknowns first, or use `mat::pseudo_inverse`.
 - **Compile-time budget:** a `constexpr` design counts against the compiler's limit on constant evaluation.
   - `-fconstexpr-ops-limit` defaults to 2²⁵ (33,554,432) operations on g++ 14, and `-fconstexpr-steps` to 2²⁰ (1,048,576) steps on clang.
   - For the same design, clang counts about 8 times fewer steps than g++ counts operations.
@@ -256,6 +257,12 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - Soft limits on signals in very different units share one slack. Where a softness is below a thousandth of its signal's range, some ticks end `Infeasible` or `Degenerate`. Give each a softness of about its signal's range (`design::Softness`).
   - A hard output limit that the plan rides at full input can read `Infeasible` on about one tick in a hundred, because the rounded state lies past what the input can still reach.
   - `as<float>()` refuses a design whose Hessian does not factor in `float`, at a condition number of about `1e6` or more. A long horizon on an integrating or unstable plant causes this, and so does a small move weight.
+
+- **An arm with spare joints (`kinematics::Posture`):**
+  - The inverse finds the joints nearest the posture on the branch that the seed is on. Another elbow may be nearer, and it does not look for it.
+  - Where a joint reaches its limit, the joints' path has a corner. `design::topp` and `design::cartesian_move` go through it on a spline, so the joints leave the inverse's answer there by up to `joints.position_error`. Use more points, or a heavier weight on that joint.
+  - It costs about ten times the inverse without a posture, as each step solves two QPs. On a PC an answer in `float` takes about 0.1 ms.
+  - The weights settle each point of a path on its own. Nothing searches for the spare joints' way along the whole path that takes the least time.
 
 ## Stack
 

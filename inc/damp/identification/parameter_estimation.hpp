@@ -126,7 +126,7 @@ using first_order_plant_estimator_options = rls_options;
  * of that dead time, and the same `InputDelay` in the design. For a dead time you do not know, use a
  * biased relay test with `AMIGO`, or `design::fit_fopdt` on a recorded step.
  * `examples/estimation/fo_plant_inertia/` excites an axis with a `PRBS` and turns
- * K and τ into its inertia and friction.
+ * @f$K@f$ and @f$\tau@f$ into its inertia and friction.
  *
  * The design is `design::rls<2>` on `θ = (a, b)`, with the config's memory and prior covariance,
  * and the covariance trace at which `confidence()` reads 0.5. The plant must be excited to be

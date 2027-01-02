@@ -133,6 +133,7 @@ inline void fence_in_register(S& v) {
  * | ins_update_position, _velocity, _heading, _orientation (INSNavigator) | the nominal INSState |
  * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
  * | SinglePhasePLL, ThreePhasePLL, DSOGIPLL | θ̂ |
+ * | motor::FluxObserver, and the ThreePhasePLL in it | the flux, and θ̂ |
  * | SOGI, MSTOGI (the PLLs' quadrature generators), SOGIFLL | the resonator state x |
  * | EncoderTracker::update, ExactDifferentiator::step | the position estimate, z₀ |
  * | RLS::update (FirstOrderPlantEstimator) | θ |

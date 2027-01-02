@@ -244,7 +244,7 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
  * Requires R positive definite (needs R⁻¹ for cross-term reduction).
  * No precondition checks — use dare() for validated entry point.
  *
- * @see Chu et al., "Structure-Preserving Algorithms for Periodic DRE" (2004)
+ * @see "Structure-preserving algorithms for periodic discrete-time algebraic Riccati equations" (Chu et al., 2004)
  * @see "Optimal Control" (Anderson & Moore, 1990), §4.3
  */
 template<size_t NX, size_t NU, typename T = double>
@@ -345,8 +345,8 @@ template<size_t NX, size_t NU, typename T = double>
  * entry.
  *
  * @return false when every sᵢ is zero
- * @see Benner, "Symplectic Balancing of Hamiltonian Matrices," SIAM J. Sci.
- *      Comput. 22(5), 2001, https://doi.org/10.1137/S1064827500367993
+ * @see "Symplectic Balancing of Hamiltonian Matrices" (Benner, 2001), SIAM J. Sci. Comput. 22(5),
+ *      https://doi.org/10.1137/S1064827500367993
  */
 template<size_t NX, size_t M, typename T>
 constexpr bool symplectic_exponents(Matrix<M, M, T>& mag, damp::array<int, NX>& s, damp::array<int, M>& e) {
@@ -444,7 +444,7 @@ template<size_t M, typename T>
  * matches SciPy's: max(1000 ε, 0.1 ‖U₁₁ᵀ U₂₁‖), with the Frobenius norm in
  * place of the 1-norm.
  *
- * @see Laub (1979), Theorem 5; SciPy linalg.solve_continuous_are
+ * @see "A Schur method for solving algebraic Riccati equations" (Laub, 1979), Theorem 5
  */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr bool care_basis_symmetric(const Matrix<NX, NX, T>& U11, const Matrix<NX, NX, T>& U21) {
@@ -887,11 +887,11 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
  * axis (closed_loop_certified()). solve_care() checks the weights and classifies a failure
  * by the problem's structure (riccati_failure()).
  *
- * @see Laub, "A Schur method for solving algebraic Riccati equations," IEEE TAC
- *      1979, https://doi.org/10.1109/TAC.1979.1102178
- * @see Benner, "Symplectic Balancing of Hamiltonian Matrices," SIAM J. Sci.
- *      Comput. 22(5), 2001, https://doi.org/10.1137/S1064827500367993
- * @see Golub & Van Loan, "Matrix Computations" §7.6 (ordered Schur form)
+ * @see "A Schur method for solving algebraic Riccati equations" (Laub, 1979), IEEE Trans. Autom. Control 24(6),
+ *      https://doi.org/10.1109/TAC.1979.1102178
+ * @see "Symplectic Balancing of Hamiltonian Matrices" (Benner, 2001), SIAM J. Sci. Comput. 22(5),
+ *      https://doi.org/10.1137/S1064827500367993
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.6 (the ordered Schur form)
  */
 template<size_t NX, size_t NU, typename T = double>
 constexpr RiccatiSolution<NX, T> care_schur(

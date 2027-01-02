@@ -636,6 +636,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::tunes_through_filter<LoopShape<double>, damp::StateSpace<1, 1, 1>>);
         CHECK(!detail::tunes_through_filter<AMIGO, Ultimate<double>>); // the relay test ran through it
         CHECK(!detail::tunes_through_filter<LoopShape<double>, Ultimate<double>>);
+        CHECK(!detail::tunes_through_filter<LoopShape<double>, damp::array<damp::FRFPoint<double>, 3>>); // so did a measured response
         CHECK(!detail::tunes_through_filter<PolePlacement<double>, damp::StateSpace<1, 1, 1>>);
         CHECK(!detail::tunes_through_filter<Poles<2, double>, damp::StateSpace<1, 1, 1>>);
     }
@@ -674,6 +675,7 @@ TEST_SUITE("Refusals") {
 
         CHECK(detail::pid_needs_ts<FOPDT<double>>);
         CHECK(detail::pid_needs_ts<Ultimate<float>>);
+        CHECK(detail::pid_needs_ts<damp::array<damp::FRFPoint<float>, 3>>);
         CHECK(detail::pid_needs_ts<damp::TransferFunction<1, 2>>);
         CHECK(detail::pid_needs_ts<Parallel<double>>);
         CHECK(detail::pid_needs_ts<Standard<double>>);

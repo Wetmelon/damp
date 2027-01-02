@@ -14,6 +14,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -886,4 +887,15 @@ TEST_CASE("mix accepts a high but finite algebraic-loop gain") {
     const StateSpace P{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}, .D = {{1.0 - 1e-13}}};
     const auto       m = mix(P, 0, 1.0, damp::array<SSFeed<double>, 1>{SSFeed<double>{0, 1.0}});
     CHECK(m.has_value());
+}
+
+TEST_CASE_TEMPLATE("mix refuses a NaN in the loop it closes (#870)", T, float, double) {
+    const T    nan = test::runtime_nan<T>();
+    const auto closes = [](T d, T k) {
+        const StateSpace<1, 1, 1, T> P{.A = Matrix<1, 1, T>{{T(-1)}}, .B = Matrix<1, 1, T>{{T(1)}}, .C = Matrix<1, 1, T>{{T(1)}}, .D = Matrix<1, 1, T>{{d}}};
+        return mix(P, 0, T(1), damp::array<SSFeed<T>, 1>{SSFeed<T>{0, k}}).has_value();
+    };
+    CHECK(closes(T(0.5), T(0.4)));
+    CHECK_FALSE(closes(nan, T(0.4)));
+    CHECK_FALSE(closes(T(0.5), nan));
 }

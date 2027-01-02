@@ -14,6 +14,7 @@
 
 #include "damp/control.hpp"
 #include "damp/motion_pack.hpp"
+#include "damp/motor/flux_observer.hpp"
 
 using namespace damp;
 
@@ -91,6 +92,9 @@ static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise,
 }
 namespace feedforward {
 static constexpr auto kRes = design::state_feedforward(StateSpace{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {pick(1.0, 3.0)}}, .C = {{1.0, 0.0}}}, kTs);
+}
+namespace allocation {
+static constexpr auto kRes = design::control_allocation(Matrix{{1.0, pick(1.0, 2.0)}}, design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}});
 }
 namespace inverse {
 static constexpr auto kRes = design::output_inverse<3>(StateSpace{.A = {{pick(-2.0, -8.0)}}, .B = {{2.0}}, .C = {{1.0}}}, kTs);
@@ -173,6 +177,9 @@ static constexpr auto kRes = design::eso<2>({.bandwidth = pick(20.0, 80.0), .b0 
 }
 namespace pll {
 static constexpr auto kRes = design::pll({.frequency = 50.0, .omega_n = pick(60.0, 200.0), .damping_ratio = 0.7}, 1e-4, design::SinglePhase{});
+}
+namespace flux_observer {
+static constexpr auto kRes = design::flux_observer(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.flux_bandwidth = pick(100.0, 400.0), .omega_n = 400.0});
 }
 namespace sogi_fll {
 static constexpr auto kRes = design::sogi_fll({.frequency = pick(48.0, 53.0)}, 1e-4);
@@ -313,6 +320,7 @@ TwinRun run_all() {
     TWIN_CASE(lqgi, loop);
     TWIN_CASE(lqg_disturbance, loop);
     TWIN_CASE(feedforward, ([](auto& ff, int k) { return ff.control(ColVec{wave(k), wave(k + 1)}, ColVec{wave(k + 1), wave(k + 2)}); }));
+    TWIN_CASE(allocation, ([](auto& share, int k) { return share.step(ColVec{wave(k)})(0); }));
     TWIN_CASE(inverse, ([](auto& inv, int k) { return inv.step(damp::array{ColVec{wave(k)}, ColVec{wave(k + 1)}, ColVec{wave(k + 2)}}).u[0]; }));
     TWIN_CASE(mpc_state, state);
     TWIN_CASE(mpc, loop);
@@ -338,6 +346,7 @@ TwinRun run_all() {
     TWIN_CASE(mhe, estimate);
     TWIN_CASE(eso, ([](auto& eso, int k) { return eso.step(wave(k), wave(k + 3))[0]; }));
     TWIN_CASE(pll, ([](auto& pll, int k) { pll.step(std::cos(0.0331F * static_cast<float>(k))); return pll.frequency(); }));
+    TWIN_CASE(flux_observer, ([](auto& observer, int k) { const float at = 0.0331F * static_cast<float>(k); observer.step({-3.0F * std::sin(at), 3.0F * std::cos(at)}, {-std::sin(at), std::cos(at)}); return observer.speed(); }));
     TWIN_CASE(sogi_fll, ([](auto& fll, int k) { fll.step(std::cos(0.0331F * static_cast<float>(k))); return fll.frequency(); }));
     TWIN_CASE(tracker, ([](auto& tracker, int k) { tracker.predict(1e-4F); tracker.update(SplitReal<float>{std::floor(0.5F * static_cast<float>(k))}, 1e-4F); return tracker.velocity(); }));
     TWIN_CASE(differentiator, error);

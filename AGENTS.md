@@ -52,7 +52,8 @@ make tests             # build tests, then run
 make doctor            # each tool the checks use: found or not, its version, what it covers, its tup.config key
 make ci                # make without the formatting and the examples
 make release-check     # before a release: make, clang-tests and every check below, each skip a failure
-make clang-tests       # build the test runners with clang too, then run (about 70 s)
+make clang-tests       # build the test runners with clang too, then run (about 70 s), and compile the headers' examples
+make doc-examples      # the headers' examples alone: each @code block compiled for syntax with clang (about a minute)
 make codegen-budget    # rewrite checks/codegen/budget.txt from the reference ticks' build
 make codegen-release-check  # the codegen budget's slower builds, and the estimate fence on TI's compilers (release-checks/codegen/)
 make lto-check         # the filters' suites linked with -flto, g++ and clang (release-checks/lto/)
@@ -160,6 +161,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | How much faster an inner loop is than its outer one | `Separation{.min_ratio}`, on `cascade` with the closed loop: a ratio of `loop_margins`' bandwidths, a miss `margins_not_met` as a `Require`'s (#88) | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
+| Where the spare joints of an arm belong | `Posture{.joints, .weights}`, in `SerialArm::inverse` and `follow`, or for each point of a path in the follower's call | |
 | Noise | `KalmanNoise{.Q, .R}`, on the linear, the nonlinear, and the error-state filters, with `.Q` alone where each reading brings its R | `Qc`, `ErrorStateKalmanFilterSpec` |
 | Where an estimator starts | `InitialEstimate{x0}` and `InitialCovariance{.P0}`, among the options of a design and of a filter built from its model alike | an x0 and a P0 by position |
 | An unscented filter's points | `SigmaPoints{.alpha, .beta, .kappa}`, an option of the filter, read with `sigma_points()` | `UnscentedSpec`, `params()` |
@@ -201,6 +203,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A PWM's frequency | `pwm_frequency`, in Hz, on a `power::DeadTime` and a `power::FETLossModel` (#468) | `f_sw` |
 | A motor shaft's speed and angle | `speed`, in turns/s, and `position`, in turns: a `TurnPhase` on one turn, a `MultiTurn` over many. rad/s only inside the motor pack, as an `omega…`. An arm's joints and a trajectory stay in rad and rad/s (#472) | `omega_mech`, `omega_rad` |
 | A motor's electrical angle and frequency | A `TurnPhase`, `shaft.electrical(pole_pairs)`, and a `frequency` in Hz, as `slip_frequency` (#472) | a slip or an electrical speed in rad/s |
+| How fast a flux observer pulls its flux to the known length | `flux_bandwidth`, in rad/s. The loop that follows the flux's angle is a pair of poles, `omega_n` and `damping_ratio` (#473) | |
 | A motor's nameplate | SI, as datasheets give it: `R`, `L`, `lambda`, `Kt`, `J`, and `B`, whose comments say what a speed-related one is per (#472) | |
 | Where a model rests | `rest_point(…)`, a `design::OperatingPoint` for `design::linearize`: of the speed for a motor | |
 | The voltage and the current that a drive has | `motor::DriveLimit{.v_max, .i_max}`, in a motor's `current_reference` and `peak_torque` (#472) | |
@@ -350,6 +353,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   method, its source (`@see`), what it guards against, its limits. Not in the
   CHANGELOG.
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the weights.
+- An example in a header compiles: `make doc-examples` (`tools/doc_examples.py`) compiles each `@code` block, and takes a name that the block does not declare as the reader's own. An example that needs a plant of other sizes than the usual two states gets it in the script's `GIVEN`, and a block that shows a shape and not code starts with `// sketch`.
 - `@brief`, `@param`, `@return`, and `///<` are ASCII or Unicode, never LaTeX in any spelling: clangd shows them in editor hovers.
 
 ### Reference pages

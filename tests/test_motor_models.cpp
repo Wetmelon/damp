@@ -13,6 +13,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <random>
 #include <type_traits>
 
 #include "damp/control.hpp"
@@ -254,6 +255,71 @@ struct StepperCase {
     static constexpr auto   cost = design::BrysonWeights{.x_max = {1.0, 1.0, 0.0005, 0.5}, .u_max = {5.0, 5.0}};
     static constexpr auto   plan = design::BrysonWeights{.y_max = {1.0, 1.0, 0.0005, 0.5}, .u_max = {5.0, 5.0}}; // y = x
 };
+
+// How the estimate of a disturbance, on a filter with all its other states right, stands to the truth
+struct Noise {
+    double q{};    // density of each speed's own noise
+    double walk{}; // density of the disturbance's walk
+    double R{};    // variance of each reading
+};
+struct DisturbanceError {
+    double spread{};
+    double mean{};
+    double lag{};     // the area between a step and its estimate, over the step [s]
+    double settled{}; // what the estimate of a step ends at, over the step
+};
+template<size_t NX, size_t NY, typename Filter>
+DisturbanceError disturbance_error(const StateSpace<NX, 1, NY>& sys, const Matrix<NX, 1>& at, const Filter& filter, const Noise& noise, double Ts) {
+    constexpr int kSteps = 5; // of the truth in a period
+    const double  h = Ts / kSteps;
+    const auto    moved = [&](const ColVec<NX>& x, double d) {
+        const auto f = [&](const ColVec<NX>& z) { return ColVec<NX>{(sys.A * z) + (at * d)}; };
+        const auto k1 = f(x);
+        const auto k2 = f(ColVec<NX>{x + (k1 * (h / 2))});
+        const auto k3 = f(ColVec<NX>{x + (k2 * (h / 2))});
+        const auto k4 = f(ColVec<NX>{x + (k3 * h)});
+        return ColVec<NX>{x + ((k1 + (k2 * 2.0) + (k3 * 2.0) + k4) * (h / 6))};
+    };
+    DisturbanceError                 out{};
+    std::mt19937_64                  random{1};
+    std::normal_distribution<double> normal{};
+    ColVec<NX>                       x{};
+    double                           d = 0;
+    auto                             noisy = filter;
+    constexpr int                    kTicks = 300000;
+    constexpr int                    kFrom = 5000;
+    for (int k = 0; k < kTicks; ++k) {
+        for (int j = 0; j < kSteps; ++j) {
+            x = moved(x, d);
+            d += std::sqrt(noise.walk * h) * normal(random);
+            for (size_t r = 1; r < NX; r += 2) {
+                x[r] += std::sqrt(noise.q * h) * normal(random);
+            }
+        }
+        ColVec<NY> y = sys.C * x;
+        for (size_t r = 0; r < NY; ++r) {
+            y[r] += std::sqrt(noise.R) * normal(random);
+        }
+        noisy.predict(ColVec{0.0});
+        noisy.update(y);
+        const double e = (k < kFrom) ? 0.0 : noisy.disturbance_estimate() - d;
+        out.spread += e * e / (kTicks - kFrom);
+        out.mean += e / (kTicks - kFrom);
+    }
+    out.spread = std::sqrt(out.spread);
+    x = {};
+    auto quiet = filter;
+    for (int k = 0; k < 10000; ++k) {
+        for (int j = 0; j < kSteps; ++j) {
+            x = moved(x, 0.1);
+        }
+        quiet.predict(ColVec{0.0});
+        quiet.update(ColVec<NY>{sys.C * x});
+        out.settled = quiet.disturbance_estimate() / 0.1;
+        out.lag += (1 - out.settled) * Ts;
+    }
+    return out;
+}
 
 } // namespace
 
@@ -618,26 +684,119 @@ TEST_SUITE("Motor models") {
         static_assert(two.as<float>().to_state_space().C(1, 2) == 1.0F);
     }
 
-    TEST_CASE("a Kalman filter on the rigid load finds the load torque from an encoder") {
+    TEST_CASE("the load torque's estimate on the rigid load spreads and lags as its noise densities promise") {
+        static constexpr double    kTs = 1e-4;
+        static constexpr RigidLoad kLoad{.J = 2e-4, .B = 1e-4};
+        static constexpr double    kWalk = 0.1;
+        static constexpr double    kR = 1e-9;
+        const auto                 sys = kLoad.to_state_space();
+        for (const double q : {1e-2, 1e2}) { // the torque's noise small and large beside the load's walk
+            const auto design = design::kalman(sys, kTs, design::KalmanNoise{.Q = diag(0.0, q), .R = kR}, design::InputDisturbance{.walk = kWalk});
+            REQUIRE(design.success);
+            const auto measured = disturbance_error(sys, sys.B, KalmanFilter{design}, {.q = q, .walk = kWalk, .R = kR}, kTs);
+            // The covariance is the one before a reading, which has one period's walk more
+            CHECK(measured.spread == doctest::Approx(std::sqrt(KalmanFilter{design}.covariance()(2, 2) - (kWalk * kTs))).epsilon(0.05));
+            CHECK(std::abs(measured.mean) < 0.1 * measured.spread);
+            // In continuous time the poles are the roots of s^3 + a2 s^2 + a1 s + a0 with a(s) a(-s) = -s^6 - (q/r) s^2 + b^2 walk/r, where
+            // r = R Ts and friction is left out, and the estimate lags by a1/a0
+            const double r = kR * kTs;
+            const double a0 = std::sqrt(kWalk / r) / (2 * kPi * kLoad.J);
+            double       a1 = 2 * std::cbrt(a0 * a0) + std::sqrt(q / r);
+            for (int n = 0; n < 50; ++n) { // Newton on a1^2 - 2 a0 a2 = q/r, with a2^2 = 2 a1
+                a1 -= ((a1 * a1) - (2 * a0 * std::sqrt(2 * a1)) - (q / r)) / ((2 * a1) - (a0 * std::sqrt(2 / a1)));
+            }
+            CHECK(measured.lag == doctest::Approx((a1 / a0) - kTs).epsilon(0.01)); // a period less: the reading is at the tick
+            CHECK(measured.settled == doctest::Approx(1.0).epsilon(1e-3));
+        }
+    }
+
+    TEST_CASE("on two masses the load torque is a disturbance of the load's side, and one at the motor misreads it") {
+        static constexpr double      kTs = 1e-4;
+        static constexpr double      kWalk = 0.1;
+        static constexpr double      kR = 1e-9;
+        static constexpr TwoMassLoad kDrive{.J_motor = 1e-4, .J_load = 1e-4, .stiffness = 50.0, .B_shaft = 1e-3};
+        static constexpr auto        kNoise = design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 1e-2), .R = diag(kR, kR)};
+        static constexpr Matrix      kAtLoad{{0.0}, {0.0}, {0.0}, {1.0 / (2 * kPi * kDrive.J_load)}};
+        static constexpr auto        kPlant = kDrive.to_state_space();
+        static constexpr auto        kRight = design::kalman(kPlant, kTs, kNoise, design::CustomDisturbance{.Bd = kAtLoad, .walk = kWalk});
+        static constexpr auto        kWrong = design::kalman(kPlant, kTs, kNoise, design::InputDisturbance{.walk = kWalk});
+        static_assert(kRight.success && kWrong.success);
+        const Noise noise{.q = 1e-2, .walk = kWalk, .R = kR};
+        const auto  right = disturbance_error(kPlant, kAtLoad, KalmanFilter{kRight}, noise, kTs);
+        CHECK(right.spread == doctest::Approx(std::sqrt(KalmanFilter{kRight}.covariance()(4, 4) - (kWalk * kTs))).epsilon(0.05));
+        CHECK(right.settled == doctest::Approx(1.0).epsilon(1e-3));
+        CHECK(right.lag < 2e-3);
+        // The load twists the shaft, which a torque at the motor would not: both encoders see it
+        CHECK(disturbance_error(kPlant, kAtLoad, KalmanFilter{kWrong}, noise, kTs).settled < 0.5);
+        CHECK(disturbance_error(kPlant, kPlant.B, KalmanFilter{kWrong}, noise, kTs).settled == doctest::Approx(1.0).epsilon(1e-3));
+    }
+
+    TEST_CASE("take_position keeps a float filter's position to a count of 24 bits a turn, a million turns out as at home") {
         static constexpr double    kTs = 1e-3;
         static constexpr RigidLoad kLoad{.J = 2e-4, .B = 1e-4};
         static constexpr auto      kFilter = design::kalman(
-            kLoad.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-9}, design::InputDisturbance{.walk = 0.1}
+            kLoad.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-12}, design::InputDisturbance{.walk = 0.1}
         );
-        static_assert(kFilter.success);
-        KalmanFilter          filter{damp::as<float>(kFilter)};
-        std::array<double, 2> x{};
-        for (int k = 0; k < 2000; ++k) {
-            const double torque = 0.05 * std::cos(20.0 * k * kTs);
-            const double load = (k < 500) ? 0.0 : 0.03;
-            x = test::rk4([&](double /*t*/, const std::array<double, 2>& z) {
-                return std::array<double, 2>{z[1], (torque - load - (kLoad.B * 2 * kPi * z[1])) / (2 * kPi * kLoad.J)};
-            }, 0.0, x, kTs);
-            filter.predict(ColVec{static_cast<float>(torque)});
-            filter.update(ColVec{static_cast<float>(x[0])});
+        const auto worst_error = [](auto filter, double start) {
+            MultiTurn<float>  shaft = MultiTurn<double>{start}.as<float>();
+            MultiTurn<double> truth{start};
+            double            speed = 30.0;
+            double            worst = 0.0;
+            for (int k = 0; k < 20000; ++k) {
+                const double torque = (0.05 * std::cos(20.0 * k * kTs)) + (kLoad.B * 2 * kPi * speed);
+                const double slope = (torque - (kLoad.B * 2 * kPi * speed)) / (2 * kPi * kLoad.J);
+                truth += TurnStep{(speed * kTs) + (slope * kTs * kTs / 2)};
+                speed += slope * kTs;
+                const auto encoder = TurnPhase<float>::from_count(truth.phase().count & 0xFFFFFF00U); // one turn, 24 bits
+                filter.predict(ColVec{static_cast<float>(torque)});
+                filter.update(ColVec{encoder - shaft.phase()});
+                shaft += motor::take_position(filter);
+                worst = std::max(worst, (k > 2000) ? std::abs(shaft.as<double>() - truth) : 0.0);
+            }
+            return worst;
+        };
+        for (const double start : {0.0, 1e6, -1e6}) {
+            CHECK(worst_error(Law<kFilter, float>{}, start) < 1.5 * 0x1p-24);
+            CHECK(worst_error(Law<kFilter, float>::Recursive{}, start) < 1.5 * 0x1p-24);
         }
-        CHECK(static_cast<double>(filter.state()[1]) == doctest::Approx(x[1]).epsilon(0.02).scale(1.0));
-        CHECK(static_cast<double>(filter.disturbance_estimate()) == doctest::Approx(-0.03).epsilon(0.05));
+        static_assert([] {
+            KalmanFilter filter{kFilter};
+            return filter.set_state(ColVec{0.25, 3.0, 0.0}) && motor::take_position(filter) == TurnStep{0.25} && filter.state()[0] == 0.0 && filter.state()[1] == 3.0;
+        }());
+    }
+
+    TEST_CASE("take_position moves both sides of two masses, and the positions of a delayed reading") {
+        static constexpr double kTs = 1e-3;
+        // The same filter twice, one with its position taken, each on a shaft that starts at its own place: their other states agree
+        const auto apart = []<size_t N>(auto taken, const size_t (&positions)[N], auto reading, size_t speed) {
+            auto             still = taken;
+            MultiTurn<float> shaft = MultiTurn<double>{1e6}.as<float>();
+            double           worst = 0;
+            for (int k = 0; k < 3000; ++k) {
+                const double at = 3.0 * std::sin(5.0 * k * kTs);
+                taken.predict(ColVec{0.01F});
+                still.predict(ColVec{0.01F});
+                taken.update(reading([&](double x) { return static_cast<float>((MultiTurn<double>{1e6} + TurnStep{x}) - shaft.template as<double>()); }, at));
+                still.update(reading([](double x) { return static_cast<float>(x); }, at));
+                shaft += motor::take_position(taken, positions);
+                worst = std::max(worst, static_cast<double>(std::abs(taken.state()[speed] - still.state()[speed])));
+            }
+            CHECK(std::abs(static_cast<double>(taken.state()[0])) < 1e-9);
+            return worst;
+        };
+        static constexpr TwoMassLoad kDrive{.J_motor = 1e-4, .J_load = 3e-4, .stiffness = 50.0, .B_shaft = 1e-3};
+        static constexpr auto        kBoth = design::kalman(kDrive.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1.0, 0.0, 1.0), .R = diag(1e-7, 1e-7)});
+        static_assert(kBoth.success);
+        const auto both = [](auto read, double at) { return ColVec{read(at), read(at + 1e-3)}; };
+        CHECK(apart(KalmanFilter{damp::as<float>(kBoth)}, {0, 2}, both, 3) < 1e-2);
+
+        static constexpr auto kLate = design::kalman(
+            RigidLoad{.J = 2e-4, .B = 1e-4}.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1.0), .R = 1e-7}, design::OutputDelay<2>{2 * kTs}
+        );
+        static_assert(kLate.success);
+        const auto one = [](auto read, double at) { return ColVec{read(at)}; };
+        CHECK(apart(KalmanFilter{damp::as<float>(kLate)}, {0, 2, 3}, one, 1) < 1e-2); // x[2] and x[3] are the positions one and two periods ago
+        CHECK(apart(KalmanFilter{damp::as<float>(kLate)}, {0}, one, 1) > 0.1);
     }
 
     TEST_CASE("state feedback and MPC take every model at compile time, and their float laws hold its rest point") {

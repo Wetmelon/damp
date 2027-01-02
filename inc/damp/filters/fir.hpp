@@ -30,7 +30,7 @@ namespace design {
  * @brief Designs a low-pass or a high-pass FIR from its cutoff.
  *
  * Designs a FIR filter with linear phase by the window method. It delays every frequency by the same
- * (N − 1)/2 samples, N being the number of taps, so a signal in the passband keeps its shape.
+ * @f$(N - 1)/2@f$ samples, @f$N@f$ being the number of taps, so a signal in the passband keeps its shape.
  *
  * This form designs a low-pass, the default, or a high-pass. The gain is exactly 1 at DC for a low-pass
  * and at Nyquist for a high-pass. A high-pass needs an odd number of taps: an even number becomes the

@@ -735,6 +735,12 @@ TEST_CASE("2x2 eigenvalues: small eigenvalue keeps relative accuracy") {
     const auto   r = mat::eigenvalues(Matrix{{1e8, 1.0}, {0.0, 1e-8}});
     const double lo = std::fmin(r.values[0].real(), r.values[1].real());
     CHECK(lo == doctest::Approx(1e-8).epsilon(1e-12));
+
+    //! λ² − (1 + 1e-20)λ − 9.9e-19 = 0: the small root beside 1 came from 1 − 1 (#873)
+    const auto tiny = mat::eigenvalues(Matrix{{1e-20, 1e-18}, {1.0, 1.0}});
+    CHECK(std::fmin(tiny.values[0].real(), tiny.values[1].real()) == doctest::Approx(-9.9e-19).epsilon(1e-12));
+    const auto mirrored = mat::eigenvalues(Matrix{{1.0, 1.0}, {1e-18, 1e-20}});
+    CHECK(std::fmin(mirrored.values[0].real(), mirrored.values[1].real()) == doctest::Approx(-9.9e-19).epsilon(1e-12));
 }
 
 TEST_CASE("a non-finite entry reports converged = false at every size") {

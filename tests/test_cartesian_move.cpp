@@ -10,6 +10,8 @@
 #include <utility>
 
 #include "damp/backend.hpp"
+#include "damp/kinematics/machine_maps.hpp"
+#include "damp/kinematics/serial_arm.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/trajectory/cartesian_move.hpp"
 #include "damp/trajectory/topp.hpp"
@@ -447,5 +449,165 @@ TEST_SUITE("cartesian_move") {
             CHECK(mv.eval(mv.duration())[0].velocity == 0.0f);
             CHECK(mv.eval(mv.duration())[0].position == 1.0f);
         }
+    }
+
+    TEST_CASE_TEMPLATE("a path on which a joint jumps is refused, and one that goes on through a half turn is planned (#867)", T, float, double) {
+        // A line behind a polar table's axis, where its angle passes ±π
+        const LinearPath<T, 2> behind({T(-0.5), T(0.2)}, {T(-0.5), T(-0.2)});
+        const auto             wraps = [](const Vec2<T>& p) { return kinematics::PolarMap<T>::inverse(p); };
+        const auto             goes_on = [](const Vec2<T>& p) {
+            auto q = kinematics::PolarMap<T>::inverse(p);
+            q.values[1] += (q.values[1] < T{0}) ? T{2} * damp::numbers::pi_v<T> : T{0};
+            return q;
+        };
+        // An elbow that changes side halfway
+        const auto flips = [&](const Vec2<T>& p) {
+            auto q = goes_on(p);
+            q.values[0] = (p[1] > T(0.01)) ? q.values[0] : -q.values[0];
+            return q;
+        };
+        // The same arm with a joint that hardly moves beside it, by no more than an inverse's own error
+        const auto jitters = [&](const Vec2<T>& p) {
+            const auto q = goes_on(p);
+            const T    error = (static_cast<int>(p[1] * T{1000}) % 2 == 0) ? T(1e-5) : T(-1e-5);
+            return kinematics::JointSolution<3, T>{{q.values[0], q.values[1], error}, q.status};
+        };
+
+        const auto          two = joint_limits<T>({T{2}, T{2}}, {T{10}, T{10}});
+        const auto          three = joint_limits<T>({T{2}, T{2}, T{2}}, {T{10}, T{10}, T{10}});
+        const AxisLimits<T> tool{T{1}, T{4}, T{4}, T{40}};
+        const T             length = behind.length();
+
+        const auto check = [&](const auto& refused) {
+            CHECK(refused.status == design::DesignStatus::invalid_parameter);
+            CHECK(refused.joints.reachable);
+            CHECK(refused.joints.position_error[0] + refused.joints.position_error[1] > T(0.3));
+            CHECK(refused.eval(T{1})[1].position == refused.joints.position[0][1]); // held at the start
+        };
+        check(design::topp<64>(behind, wraps, length, two));
+        check(design::topp<8>(behind, wraps, length, two));
+        check(design::topp<4>(behind, wraps, length, two));
+        check(design::topp<64>(behind, flips, length, two));
+        check(test::cartesian_move<64>(behind, wraps, length, tool, two));
+        check(test::cartesian_move<64>(behind, flips, length, tool, two));
+
+        CHECK(design::topp<64>(behind, goes_on, length, two).success);
+        CHECK(design::topp<8>(behind, goes_on, length, two).success);
+        CHECK(design::topp<4>(behind, goes_on, length, two).success);
+        CHECK(test::cartesian_move<64>(behind, goes_on, length, tool, two).success);
+        CHECK(design::topp<64>(behind, jitters, length, three).success);
+    }
+
+    TEST_CASE("a serial arm's joint that passes a half turn is refused, and planned with its angle kept near the last (#867)") {
+        constexpr kinematics::SerialArm arm{design::arm_spherical_wrist(
+            kinematics::SphericalWristGeometry{.base_height = 0.4, .upper_arm = 0.5, .forearm = 0.4, .tool = 0.1}
+        )};
+        const LinearPath                behind{{-0.5, 0.2, 0.5}, {-0.5, -0.2, 0.5}};
+        const auto                      plan = [&](bool keep) {
+            damp::array<double, 6> last{2.7, 2.4, 0.4, 0.0, -1.2, 0.0};
+            const auto             ik = [&](const Vec3<double>& p) {
+                auto q = arm.inverse({.translation = Translation3<double>(p)}, last, kinematics::TaskAxes::position());
+                if (q && keep) {
+                    for (size_t j = 0; j < 6; ++j) {
+                        q.values[j] = last[j] + damp::wrap_pi(q.values[j] - last[j]);
+                    }
+                }
+                last = q.values;
+                return q;
+            };
+            constexpr design::JointLimits joints{.velocity = {2.0, 2.0, 2.0, 4.0, 4.0, 4.0}, .acceleration = {10.0, 10.0, 10.0, 20.0, 20.0, 20.0}};
+            return design::topp<64>(behind, ik, behind.length(), joints);
+        };
+        CHECK(plan(false).status == design::DesignStatus::invalid_parameter);
+
+        const auto move = plan(true);
+        REQUIRE(move.success);
+        double off = 0.0; // the tool's distance from the line
+        for (int k = 0; k <= 200; ++k) {
+            const auto             state = move.eval(move.duration * k / 200.0);
+            damp::array<double, 6> q{};
+            for (size_t j = 0; j < 6; ++j) {
+                q[j] = state[j].position;
+            }
+            const auto tool = arm.forward(q).translation;
+            off = std::max(off, std::hypot(tool[0] + 0.5, tool[2] - 0.5));
+        }
+        CHECK(off < 1e-4);
+    }
+
+    TEST_CASE_TEMPLATE("a ToolPath goes along its curve by length, with the tool perpendicular to it", T, float, double) {
+        // A helix, whose number runs unevenly along it, and a side that leans along the curve as well
+        const T    pi = damp::numbers::pi_v<T>;
+        const auto helix = [pi](T u) {
+            const auto [s, c] = damp::sincos(T{2} * pi * u * u);
+            return Vec3<T>{T(0.3) * c, T(0.3) * s, T(0.2) * u * u};
+        };
+        const auto     side = [](const Vec3<T>& p) { return Vec3<T>{p[0], p[1], T(0.25)}; };
+        const ToolPath path{helix, side};
+        const T        length = damp::hypot(T{2} * pi * T(0.3), T(0.2));
+        CHECK(path.length() == doctest::Approx(static_cast<double>(length)).epsilon(2e-4));
+
+        const T tolerance = damp::max(T(1e-4), T{20} * damp::sqrt(eps<T>())); // the most is at the start, where u² stands still
+        for (int i = 0; i <= 200; ++i) {
+            CAPTURE(i);
+            const T    s = path.length() * static_cast<T>(i) / T{200};
+            const auto aim = path(s);
+            CHECK(damp::abs(aim.point[2] - (T(0.2) * s / path.length())) < T(2e-5)); // a helix climbs evenly
+
+            const T share = aim.point[2] / T(0.2);
+            const auto [sine, cosine] = damp::sincos(T{2} * pi * share);
+            const Vec3<T> along = Vec3<T>{T(-0.3) * sine * T{2} * pi, T(0.3) * cosine * T{2} * pi, T(0.2)} / length;
+            CHECK(damp::abs(aim.direction.norm() - T{1}) < T{16} * eps<T>());
+            CHECK(damp::abs(aim.direction.dot(along)) < tolerance);
+            CHECK(aim.direction.dot(side(aim.point)) < T{0}); // from the side to the curve
+        }
+        // Held at its ends
+        CHECK((path(T(-1)).point - helix(T{0})).norm() < eps<T>());
+        CHECK((path(path.length() * T{2}).point - helix(T{1})).norm() < eps<T>());
+
+        // One side for all of a straight line, at compile time
+        constexpr auto     line = [](double u) { return Vec3<double>{0.5, 0.4 * u, 0.1}; };
+        constexpr ToolPath down{line, Vec3<double>{0.0, 3.0, 2.0}};
+        static_assert(damp::abs(down.length() - 0.4) < 1e-12);
+        static_assert((down(0.1).point - Vec3<double>{0.5, 0.1, 0.1}).norm() < 1e-9 && (down(0.1).direction - Vec3<double>{0.0, 0.0, -1.0}).norm() < 1e-9);
+    }
+
+    TEST_CASE_TEMPLATE("an arm welds along a ToolPath from where it stands, and a corner or a side along the seam is refused", T, float, double) {
+        const auto                  geometry = kinematics::SphericalWristGeometry<T>{.base_height = T(0.4), .upper_arm = T(0.6), .forearm = T(0.55), .tool = T(0.2)};
+        const kinematics::SerialArm arm{design::arm_spherical_wrist(geometry)};
+        const damp::array<T, 6>     home{T(-0.9), T(3.1), T(-0.9), T{0}, T{1}, T{0}};
+        const auto                  joints = joint_limits<T>({T(2.5), T(2.5), T{3}, T{5}, T{5}, T{6}}, {T{12}, T{12}, T{15}, T{40}, T{40}, T{60}});
+        const AxisLimits<T>         tool{T(0.04), T(0.2), T(0.2), T{4}};
+        const auto                  flange = [](T u) {
+            const auto [s, c] = damp::sincos(T{2} * damp::numbers::pi_v<T> * u);
+            return Vec3<T>{T(0.65) + (T(0.1) * c), T(0.1) * s, T(0.35)};
+        };
+        const ToolPath weld{flange, [](const Vec3<T>& p) { return Vec3<T>{p[0] - T(0.65), p[1], T(0.3)}; }};
+
+        const auto check = [&](const auto& move) {
+            REQUIRE(move.success);
+            for (int i = 0; i <= 400; ++i) {
+                const T           t = move.duration * static_cast<T>(i) / T{400};
+                const auto        state = move.eval(t);
+                damp::array<T, 6> q{};
+                for (size_t j = 0; j < 6; ++j) {
+                    q[j] = state[j].position;
+                }
+                const auto at = arm.forward(q);
+                const auto want = weld(move.path(t).position);
+                CHECK((at.translation - want.point).norm() < T(5e-5));
+                CHECK(at.orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}}).cross(want.direction).norm() < T(2e-3));
+            }
+        };
+        check(test::cartesian_move<64>(weld, arm.follow(home), weld.length(), tool, joints));
+        check(design::topp<64>(weld, arm.follow(home), weld.length(), joints));
+
+        const ToolPath along{[](T u) { return Vec3<T>{T(0.6), T(0.4) * u, T(0.4)}; }, Vec3<T>{T{0}, T{2}, T{0}}};
+        const auto     no_side = design::topp<32>(along, arm.follow(home), along.length(), joints);
+        CHECK(no_side.status == design::DesignStatus::invalid_parameter);
+        CHECK_FALSE(no_side.joints.reachable);
+
+        const ToolPath corner{[](T u) { return (u < T(0.5)) ? Vec3<T>{T(0.6), T(0.4) * u, T(0.4)} : Vec3<T>{T(0.6) + (T(0.4) * (u - T(0.5))), T(0.2), T(0.4)}; }, Vec3<T>{T(-1), T(-0.7), T(1)}};
+        CHECK(design::topp<64>(corner, arm.follow(home), corner.length(), joints).status == design::DesignStatus::invalid_parameter);
     }
 }

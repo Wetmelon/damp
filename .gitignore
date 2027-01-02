@@ -31,11 +31,8 @@ examples/plots/**/*.csv
 examples/plots/js/
 
 # --- HTML --------------------------------------------------------------------
-# Default: ignore generated HTML. Live demo shells for pack SILs are source
-# assets (loaded by drive_governor / excavator SILs), not gallery plots.
+# All of it is generated.
 *.html
-!examples/drive_governor_live.html
-!examples/excavator_live.html
 
 # --- Scratch / personal ------------------------------------------------------
 PDFs/

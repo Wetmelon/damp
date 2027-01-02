@@ -121,6 +121,7 @@ BLOCKS: dict[str, list[str]] = {
     "Trajectory types": ["trajectory/trajectory_types.hpp", "trajectory/joint_path.hpp", "trajectory/jerk_limited_axis.hpp"],
     "Cams and rise laws": ["trajectory/cam.hpp"],
     "Poses and solutions": ["kinematics/pose.hpp", "kinematics/solution.hpp"],
+    "Arm posture": ["kinematics/posture.hpp"],
     "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/five_bar.hpp", "kinematics/stewart.hpp"],
     "Delta geometry": ["kinematics/delta.hpp"],
     "Arm readings and simulated IMUs": ["kinematics/serial_arm_pose.hpp"],
@@ -183,7 +184,8 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
     "Joints": ["JointLimits"],
     "Ends of the path": ["PathSpeeds"],
-    "Or times of your own": ["Times", "Waypoints"],
+    "Points on the way": ["Waypoints", "CornerRadius"],
+    "Or times of your own": ["Times"],
     "Extra smoothing": ["SnapLimit"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Actuator": ["ActuatorCurve", "DeadZone"],
@@ -213,7 +215,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback": ["LQ shape"], "Model predictive control": ["MPC shape", "QP results and bounds"], "Stability margins": ["Design reports and checksums"], "Nonlinear control": ["Safety filters"], "Overactuated systems": ["Arm posture"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 POWER_BLOCKS = {"DC-DC converters": ["Buck converter", "Boost converter", "Inverting buck-boost converter", "Four-switch buck-boost converter", "Cuk converter", "SEPIC converter", "Zeta converter", "Readings, duties, and concepts"], "Modulation and PWM": ["Inverter modulation", "Timer compares"], "Bridges and three-level legs": ["Half bridge", "Three-level legs", "Totem-pole corrector"], "Losses and temperature": ["Junction temperature and derating", "Thermal networks"]}  # the power pack's
@@ -275,13 +277,14 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Adaptive control", ["schedule", "adaptive", "parameter_estimator", "first_order_plant_estimator", "parameter_drift_monitor"]),
         ("Stability margins", ["loop_margins"]),
         ("Nonlinear control", ["smc", "stsmc", "esc", "esc_mppt"]),
+        ("Overactuated systems", ["control_allocation"]),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator"]),
         ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
         ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
-        ("System identification", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("System identification", ["relay_test", "fit_fopdt", "fit_ring_down", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
         ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Modulation and PWM", []),
@@ -289,6 +292,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Losses and temperature", []),
         ("DC-DC converters", []),
         ("Motor models", []),
+        ("Motor estimators", ["flux_observer"]),
         ("Motor currents", []),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
@@ -305,6 +309,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Adaptive control", ["Scheduled", "Adaptive", "PlantParameterEstimator", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
+        ("Overactuated systems", ["ControlAllocation"]),
         ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "LateReadings", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "INSNavigator", "DelayedINSNavigator"]),
         ("First order", ["FirstOrderSection"]),
@@ -314,6 +319,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("System identification", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter"]),
         ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
         ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
+        ("Motor estimators", ["FluxObserver"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
@@ -342,12 +348,13 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Single-loop control", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
         ("Model predictive control", ["DARECost", "InvariantSet", "TerminalCost", "SlackWeight", "HoldSteps", "IntegerInputs", "QPIterations"]),
         ("Adaptive control", ["SwitchHysteresis", "ParameterWalk"]),
+        ("Overactuated systems", ["AllocationCost"]),
         ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "SigmaPoints", "InnovationGate", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("System identification", ["LimitCycle", "Timeout"]),
-        ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "PathSpeeds", "SnapLimit"]),
-        ("Robot kinematics", ["LinkAttitude", "IMUMounts"]),
+        ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "CornerRadius", "PathSpeeds", "SnapLimit"]),
+        ("Robot kinematics", ["LinkAttitude", "LinkLevels", "IMUMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
     "spec": [
@@ -365,6 +372,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
         ("Robot kinematics", ["DHChain", "SphericalWristGeometry", "SCARAGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
+        ("Motor estimators", ["FluxObserverSpec"]),
         ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
@@ -401,7 +409,7 @@ TOPIC_ORDER = {
 }
 # What llms-full.txt holds: the docs, and the pages of the core's main designs, options, and specs. The packs outside control.hpp and the
 # test signals stay out, whatever room there is, and llms.txt links their pages.
-LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Motor models", "Motor currents", "Test signals"}
+LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Motor models", "Motor estimators", "Motor currents", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -418,6 +426,7 @@ TOPIC_HINTS = {
     "Adaptive control": "gain scheduling",
     "Stability margins": "design reports",
     "Nonlinear control": "sliding mode",
+    "Overactuated systems": "redundancy",
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
@@ -433,13 +442,13 @@ PLAYERS = {"trajectory": "Trajectory", "cartesian_move": "Trajectory", "topp": "
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Linear algebra", ["Matrices", "Scalar math and rotations"]),
     ("Plant models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
-    ("Control", ["Laws and limits", "Single-loop control", "State feedback", "Model predictive control", "Cascade control", "Adaptive control", "Stability margins", "Nonlinear control"]),
+    ("Control", ["Laws and limits", "Single-loop control", "State feedback", "Model predictive control", "Cascade control", "Adaptive control", "Stability margins", "Nonlinear control", "Overactuated systems"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
     ("Identification", ["System identification", "Test signals"]),
     ("Motion", ["Trajectories", "Robot kinematics"]),
     ("Power electronics", ["DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature"]),
-    ("Motor control", ["Motor models", "Motor currents"]),
+    ("Motor control", ["Motor models", "Motor estimators", "Motor currents"]),
     ("Analysis and simulation", ["Analysis and simulation"]),
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
@@ -529,7 +538,7 @@ GROUP_NOTES = {
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
     "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power_pack.hpp`, which `control.hpp` leaves out.",
-    "Motor control": "Models of electric motors to design a drive on, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
+    "Motor control": "Models of electric motors to design a drive on, estimators of their angle and load, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
     "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.
@@ -547,6 +556,7 @@ CATEGORY_NOTES = {
     "Adaptive control": "Controllers for a plant that changes: schedule the gains on a speed or a pressure you measure, or estimate the plant while it runs and design the controller again.",
     "Stability margins": "The gain, phase, and delay margins of a controller on its plant, a design that fails when it misses them, and a report of the gains for a review.",
     "Nonlinear control": "Sliding mode for a plant you model poorly, extremum seeking to find the best operating point, and safety filters that keep a command inside its constraints.",
+    "Overactuated systems": "Machines with more actuators than motions to control: share a force among motors inside their limits, and place the spare joints of an arm on a rail or beside a rotating bed.",
     "Kalman filters and observers": "Estimate a plant's states and the load on it from noisy readings: Kalman filters for linear and nonlinear plants, observers, moving-horizon estimation, disturbance observers, and speed from an encoder.",
     "Attitude and navigation": "Orientation from an IMU, with or without a magnetometer, and position and velocity from an IMU and GNSS.",
     "First order": "First-order low-pass and high-pass filters: an RC filter, an exponential average, or a DC block.",
@@ -560,6 +570,7 @@ CATEGORY_NOTES = {
     "DC-DC converters": "Models of seven converters, from a buck to a SEPIC, to design a voltage or a current loop on, and the maps from an inductor voltage to the duty.",
     "Bridges and three-level legs": "Turn the voltage a law asks for into the duties of a half bridge, a totem-pole power-factor corrector, or NPC, T-type, and ANPC legs, whose bus it keeps balanced.",
     "Motor models": "Models of synchronous, induction, DC, and stepper motors, and of what they turn, to design a current, a speed, or a position loop on.",
+    "Motor estimators": "Find a motor's angle and speed without a sensor, and its position, speed, and load torque from an encoder.",
     "Motor currents": "Turn a torque into the currents that make it with the least loss, at any speed and inside the limits of the inverter and the battery. Regulate them with field-oriented control, or commutate on Hall sensors.",
     "Losses and temperature": "Estimate the junction temperature of a converter's switches from their loss and a case reading, and derate the current on it.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sines to test a plant with.",
@@ -578,6 +589,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Closed inner loops": "How two loops of a cascade connect: which references the outer loop drives, which outputs each loop reads, and how often each runs.",
         "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
         "Model predictive control": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, the periods each planned move is held, the inputs that take integer values, and the QP's iteration cap.",
+        "Overactuated systems": "Which axis gives way first when a machine's actuators run out, and how much of the work each of them takes.",
         "Adaptive control": "The margin past which a table of MPCs switches, and how fast an estimated parameter may drift.",
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
@@ -597,6 +609,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
         "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
+        "Motor estimators": "How fast a flux observer corrects its flux and follows its angle.",
         "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
         "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",

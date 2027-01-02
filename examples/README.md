@@ -17,6 +17,11 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | The same in the wind and while it hoists, by an LQR or an MPC | `motion/` | [`motion/gantry_crane/`](motion/gantry_crane/) |
 | DC-DC converter: a voltage loop over a current loop | `power/` | [`power/boost/`](power/boost/) |
 | Two motors on one line, in the least time | `motion/` | [`motion/coordinated_joints/`](motion/coordinated_joints/) |
+| CoreXY printer on springy belts, in 3D beside one on steppers | `motion/` | [`motion/corexy/`](motion/corexy/) |
+| Mini excavator driven by its sticks, its arm's pose from IMUs, in 3D and live with a gamepad | `motion/` | [`motion/excavator/`](motion/excavator/) |
+| Flight simulator on a Stewart platform, in 3D and flown live with a gamepad | `motion/` | [`motion/flight_simulator/`](motion/flight_simulator/) |
+| Six-axis arm that welds round two pipes, in 3D | `motion/` | [`motion/six_axis_arm/`](motion/six_axis_arm/) |
+| Six-axis arm on a rail that lays a 3 m bead, in 3D beside one whose rail follows the tool | `motion/` | [`motion/arm_on_rail/`](motion/arm_on_rail/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
 Also useful: [`control/pid/`](control/pid/), [`control/signal_chain/`](control/signal_chain/) (what runs around a law: ADC counts to units with wire-break detection, a low-pass, a PI, and the valve's dead zone), [`control/proportional_valve/`](control/proportional_valve/) (a hydraulic cylinder's LQGI that asks for a flow, then the inverse of its valve's dead zone and curve, within the coil's current limit), [`control/adaptive_cart/`](control/adaptive_cart/) (a cart whose mass triples: its mass and friction estimated online, and an LQGI designed again on them), [`control/relay_autotune/`](control/relay_autotune/) (a PI from the datasheet, retuned on the unit by a relay test with the same design call, and what that costs on a Cortex-M4F), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at startup), [`control/adrc/`](control/adrc/) (a SIL of ADRC against a PI-D), [`control/servo_cascade/`](control/servo_cascade/) (a current PI and a position LQGI designed on the closed current loop), [`control/scheduled_speed/`](control/scheduled_speed/) (a spindle's speed PI scheduled on the measured speed, a SIMC design at each speed of a table, as the drive weakens the field), [`control/scheduled_mpc/`](control/scheduled_mpc/) (the level of a conical tank by an MPC that switches between designs at four levels), [`control/current_loop/`](control/current_loop/) (a motor winding's current at 20 kHz by an explicit MPC: solved ahead of time, its tick a lookup in a table in flash), [`control/trajectory_feedforward/`](control/trajectory_feedforward/) (a planned move fed forward into an LQR's `x_ref` and `u_ref`), [`estimation/ins_navigator/`](estimation/ins_navigator/), [`estimation/joint_inertia/`](estimation/joint_inertia/) (an EKF that estimates a motor's inertia and load with its state), [`estimation/resonance_notch/`](estimation/resonance_notch/) (a resonance measured with a stepped sine, then a notch on it), and [`control/grid_sync/`](control/grid_sync/) (a grid-tied converter: a PLL, the currents in the grid's frame, and a PI on each axis, on an ideal bridge that makes the voltage it is asked for).
@@ -77,10 +82,10 @@ Reference layout: `control/cart_pole/`.
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, `relay_autotune/`, …) and a grid-tied converter (`grid_sync/`) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/`, `resonance_notch/` |
-| `motion/` | `coordinated_joints/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `vehicle_teleop/` |
+| `motion/` | `arm_on_rail/`, `coordinated_joints/`, `corexy/`, `excavator/`, `flight_simulator/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `six_axis_arm/`, `vehicle_teleop/` |
 | `motor/` | `foc/` |
 | `power/` | `boost/`, `grid_inverter/`, `totem_pole_pfc/`, and `fundamental.hpp`, which measures a current's distortion |
-| *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
+| *(root)* | Shared helpers (`animate_3d.hpp`, `live_page.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 
 ## Plots
 
@@ -95,6 +100,19 @@ plots/
   motor/
   power/
 ```
+
+The pages whose names end in `_3d` are animations: `arm_on_rail_3d`, `corexy_3d`, `excavator_3d`, `flight_simulator_3d`, `six_axis_arm_3d`, and `gantry_crane_3d` under `motion/`, and `eskf_3d` and `ins_navigator_3d` under `estimation/`. Each plays in real time, moves on every refresh of the screen, and turns under the mouse. They load three.js from unpkg.com, so they need a network connection. A SIL writes one with `write_animated_scene` of [`animate_3d.hpp`](animate_3d.hpp), from a pose per frame for each body.
+
+Record saves an animation as an MP4 at 60 frames a second, with the legend and the captions, under 10 MB to go in a comment on GitHub. It plays the animation once, from where you turned the camera, and drops no frame on a busy computer: it takes longer there. On a live page it records until you press the button again.
+
+The excavator's and the flight simulator's SILs can also run live. Start one with `--live`, open the address it prints, and drive the machine with a gamepad or the keyboard. The program then runs the firmware's tick in real time and moves the same 3D scene:
+
+```bash
+cd examples
+./build/excavator_sil.exe --live              # http://127.0.0.1:8766, or --port N; Ctrl+C stops it
+```
+
+Only this computer can reach that address, and no example listens on a port without `--live`. [`live_page.hpp`](live_page.hpp) does this for any scene of `animate_3d.hpp`.
 
 Tup reads the plot paths from `plot_outputs` in `Tupfile.lua`. Update that map when you add or rename a default plot.
 

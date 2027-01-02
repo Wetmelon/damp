@@ -214,6 +214,57 @@ TEST_SUITE("stewart") {
         }
     }
 
+    TEST_CASE("inverse of a motion: each leg's speed and acceleration match the differences of its length along the motion") {
+        const StewartPlatform<double> rig(make_rig());
+        // A motion written out: the pose as a function of time, and its derivatives by hand
+        const Vec3<double> axis = Vec3<double>{0.3, -0.5, 0.8} / Vec3<double>{0.3, -0.5, 0.8}.norm();
+        const auto         motion = [&](double t) {
+            const double           angle = 0.25 * damp::sin(2.0 * t);
+            PlatformMotion<double> m{};
+            m.pose.translation = Translation3<double>(0.1 * damp::sin(t), 0.08 * damp::cos(1.5 * t), 1.2 + (0.05 * damp::sin(3.0 * t)));
+            m.velocity = {0.1 * damp::cos(t), -0.12 * damp::sin(1.5 * t), 0.15 * damp::cos(3.0 * t)};
+            m.acceleration = {-0.1 * damp::sin(t), -0.18 * damp::cos(1.5 * t), -0.45 * damp::sin(3.0 * t)};
+            m.pose.orientation = Quaternion<double>{damp::cos(0.5 * angle), axis[0] * damp::sin(0.5 * angle), axis[1] * damp::sin(0.5 * angle), axis[2] * damp::sin(0.5 * angle)};
+            m.angular_velocity = axis * (0.5 * damp::cos(2.0 * t));
+            m.angular_acceleration = axis * (-1.0 * damp::sin(2.0 * t));
+            return m;
+        };
+        constexpr double h = 1e-4;
+        for (const double t : {0.0, 0.3, 0.9, 1.7, 2.6}) {
+            const auto legs = rig.inverse(motion(t));
+            const auto before = rig.inverse(motion(t - h).pose);
+            const auto now = rig.inverse(motion(t).pose);
+            const auto after = rig.inverse(motion(t + h).pose);
+            REQUIRE(legs);
+            for (size_t i = 0; i < kStewartLegs; ++i) {
+                CHECK(legs.values[i].position == doctest::Approx(now.values[i]).epsilon(1e-14));
+                CHECK(damp::abs(legs.values[i].velocity - ((after.values[i] - before.values[i]) / (2.0 * h))) < 1e-7);
+                CHECK(damp::abs(legs.values[i].acceleration - ((after.values[i] - (2.0 * now.values[i]) + before.values[i]) / (h * h))) < 1e-6);
+            }
+        }
+
+        constexpr StewartPlatform<double> kFixed(make_rig());
+        static_assert(kFixed.inverse(PlatformMotion<double>{.pose = {.translation = {0.0, 0.0, 1.2}}, .velocity = {0.0, 0.0, 0.1}}).values[0].velocity > 0.05);
+        PlatformMotion<double> wrong = motion(0.3);
+        wrong.acceleration[1] = test::runtime_nan<double>();
+        CHECK(rig.inverse(wrong).status == SolutionStatus::invalid);
+        wrong = motion(0.3);
+        wrong.pose.translation[2] = 4.0;
+        CHECK(rig.inverse(wrong).status == SolutionStatus::outside_limits);
+        CHECK(StewartPlatform<double>{}.inverse(motion(0.3)).status == SolutionStatus::invalid);
+    }
+
+    TEST_CASE("jacobian: its transpose gives the force and the moment of the legs, by the work that they do") {
+        const StewartPlatform<double> rig(make_rig());
+        const Pose<double>            pose = make_pose(0.05, -0.08, 1.25, 0.1, -0.15, 0.2);
+        const ColVec<6, double>       wrench{300.0, -120.0, 3500.0, 40.0, -60.0, 25.0};
+        const auto                    legs = mat::solve(rig.jacobian(pose).transpose(), wrench);
+        REQUIRE(legs);
+        const ColVec<6, double> twist{0.1, 0.2, -0.3, 0.05, -0.1, 0.2};
+        const ColVec<6, double> rates = rig.jacobian(pose) * twist;
+        CHECK(ColVec<6, double>(legs.value()).dot(rates) == doctest::Approx(wrench.dot(twist)).epsilon(1e-10));
+    }
+
     TEST_CASE("forward: reports failure on a singular Jacobian") {
         // Similar base/platform hexagons (half-angles adding up to 60°) make the neutral pose
         // a Stewart singularity: the actuator Jacobian is rank-deficient there, so
