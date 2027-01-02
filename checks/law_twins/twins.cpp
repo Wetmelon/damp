@@ -183,7 +183,7 @@ namespace foc {
 static constexpr auto kRes = design::foc(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.bandwidth = pick(500.0, 2000.0)});
 }
 namespace flux_observer {
-static constexpr auto kRes = design::flux_observer(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.flux_bandwidth = pick(100.0, 400.0), .omega_n = 400.0});
+static constexpr auto kRes = design::flux_observer(motor::PMSMModel{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4}, 1e-4, {.flux_bandwidth = 100.0, .omega_n = pick(200.0, 400.0)});
 }
 namespace sogi_fll {
 static constexpr auto kRes = design::sogi_fll({.frequency = pick(48.0, 53.0)}, 1e-4);
