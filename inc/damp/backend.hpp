@@ -248,6 +248,10 @@ public:
         return value_;
     }
 };
+
+/** @brief Deduces the type of `optional{value}`, as std::optional does. */
+template<typename T>
+optional(T) -> optional<T>;
 #endif
 
 // ETL only exposes specialized swap overloads (array/pair/tuple/…), not a
