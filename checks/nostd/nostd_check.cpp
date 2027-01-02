@@ -77,9 +77,18 @@ static constinit Law<kRepeat, float>  repeat;
 static constinit Law<kNotched, float> notched;
 static constinit Law<kValve, float>   valve;
 
+// A nonlinear MPC on a model of the user's own
+struct Lever {
+    template<typename T>
+    constexpr ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+};
+constexpr auto kPlan = design::nmpc<6>(Lever{}, 0.05, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = 0.0}, kVolts);
+
+static constinit Law<kPlan, float> plan;
+
 bool laws_run() {
     static_cast<void>(pll.step(ColVec{1.0F, -0.5F, -0.5F}));
-    return damp::isfinite(notch.step(1.0F) + lag.step(1.0F) + pll.frequency() + repeat.step(1.0F)) && notched.step(1.0F, 0.0F) > 0.0F && valve.step(1.0F, 0.0F) > 0.0F;
+    return damp::isfinite(notch.step(1.0F) + lag.step(1.0F) + pll.frequency() + repeat.step(1.0F)) && plan.step(ColVec{0.2F, 0.0F}) < 0.0F && notched.step(1.0F, 0.0F) > 0.0F && valve.step(1.0F, 0.0F) > 0.0F;
 }
 
 // A planned profile of each family and its clock.

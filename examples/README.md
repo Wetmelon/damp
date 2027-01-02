@@ -12,6 +12,7 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | ------ | ------ | ---------------- |
 | LQI with `ActuatorLimits` | `control/` | [`control/lqi/`](control/lqi/) |
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
+| Pendulum swung up, balanced, and caught after a blow by one nonlinear MPC, in 3D | `control/` | [`control/swing_up/`](control/swing_up/) |
 | Vehicle driven by its sticks | `motion/` | [`motion/vehicle_teleop/`](motion/vehicle_teleop/) |
 | Crane that leaves its load still, open loop | `motion/` | [`motion/input_shaper/`](motion/input_shaper/) |
 | The same in the wind and while it hoists, by an LQR or an MPC | `motion/` | [`motion/gantry_crane/`](motion/gantry_crane/) |
