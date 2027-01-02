@@ -23,6 +23,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/detail/binomial.hpp"
+#include "damp/design/flexible_mode.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -36,16 +37,6 @@
 #include "damp/trajectory/trajectory_types.hpp"
 
 namespace damp::design {
-
-/**
- * @struct FlexibleMode
- * @brief Describes the second-order mode an input shaper leaves at rest.
- */
-template<typename T = double>
-struct FlexibleMode {
-    T omega_n{T{0}};       ///< Natural frequency ωn [rad/s] (> 0): √(k/m) of a mass on a spring, √(g/L) of a load on a cable
-    T damping_ratio{T{0}}; ///< Damping ratio ζ ∈ [0, 1): 0, left out, is an undamped mode
-};
 
 /**
  * @brief Shapes with 2 impulses, the shortest sequence that leaves the mode at rest: half a damped period long, and the least robust to an error in the frequency.
