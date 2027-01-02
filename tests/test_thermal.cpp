@@ -149,6 +149,12 @@ TEST_SUITE("FET Loss Model") {
         CHECK(m.loss(10.0, 48.0, 25.0) == doctest::Approx(3.0 * 100.0 * 0.005));
     }
 
+    TEST_CASE("the model converts to another scalar, every field of it") {
+        constexpr FETLossModel<double> m{.rds_on = 0.005, .rds_on_tempco = 0.005, .t_ref = 30.0, .switching_energy = 1e-4, .v_ref = 48.0, .i_ref = 10.0, .pwm_frequency = 20000.0, .leg_count = 1.0};
+        constexpr auto                 f = m.as<float>();
+        static_assert(damp::abs(static_cast<double>(f.loss(10.0F, 48.0F, 125.0F)) - m.loss(10.0, 48.0, 125.0)) < 1e-5);
+    }
+
     TEST_CASE("rds_on tempco raises conduction loss with junction temperature") {
         FETLossModel<double> m{.rds_on = 0.005, .rds_on_tempco = 0.005, .t_ref = 25.0, .leg_count = 1.0};
         // At 125 C: rds = 0.005 * (1 + 0.005*100) = 0.0075.
