@@ -108,6 +108,19 @@ TEST_SUITE("Generalized eigenvalues") {
 }
 
 TEST_SUITE("Generalized eigenvalues: close pairs and scaling") {
+    TEST_CASE("a slow undamped mode beside a fast one keeps its frequency in float (#873)") {
+        // ±3e-4·i beside 5: both diagonal entries of the mode's block are 0, and its small entry was dropped against ‖A‖
+        const Matrix A{{0.0f, 1.0f, 0.0f}, {-9e-8f, 0.0f, 0.0f}, {0.0f, 0.0f, 5.0f}};
+        const auto   ev = mat::generalized_eigenvalues(A, Matrix<3, 3, float>::identity());
+        REQUIRE(ev.success);
+        REQUIRE(ev.n_finite == 3);
+        float mode = 0.0f;
+        for (const auto& v : ev.values) {
+            mode = damp::max(mode, v.imag());
+        }
+        CHECK(mode == doctest::Approx(3e-4f).epsilon(1e-5));
+    }
+
     // The 2×2 block's eigenvalues came from the unshifted quadratic det(A − λB) = 0, whose
     // discriminant q₁² − 4q₂q₀ cancels when the two eigenvalues are close: their imaginary part
     // lost ε·λ²/gap, and whether they were real followed the sign of the cancelled difference.

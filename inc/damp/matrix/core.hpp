@@ -281,7 +281,7 @@ template<typename C>
 struct PartMagnitudes {
     const C* z{}; ///< The first entry
 
-    /** @brief Over the parts: |z| = hypot(re, im) reads (NaN, 0) as 0. */
+    /** @brief Over the parts: |z| = hypot(re, im) takes a division, and may drop a NaN under `-ffast-math`. */
     [[nodiscard]] constexpr auto operator()(size_t k) const {
         const C& v = z[k / 2];
         return damp::abs((k % 2 == 0) ? v.real() : v.imag());

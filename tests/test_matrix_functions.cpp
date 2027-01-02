@@ -596,6 +596,52 @@ TEST_SUITE("Matrix Functions") {
         CHECK(mat::det(Matrix<5, 5>{}) == 0.0);
     }
 
+    /// Whether det of a well-conditioned N×N is finite, and not with a NaN at any one place.
+    template<size_t N, typename T>
+    bool det_passes_a_nan_on() {
+        Matrix<N, N, T> A{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                A(i, j) = (i == j) ? T(3) : T(1) / static_cast<T>(i + j + 1);
+            }
+        }
+        bool ok = damp::isfinite(mat::det(A));
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                Matrix<N, N, T> bad = A;
+                bad(i, j) = test::runtime_nan<T>();
+                ok = ok && !damp::isfinite(mat::det(bad));
+            }
+        }
+        return ok;
+    }
+
+    TEST_CASE_TEMPLATE("det of a matrix with a NaN is not finite (#870)", T, float, double) {
+        CHECK(det_passes_a_nan_on<1, T>());
+        CHECK(det_passes_a_nan_on<2, T>());
+        CHECK(det_passes_a_nan_on<3, T>());
+        CHECK(det_passes_a_nan_on<4, T>());
+        CHECK(det_passes_a_nan_on<5, T>());
+        CHECK(det_passes_a_nan_on<6, T>());
+    }
+
+    TEST_CASE("det of an ill-conditioned 3×3 and 4×4 keeps its digits in float (#873)") {
+        // Hilbert matrices, κ = 524 and 15514, whose determinants are 1/2160 and 1/6048000. Expanding them by cofactors lost up to 1 % of the second.
+        const auto hilbert = []<size_t N>(damp::integral_constant<size_t, N>) {
+            Matrix<N, N, float> H{};
+            for (size_t i = 0; i < N; ++i) {
+                for (size_t j = 0; j < N; ++j) {
+                    H(i, j) = 1.0F / static_cast<float>(i + j + 1);
+                }
+            }
+            return H;
+        };
+        const auto H3 = hilbert(damp::integral_constant<size_t, 3>{});
+        const auto H4 = hilbert(damp::integral_constant<size_t, 4>{});
+        CHECK(static_cast<double>(mat::det(H3)) == doctest::Approx(mat::det(Matrix<3, 3>(H3))).epsilon(1e-5));
+        CHECK(static_cast<double>(mat::det(H4)) == doctest::Approx(mat::det(Matrix<4, 4>(H4))).epsilon(1e-4));
+    }
+
     TEST_CASE("pow with a negative exponent powers A⁻¹, keeping κ(A) instead of κ(A)^|p|") {
         const double       c = std::cos(0.7);
         const double       sn = std::sin(0.7);

@@ -180,6 +180,9 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Fixed
 
+- `mat::qr` and `mat::full_qr` are right for entries near the largest number of the type, where R came out wrong by as much as its own size under `-ffast-math`, and keep their digits near the smallest (#871).
+- `mix` refuses a loop with a NaN in it under `-ffast-math` too, and `hypot`, the `abs` of a complex number, and `mat::det` return a NaN for one, where they could return 0 (#870).
+- `mat::det` of an ill-conditioned 3×3 or 4×4 keeps its digits, and `mat::eigenvalues` and `mat::generalized_eigenvalues` keep a small eigenvalue beside a large one in two cases where it came back as 0 (#873).
 - GCC 17's trunk compiles a `constexpr` model or design written out with `Matrix{{…}}`, `identity()`, or `diag(…)` inside a template, where it stopped with an internal error. For a member computed from other matrices see [known issues](docs/known_issues.md) (#693).
 - An `MHE` whose first `update` comes before any `predict` keeps its start when that reading is not finite, as a `KalmanFilter` does. It took the prediction one period on (#549).
 - `arm-none-eabi-g++` prints no note about its ABI ("changed … in GCC 10.1") on a file that includes `control.hpp`, nor on a PID without `IntegralLimits` (#829).
