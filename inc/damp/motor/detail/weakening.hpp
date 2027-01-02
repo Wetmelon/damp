@@ -13,15 +13,13 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/motor/detail/shared.hpp"
 
 namespace damp::motor {
 
 namespace detail {
-
-using ::damp::detail::convert; ///< The core's as<U>() conversion, named once in the motor pack
 
 /** @brief 2π: the radians of a turn, where the equations need an ω. */
 template<typename T>
