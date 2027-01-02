@@ -94,8 +94,8 @@ void measure_all() {
     for (const auto& [name, end] : domains) {
         measure<T>("sin", name, end, [](T x) { return d::fast_sin(x); }, [](T x) { return std::sin(x); }, sinq);
         measure<T>("cos", name, end, [](T x) { return d::fast_cos(x); }, [](T x) { return std::cos(x); }, cosq);
-        measure<T>("sincos.sin", name, end, [](T x) { return d::fast_sincos(x).first; }, [](T x) { return std::sin(x); }, sinq);
-        measure<T>("sincos.cos", name, end, [](T x) { return d::fast_sincos(x).second; }, [](T x) { return std::cos(x); }, cosq);
+        measure<T>("sincos.sin", name, end, [](T x) { return d::fast_sincos(x).sin; }, [](T x) { return std::sin(x); }, sinq);
+        measure<T>("sincos.cos", name, end, [](T x) { return d::fast_sincos(x).cos; }, [](T x) { return std::cos(x); }, cosq);
     }
     // libm's column in turns is what a caller writes without sincos_turns: sin of t·2π.
     const T two_pi = static_cast<T>(6.2831853071795864769);
