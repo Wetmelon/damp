@@ -3601,33 +3601,22 @@ def glance_designs(designs: dict[str, Design], c: Corpus, toc: list[tuple[str, s
     return out
 
 
-def glance_options(takers: Takers, c: Corpus) -> str:
-    """The limits, and the options that designs of several topics take, a row for each set of designs that takes them. The rest are on their topic's page."""
-    topic_of = {n: cat for cat, names in CATEGORIES["design"] for n in names}
-    rows = []
-    for cat, names in CATEGORIES["option"]:
-        sets: dict[tuple[str, ...], list[str]] = {}
-        for n in names:
-            by = tuple(d for d in topic_of if takers.get(n, {}).get(d) == "" and d not in MORE)
-            if by and (cat == "Limits" or len({topic_of[d] for d in by}) > 1):
-                sets.setdefault(by, []).append(n)
-        rows += [["".join(f'<p><a href="{page_file("option", n)}" title="{esc(plain_text(brief(record_named(n, c), c)))}"><code>{esc(n)}</code></a></p>' for n in ns),
-                  ", ".join(f'<a href="{page_file("design", d)}"><code>{d}</code></a>' for d in by)] for by, ns in sets.items()]
-    return table(["Option", "Taken by"], rows, "cat")
+def highlight_calls(html_: str) -> str:
+    """@p html_ with each call and type in its text highlighted as the code blocks are, `law.step(r, y)` and `Law<kRes, float>`, and a name alone left as it is."""
+    return re.sub(r"<code>(.*?)</code>", lambda m: f"<code class=hl>{m[1]}</code>" if re.search(r"[({<]", plain_text(m[1])) else m[0], html_)
 
 
-def glance_page(designs: dict[str, Design], takers: Takers, c: Corpus) -> tuple[str, list[tuple[str, str]]]:
-    """at-a-glance.html: docs/site/at_a_glance.md, with the tables that the headers give in place of its {designs} and {options}."""
+def glance_page(designs: dict[str, Design], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """at-a-glance.html: docs/site/at_a_glance.md, with the tables that the headers give in place of its {designs}."""
     src = GLANCE[1]
     if (sample := re.search(r"```cpp\n(.*?)```", (ROOT / src).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)) is None or not compiled(sample.group(1)):
         warn(f"the sample in {src} is not in checks/llms_sample.cpp, which compiles it")
     title, body, heads = doc_page(src)
     first, rest = re.match(r"<p>(.*?)</p>\n?(.*)", body, re.S).groups()
     topics: list[tuple[str, str]] = []
-    for name, html_ in (("designs", glance_designs(designs, c, topics)), ("options", glance_options(takers, c))):
-        if rest.count(f"<p>{{{name}}}</p>") != 1:
-            sys.exit(f"gen_site: {src} needs one paragraph {{{name}}}, where its table goes")
-        rest = rest.replace(f"<p>{{{name}}}</p>", html_)
+    if rest.count("<p>{designs}</p>") != 1:
+        sys.exit(f"gen_site: {src} needs one paragraph {{designs}}, where its tables go")
+    rest = highlight_calls(rest.replace("<p>{designs}</p>", glance_designs(designs, c, topics)))
     toc = [e for h in heads for e in ([h, *topics] if h[0] == "design-functions" else [h])]
     return f'<h1 class="title">{esc(title)}</h1><p class="lede">{first}</p>{rest}', toc
 
@@ -3844,7 +3833,7 @@ def main() -> int:
         if page in [p for _, _, p in DOCS[:START_DOCS]]:
             headings += [(page, title, "Docs")] + [(f"{page}#{id_}", plain_text(text), title) for id_, text in re.findall(r'<h[23] id="([^"]+)">(.*?)</h', body)]
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
-    glance = glance_page(designs, takers, c)
+    glance = glance_page(designs, c)
     headings += [(GLANCE[2], GLANCE[0], "Full list")] + [(f"{GLANCE[2]}#{id_}", plain_text(text), GLANCE[0]) for id_, text in re.findall(r'<h2 id="([^"]+)">(.*?)</h', glance[0])]
     write(GLANCE[2], GLANCE[0], '<a href="index.html">Home</a>', glance, "full")
     errors, toc, refusals = errors_page(c)
