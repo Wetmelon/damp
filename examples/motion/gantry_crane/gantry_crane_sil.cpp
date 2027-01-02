@@ -209,7 +209,6 @@ void animate(const Runs& runs) {
     }
 
     std::vector<std::vector<Polyline3>> frames{};
-    std::vector<double>                 times{};
     for (size_t i = 0; i < runs[0].t.size() && runs[0].t[i] <= 25.0; i += every) {
         std::vector<Polyline3> frame{rails, target};
         for (size_t k = 0; k < runs.size(); ++k) {
@@ -229,13 +228,12 @@ void animate(const Runs& runs) {
             frame.push_back(crane);
         }
         frames.push_back(frame);
-        times.push_back(runs[0].t[i]);
     }
     SceneBox view = fit_scene_box(-0.5, kTrackEnd, 0.0, 3.0 * lane, 0.0, top);
     view.eye_x = 0.0;
     view.eye_y = -11.0;
     view.eye_z = 7.0;
-    write_animated_scatter3d("plots/motion/gantry_crane_3d.html", styles, frames, times, kStep * static_cast<double>(every), "Gantry crane: one move four ways, in a gust from 9 s to 11 s", view);
+    write_animated_scatter3d("plots/motion/gantry_crane_3d.html", styles, frames, kStep * static_cast<double>(every), "Gantry crane: one move four ways, in a gust from 9 s to 11 s", view);
 }
 
 void draw(const Runs& still, const Runs& gust) {
