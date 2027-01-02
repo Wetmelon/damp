@@ -142,8 +142,8 @@ namespace detail {
  * @brief Gaussian elimination with partial pivoting on the leading n×n block of @p M, carrying @p b.
  *
  * On return @p M holds U in its leading block and @p b holds L⁻¹Pb, so U x = b solves M x = b.
- * Returns det = sign(P)·Π uᵢᵢ, or 0 when a pivot column is exactly zero. Unlike
- * lu() there is no cancellation floor: an ill-conditioned but nonsingular
+ * Returns det = sign(P)·Π uᵢᵢ, 0 when a pivot column is exactly zero, or the first pivot that is
+ * not finite. Unlike lu() there is no cancellation floor: an ill-conditioned but nonsingular
  * matrix keeps its (small) determinant.
  */
 template<typename T, size_t K>
@@ -156,7 +156,11 @@ template<typename T, size_t K>
                 p = r;
             }
         }
-        if (!(damp::abs(M(p, i)) > scalar_type_t<T>{0})) {
+        const scalar_type_t<T> size = damp::abs(M(p, i));
+        if (!damp::isfinite(size)) {
+            return M(p, i);
+        }
+        if (!(size > scalar_type_t<T>{0})) {
             return T{0};
         }
         if (p != i) {
@@ -185,7 +189,7 @@ template<typename T, size_t K>
  * @brief Computes the determinant det(A) of a square matrix.
  *
  * Returns 0 only for an exactly zero pivot column, so a nearly singular A keeps its small
- * determinant. Does not iterate.
+ * determinant. A NaN in A gives a NaN. Does not iterate.
  *
  * @warning The determinant is no test of singularity: det(0.1·I) is 10⁻²⁰ for N = 20, yet that
  *          matrix is perfectly conditioned, and scaling A by s scales det(A) by sᴺ. Decide
@@ -203,36 +207,6 @@ template<typename T, size_t N>
         return A(0, 0);
     } else if constexpr (N == 2) {
         return A(0, 0) * A(1, 1) - A(0, 1) * A(1, 0);
-    } else if constexpr (N == 3) {
-        return A(0, 0) * (A(1, 1) * A(2, 2) - A(1, 2) * A(2, 1))
-             - A(0, 1) * (A(1, 0) * A(2, 2) - A(1, 2) * A(2, 0))
-             + A(0, 2) * (A(1, 0) * A(2, 1) - A(1, 1) * A(2, 0));
-    } else if constexpr (N == 4) {
-        T d = A(0, 0) * det(Matrix<3, 3, T>{
-                  {A(1, 1), A(1, 2), A(1, 3)},
-                  {A(2, 1), A(2, 2), A(2, 3)},
-                  {A(3, 1), A(3, 2), A(3, 3)},
-              });
-
-        d -= A(0, 1) * det(Matrix<3, 3, T>{
-                 {A(1, 0), A(1, 2), A(1, 3)},
-                 {A(2, 0), A(2, 2), A(2, 3)},
-                 {A(3, 0), A(3, 2), A(3, 3)},
-             });
-
-        d += A(0, 2) * det(Matrix<3, 3, T>{
-                 {A(1, 0), A(1, 1), A(1, 3)},
-                 {A(2, 0), A(2, 1), A(2, 3)},
-                 {A(3, 0), A(3, 1), A(3, 3)},
-             });
-
-        d -= A(0, 3) * det(Matrix<3, 3, T>{
-                 {A(1, 0), A(1, 1), A(1, 2)},
-                 {A(2, 0), A(2, 1), A(2, 2)},
-                 {A(3, 0), A(3, 1), A(3, 2)},
-             });
-
-        return d;
     } else {
         Matrix<N, N, T> U = A;
         ColVec<N, T>    unused{};
@@ -247,8 +221,8 @@ template<typename T, size_t N>
  * and observability matrices, and for whether a solve can succeed. Uses the SVD, the only
  * rank-revealing factorization here; Gaussian elimination with partial pivoting, and QR without
  * column pivoting, can miss a near-dependency. The threshold is relative to @f$ \sigma_{\max} @f$,
- * so scaling @p M never changes the result. The default @f$ \max(R, C)\,\varepsilon @f$ matches
- * MATLAB®. Works for rectangular and complex matrices.
+ * so scaling @p M never changes the result. The default @f$ \max(R, C)\,\varepsilon @f$ is that of
+ * NumPy's `matrix_rank`, and up to twice MATLAB®'s. Works for rectangular and complex matrices.
  *
  * @note Compare with MATLAB®'s rank(A).
  * @warning Runs the SVD (data-dependent sweep count): design-time analysis, not a tick.

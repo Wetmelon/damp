@@ -536,8 +536,8 @@ constexpr void split_real_pair(Matrix<N, N, T>& A, Matrix<N, N, T>& B, Matrix<N,
 /**
  * @brief QZ sweeps on the leading n×n block (2 ≤ n ≤ N) of a Hessenberg–triangular pencil (A, B), overwritten
  *
- * A subdiagonal entry of A deflates when it is at most ε(|a_{k−1,k−1}| + |a_kk|) (ε‖A‖_F when
- * both are zero), or at most @p floor; a diagonal entry of B at most n·ε·‖B‖_F is an infinite
+ * A subdiagonal entry of A deflates when it is at most ε(|a_{k−1,k−1}| + |a_kk|), only an exact
+ * zero when both are zero, or at most @p floor; a diagonal entry of B at most n·ε·‖B‖_F is an infinite
  * eigenvalue (chase_infinite_eigenvalue).
  * A converged 1×1 block gives a_hh/b_hh, a 2×2 block pencil_2x2_eigenvalues. Every tenth sweep
  * on the same eigenvalue is exceptional, and 30n + 30 sweeps in total bound the work. Without
@@ -562,7 +562,6 @@ constexpr bool qz_iterate(
     Matrix<N, N, T>*                  z,
     T                                 floor
 ) {
-    const T      a_norm = A.norm();
     const T      b_tol = static_cast<T>(n) * eps<T>() * B.norm();
     const size_t max_its = (30 * n) + 30;
     size_t       its = 0;
@@ -572,10 +571,7 @@ constexpr bool qz_iterate(
         const size_t h = active - 1;
         size_t       l = h;
         while (l > 0) {
-            T local = damp::abs(A(l - 1, l - 1)) + damp::abs(A(l, l));
-            if (local == T{0}) {
-                local = a_norm;
-            }
+            const T local = damp::abs(A(l - 1, l - 1)) + damp::abs(A(l, l));
             if (damp::abs(A(l, l - 1)) <= damp::max(floor, eps<T>() * local)) {
                 A(l, l - 1) = T{0};
                 break;
