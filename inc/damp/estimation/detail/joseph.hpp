@@ -83,15 +83,15 @@ constexpr UpdateStatus joseph_gain(
     const Matrix<NY, NY, T>& S, const Matrix<NY, NX, T>& HP, const ColVec<NY, T>& nu, Matrix<NX, NY, T>& K, InnovationFit<T>& fit, const Gate& gate
 ) {
     constexpr bool kGated = !damp::is_same_v<Gate, NoGate>;
-    if constexpr (kGated) {
-        if (!damp::finite_positive(gate.max_nis)) {
-            return UpdateStatus::refused; // a gate that takes nothing, or every reading
-        }
-    }
     Matrix<NY, NY, T>  L{unfilled}; // its strict upper triangle is neither written nor read
     damp::array<T, NY> inv{};
     if (!mat::detail::cholesky_lower<mat::detail::Reciprocals::kept>(S, L, inv)) {
         return UpdateStatus::refused;
+    }
+    if constexpr (kGated) { // after the factor: tested before it, TI's C29 compiler 2.2.2 runs out of registers
+        if (!damp::finite_positive(gate.max_nis)) {
+            return UpdateStatus::refused; // a gate that takes nothing, or every reading
+        }
     }
     InnovationFit<T> seen{.entries = static_cast<T>(NY)};
     T                z[NY]; // L⁻¹ν, each entry written before it is read
