@@ -138,7 +138,7 @@ struct [[nodiscard]] ESOResult {
  *
  * Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives, and the lumped
  * disturbance on it (model error, load, unknown input). It is the Han–Gao observer for the SISO chain
- * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices A, B, C. ADRC is this observer plus state feedback that cancels f̂ (see `design::adrc`). The
+ * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices @f$A@f$, @f$B@f$, and @f$C@f$. ADRC is this observer plus state feedback that cancels f̂ (see `design::adrc`). The
  * observer also serves on its own, as a differentiator or a disturbance estimate. The result runs on ESO,
  * `ESO obs{res.as<float>()}` or `Law<kRes, T>`. Its `predict` advances the state, `update` corrects it
  * with the measurement, and `step` does both.
