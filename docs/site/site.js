@@ -93,31 +93,17 @@
         }
     }
 
-    // --- The theme: light, dark or the OS's; ?theme=dark forces one without saving it -------------
+    // --- The theme: light, dark or the OS's, kept in localStorage ----------------------------------
     const root = document.documentElement, tb = [...document.querySelectorAll(".theme button")];
-    // The theme rides along in every link to another page, ?theme=, which the page's head reads
-    // first: a browser that keeps no localStorage for file:// pages or a sandboxed frame keeps it too.
-    const carry = t => {
-        for (const a of document.querySelectorAll("a[href]")) {
-            const h = a.getAttribute("href"), m = /^([A-Za-z0-9._-]+\.html)(?:\?[^#]*)?(#.*)?$/.exec(h);
-            if (m) a.setAttribute("href", m[1] + "?theme=" + encodeURIComponent(t) + (m[2] || ""));
-        }
-    };
     const setTheme = (t, save) => {
         if (t) root.dataset.theme = t; else delete root.dataset.theme;
         for (const b of tb) b.setAttribute("aria-pressed", b.dataset.t === (t || ""));
-        if (save) {
-            try { localStorage.setItem("damp-theme", t); } catch (e) { }
-            // the page's own ?theme= too: a refresh reads it before localStorage, and would bring the old theme back
-            const u = new URL(location.href);
-            if (u.searchParams.has("theme")) { u.searchParams.set("theme", t || ""); try { history.replaceState(history.state, "", u); } catch (e) { } }
-        }
-        carry(t || "");
+        if (save) try { localStorage.setItem("damp-theme", t); } catch (e) { }
     };
     let saved = null;
     try { saved = localStorage.getItem("damp-theme"); } catch (e) { }
-    const forced = new URLSearchParams(location.search).get("theme");
-    setTheme(forced !== null ? forced : saved !== null ? saved : (root.dataset.theme || ""), false);
+    setTheme(saved ?? root.dataset.theme ?? "", false);
+    if (location.search.startsWith("?theme=")) try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (e) { } // an old link: each used to carry the theme
     for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t, true));
 
     // --- Hover tips: a title shows on hover, or waits in data-tip while tips are off; one choice, kept --
