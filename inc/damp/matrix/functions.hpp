@@ -946,7 +946,7 @@ template<typename T, size_t N>
  * Yₖ₊₁ = (Yₖ + Zₖ⁻¹)/2, Zₖ₊₁ = (Zₖ + Yₖ⁻¹)/2 until Y → √A, at most 50 times. Returns
  * damp::nullopt on a singular iterate or when the iteration does not converge.
  *
- * @see Higham, "Functions of Matrices" (2008), §6.3
+ * @see "Functions of Matrices" (Higham, 2008), §6.3
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> sqrtm_denman_beavers(const Matrix<N, N, T>& A) {

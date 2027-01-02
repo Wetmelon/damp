@@ -34,10 +34,9 @@
  * NaN as unbounded and drop its row.
  *
  * @note Compare with MATLAB®'s `quadprog(H, f, A, b)`.
- * @see Goldfarb & Idnani, "A numerically stable dual method for solving
- *      strictly convex quadratic programs," Mathematical Programming 27, 1983,
- *      https://doi.org/10.1007/BF02591962
- * @see Nocedal & Wright, "Numerical Optimization," 2nd ed., 2006, §16.5
+ * @see "A numerically stable dual method for solving strictly convex quadratic programs" (Goldfarb & Idnani, 1983),
+ *      Mathematical Programming 27, https://doi.org/10.1007/BF02591962
+ * @see "Numerical Optimization" (Nocedal & Wright, 2006), 2nd ed., §16.5
  */
 
 #include "damp/backend.hpp"
