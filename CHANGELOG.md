@@ -112,6 +112,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `design::foc(motor, Ts, {.bandwidth})` designs a motor's two current loops from its model, and deploys as `Law<kLoops, float>`, whose tick divides nothing (#276, #340).
 - `motor::WindingTest`, `EncoderTest`, and `FluxTest` measure a synchronous motor on the drive that will run it: its R, L_d, and L_q at standstill, its encoder's direction, pole pairs, and offset, and its magnets' flux (#474).
 - `damp/motor_pack.hpp` includes the motor pack (#474).
+- `examples/motor/servo_drive/` is a servo drive in one tick, from a target to the duties of the inverter's legs, and its SIL runs it on the switched motor (#474, #481).
 - `power::ThreePhaseVSI` and `power::BipolarHBridges` turn a voltage command into duties, with the gate driver's dead time compensated, and say what voltage a current loop may ask for; `power::pwm_center_aligned_ccrs` turns the duties into a timer's compare levels. They are in the power pack, `damp/power_pack.hpp`, opt-in outside `control.hpp` (#468, #471).
 - Every duty map of the power pack gives the voltage it applied as `.v_sat`, for the `back_calculate` of the law in front of it, a `design::cascade` or a PID per axis ([Power electronics](https://wetmelon.github.io/damp/group.power-electronics.html)) (#471).
 - `thermal::JunctionEstimator` estimates a junction temperature from a case reading, a `power::FETLossModel`, and a thermal network (`thermal::foster_network` or `thermal::cauer_network`), and `thermal::Derating` derates a current on it (#468).

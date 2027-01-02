@@ -63,6 +63,7 @@ local product_dirs = {
     'motion/six_axis_arm',
     'motion/vehicle_teleop',
     'motor/foc',
+    'motor/servo_drive',
     'power/boost',
     'power/grid_inverter',
     'power/totem_pole_pfc',
@@ -156,6 +157,7 @@ local plot_outputs = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',
     },
+    servo_drive_sil = {'plots/motor/servo_drive.html'},
     boost_sil = {
         'plots/power/boost.html',
         'plots/power/boost_ripple.html',

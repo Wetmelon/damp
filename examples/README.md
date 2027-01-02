@@ -28,7 +28,10 @@ Also useful: [`control/pid/`](control/pid/), [`control/signal_chain/`](control/s
 
 [`motion/profile_gallery/`](motion/profile_gallery/) plots the motion profiles and the cams side by side, on the host only.
 
-[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`).
+Two examples run on the motor pack, `damp/motor_pack.hpp` (outside `control.hpp` too):
+
+- [`motor/foc/`](motor/foc/): a synchronous motor's two current loops.
+- [`motor/servo_drive/`](motor/servo_drive/): a servo that goes where a host sends it, in one tick from the planned move to the duties of the inverter's legs. It takes a new target at full speed, weakens the field past the speed that its bus allows, and holds its position under a load that it estimates.
 
 Three examples run on the power pack, `damp/power_pack.hpp` (outside `control.hpp` too), each against a circuit that is simulated switch by switch:
 
