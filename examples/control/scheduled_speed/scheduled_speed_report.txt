@@ -28,6 +28,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9347 dB rising, unbounded dB falling (at 613.5 rad/s); phase margin 62.4881 deg (at 99.0879 rad/s); delay margin 0.0110066 s
                Ms 1.26254 (at 323.012 rad/s); disk margin 1.21021 (12.1804 dB, 62.3566 deg); bandwidth 64.0728 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999950001, 0, 0.04999875, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.0453514739, -0.0453514739], [0, 0, 0, 0], [1, 0, 1.95011338, -1.95011338]]
   point 1 at 300:
     design: design::pid
     status: ok
@@ -54,6 +57,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9347 dB rising, unbounded dB falling (at 613.5 rad/s); phase margin 62.4881 deg (at 99.0879 rad/s); delay margin 0.0110066 s
                Ms 1.26254 (at 323.012 rad/s); disk margin 1.21021 (12.1804 dB, 62.3566 deg); bandwidth 64.0728 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999950001, 0, 0.04999875, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.0453514739, -0.0453514739], [0, 0, 0, 0], [1, 0, 1.95011338, -1.95011338]]
   point 2 at 600:
     design: design::pid
     status: ok
@@ -80,6 +86,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
                Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999900005, 0, 0.02499875, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.0907029478, -0.0907029478], [0, 0, 0, 0], [1, 0, 3.90022676, -3.90022676]]
   point 3 at 900:
     design: design::pid
     status: ok
@@ -106,6 +115,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
                Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999900005, 0, 0.0166658334, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.136054422, -0.136054422], [0, 0, 0, 0], [1, 0, 5.85034014, -5.85034014]]
   halfway between points 0 and 1, at 150:
     closed-loop poles on the plant (5):
         -0.274104 + 0i  |z| = 0.274104
@@ -116,6 +128,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9347 dB rising, unbounded dB falling (at 613.5 rad/s); phase margin 62.4881 deg (at 99.0879 rad/s); delay margin 0.0110066 s
                Ms 1.26254 (at 323.012 rad/s); disk margin 1.21021 (12.1804 dB, 62.3566 deg); bandwidth 64.0728 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999950001, 0, 0.04999875, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.0453514739, -0.0453514739], [0, 0, 0, 0], [1, 0, 1.95011338, -1.95011338]]
   halfway between points 1 and 2, at 450:
     closed-loop poles on the plant (5):
         -0.274106 + 0i  |z| = 0.274106
@@ -126,6 +141,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
                Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999900005, 0, 0.0333316667, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.0680272109, -0.0680272109], [0, 0, 0, 0], [1, 0, 2.92517007, -2.92517007]]
   halfway between points 2 and 3, at 750:
     closed-loop poles on the plant (5):
         -0.274106 + 0i  |z| = 0.274106
@@ -136,6 +154,9 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
                Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+    this loop as matrices, at a period of 0.001 s:
+      plant [A B; C 0], states 3 = [[0.999900005, 0, 0.019999, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 0]]
+      law [A B; C D], states 2, references 1 = [[1, 0, 0.113378685, -0.113378685], [0, 0, 0, 0], [1, 0, 4.87528345, -4.87528345]]
   checks:
     PASS the design succeeded
     PASS the design succeeded (point 0)

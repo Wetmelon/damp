@@ -672,36 +672,52 @@ template<size_t N, typename T>
     return out;
 }
 
-/** @brief The eigenvalues of the law @p law closed on the sampled plant @p sys, as design::loop_margins closes it: a state holds the command where a reading feeds it through. */
-template<typename R, StateSpaceModel Sys, StateSpaceModel Law>
+/** @brief The plant @p plant as a law of the period @p Ts closes on it: sampled, with its delays and the filter on its reading among @p delays; for a law without a period, the continuous plant as it is. */
+template<typename P, typename T, typename... Opts>
+[[nodiscard]] auto plant_in_loop(const P& plant, T Ts, const Opts&... delays) {
+    auto out = design::detail::plant_at_inner_period(plant, Ts, delays...);
+    if constexpr (sizeof...(Opts) == 0) {
+        if (const auto& given = design::detail::plant_of(plant); Ts == T{0} && given.Ts == T{0}) {
+            out.law = {.A = given.A, .B = given.B, .C = given.C, .D = given.D};
+            out.status = design::DesignStatus::ok;
+        }
+    }
+    return out;
+}
+
+/** @brief Calls @p f with the references of the law @p law and the plant that it is closed on, as A, B, and the law's readings of the state: as design::loop_margins closes it, a state holds the command where a reading feeds it through. */
+template<typename R, StateSpaceModel Sys, StateSpaceModel Law, typename F>
     requires damp::is_same_v<typename Sys::scalar, typename Law::scalar> && (Law::outputs == Sys::inputs)
-[[nodiscard]] std::vector<std::complex<double>> closed_on_plant(const Sys& sys, const Law& law) {
+auto with_loop(const Sys& sys, const Law& law, const F& f) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
     using T = Sys::scalar;
-    constexpr size_t NR = design::detail::InnerLaw<R>::references;
-    constexpr size_t NZ = Law::inputs - NR;
-    const auto       readings = design::detail::loop_readings<R, NZ>(design::detail::without_noise(sys));
+    constexpr size_t                              NR = design::detail::InnerLaw<R>::references;
+    constexpr size_t                              NZ = Law::inputs - NR;
+    const auto                                    readings = design::detail::loop_readings<R, NZ>(design::detail::without_noise(sys));
+    constexpr damp::integral_constant<size_t, NR> references{};
     if (mat::all_of(readings.F, [](T v) { return v == T{0}; })) {
-        return sorted_eigenvalues(closed_on<NR>(sys.A, sys.B, readings.S, law).A);
+        return f(references, sys.A, sys.B, readings.S);
     }
     const auto held = design::detail::held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = readings.S, .D = readings.F, .Ts = sys.Ts});
-    return sorted_eigenvalues(closed_on<NR>(held.A, held.B, held.C, law).A);
+    return f(references, held.A, held.B, held.C);
 }
 
-/**
- * @brief The closed loop's eigenvalues: the plant @p plant at the law's period, its delays and
- *        the filter on its reading among @p delays, closed with the law's tick (`res.to_state_space()`). Empty where the plant
- *        cannot be sampled at the law's period.
- */
-template<typename R, typename P, typename... Opts>
-[[nodiscard]] std::vector<std::complex<double>> closed_loop_poles(const R& res, const P& plant, const Opts&... delays) {
-    const auto law = res.to_state_space();
-    const auto sampled = design::detail::plant_at_inner_period(plant, law.Ts, delays...);
-    if (sampled.status != design::DesignStatus::ok) {
-        return {};
+/** @brief Writes @p M on one line, a row in each pair of brackets, to 9 significant digits. */
+template<size_t R, size_t C, typename V>
+void one_line(std::ostream& os, const std::string& indent, const std::string& name, const Matrix<R, C, V>& M) {
+    os << indent << name << " = [";
+    for (size_t i = 0; i < R; ++i) {
+        os << (i == 0 ? "[" : ", [");
+        for (size_t j = 0; j < C; ++j) {
+            const auto v = static_cast<double>(M(i, j));
+            char       buf[40]{};
+            std::snprintf(buf, sizeof(buf), "%.9g", v == 0.0 ? 0.0 : v); // -0 reads as 0
+            os << (j == 0 ? "" : ", ") << buf;
+        }
+        os << ']';
     }
-    return closed_on_plant<R>(sampled.law, law);
+    os << "]\n";
 }
 
 /** @brief The name of a design's status, as the enumerator is spelled. */
@@ -791,9 +807,11 @@ inline std::string required(const design::Require& req) {
 /** @brief Writes the loop of the law @p res on @p plant: its closed-loop poles and its margins, each checked, recomputed here rather than read from the result; returns the margins. */
 template<typename R, typename P, typename... Opts>
 auto closed_loop(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const P& plant, const Opts&... opts) {
-    const auto domain = domain_of(res.to_state_space().Ts);
-    const auto e = with_delays([&](const auto&... d) { return closed_loop_poles(res, plant, d...); }, opts...);
-    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", e, domain);
+    const auto law = res.to_state_space();
+    const auto domain = domain_of(law.Ts);
+    const auto sampled = with_delays([&](const auto&... d) { return plant_in_loop(plant, law.Ts, d...); }, opts...);
+    const auto e = with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) { return sorted_eigenvalues(closed_on<references.value>(A, B, S, law).A); });
+    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", sampled.status == design::DesignStatus::ok ? e : std::vector<std::complex<double>>{}, domain);
     checks.add(stable, domain == TimeDomain::discrete ? "closed-loop poles inside the unit circle" : "closed-loop poles in the left half-plane");
 
     const auto m = with_delays([&](const auto&... d) { return design::loop_margins(plant, res, d...); }, opts...);
@@ -802,6 +820,15 @@ auto closed_loop(std::ostream& os, const std::string& indent, Checks& checks, co
     } else {
         os << indent << "margins at the plant's inputs, loop-at-a-time:\n";
         margins(os, indent + "  ", m);
+        // For another tool to close again: tools/check_report.py
+        with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) {
+            using PlantA = damp::remove_cvref_t<decltype(A)>;
+            using PlantB = damp::remove_cvref_t<decltype(B)>;
+            constexpr Matrix<damp::remove_cvref_t<decltype(S)>::rows(), PlantB::cols(), typename PlantB::value_type> none{};
+            os << indent << "this loop as matrices, at a period of " << rounded(static_cast<double>(law.Ts)) << " s:\n";
+            one_line(os, indent + "  ", "plant [A B; C 0], states " + std::to_string(PlantA::rows()), vcat(hcat(A, B), hcat(S, none)));
+            one_line(os, indent + "  ", "law [A B; C D], states " + std::to_string(damp::remove_cvref_t<decltype(law)>::states) + ", references " + std::to_string(references.value), vcat(hcat(law.A, law.B), hcat(law.C, law.D)));
+        });
     }
     if constexpr (design::detail::option_count<design::kind::Require, Opts...> > 0) {
         const design::Require req = design::detail::the<design::kind::Require>(opts...);
@@ -1076,6 +1103,8 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * - with a plant, for a linear law (design::pid, pr, lead_lag, adrc, smith_predictor,
  *   state_feedback, or mpc): the closed loop's poles on that plant at the law's period, and its
  *   margins (design::loop_margins); without one, a filter's or an estimator's own poles;
+ * - under the margins, the loop that they are of as matrices, to nine digits: the plant at the law's period, and the law from
+ *   [y_ref; what it reads] to u. `tools/check_report.py` reads them from the file and checks the poles and the margins in python-control;
  * - with a function that gives the plant at each value of the scheduling variable, for a schedule: the same at each of its points,
  *   and halfway between each two, with the gains the law blends there on the plant there. An MPC's law switches designs instead:
  *   each of the two is checked where it gives way to the other, its `SwitchHysteresis` included. A table of filters has the error
