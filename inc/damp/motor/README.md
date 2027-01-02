@@ -12,6 +12,7 @@ Models of electric motors, estimators of their angle and load, the currents that
 #include "damp/motor/flux_observer.hpp"    // design::flux_observer → FluxObserver: the angle and the speed without a sensor
 #include "damp/motor/current_limits.hpp"   // DriveLimit, and what a battery leaves of the current
 #include "damp/motor/foc.hpp"              // design::foc → FOController: the two current loops, and current_loop_pi for a single one
+#include "damp/motor/commissioning.hpp"    // WindingTest, EncoderTest, and FluxTest: measure a motor on its own drive
 #include "damp/motor/commutation.hpp"      // HallDecoder and six_step
 #include "damp/motor/cogging.hpp"          // CoggingCalibration and its CoggingTable
 #include "damp/power/modulation.hpp"       // ThreePhaseVSI: SVPWM / SPWM / DPWM → duties, in the power pack
