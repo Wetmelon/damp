@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -601,6 +602,12 @@ TEST_SUITE("design::pll") {
         CHECK(design::pll(loop_spec(T{1800}), Ts).success);
         CHECK(design::pll(loop_spec(T{1800}), Ts, design::SinglePhase{}).status == design::DesignStatus::invalid_parameter); // its front end is unstable there
         for (const T bad : {T{0}, T{-1}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+            const auto limits = design::FrequencyLimits{.lower = bad, .upper = T{60}};
+            CHECK(design::pll(loop_spec(T{50}), Ts, design::SinglePhase{}, limits).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::pll(loop_spec(T{50}), Ts, design::PositiveSequence{}, limits).status == design::DesignStatus::invalid_parameter);
+        }
+        CHECK(design::pll(loop_spec(T{50}), Ts, design::FrequencyLimits{.lower = T{-1}, .upper = T{60}}).success); // three phases can turn either way
+        for (const T bad : {T{0}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
             CHECK(design::pll(loop_spec(T{50}), Ts, design::FrequencyLimits{.lower = bad, .upper = T{60}}).status == design::DesignStatus::invalid_parameter);
         }
 
@@ -719,5 +726,36 @@ TEST_SUITE("design::pll") {
         static_assert(track(SinglePhasePLL<double>{loop_at<design::SinglePhase>(50.0)}, [](int k) { return wave(k, 0.0); }));
         static_assert(track(ThreePhasePLL<double>{loop_at<design::ThreePhase>(50.0)}, [](int k) { return ColVec<3, double>{wave(k, 0.0), wave(k, -2.0 * pi / 3.0), wave(k, 2.0 * pi / 3.0)}; }));
         static_assert(track(DSOGIPLL<double>{loop_at<design::PositiveSequence>(50.0)}, [](int k) { return AlphaBeta<double>{wave(k, 0.0), wave(k, -pi / 2.0)}; }));
+    }
+
+    TEST_CASE_TEMPLATE("a three-phase PLL with a lower limit below 0 follows a vector through 0 Hz, from a phase and a frequency it is given", T, float, double) {
+        const T    Ts = static_cast<T>(1e-4);
+        const auto both = design::FrequencyLimits{.lower = T{-300}, .upper = T{300}};
+        const auto spec = design::PLLSpec{.frequency = T{0}, .omega_n = T{400}};
+        const auto res = design::pll(spec, Ts, both);
+        REQUIRE(res.success);
+        CHECK(design::pll(spec, Ts).status == design::DesignStatus::invalid_parameter); // 0 Hz needs the band
+        CHECK(design::pll(design::PLLSpec{.frequency = T{301}, .omega_n = T{400}}, Ts, both).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(design::PLLSpec{.frequency = damp::test::runtime_nan<T>(), .omega_n = T{400}}, Ts, both).status == design::DesignStatus::invalid_parameter);
+
+        ThreePhasePLL<T> pll{res};
+        double           turns = 0.3;
+        const auto       frequency = [](int k) { return std::max(200.0 - (0.2 * k), -200.0); }; // through 0 at 2000 Hz/s
+        REQUIRE(pll.reset(TurnPhase<T>{static_cast<T>(turns)}, T{200}));
+        CHECK(pll.frequency() == T{200});
+        double worst = 0;
+        for (int k = 0; k < 4000; ++k) {
+            turns += 0.5 * (frequency(k) + frequency(k + 1)) * 1e-4;
+            const TurnPhase<T> theta = pll.step(AlphaBeta<T>{static_cast<T>(3.0 * std::cos(2.0 * pi * turns)), static_cast<T>(3.0 * std::sin(2.0 * pi * turns))});
+            worst = std::max(worst, std::abs(theta.template as<double>() - TurnPhase<double>{turns}));
+        }
+        CHECK(static_cast<double>(pll.frequency()) == doctest::Approx(-200.0).epsilon(1e-3));
+        CHECK(worst < 1.1 * 2000.0 / (400.0 * 400.0)); // a ramp of a [Hz/s] lags by a/ωn²
+
+        const T kept = pll.frequency();
+        CHECK_FALSE(pll.reset(TurnPhase<T>{}, T{301}));
+        CHECK_FALSE(pll.reset(TurnPhase<T>{}, damp::test::runtime_nan<T>()));
+        CHECK_FALSE(ThreePhasePLL<T>{}.reset(TurnPhase<T>{}, T{0}));
+        CHECK(pll.frequency() == kept);
     }
 }

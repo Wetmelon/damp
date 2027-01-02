@@ -523,6 +523,9 @@ struct SOGIFLLSpec {
  *
  * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
  * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
+ *
+ * A three-phase signal can turn either way, a motor's for one. A `.lower` below 0 lets a `ThreePhase` PLL follow it
+ * through 0 Hz, and then the nominal frequency may be 0 too. The other PLLs and the SOGI-FLL refuse one.
  */
 template<typename T = double>
 struct FrequencyLimits {
@@ -530,11 +533,11 @@ struct FrequencyLimits {
 
     detail::NamedEnds<damp::type_identity_t<T>> named{}; ///< Refuses an end without its name; nothing to set. Its T is not deduced from one
 
-    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
+    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0, or < 0 on a `ThreePhase` PLL (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()}; ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
-    /** @brief Returns whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
-    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }
+    /** @brief Returns whether the limits are a band: its ends finite, and the lower below the upper. */
+    [[nodiscard]] constexpr bool valid() const { return damp::isfinite(lower) && damp::isfinite(upper) && lower < upper; }
 
     /** @brief Returns the same limits in another scalar: an end left out stays one. */
     template<typename U>
@@ -575,7 +578,7 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> tracked_band(const design::FrequencyLimits<T>& limits, T frequency, T highest) {
-    if (!limits.valid() || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
+    if (!limits.valid() || !damp::finite_positive(limits.lower) || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
         return damp::nullopt;
     }
     const T upper = damp::min(limits.upper, highest);
