@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Page not found</title><meta name="robots" content="noindex"><script src="/damp/search.js"></script></head>
+<body><p>This page is not here. The <a href="https://wetmelon.github.io/damp/">front page</a> has the search and every topic.</p>
+<script>
+const asked = location.pathname.split("/").pop().toLowerCase(), page = (window.dampSearch || []).find(e => e[0].split("#")[0].toLowerCase() === asked);
+if (page) location.replace("https://wetmelon.github.io/damp/" + page[0].split("#")[0] + location.hash);
+</script></body></html>
