@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ## [Unreleased]
 
+## [0.8.0] — 2027-01-02
+
+0.8.0 adds cascades, gain schedules, adaptive laws, explicit and nonlinear MPC, the margins of any loop, a design report, and the motion pack for trajectories and robot kinematics. It also gives each setting one name and one unit on every law and filter, so most programs need changes: [migrating_0.8](docs/migrating_0.8.md) has the old and the new spelling of each. These names are meant to be 1.0's.
+
 ### Added
 
 - The docs have a [gallery](https://wetmelon.github.io/damp/gallery.html) of the examples' 3D animations: an excavator, a flight simulator, a welding arm, and others, played in the browser (#929).
