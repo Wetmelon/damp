@@ -75,9 +75,10 @@ def blocks(header: Path):
 def prelude(header: Path) -> str:
     """What the reader of @p header has above an example: the header that has it, and the namespaces."""
     folder = header.relative_to(ROOT / "inc" / "damp").parts[0]
-    packs = {"motor": ["motor/foc.hpp", "motor/modulation.hpp", "motor/spm.hpp"], "trajectory": ["motion_pack.hpp"], "kinematics": ["motion_pack.hpp"], "identification": ["motion_pack.hpp"], "motion_pack.hpp": ["motion_pack.hpp"]}
+    pack = [f"{d}/{h.name}" for d in ("motor", "power", "thermal") for h in sorted((ROOT / "inc" / "damp" / d).glob("*.hpp"))]  # the packs outside control.hpp, which go together
+    packs = {"motor": pack, "power": pack, "thermal": pack, "power_pack.hpp": pack, "trajectory": ["motion_pack.hpp"], "kinematics": ["motion_pack.hpp"], "identification": ["motion_pack.hpp"], "motion_pack.hpp": ["motion_pack.hpp"]}
     includes = ["workbench.hpp", *packs.get(folder, [])]
-    spaces = {"trajectory": "trajectory", "kinematics": "kinematics", "motor": "motor", "simulation": "sim", "analysis": "analysis"}
+    spaces = {"trajectory": "trajectory", "kinematics": "kinematics", "motor": "motor", "power": "power", "thermal": "thermal", "simulation": "sim", "analysis": "analysis"}
     return "".join(f'#include "damp/{i}"\n' for i in includes) + "#include <fstream>\n#include <iostream>\n#include <sstream>\nusing namespace damp;\n" + (
         f"using namespace damp::{spaces[folder]};\n" if folder in spaces else "")
 
