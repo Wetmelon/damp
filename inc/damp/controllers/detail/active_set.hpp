@@ -1216,6 +1216,23 @@ public:
         rows_known_ = other.rows_known_;
     }
 
+    /**
+     * @brief Moves the hint on by a period, where the rows are @p step for each period of a horizon and are written anew: what was active one
+     *        period ahead is now, and the rows of the period that has passed drop out
+     */
+    constexpr void advance(size_t step) {
+        size_t kept = 0;
+        for (size_t a = 0; a < hint_count_; ++a) {
+            const size_t side = hint_[a];
+            if (((side < NI) ? side : side - NI) >= step) {
+                hint_[kept] = static_cast<Row>(side - step);
+                ++kept;
+            }
+        }
+        hint_count_ = kept;
+        rows_known_ = false;
+    }
+
     /** @brief Drop the warm start and what is known of the rows (call when A changes). */
     constexpr void reset() {
         rows_known_ = false;

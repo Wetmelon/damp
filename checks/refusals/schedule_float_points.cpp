@@ -1,5 +1,5 @@
 // expect-error: invalid_parameter
-// Copyright Paul GuÃ©nette and Damp contributors.
+// Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // The Law in float of a table whose grid points collide in float: 1 and 1 + 1e-9 are two points in
 // double and one in float, so the segment between them has no span (controllers/detail/schedule_tables.hpp,
