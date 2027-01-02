@@ -12,8 +12,13 @@
 #include "damp/control.hpp"
 #include "damp/motion_pack.hpp"
 #include "damp/motor/foc.hpp"
-#include "damp/motor/modulation.hpp"
 #include "damp/motor/spm.hpp"
+#include "damp/power/fet_loss.hpp"
+#include "damp/power/modulation.hpp"
+#include "damp/power/pwm_compare.hpp"
+#include "damp/thermal/derating.hpp"
+#include "damp/thermal/junction.hpp"
+#include "damp/thermal/network.hpp"
 
 using namespace damp;
 using namespace damp::kinematics;
@@ -172,6 +177,19 @@ bool robotics_run() {
     return arm_ok && rig_ok && maps_ok;
 }
 
+// The opt-in power headers: an inverter's duties at the timer, and the derating on its junction temperature.
+constexpr auto kModule = *discretize(*thermal::foster_network(damp::array<double, 2>{0.4, 0.2}, damp::array<double, 2>{0.01, 0.1}), 1e-3, DiscretizationMethod::ZOH);
+
+static constinit thermal::JunctionEstimator junction{power::FETLossModel<float>{.rds_on = 5e-3F}, kModule.as<float>()};
+
+bool power_runs() {
+    const power::ThreePhaseVSI<float> vsi{.dead_time = {.duration = 1e-6F, .pwm_frequency = 20e3F, .current_band = 0.5F}};
+    const auto                        pwm = vsi.modulate({10.0F, 0.0F}, {.i_abc = {5.0F, -2.5F, -2.5F}, .v_dc = 48.0F});
+    const auto                        ccrs = power::pwm_center_aligned_ccrs(pwm.duties, uint16_t{4000});
+    const thermal::Derating<2, float> limits{thermal::derate_window(100.0F, 120.0F), 125.0F};
+    return !pwm.clipped && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
+}
+
 bool friction_runs() {
     LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
     const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
@@ -189,5 +207,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && laws_run() && friction_runs() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

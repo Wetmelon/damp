@@ -59,6 +59,8 @@ LAYERS = {
     "damp::design": 2,  # the designs, beside the runtimes
     "damp::kinematics": 3,  # the motion pack's robot kinematics, over the runtimes and the designs
     "damp::trajectory": 3,  # the motion pack's trajectories, beside them
+    "damp::power": 3,  # the power pack's maps and models
+    "damp::thermal": 3,  # the power pack's thermal networks, beside them
     "damp::analysis": 3,  # host analysis over both
     "damp::sim": 3,  # host simulation
     "damp::plot": 4,  # host plots, over the analysis and the simulation they draw

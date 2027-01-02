@@ -24,10 +24,10 @@ ship: gains copied by hand, and a tick written twice. Judge a change, and rank a
 The SISO laws are there for completeness, by the same rules. DSP, identification, and motion are
 extras around the core.
 
-The public tree is the design-is-deploy **core** and two opt-in packs outside
+The public tree is the design-is-deploy **core** and three opt-in packs outside
 `control.hpp`: the motion pack (`damp/motion_pack.hpp`: `damp/trajectory/` and
-`damp/kinematics/`) and the motor FOC slice (`damp/motor/`). There is no power pack
-in this tree. The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
+`damp/kinematics/`), the power pack (`damp/power/` and `damp/thermal/`), and the
+motor FOC slice (`damp/motor/`). The layout: [docs/architecture.md](docs/architecture.md#core-and-domain-packs).
 
 ## Where to look
 
@@ -188,6 +188,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
 | Whether a limit holds the last command | `saturated()`, a bool, about what `last_command()` reads (#590). A law with a move limit keeps a flag for it, a word at most, and an LQR that keeps no command has none | a comparison of the command with `actuator_limits()` |
+| Whether a converter's map could not apply a command | `.clipped` in the map's output, beside its `.duties` (#468) | `is_clipped` |
 | The integral's share of the command | `i_term()`, in u's units, an entry per input, on a PID and on an LQ law with integrators (#590) | `−K_ξ·ξ` by hand |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
@@ -197,6 +198,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
+| A PWM's frequency | `pwm_frequency`, in Hz, on a `power::DeadTime` and a `power::FETLossModel` (#468) | `f_sw` |
 | A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663) | `wc`, `w0`, `wo`, `natural_frequency` |
 | A pair of poles | `omega_n`, in rad/s, and `damping_ratio`; where every pole is at one place, a `bandwidth` | `omega`, `zeta`, `damping` |
 | A filter's corner | `cutoff`, in Hz; beside a rate in rad/s of the same spec, `highpass_omega` and `lowpass_omega` | `corner`, `hp_omega`, `lp_omega` |

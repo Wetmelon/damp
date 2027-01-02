@@ -81,8 +81,8 @@
 #include "damp/math/turns.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/motor/modulation.hpp"
 #include "damp/motor/spm.hpp"
+#include "damp/power/modulation.hpp"
 #include "damp/simulation/cached_zoh.hpp"
 #include "damp/simulation/hybrid.hpp"
 #include "damp/simulation/integrator.hpp"
@@ -1422,16 +1422,16 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("modulation parks mid-rail on a non-finite bus voltage or command", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            const auto duties = motor::modulation_duty_cycles<T>(AlphaBeta<T>{T{1}, T{0}}, bad);
-            CHECK(duties.is_clipped);
+            const auto duties = power::modulation_duty_cycles<T>(AlphaBeta<T>{T{1}, T{0}}, bad);
+            CHECK(duties.clipped);
             CHECK(duties.duties[0] == static_cast<T>(0.5));
-            CHECK(motor::modulation_index<T>(AlphaBeta<T>{T{1}, T{0}}, bad) == T{0});
+            CHECK(power::modulation_index<T>(AlphaBeta<T>{T{1}, T{0}}, bad) == T{0});
         }
         const T    nan = runtime_nan<T>();
-        const auto six = motor::six_step_duty_cycles<T>(AlphaBeta<T>{nan, T{0}});
-        CHECK(six.is_clipped);
+        const auto six = power::six_step_duty_cycles<T>(AlphaBeta<T>{nan, T{0}});
+        CHECK(six.clipped);
         CHECK(six.duties[1] == static_cast<T>(0.5));
-        CHECK(motor::thipwm_zero_sequence<T>(AlphaBeta<T>{nan, T{0}}) == T{0});
+        CHECK(power::thipwm_zero_sequence<T>(AlphaBeta<T>{nan, T{0}}) == T{0});
     }
 
     TEST_CASE_TEMPLATE("SPM envelope helpers return no current for a non-finite parameter or speed", T, float, double) {

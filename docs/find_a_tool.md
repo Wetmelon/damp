@@ -259,6 +259,23 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Move a cabin on a Stewart platform so that its pilot feels a flight or a drive (motion simulator, motion cueing, washout filter, tilt coordination, hexapod) | `design::stewart_symmetric` → `StewartPlatform`, whose `inverse` of a `PlatformMotion` gives each leg's length, speed, and acceleration, with the cueing and the law of the example | [`flight_simulator/`](../examples/motion/flight_simulator/) |
 | Estimate an arm's joints from an IMU on each link (an excavator) | `design::serial_arm_pose` → `SerialArmPoseFilter` | [`excavator/`](../examples/motion/excavator/) |
 
+### Modulation and PWM
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Turn a current loop's voltage into an inverter's duties (SVPWM, SPWM, THIPWM, DPWM, space-vector modulation) | `power::ThreePhaseVSI`, in `damp/power/modulation.hpp`, which `control.hpp` leaves out | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
+| Drive a brushed DC motor or a stepper through H-bridges | `power::BipolarHBridges<N>` | [`test_dead_time.cpp`](../tests/test_dead_time.cpp) |
+| Compensate the dead time of a gate driver | `power::DeadTime`, the `.dead_time` of either of them | [`test_dead_time.cpp`](../tests/test_dead_time.cpp) |
+| Turn duties into a timer's compare levels (CCR, center-aligned PWM) | `power::pwm_center_aligned_ccrs(duties, arr)` | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
+
+### Losses and temperature
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Estimate the junction temperature of a MOSFET or an IGBT from its case | `thermal::JunctionEstimator` on a `power::FETLossModel` and a thermal network | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
+| Make a plant from a transient thermal impedance (Foster, Cauer, RC network) | `thermal::foster_network`, `thermal::cauer_network`, or `thermal::cauer_ambient_network` | [`test_thermal_network.cpp`](../tests/test_thermal_network.cpp) |
+| Reduce the current as a part gets hot | `thermal::Derating{thermal::derate_window(start, cutoff), fault}` | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
+
 ### Analysis and simulation
 
 These are in `damp/workbench.hpp`, for the host only.

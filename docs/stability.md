@@ -17,6 +17,7 @@ Versions follow [Semantic Versioning](https://semver.org/):
 | Core | What `damp/control.hpp` includes | Covered |
 | Motion pack | `damp/motion_pack.hpp`, `trajectory/`, `kinematics/` | Covered |
 | Host tools | `damp/workbench.hpp`, `matlab.hpp`, `analysis/`, `simulation/` | Covered |
+| Power electronics | `power/`, `thermal/` | Not covered yet |
 | Motor control (FOC) | `motor/` | Not covered yet |
 
 Motor and power control come after 1.0. A part that is not covered yet may rename or change its API in a minor release, with no deprecation cycle. The CHANGELOG marks each such entry `Breaking:` and names the part. A patch release holds only fixes there too. A part becomes covered in a minor release, and this table says so.
