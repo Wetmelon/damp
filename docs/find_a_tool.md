@@ -234,7 +234,7 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Follow a target that moves as you go, such as a joystick, without a jerk | `JerkLimitedAxis`, one per axis | [`vehicle_teleop/`](../examples/motion/vehicle_teleop/) |
 | Pass through waypoints at given times (cubic spline, quintic spline) | `design::trajectory` with `Waypoints` and `Times` → `Trajectory` | [`test_trajectory_design.cpp`](../tests/test_trajectory_design.cpp) |
 | Move in a given time, smoothly (minimum jerk, minimum snap, quintic polynomial) | `design::trajectory` with `Times{T}`: each derivative given at the ends raises the order by two → `Trajectory` | [`profile_gallery/`](../examples/motion/profile_gallery/) |
-| Move a tool along a path under joint limits | `design::topp` in the least time, or `design::cartesian_move` with an S-curve along the path → `Trajectory` | [`coordinated_joints/`](../examples/motion/coordinated_joints/) |
+| Move a tool along a path under joint limits | `design::topp` in the least time, or `design::cartesian_move` with an S-curve along the path → `Trajectory` | [`coordinated_joints/`](../examples/motion/coordinated_joints/), [`six_axis_arm/`](../examples/motion/six_axis_arm/) |
 | Follow another axis: an electronic cam or a gear | `design::cam_profile` → `CamFollower`, or `ElectronicGear` | [`profile_gallery/`](../examples/motion/profile_gallery/) |
 | Stop a payload or a gantry from swinging after a move (input shaping) | `design::input_shaper` with a `design::ZVD` → `InputShaper` | [`input_shaper/`](../examples/motion/input_shaper/) |
 | Move a crane's load without a swing in the wind, or while it hoists | The load's path by `design::trajectory` and an LQR's `x_ref` and `u_ref`, or a `design::mpc` that takes only the target, over the cable's length by `design::schedule` | [`gantry_crane/`](../examples/motion/gantry_crane/) |
@@ -243,8 +243,8 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 
 | Goal | Use | Example |
 | --- | --- | --- |
-| Solve a robot arm's forward or inverse kinematics | `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm` → `SerialArm` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
-| Solve the kinematics of a delta, a five-bar, a CoreXY, or a Stewart platform | `RotaryDelta`, `LinearDelta`, `FiveBar`, `CoreXY`, or `StewartPlatform` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
+| Solve a robot arm's forward or inverse kinematics | `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm` → `SerialArm` | [`six_axis_arm/`](../examples/motion/six_axis_arm/) |
+| Solve the kinematics of a delta, a five-bar, a CoreXY, or a Stewart platform | `RotaryDelta`, `LinearDelta`, `FiveBar`, `CoreXY`, or `StewartPlatform` | [`corexy/`](../examples/motion/corexy/), [`coordinated_joints/`](../examples/motion/coordinated_joints/) |
 | Estimate an arm's joints from an IMU on each link (an excavator) | `design::serial_arm_pose` → `SerialArmPoseFilter` | [`test_topic_robot_kinematics.cpp`](../tests/test_topic_robot_kinematics.cpp) |
 
 ### Analysis and simulation

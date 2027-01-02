@@ -16,6 +16,8 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | Crane that leaves its load still, open loop | `motion/` | [`motion/input_shaper/`](motion/input_shaper/) |
 | The same in the wind and while it hoists, by an LQR or an MPC | `motion/` | [`motion/gantry_crane/`](motion/gantry_crane/) |
 | Two motors on one line, in the least time | `motion/` | [`motion/coordinated_joints/`](motion/coordinated_joints/) |
+| CoreXY printer on springy belts, in 3D beside one on steppers | `motion/` | [`motion/corexy/`](motion/corexy/) |
+| Six-axis arm that welds round two pipes, in 3D | `motion/` | [`motion/six_axis_arm/`](motion/six_axis_arm/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
 Also useful: [`control/pid/`](control/pid/), [`control/signal_chain/`](control/signal_chain/) (what runs around a law: ADC counts to units with wire-break detection, a low-pass, a PI, and the valve's dead zone), [`control/proportional_valve/`](control/proportional_valve/) (a hydraulic cylinder's LQGI that asks for a flow, then the inverse of its valve's dead zone and curve, within the coil's current limit), [`control/adaptive_cart/`](control/adaptive_cart/) (a cart whose mass triples: its mass and friction estimated online, and an LQGI designed again on them), [`control/relay_autotune/`](control/relay_autotune/) (a PI from the datasheet, retuned on the unit by a relay test with the same design call, and what that costs on a Cortex-M4F), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at startup), [`control/adrc/`](control/adrc/) (a SIL of ADRC against a PI-D), [`control/servo_cascade/`](control/servo_cascade/) (a current PI and a position LQGI designed on the closed current loop), [`control/scheduled_speed/`](control/scheduled_speed/) (a spindle's speed PI scheduled on the measured speed, a SIMC design at each speed of a table, as the drive weakens the field), [`control/scheduled_mpc/`](control/scheduled_mpc/) (the level of a conical tank by an MPC that switches between designs at four levels), [`control/current_loop/`](control/current_loop/) (a motor winding's current at 20 kHz by an explicit MPC: solved ahead of time, its tick a lookup in a table in flash), [`control/trajectory_feedforward/`](control/trajectory_feedforward/) (a planned move fed forward into an LQR's `x_ref` and `u_ref`), [`estimation/ins_navigator/`](estimation/ins_navigator/), [`estimation/joint_inertia/`](estimation/joint_inertia/) (an EKF that estimates a motor's inertia and load with its state), [`estimation/resonance_notch/`](estimation/resonance_notch/) (a resonance measured with a stepped sine, then a notch on it), and [`control/grid_sync/`](control/grid_sync/) (a grid-tied converter: a PLL, the currents in the grid's frame, and a PI on each axis).
@@ -70,7 +72,7 @@ Reference layout: `control/cart_pole/`.
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, `relay_autotune/`, …) and a grid-tied converter (`grid_sync/`) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/`, `resonance_notch/` |
-| `motion/` | `coordinated_joints/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `vehicle_teleop/` |
+| `motion/` | `coordinated_joints/`, `corexy/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `six_axis_arm/`, `vehicle_teleop/` |
 | `motor/` | `foc/` |
 | *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 
@@ -85,6 +87,8 @@ plots/
   estimation/
   motion/
 ```
+
+The pages whose names end in `_3d` are animations: `corexy_3d`, `six_axis_arm_3d`, and `gantry_crane_3d` under `motion/`, and `eskf_3d` and `ins_navigator_3d` under `estimation/`. Each plays in real time, moves on every refresh of the screen, and turns under the mouse. They load three.js from unpkg.com, so they need a network connection. A SIL writes one with `write_animated_scene` of [`animate_3d.hpp`](animate_3d.hpp), from a pose per frame for each body.
 
 Tup reads the plot paths from `plot_outputs` in `Tupfile.lua`. Update that map when you add or rename a default plot.
 

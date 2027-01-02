@@ -53,9 +53,11 @@ local product_dirs = {
     'estimation/joint_inertia',
     'estimation/resonance_notch',
     'motion/coordinated_joints',
+    'motion/corexy',
     'motion/gantry_crane',
     'motion/input_shaper',
     'motion/profile_gallery',
+    'motion/six_axis_arm',
     'motion/vehicle_teleop',
     'motor/foc',
 }
@@ -133,12 +135,14 @@ local plot_outputs = {
     },
     grid_sync_sil = {'plots/control/grid_sync.html'},
     coordinated_joints_sil = {'plots/motion/coordinated_joints.html'},
+    corexy_sil = {'plots/motion/corexy_3d.html'},
     gantry_crane_sil = {
         'plots/motion/gantry_crane.html',
         'plots/motion/gantry_crane_3d.html',
     },
     input_shaper_sil = {'plots/motion/input_shaper.html'},
     profile_gallery = {'plots/motion/profile_gallery.html'},
+    six_axis_arm_sil = {'plots/motion/six_axis_arm_3d.html'},
     foc_sil = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',
