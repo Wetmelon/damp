@@ -253,6 +253,7 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | --- | --- | --- |
 | Solve a robot arm's forward or inverse kinematics | `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm` → `SerialArm` | [`six_axis_arm/`](../examples/motion/six_axis_arm/) |
 | Solve the kinematics of a delta, a five-bar, a CoreXY, or a Stewart platform | `RotaryDelta`, `LinearDelta`, `FiveBar`, `CoreXY`, or `StewartPlatform` | [`corexy/`](../examples/motion/corexy/), [`coordinated_joints/`](../examples/motion/coordinated_joints/) |
+| Move a cabin on a Stewart platform so that its pilot feels a flight or a drive (motion simulator, motion cueing, washout filter, tilt coordination, hexapod) | `design::stewart_symmetric` → `StewartPlatform`, whose `inverse` of a `PlatformMotion` gives each leg's length, speed, and acceleration, with the cueing and the law of the example | [`flight_simulator/`](../examples/motion/flight_simulator/) |
 | Estimate an arm's joints from an IMU on each link (an excavator) | `design::serial_arm_pose` → `SerialArmPoseFilter` | [`excavator/`](../examples/motion/excavator/) |
 
 ### Analysis and simulation
