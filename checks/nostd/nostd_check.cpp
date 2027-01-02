@@ -13,9 +13,15 @@
 #include "damp/motion_pack.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/spm.hpp"
+#include "damp/power/boost.hpp"
+#include "damp/power/buck.hpp"
+#include "damp/power/cuk.hpp"
 #include "damp/power/fet_loss.hpp"
+#include "damp/power/four_switch_buck_boost.hpp"
 #include "damp/power/modulation.hpp"
 #include "damp/power/pwm_compare.hpp"
+#include "damp/power/sepic.hpp"
+#include "damp/power/zeta.hpp"
 #include "damp/thermal/derating.hpp"
 #include "damp/thermal/junction.hpp"
 #include "damp/thermal/network.hpp"
@@ -190,6 +196,24 @@ bool power_runs() {
     return !pwm.clipped && ccrs[0] > 2000 && ccrs[1] < 2000 && limits.evaluate(junction.step(20.0F, 48.0F, 40.0F)).ok;
 }
 
+// The DC-DC converters: each model at rest, and each map at the model's duty.
+template<typename Map, typename Model>
+bool converter_rests(const Map& map, const Model& model, float v_out) {
+    const auto op = model.rest_point(v_out);
+    const auto pwm = map.modulate({.v = 0.0F}, {.i = op.x[0], .v_in = model.v_in, .v_out = v_out});
+    return design::linearize(model, op).at_rest() && !pwm.clipped && damp::abs(pwm.duties[0] - op.u[0]) < 1e-5F;
+}
+
+bool converters_run() {
+    return converter_rests(power::BuckMap<float>{}, power::BuckModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BoostMap<float>{}, power::BoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 48.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::BuckBoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::FourSwitchBuckBoostMap<float>{}, power::FourSwitchBuckBoostModel<float>{.L = 100e-6F, .C = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 24.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::CukModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::SEPICModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F)
+        && converter_rests(power::BuckBoostMap<float>{}, power::ZetaModel<float>{.L1 = 100e-6F, .L2 = 150e-6F, .C1 = 10e-6F, .C2 = 220e-6F, .R = 5.0F, .v_in = 24.0F}, 12.0F);
+}
+
 bool friction_runs() {
     LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
     const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
@@ -207,5 +231,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && laws_run() && friction_runs() && power_runs() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

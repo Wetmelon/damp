@@ -11,16 +11,45 @@
  *
  * A map turns the voltage a law commands into the duties that apply it, from the measurements of the
  * same tick. It holds its settings and no state, and it does not regulate: the law in front of it does.
- * Every map is a HardSwitchingConverter, and one that says what voltage it can apply, which a machine's
+ * Every map is a HardSwitchingConverter. One with a single voltage and a single current, such as a DC-DC
+ * converter's, is a SingleCurrentConverter, and one that says what voltage it can apply, which a machine's
  * or a grid converter's current loop stays inside, is a VoltageSourceStage.
  */
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/power/detail/shared.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp::power {
+
+/** @brief Commands a map with one voltage: the averaged inductor voltage of a DC-DC converter, or the voltage of a bridge. */
+template<typename T = float>
+struct VoltageCommand {
+    T v{}; ///< Voltage to apply, averaged over this PWM period [V]
+};
+
+/** @brief Holds the measurements that a DC-DC converter's map reads. */
+template<typename T = float>
+struct DCDCFeedback {
+    T i{};     ///< Inductor current, averaged over the period [A]: no map reads it, a current law does
+    T v_in{};  ///< Input voltage [V]
+    T v_out{}; ///< Output voltage [V]
+};
+
+/**
+ * @brief Holds the duties of a map with one voltage, and what the current law in front of it needs to know of them.
+ *
+ * @tparam N Duty channels
+ * @tparam T Scalar type
+ */
+template<size_t N, typename T = float>
+struct SwitchDuties {
+    ColVec<N, T> duties{};       ///< Duty of each channel, in [0, 1]
+    bool         clipped{false}; ///< True if the command was not realized: a duty limit, or readings at which the duty has no authority
+    T            v_sat{};        ///< Voltage applied [V], for the current law's `back_calculate`: the command, or what the duty gives where it clipped
+};
 
 namespace detail {
 
@@ -67,6 +96,19 @@ template<typename T>
 }
 
 /**
+ * @brief Returns the output of a map with one voltage: the duties, and the voltage applied, @p v_cmd or
+ *        @p v_at_duty where the duty clipped
+ *
+ * A reading that is not finite gives a clipped duty and a voltage of 0, so a current law's integral never
+ * takes a NaN from a map.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr SwitchDuties<N, T> switch_duties(const ColVec<N, T>& duties, bool clipped, T v_cmd, T v_at_duty) {
+    const T v = clipped ? v_at_duty : v_cmd;
+    return {.duties = duties, .clipped = clipped, .v_sat = damp::isfinite(v) ? v : T{0}};
+}
+
+/**
  * @brief Leg A's duty for the bridge voltage @p v, ½ + v/(2·V_dc), given @p inv_2vdc = 1/(2·V_dc),
  *        which serves every bridge on one bus. Leg B's is its complement.
  */
@@ -102,6 +144,19 @@ concept HardSwitchingConverter = requires(P p, const P cp, const typename P::Com
     { p.modulate(cmd, fb) } -> damp::same_as<typename P::Output>;
     requires HasSwitchDuties<typename P::Output>;
     { cp.valid() } -> damp::convertible_to<bool>;
+};
+
+/**
+ * @brief Requires a HardSwitchingConverter with one voltage and one current, which a single current loop drives.
+ *
+ * It adds `Command::v`, the averaged voltage command [V], `Feedback::i`, the period-average current [A],
+ * and `Output::v_sat`, the voltage applied [V], for the loop's anti-windup.
+ */
+template<typename P>
+concept SingleCurrentConverter = HardSwitchingConverter<P> && requires(const typename P::Command& cmd, const typename P::Feedback& fb, const typename P::Output& out) {
+    { cmd.v } -> damp::convertible_to<typename P::scalar>;
+    { fb.i } -> damp::convertible_to<typename P::scalar>;
+    { out.v_sat } -> damp::convertible_to<typename P::scalar>;
 };
 
 /**

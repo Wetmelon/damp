@@ -67,7 +67,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/power/concepts.hpp"

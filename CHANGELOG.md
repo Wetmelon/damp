@@ -117,6 +117,8 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - The docs have every design function on one page, [API at a glance](https://wetmelon.github.io/damp/at-a-glance.html): its call, the specs it takes, and its runtime, then the main options, the calls you make while a law runs, and the units.
 - `power::ThreePhaseVSI` and `power::BipolarHBridges` turn a voltage command into duties, with the gate driver's dead time compensated, and say what voltage a current loop may ask for; `power::pwm_center_aligned_ccrs` turns the duties into a timer's compare levels. They start the power pack, `damp/power/` and `damp/thermal/`, opt-in outside `control.hpp` (#468).
 - `thermal::JunctionEstimator` estimates a junction temperature from a case reading, a `power::FETLossModel`, and a thermal network (`thermal::foster_network` or `thermal::cauer_network`), and `thermal::Derating` derates a current on it (#468).
+- `power::BuckModel` and six other DC-DC converters (boost, inverting and four-switch buck-boost, Ćuk, SEPIC, and Zeta) are averaged models for `design::linearize`, whose result every design takes as its plant (#469).
+- `power::BuckMap`, `BoostMap`, `BuckBoostMap`, and `FourSwitchBuckBoostMap` turn the average voltage across the inductor into the duty, so a current loop has one plant at every input and output voltage (#469).
 - `thermal::cauer_ambient_network` models a stack of layers in absolute temperature, for a `design::kalman` that estimates the junction from a reading elsewhere (#468).
 
 ### Changed

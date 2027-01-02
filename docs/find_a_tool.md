@@ -268,6 +268,14 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Compensate the dead time of a gate driver | `power::DeadTime`, the `.dead_time` of either of them | [`test_dead_time.cpp`](../tests/test_dead_time.cpp) |
 | Turn duties into a timer's compare levels (CCR, center-aligned PWM) | `power::pwm_center_aligned_ccrs(duties, arr)` | [`test_topic_modulation_and_pwm.cpp`](../tests/test_topic_modulation_and_pwm.cpp) |
 
+### DC-DC converters
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Model a switching converter to design its controller (buck, boost, buck-boost, four-switch, Ćuk, SEPIC, Zeta, averaged model, small-signal model) | `power::BoostModel` and its siblings → `design::linearize(model, model.rest_point(v_out))` → any design | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
+| Control an inductor's current at any input and output voltage (average current mode control, duty feedforward, PFC) | `design::pid` on 1/(L·s) → `power::BuckMap`, `BoostMap`, `BuckBoostMap`, or `FourSwitchBuckBoostMap` | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
+| Find a converter's right-half-plane zeros | `transmission_zeros(lin.to_state_space())` on its linearization | [`test_dcdc_models.cpp`](../tests/test_dcdc_models.cpp) |
+
 ### Losses and temperature
 
 | Goal | Use | Example |
