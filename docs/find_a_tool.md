@@ -132,7 +132,7 @@ One table for each topic. The page of each design has its options and its limits
 
 | Goal | Use | Example |
 | --- | --- | --- |
-| Share a force among more motors than it has axes, each inside its limits (control allocation, thrust allocation, a wafer stage, a multirotor, a failed motor) | A law for the axes, then a QP on each tick, `WarmStartActiveSetSolver::On<NV, NI, T>` | [`test_topic_overactuated_systems.cpp`](../tests/test_topic_overactuated_systems.cpp) |
+| Share a force among more motors than it has axes, each inside its limits (control allocation, thrust allocation, a wafer stage, a multirotor, a failed motor) | `design::control_allocation(B, ActuatorLimits{…})` → `ControlAllocation`, after a law for the axes | [`test_topic_overactuated_systems.cpp`](../tests/test_topic_overactuated_systems.cpp) |
 | Choose where the spare joints of an arm go: a rail, a seventh axis, a turntable, or a robot on a robot (redundancy resolution, null space, posture task, external axis) | `kinematics::Posture{.joints, .weights}` in `arm.inverse` or `arm.follow`, on a chain from `kinematics::mount` | [`arm_on_rail/`](../examples/motion/arm_on_rail/) |
 
 ### Kalman filters and observers

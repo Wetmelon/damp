@@ -103,6 +103,7 @@
 #include "damp/controllers/adrc.hpp"                   // IWYU pragma: export
 #include "damp/controllers/cascade.hpp"                // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export
+#include "damp/controllers/control_allocation.hpp"     // IWYU pragma: export
 #include "damp/controllers/esc.hpp"                    // IWYU pragma: export
 #include "damp/controllers/explicit_mpc.hpp"           // IWYU pragma: export
 #include "damp/controllers/feedforward.hpp"            // IWYU pragma: export
