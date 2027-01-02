@@ -9,7 +9,7 @@
  *
  * At a fixed electrical speed the dq windings are LTI: the SIL discretizes them exactly at Ts, the
  * voltage held over each period (no PWM edges). Every period the sketch's tick, the header's
- * regulator in float with the sketch's Ts and Vmax, reads the currents, and its voltage is held
+ * law in float with the sketch's Vmax, reads the currents, and its voltage is held
  * until the next. The q current steps to 8 A, then a −1 V disturbance lands on the q axis; the
  * same run with the header's I-P designs shows what the setpoint weight changes. The SIL checks
  * each step against the continuous loop's and the rejection against the reference.
@@ -40,12 +40,13 @@ using namespace damp::examples_foc;
 namespace {
 
 // The scenario
-constexpr double omega_e = 600.0; // [erad/s] the electrical speed, held
-constexpr double t_end = 6.0e-3;  // [s]
-constexpr double Iq_ref = 8.0;    // [A]   torque-current step target
-constexpr double t_step = 0.5e-3; // [s]   reference step time
-constexpr double t_dist = 3.0e-3; // [s]   disturbance onset
-constexpr double vq_dist = -1.0;  // [V]   unmodeled q-axis voltage disturbance
+constexpr double speed = 600.0 / (2.0 * numbers::pi_v<double> * pole_pairs); // [turns/s] of the shaft, held: 600 rad/s electrical
+constexpr double omega_e = kMotor.omega_e(speed);                            // [rad/s]
+constexpr double t_end = 6.0e-3;                                             // [s]
+constexpr double Iq_ref = 8.0;                                               // [A]   torque-current step target
+constexpr double t_step = 0.5e-3;                                            // [s]   reference step time
+constexpr double t_dist = 3.0e-3;                                            // [s]   disturbance onset
+constexpr double vq_dist = -1.0;                                             // [V]   unmodeled q-axis voltage disturbance
 
 struct RunLog {
     sim::SimulationResult<2, 1, 1> trace;               // at each tick: x = [id, iq], y = iq, and its signals: the reference, |Vdq|, and Vmax
@@ -65,18 +66,18 @@ struct RunLog {
 [[nodiscard]] StateSpace<2, 2, 2, double> windings() {
     return *discretize(
         StateSpace{
-            .A = {{-Rs / Ldq.d, omega_e * Ldq.q / Ldq.d}, {-omega_e * Ldq.d / Ldq.q, -Rs / Ldq.q}},
-            .B = {{1.0 / Ldq.d, 0.0}, {0.0, 1.0 / Ldq.q}},
+            .A = {{-Rs / Ls, omega_e}, {-omega_e, -Rs / Ls}},
+            .B = {{1.0 / Ls, 0.0}, {0.0, 1.0 / Ls}},
             .C = {{1.0, 0.0}, {0.0, 1.0}},
         },
         Ts
     );
 }
 
-// Run the scenario under current_regulator(d, q): the PI's designs, or the I-P's (the same gains, the zero moved).
-RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<double>& d, const design::PIDResult<double>& q) {
-    FOController<float> foc = current_regulator(d, q);
-
+// Run the scenario under a law of the header: the PI's, or the I-P's (the same gains, the zero moved).
+template<typename Loops>
+RunLog run(const StateSpace<2, 2, 2, double>& plant) {
+    Loops         foc{};
     ColVec        i{0.0, 0.0}; // [A] id, iq
     RunLog        log;
     sim::Recorder record;
@@ -92,7 +93,7 @@ RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<dou
         // The sketch's tick, in float: the currents in, the voltage inside the circle out
         const DirectQuadrature<float> Idq_ref{0.0f, static_cast<float>(iq_ref)};
         const DirectQuadrature<float> Idq{static_cast<float>(i(0)), static_cast<float>(i(1))};
-        const DirectQuadrature<float> Vdq = foc.step(Idq_ref, Idq, static_cast<float>(omega_e), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq;
+        const DirectQuadrature<float> Vdq = foc.step(Idq_ref, Idq, static_cast<float>(speed), static_cast<float>(Vmax));
         const double                  vmag = static_cast<double>(Vdq.abs());
 
         log.trace.t.push_back(t);
@@ -134,8 +135,8 @@ int main() {
     fmt::print("Kt = {:.4f} Nm/A   Km = {:.3f} Nm/sqrt(W)   Vmax = {:.2f} V   f_bw = {:.0f} Hz   fsw = {:.0f} Hz\n\n", Kt, Km, Vmax, bw / (2.0 * numbers::pi_v<double>), fsw);
 
     const auto   plant = windings();
-    const RunLog pi = run(plant, kLoopD, kLoopQ);       // standard PI (P on error)
-    const RunLog ip = run(plant, kLoopD_IP, kLoopQ_IP); // I-P        (P on measurement)
+    const RunLog pi = run<Law<kLoops, float>>(plant);     // standard PI (P on error), the sketch's
+    const RunLog ip = run<Law<kSoftLoops, float>>(plant); // I-P        (P on measurement)
 
     fmt::print("  structure |  98% rise [ms] | overshoot [%] | peak |Vdq| [V] | final iq [A]\n");
     fmt::print("  ----------+----------------+---------------+----------------+-------------\n");

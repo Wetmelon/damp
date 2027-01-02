@@ -7,21 +7,24 @@
 
 /**
  * @file foc.hpp
- * @brief Machine-agnostic dq current regulator, its current-loop design, and related closed-form helpers.
- *
- * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is a
- * design::pid design, current_loop_pi's internal-model gains on 1/(L s + R) held over Ts, or any rule
- * on it.
- * Frame transforms and modulation belong to the machine adapter. The motors' models, and the maps from a
- * torque to the current for it, are in pmsm.hpp and induction_motor.hpp.
+ * @brief Regulates a motor's current in the rotor's frame: the two current loops of field-oriented control, design::foc → motor::FOController,
+ *        and the design of a single current loop, motor::current_loop_pi.
  */
-
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
-#include "damp/design/pid_design.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
+#include "damp/design/pid_design.hpp"       // IWYU pragma: export
+#include "damp/design/setpoint_weights.hpp" // IWYU pragma: export
+#include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
-#include "damp/math/transforms.hpp"
+#include "damp/math/transforms.hpp" // IWYU pragma: export
+#include "damp/motor/detail/weakening.hpp"
+#include "damp/motor/induction_motor.hpp" // IWYU pragma: export
+#include "damp/motor/pmsm.hpp"            // IWYU pragma: export
 
 namespace damp::motor {
 
@@ -75,283 +78,429 @@ current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_
     return design::pid(design::Parallel<T>{.Kp = (w * L) / detail::one_minus_exp_neg_over_x(-x), .Ki = w * R}, Ts, opts...);
 }
 
-/**
- * @defgroup foc_design Field-Oriented Control Design
- * @brief Closed-form maps for current loops and SVPWM geometry.
- */
+} // namespace damp::motor
+
+namespace damp {
+
+namespace design {
 
 /**
- * @brief SVPWM voltage-circle radius Vₘₐₓ = m · Vdc / √3.
- * @ingroup foc_design
- * @param Vdc            [V] DC-bus voltage
- * @param max_modulation [-] fraction of the linear circle (default 1)
- * @return Vₘₐₓ [V]
- */
-template<typename T = double>
-[[nodiscard]] constexpr T voltage_circle_radius(T Vdc, T max_modulation = T{1}) {
-    return max_modulation * Vdc * damp::numbers::inv_sqrt3_v<T>;
-}
-
-/**
- * @brief Decoupling + back-EMF feedforward at R = 0 (reference currents).
- * @ingroup foc_design
+ * @struct FOCSpec
+ * @brief Sets the bandwidth of the two current loops of field-oriented control.
  *
- * @f$ v_d = -\omega L_q i_q,\quad v_q = \omega(L_d i_d + \lambda) @f$.
- * @p lambda is the flux used for FF (PM linkage or ACIM-referred rotor flux).
+ * Pass it to `design::foc`. A tenth of the sample rate in rad/s, 0.6/Ts, leaves about 50° of phase margin with a PWM that
+ * loads its duty a period late, and is a common choice. Go lower where the current readings are noisy.
  */
 template<typename T = double>
-[[nodiscard]] constexpr DirectQuadrature<T> decoupling_feedforward(
-    T omega_e, const DirectQuadrature<T>& Ldq, T lambda, const DirectQuadrature<T>& Idq_ref
-) {
-    return DirectQuadrature<T>{
-        -(omega_e * Ldq.q * Idq_ref.q),
-        omega_e * ((Ldq.d * Idq_ref.d) + lambda),
-    };
-}
+struct FOCSpec {
+    T bandwidth{}; ///< Closed-loop bandwidth of both current loops [rad/s], finite and > 0
 
-/**
- * @brief Clamped dq voltage command from @ref FOController::step.
- * @tparam T Scalar type
- */
-template<typename T = float>
-struct DqCommand {
-    DirectQuadrature<T> Vdq = {};             ///< [V] dq voltage target (|Vdq| ≤ Vmax)
-    bool                is_saturated = false; ///< |Vdq| hit the voltage circle
-    T                   v_excess = T{0};      ///< |Vdq|/Vmax before limit; 0 if unlimited
+    /** @brief The same spec in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr FOCSpec<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
- * @brief Regulates a machine's dq current: a PI per axis and a decoupling feedforward, to a clamped
- *        Vdq.
+ * @brief Holds the design of a motor's two current loops: a PI for each axis, the voltages that the motor's speed adds,
+ *        and whether and why it failed.
+ */
+template<typename T = double>
+struct [[nodiscard]] FOCResult {
+    PIDResult<T> d{}; ///< The d axis's PI
+    PIDResult<T> q{}; ///< The q axis's
+
+    T cross_d{};  ///< [V per turn/s and A] The voltage on d that the q current makes at a speed: 2πp·L_q
+    T cross_q{};  ///< [V per turn/s and A] The voltage on q that the d current makes at a speed: 2πp·L_d
+    T back_emf{}; ///< [V per turn/s] The magnets' voltage on q at a speed: 2πp·λ
+    T Ts{};       ///< Period of the tick [s]
+
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    constexpr FOCResult<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+namespace detail {
+
+/** @brief The options design::foc takes. */
+using foc_options = option_set<kind::SetpointWeights>;
+
+/** @brief What the current loops see of a motor in its dq frame. */
+template<typename T>
+struct CurrentPlant {
+    T R{};      ///< [Ω] Resistance of each axis
+    T Ld{};     ///< [H] Inductance of the d axis's loop
+    T Lq{};     ///< [H] Inductance of the q axis's loop
+    T flux_d{}; ///< [H] Flux along d per ampere of i_d, held: what turns into a voltage on q
+    T lambda{}; ///< [Wb] Flux along d without a current
+    T pairs{};  ///< Pole pairs
+};
+
+/** @brief The current loops' design on @p plant. */
+template<typename T, typename... Opts>
+constexpr FOCResult<T> foc_on(const CurrentPlant<T>& plant, T Ts, const FOCSpec<T>& spec, const Opts&... opts) {
+    using Result = FOCResult<T>;
+    if (!damp::finite_positive(Ts)) {
+        return refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    const bool motor_known = damp::finite_non_negative(plant.R) && damp::finite_positive(plant.Ld) && damp::finite_positive(plant.Lq) && damp::finite_positive(plant.flux_d)
+                          && damp::finite_non_negative(plant.lambda) && plant.pairs > T{0};
+    if (!motor_known || !damp::finite_positive(spec.bandwidth)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    const T per_speed = T{2} * damp::numbers::pi_v<T> * plant.pairs;
+    Result  out{
+        .d = damp::motor::current_loop_pi(plant.Ld, plant.R, spec.bandwidth, Ts, opts...),
+        .q = damp::motor::current_loop_pi(plant.Lq, plant.R, spec.bandwidth, Ts, opts...),
+        .cross_d = per_speed * plant.Lq,
+        .cross_q = per_speed * plant.flux_d,
+        .back_emf = per_speed * plant.lambda,
+        .Ts = Ts,
+    };
+    return set_status(out, out.d.success ? out.q.status : out.d.status);
+}
+
+} // namespace detail
+
+/**
+ * @brief Designs the current loops of a synchronous motor, for field-oriented control.
  *
- * Park / inv-Park and modulation stay on the machine adapter. Each axis's PI is a design::pid
- * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule: set_gains
- * retunes both from new designs, set_limits moves both PIs' limits, and d_axis() and q_axis() read
- * them.
+ * Designs the two current loops of field-oriented control: a PI on each axis of the rotor's frame, and a feedforward of the voltages that the
+ * motor's speed adds. At standstill each axis answers its reference as a first-order lag at the bandwidth you give.
+ *
+ * Deploy the result as `Law<kRes, T>`, or as `motor::FOController foc{res.as<float>()}` to install another design at run time.
  *
  * @code
- * constexpr float kTs = 1.0f / 20000.0f;
- * constexpr float kWc = 2.0f * damp::numbers::pi_v<float> * 1000.0f;
- * static constinit FOController<float> foc{
- *     Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
- *
- * // each tick: const auto cmd = foc.step(Idq_ref, Idq, omega_e, kTs, Vmax);
+ * constexpr double kTs = 1.0 / 20000.0;
+ * constexpr motor::PMSMModel kMotor{.R = 0.1, .Ld = 0.2e-3, .Lq = 0.5e-3, .lambda = 0.01, .pole_pairs = 4};
+ * constexpr auto kLoops = design::foc(kMotor, kTs, {.bandwidth = 2.0 * numbers::pi_v<double> * 1000.0});
+ * static constinit Law<kLoops, float> foc;
+ * // each tick, in the rotor's frame: const auto v = foc.step(i_ref, i, speed, v_max);
  * @endcode
  *
- * @tparam T Scalar type (embedded default float)
+ * A PWM that loads its duty a period after the sample takes phase from the loops, which the gains do not count: at a bandwidth of 0.5/Ts it
+ * leaves 56° of phase margin, and at 0.75/Ts 44°.
+ *
+ * @param motor Motor whose current is regulated: its R, L_d, L_q, λ, and pole pairs are read.
+ * @param Ts    Period of the tick [s], finite and positive.
+ * @param spec  Bandwidth of the two loops.
+ * @param opts  Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref FOCResult) holding each axis's PI, the speed's voltages, the period, and status.
+ *
+ * @par Options
+ * - `SetpointWeights`: `.b = 0` keeps each loop's gains and takes its proportional part from the reading alone. A step of the reference
+ *   then asks for less voltage, and is slower.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the bandwidth is not finite and positive, or the motor has an inductance that is not, a negative R or λ, or no pole pairs.
+ *
+ * @par Algorithm
+ * With @f$ n @f$ the speed in turns/s and @f$ \omega = 2\pi p\,n @f$, each axis's PI acts on @f$ 1/(Ls + R) @f$, on which
+ * `motor::current_loop_pi` sets it, and
+ * @f[
+ *   v_d = u_d - \omega L_q\, i_q^\star, \qquad v_q = u_q + \omega\,(L_d\, i_d^\star + \lambda) .
+ * @f]
+ * The feedforward takes the references and not the readings. So it adds no loop of its own, and a wrong inductance or a late PWM cannot make
+ * it unstable, which they can with the readings at a high speed. In return a step of one axis moves the other until the current has
+ * followed: by up to half of @f$ \omega/\omega_c @f$ of the step, with @f$ \omega_c @f$ the bandwidth.
+ *
+ * @see "Model-based current control of AC machines using the internal model control method"
+ *      (Harnefors & Nee, 1998), IEEE Trans. Ind. Appl. 34(1)
  */
-template<typename T = float>
+template<typename T, typename... Opts>
+constexpr FOCResult<T> foc(const damp::motor::PMSMModel<T>& motor, damp::type_identity_t<T> Ts, const damp::type_identity_t<FOCSpec<T>>& spec, const Opts&... opts) {
+    detail::foc_options::check<Opts...>();
+    return detail::foc_on(
+        detail::CurrentPlant<T>{.R = motor.R, .Ld = motor.Ld, .Lq = motor.Lq, .flux_d = motor.Ld, .lambda = motor.lambda, .pairs = static_cast<T>(motor.pole_pairs)}, Ts, spec, opts...
+    );
+}
+
+/**
+ * @brief Designs the current loops of an induction motor, in the frame of its rotor's flux.
+ *
+ * Each PI acts on the motor's transient inductance and resistance. The feedforward on q is the back-EMF of the flux that the i_d asked for
+ * holds, and it takes the field's speed for the rotor's: the slip and a flux that still changes are left to the PIs.
+ *
+ * @param motor Motor whose current is regulated: its resistances, inductances, and pole pairs are read.
+ * @param Ts    Period of the tick [s], finite and positive.
+ * @param spec  Bandwidth of the two loops.
+ * @param opts  Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref FOCResult) holding each axis's PI, the speed's voltages, the period, and status.
+ */
+template<typename T, typename... Opts>
+constexpr FOCResult<T> foc(const damp::motor::InductionMotorModel<T>& motor, damp::type_identity_t<T> Ts, const damp::type_identity_t<FOCSpec<T>>& spec, const Opts&... opts) {
+    detail::foc_options::check<Opts...>();
+    const T L = motor.transient_inductance();
+    return detail::foc_on(
+        detail::CurrentPlant<T>{.R = motor.transient_resistance(), .Ld = L, .Lq = L, .flux_d = motor.Ls, .lambda = T{0}, .pairs = static_cast<T>(motor.pole_pairs)}, Ts, spec, opts...
+    );
+}
+
+} // namespace design
+
+namespace detail {
+
+/** @brief What a current regulator's tick reads beside its PIs: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+template<typename T, Checked C = Checked::at_run_time>
+struct FOCSet {
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+
+    T cross_d{};  ///< [V per turn/s and A] The voltage on d per ampere of i_q
+    T cross_q{};  ///< [V per turn/s and A] The voltage on q per ampere of i_d
+    T back_emf{}; ///< [V per turn/s] The magnets' voltage on q
+    T Ts{};       ///< [s] The period
+};
+
+/** @brief The set of the design @p res, or nullopt for a value that is not finite. */
+template<Checked C = Checked::at_run_time, typename T>
+[[nodiscard]] constexpr damp::optional<FOCSet<T, C>> foc_set(const design::FOCResult<T>& res) {
+    if (!damp::isfinite(res.cross_d) || !damp::isfinite(res.cross_q) || !damp::isfinite(res.back_emf)) {
+        return damp::nullopt;
+    }
+    return FOCSet<T, C>{.cross_d = res.cross_d, .cross_q = res.cross_q, .back_emf = res.back_emf, .Ts = res.Ts};
+}
+
+} // namespace detail
+
+namespace motor {
+
+namespace detail {
+
+using ::damp::detail::Checked;      ///< Where a runtime's design is checked, named once in the motor pack
+using ::damp::detail::design_runs;  ///< Whether a runtime starts on its design, the same
+using ::damp::detail::foc_set;      ///< What a current regulator's tick reads, the same
+using ::damp::detail::FOCSet;       ///< Its type, the same
+using ::damp::detail::gain_store_t; ///< A runtime's gain store, the same
+using ::damp::detail::Validity;     ///< Whether a runtime has a design to run, the same
+
+} // namespace detail
+
+/**
+ * @brief Regulates a motor's current in the rotor's frame, each tick of the PWM: the current loops of field-oriented control.
+ *
+ * Build it from `design::foc`, or as `Law<kRes, T>` of a `constexpr` one. `step` takes the currents asked for and read, both in the
+ * rotor's frame, the shaft's speed, and the longest voltage that the inverter can make, and returns the voltage to apply:
+ *
+ * @code
+ * // kLoops: as on design::foc's page. kInverter: a power::ThreePhaseVSI
+ * static constinit Law<kLoops, float> foc;
+ *
+ * ColVec<3, float> current_tick(const DirectQuadrature<float>& i_ref, const ColVec<3, float>& i_abc, TurnPhase<float> theta, float speed, float v_dc) {
+ *     const auto at = sincos_turns(theta); // once, for both transforms
+ *     const auto v = foc.step(i_ref, clarke_park_transform(i_abc, at), speed, kInverter.vmax(v_dc));
+ *     return kInverter.modulate(inverse_park_transform(v, at), {.v_dc = v_dc}).duties;
+ * }
+ * @endcode
+ *
+ * Where the voltage asked for is longer than @p v_max, the d axis keeps its part and the q axis gets the rest. So the flux stays under
+ * control, which weakening it depends on, and the torque gives way. Neither integral winds up meanwhile. The limit is an argument of
+ * the tick and not one of `set_limits`, as the bus's voltage is read on every tick.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | `step(i_ref, i, speed, v_max)` | One tick; returns the voltage [V], dq |
+ * | `track(v, i_ref, i, speed)` | In place of `step` while another source drives the motor: the next `step` goes on from its voltage |
+ * | `last_command()`, `saturated()` | The last voltage, and whether `v_max` cut it |
+ * | `d_axis()`, `q_axis()` | Each axis's PI, for its `gains()` and its `i_term()` |
+ * | `set_gains(res)` | Installs another design, for a motor identified again or another bandwidth, with the integrals kept |
+ * | `reset()`, `valid()`, `sample_time()` | Empties both integrals; whether its design runs; and the period [s] |
+ *
+ * @tparam T     Scalar type, float or double
+ * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr` design's Law<kRes, T>
+ */
+template<typename T = float, typename Gains = void>
 class FOController {
+    using Store = detail::gain_store_t<Gains, detail::FOCSet<T>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;               ///< The gains are members: set_gains changes them
+
 public:
-    using DQ = DirectQuadrature<T>;
+    using DQ = DirectQuadrature<T>;                         ///< A current or a voltage in the rotor's frame
+    using DAxis = Store::template sub<0, PIDController<T>>; ///< The d axis's PI, on the regulator's spelling
+    using QAxis = Store::template sub<1, PIDController<T>>; ///< The q axis's
 
 private:
     // ---- members ------------------------------------------------------------------------
 
-    DQ              Ldq_ = {};                   ///< [H] The dq inductances the feedforward reads
-    T               R_ = {};                     ///< [ohm] The phase resistance the plant inversion reads
-    T               lambda_ = {};                ///< [Wb] The flux of the back-EMF feedforward (PM λ or ACIM-referred λr)
-    bool            plant_inversion_ff_ = false; ///< R·i + L·Δi/Ts added to the feedforward (set_plant_inversion)
-    PIController<T> d_ = {};                     ///< The d axis's current PI, ticked at the measured Ts
-    PIController<T> q_ = {};                     ///< The q axis's current PI, the same
+    [[no_unique_address]] Store k_{}; ///< The speed's voltages and the period: members, or no storage on a `constexpr` design's Law<kRes, T>
+
+    DAxis d_{};              ///< The d axis's PI
+    QAxis q_{};              ///< The q axis's
+    DQ    command_{};        ///< [V] The last voltage
+    bool  saturated_{false}; ///< v_max cut it
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 
 public:
     // ---- constructors -------------------------------------------------------------------
 
-    constexpr FOController() noexcept = default;
+    /** @brief Constructs a regulator with no design, which commands 0 V and is not `valid()` until it is assigned one. */
+    constexpr FOController() = default;
 
-    /**
-     * @brief Construct from R–L–λ and each axis's current-loop design
-     *
-     * A failed design leaves its PI invalid (it commands 0), and does not compile when
-     * constant-evaluated (constinit / constexpr).
-     *
-     * @param Ldq_in    [H] dq inductances
-     * @param R_in      [ohm] phase resistance
-     * @param lambda_in [Wb] FF flux
-     * @param d         The d axis's PI: current_loop_pi(Ldq_in.d, R_in, ω_c, Ts), or any design::pid PI
-     * @param q         The q axis's PI, the same on Ldq_in.q
-     */
+    /** @brief Constructs the regulator from a design in another scalar. */
     template<typename U>
-    constexpr FOController(DQ Ldq_in, T R_in, T lambda_in, const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept
-        : Ldq_(Ldq_in), R_(R_in), lambda_(lambda_in), d_(d), q_(q) {}
+        requires(!damp::is_same_v<U, T>)
+    constexpr FOController(const design::FOCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : FOController(damp::as<T>(result)) {}
+
+    /** @brief Constructs the regulator from its design. A failed one does not compile when constant-evaluated, and at run time leaves it not `valid()`. */
+    constexpr FOController(const design::FOCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : d_(result.d), q_(result.q), valid_(detail::design_runs(result.success, result.status, detail::foc_set(result).has_value())) {
+        if constexpr (kHeld) {
+            if (const auto set = detail::foc_set<Store::Set::checked>(result)) {
+                k_.set = *set;
+            }
+        }
+    }
 
     // ---- the tick -----------------------------------------------------------------------
 
     /**
-     * @brief One current-loop step → clamped dq voltage.
+     * @brief Runs one tick of both current loops, and returns the voltage to apply.
      *
-     * Decoupling FF → optional plant-inversion FF → PI → circular |Vdq|≤Vmax + AW.
-     *
-     * @param Idq_ref [A] dq current reference
-     * @param Idq     [A] measured dq current
-     * @param omega_e [rad/s] electrical speed
-     * @param Ts      [s] sample time
-     * @param Vmax    [V] voltage-circle radius (default: no limit). Non-positive
-     *                forces zero voltage and unwinds the PI (collapsed bus).
-     * @return Clamped Vdq plus saturation flags
+     * @param i_ref Current asked for [A], dq: a `current_reference` of the motor's model, for a torque
+     * @param i     Current read [A], dq
+     * @param speed Speed of the shaft [turns/s], positive when the field turns from phase a towards phase b
+     * @param v_max Longest voltage that the inverter makes [V], finite: `power::ThreePhaseVSI`'s `vmax(v_dc)`. 0 or less gives no voltage
+     * @return The voltage [V], dq, no longer than @p v_max
      */
-    [[nodiscard]] constexpr DqCommand<T> step(
-        const DQ& Idq_ref,
-        const DQ& Idq,
-        const T   omega_e,
-        const T   Ts,
-        const T   Vmax = damp::numeric_limits<T>::max()
-    ) {
-        const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
-
-        const T ud = d_.step(Idq_ref.d, Idq.d, Ts);
-        const T uq = q_.step(Idq_ref.q, Idq.q, Ts);
-        DQ      Vdq{Vff.d + ud, Vff.q + uq};
-
-        DqCommand<T> cmd;
-        // Non-positive ceiling: the bus cannot support a voltage. Unwind the PI
-        // toward zero; do not treat it as "no limit".
-        if (!damp::finite_positive(Vmax)) {
-            d_.back_calculate(T{0});
-            q_.back_calculate(T{0});
-            cmd.is_saturated = true;
-            cmd.Vdq = {};
-            return cmd;
+    constexpr DQ step(const DQ& i_ref, const DQ& i, T speed, T v_max) {
+        if (!valid()) {
+            return {};
         }
+        const DQ added = feedforward(i_ref, speed);
+        const DQ asked{.d = d_.step(i_ref.d, i.d) + added.d, .q = q_.step(i_ref.q, i.q) + added.q};
 
-        const T Vmag = Vdq.abs();
-        const T Vcap = damp::numeric_limits<T>::max();
-        if (Vmag > Vmax) {
-            const T scale = Vmax / Vmag;
-            // Scale the summed command onto the circle, but charge the integrator
-            // only for the PI's own scaled output. Feedforward (back-EMF) saturation
-            // belongs to field weakening, not the current integrator.
-            d_.back_calculate(scale * ud);
-            q_.back_calculate(scale * uq);
-            Vdq = Vdq * scale;
-            cmd.is_saturated = true;
-            cmd.v_excess = Vmag / Vmax;
-        } else if (Vmax < Vcap && Vmag > T{0}) {
-            cmd.v_excess = Vmag / Vmax;
-        }
-
-        cmd.Vdq = Vdq;
-        return cmd;
+        const T room = damp::max(v_max, T{0});
+        const T v_d = damp::clamp(asked.d, -room, room);
+        const T rest = detail::circle_rest(room, v_d);
+        const T v_q = damp::clamp(asked.q, -rest, rest);
+        d_.back_calculate(v_d, added.d);
+        q_.back_calculate(v_q, added.q);
+        command_ = {.d = v_d, .q = v_q};
+        saturated_ = damp::abs(asked.d) > room || damp::abs(asked.q) > rest;
+        return command_;
     }
 
     /**
-     * @brief In place of @ref step while another source drives the bridge
+     * @brief Replaces `step` while another source drives the motor, such as an open-loop start: the next `step` goes on from its voltage.
      *
-     * Each PI tracks its share of the applied @p Vdq, the voltage less the feedforward the
-     * current controller would add, so the next step at these currents, speed, and Ts starts from
-     * @p Vdq (PIController::track).
+     * @param v     Voltage that it applied [V], dq
+     * @param i_ref Current that the next step is to hold [A], dq
+     * @param i     Current read [A], dq
+     * @param speed Speed of the shaft [turns/s]
      */
-    constexpr void track(const DQ& Vdq, const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) {
-        const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
-        d_.track(Vdq.d - Vff.d, Idq_ref.d, Idq.d, Ts);
-        q_.track(Vdq.q - Vff.q, Idq_ref.q, Idq.q, Ts);
+    constexpr void track(const DQ& v, const DQ& i_ref, const DQ& i, T speed) {
+        if (!valid()) {
+            return;
+        }
+        const DQ added = feedforward(i_ref, speed);
+        d_.track(v.d - added.d, i_ref.d, i.d);
+        q_.track(v.q - added.q, i_ref.q, i.q);
+        command_ = v;
+        saturated_ = false;
     }
 
-    /** @brief Clear both dq integrators. */
+    /** @brief Returns the last voltage [V], dq. */
+    [[nodiscard]] constexpr const DQ& last_command() const { return command_; }
+
+    /** @brief Returns whether `v_max` cut the last voltage. */
+    [[nodiscard]] constexpr bool saturated() const { return saturated_; }
+
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Empties both axes' integrals. */
     constexpr void reset() {
         d_.reset();
         q_.reset();
+        command_ = {};
+        saturated_ = false;
     }
+
+    /** @brief Returns true when the regulator was built from a successful design. */
+    [[nodiscard]] constexpr bool valid() const { return valid_ && d_.valid() && q_.valid(); }
+
+    /** @brief Returns the period that the design was made for [s]. */
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
+    /** @brief Returns the d axis's PI. */
+    [[nodiscard]] constexpr const DAxis& d_axis() const { return d_; }
+
+    /** @brief Returns the q axis's PI. */
+    [[nodiscard]] constexpr const QAxis& q_axis() const { return q_; }
 
     // ---- gains --------------------------------------------------------------------------
 
     /**
-     * @brief Retunes both axes from new designs, current_loop_pi on a re-identified L or R or at
-     *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
-     *        limits kept. The feedforward's own L, R, and λ are set_model's.
+     * @brief Installs another design, in any scalar, with the integrals kept: for a motor whose R, L, or λ was measured again, or another bandwidth.
      *
-     * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
-     * (PIController::set_gains), changes neither axis and returns false.
-     *
-     * @return true if both axes took their gains
+     * @return False, with nothing changed, for a failed design, one for another `sample_time()`, or one that this scalar cannot hold
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
-    [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept {
-        if (!d.success || !q.success) {
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::FOCResult<U>& result) {
+        const auto design = damp::as<T>(result);
+        const auto set = detail::foc_set<Store::Set::checked>(design);
+        if (!design.success || !set) {
             return false;
         }
-        PIController<T> dn = d_; // both or neither
-        PIController<T> qn = q_;
-        if (!dn.set_gains(damp::as<T>(d.gains)) || !qn.set_gains(damp::as<T>(q.gains))) {
+        if (!valid()) {
+            *this = FOController{design};
+            return valid();
+        }
+        DAxis d = d_; // both axes or neither
+        QAxis q = q_;
+        if (!d.set_gains(design.d) || !q.set_gains(design.q)) {
             return false;
         }
-        d_ = damp::move(dn);
-        q_ = damp::move(qn);
-        return true;
-    }
-
-    /** @brief Returns the d axis's current PI: its gains(), its limits, i_term(), and valid(). */
-    [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
-
-    /** @brief Returns the q axis's current PI, the same. */
-    [[nodiscard]] constexpr const PIController<T>& q_axis() const { return q_; }
-
-    // ---- limits -------------------------------------------------------------------------
-
-    /**
-     * @brief Moves one limit of each axis's PI: PIController::set_limits on each, both or neither.
-     *
-     * @param d The d axis's limit: an ActuatorLimits, an ActuatorRateLimits, or an IntegralLimits
-     * @param q The q axis's
-     * @return false, nothing changed, when either PI refuses its limits
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    template<typename D, typename Q>
-        requires(requires(PIController<T>& pi, const D& d, const Q& q) { pi.set_limits(d); pi.set_limits(q); })
-    [[nodiscard]] constexpr bool set_limits(const D& d, const Q& q) noexcept {
-        PIController<T> dn = d_; // both or neither
-        PIController<T> qn = q_;
-        if (!dn.set_limits(d) || !qn.set_limits(q)) {
-            return false;
-        }
-        d_ = damp::move(dn);
-        q_ = damp::move(qn);
-        return true;
-    }
-
-    // ---- the model ----------------------------------------------------------------------
-
-    /** @brief Add the plant inversion R·i + L·Δi/Ts to the decoupling feedforward, or stop (off by default; retune the PIs when it is on). */
-    constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
-
-    /**
-     * @brief Sets the R–L–λ the feedforward reads, re-identified: the decoupling terms and the
-     *        plant inversion take them from the next step (the PIs are retuned with set_gains).
-     *
-     * @param Ldq    [H] dq inductances
-     * @param R      [ohm] phase resistance
-     * @param lambda [Wb] FF flux
-     * @return false, nothing changed, when a value is not finite
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_model(DQ Ldq, T R, T lambda) noexcept {
-        if (!damp::isfinite(Ldq.d) || !damp::isfinite(Ldq.q) || !damp::isfinite(R) || !damp::isfinite(lambda)) {
-            return false;
-        }
-        Ldq_ = Ldq;
-        R_ = R;
-        lambda_ = lambda;
+        d_ = d;
+        q_ = q;
+        k_.set = *set;
         return true;
     }
 
 private:
-    // ---- the tick -----------------------------------------------------------------------
-
-    /** @brief The decoupling feedforward, and with the plant inversion R·i + L·Δi/Ts. */
-    [[nodiscard]] constexpr DQ feedforward(const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) const {
-        DQ Vff = decoupling_feedforward(omega_e, Ldq_, lambda_, Idq_ref);
-        if (plant_inversion_ff_) {
-            Vff.d += R_ * Idq.d;
-            Vff.q += R_ * Idq.q;
-            if (Ts > T{0}) {
-                Vff.d += Ldq_.d * (Idq_ref.d - Idq.d) / Ts;
-                Vff.q += Ldq_.q * (Idq_ref.q - Idq.q) / Ts;
-            }
-        }
-        return Vff;
+    /** @brief The voltages that the speed adds at the current asked for. */
+    [[nodiscard]] constexpr DQ feedforward(const DQ& i_ref, T speed) const {
+        return {.d = -(speed * k_->cross_d * i_ref.q), .q = speed * ((k_->cross_q * i_ref.d) + k_->back_emf)};
     }
 };
 
-} // namespace damp::motor
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+FOController(const design::FOCResult<T>&) -> FOController<T>;
+
+} // namespace motor
+
+namespace detail {
+
+/** @brief A design of two current loops deploys as motor::FOController, each axis's PI a part. */
+template<typename U>
+struct law_family<design::FOCResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = damp::motor::FOController<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        return foc_set<Checked::where_declared>(damp::as<T>(Res));
+    }
+    /** @brief Each axis's PI: d, then q. */
+    template<size_t I>
+        requires(I < 2)
+    [[nodiscard]] static constexpr auto part(const design::FOCResult<U>& result) { return (I == 0) ? result.d : result.q; }
+};
+
+} // namespace detail
+
+} // namespace damp

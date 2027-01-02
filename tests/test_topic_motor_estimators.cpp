@@ -32,15 +32,14 @@ static constexpr auto                  kObserver = design::flux_observer(kMotor,
 static constinit Law<kObserver, float> observer;
 
 constexpr power::ThreePhaseVSI<float> kInverter{.dead_time = {.duration = 1e-6f, .pwm_frequency = 1e4f, .current_band = 1.0f}};
-constexpr auto                        kLoop = motor::current_loop_pi(kMotor.Ld, kMotor.R, 2000.0, kTs);
-constinit motor::FOController<float>  foc{{kMotorF.Ld, kMotorF.Lq}, kMotorF.R, kMotorF.lambda, kLoop, kLoop};
+constexpr auto                        kLoops = design::foc(kMotor, kTs, {.bandwidth = 2000.0});
+static constinit Law<kLoops, float>   foc;
 constinit AlphaBeta<float>            v_applied{}; // over the period that ends at the tick
 
 // Each tick: the current asked for, the phase currents, and the bus. The duties for the period that starts now come back.
 ColVec<3, float> current_tick(const DirectQuadrature<float>& i_ref, const ColVec<3, float>& i_abc, float v_dc) {
-    const auto  theta = observer.step(v_applied, clarke_transform(i_abc));
-    const float omega = kMotorF.omega_e(observer.speed());
-    const auto  v = foc.step(i_ref, clarke_park_transform(i_abc, theta), omega, static_cast<float>(kTs), kInverter.vmax(v_dc)).Vdq;
+    const auto theta = observer.step(v_applied, clarke_transform(i_abc));
+    const auto v = foc.step(i_ref, clarke_park_transform(i_abc, theta), observer.speed(), kInverter.vmax(v_dc));
 
     // The voltage is the mean of the coming period, so it points to where the rotor is in the middle of it
     const auto middle = observer.phase_after(static_cast<float>(0.5 * kTs));

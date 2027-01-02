@@ -88,7 +88,7 @@ LISTS_PARTS = {"per_channel"}  # design functions whose pack is what they list, 
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
-DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "PMSMModel", "Matrix", "ColVec"}
+DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "PMSMModel", "InductionMotorModel", "Matrix", "ColVec"}
 # The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
 # CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
@@ -293,7 +293,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("DC-DC converters", []),
         ("Motor models", []),
         ("Motor estimators", ["flux_observer"]),
-        ("Motor currents", []),
+        ("Motor currents", ["foc"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
@@ -320,6 +320,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
         ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
         ("Motor estimators", ["FluxObserver"]),
+        ("Motor currents", ["FOController"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
@@ -373,6 +374,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Trajectories", ["StartBoundary", "EndBoundary", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI"]),
         ("Robot kinematics", ["DHChain", "SphericalWristGeometry", "SCARAGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
         ("Motor estimators", ["FluxObserverSpec"]),
+        ("Motor currents", ["FOCSpec"]),
         ("Embedded toolbox", ["ThermistorPoint"]),
     ],
 }
@@ -538,7 +540,7 @@ GROUP_NOTES = {
     "Filters": "Filters for a signal, from a first-order low-pass to a FIR, and loops that lock onto a sine.",
     "Identification": "Find a plant's model from a test on it, and the test signals to use.",
     "Power electronics": "The models of DC-DC converters, the PWM of inverters and bridges, two-level and three-level, and the temperature of their switches. It is a pack of its own, `damp/power_pack.hpp`, which `control.hpp` leaves out.",
-    "Motor control": "Models of electric motors to design a drive on, estimators of their angle and load, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor/`, which `control.hpp` leaves out.",
+    "Motor control": "Models of electric motors to design a drive on, estimators of their angle and load, and what turns a torque into their currents at any speed. It is a pack of its own, `damp/motor_pack.hpp`, which `control.hpp` leaves out.",
     "Motion": "Plan a move or follow a target, and turn a tool's position into joint angles. It is a pack of its own, `damp/motion_pack.hpp`, which `control.hpp` leaves out.",
 }
 # What each topic holds, one line: its card on the front page and the lede of its page.
@@ -610,6 +612,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Trajectories": "A move's two ends, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
         "Motor estimators": "How fast a flux observer corrects its flux and follows its angle.",
+        "Motor currents": "How fast a motor's current loops are.",
         "Embedded toolbox": "A measured point of a thermistor, three of which fit its curve.",
         "Single-loop control": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback": "How you say what you want of a state-feedback controller: a cost, the largest error you accept in each signal, closed-loop poles, or a gain you already have.",

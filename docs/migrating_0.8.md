@@ -318,6 +318,22 @@ An inverter's modulation serves a grid as well as a motor, so it moved from `dam
 | `motor::spm::motor_constant(Kt, R)` | `kMotor.torque(i) / sqrt(kMotor.copper_loss(i))`. The old one was √1.5 times too high, as it left the factor 3/2 out of the copper loss |
 | `motor::constant_power_torque_limit(P, omega, T_peak)` | `min(T_peak, P / (2π·speed))`, or `motor::bus_current_ceiling` for a limit on the electrical power |
 
+## The current loops of a motor are a design
+
+`design::foc` takes the motor's model and a bandwidth, and its result deploys as `Law<kLoops, float>`, as every design does.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `motor::FOController<float> foc{Ldq, R, lambda, current_loop_pi(Ld, R, wc, kTs), current_loop_pi(Lq, R, wc, kTs)}` | `constexpr auto kLoops = design::foc(kMotor, kTs, {.bandwidth = wc});` and `static constinit Law<kLoops, float> foc;` |
+| `foc.step(i_ref, i, omega_e, Ts, Vmax).Vdq`, with the electrical speed in rad/s | `foc.step(i_ref, i, speed, v_max)`, with the shaft's speed in turns/s. It returns the voltage |
+| `.is_saturated`, `.v_excess` | `foc.saturated()`, and `foc.last_command().abs() / v_max` |
+| `foc.set_gains(d, q)`, `foc.set_model(Ldq, R, lambda)` | `foc.set_gains(design::foc(motor, Ts, {.bandwidth = wc}))`, on a `::Tunable` or a `FOController` |
+| `foc.track(Vdq, i_ref, i, omega_e, Ts)` | `foc.track(v, i_ref, i, speed)` |
+| `motor::voltage_circle_radius(Vdc, m)` | `power::linear_voltage_limit(v_dc, scheme)`, or `vsi.vmax(v_dc)` |
+| `foc.set_plant_inversion(true)` | None: plan the current's reference instead, such as with a rate limit |
+
+Past the longest voltage the d axis now keeps its part and the q axis gets the rest. Before, both were scaled, which let the flux grow back while it was being weakened.
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

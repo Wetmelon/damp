@@ -315,7 +315,7 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 
 | Goal | Use | Example |
 | --- | --- | --- |
-| Control a motor's current (FOC) | `motor::current_loop_pi` → `motor::FOController`, in `damp/motor/foc.hpp` | [`foc/`](../examples/motor/foc/) |
+| Control a motor's current (FOC) | `design::foc(motor, kTs, {.bandwidth})` → `motor::FOController`, in `damp/motor/foc.hpp` | [`foc/`](../examples/motor/foc/) |
 | Find the current for a torque at any speed (MTPA, field weakening, flux weakening, torque-speed curve, MTPV) | `current_reference(torque, speed, limit)` and `peak_torque(speed, limit)` of the motor's model | [`test_topic_motor_currents.cpp`](../tests/test_topic_motor_currents.cpp) |
 | Keep a battery's current inside its limits, driving and braking | `motor::bus_current_ceiling` | [`test_topic_motor_currents.cpp`](../tests/test_topic_motor_currents.cpp) |
 | Run a brushless motor on Hall sensors (six-step, trapezoidal, block commutation) | `motor::HallDecoder` → `motor::six_step` | [`test_commutation.cpp`](../tests/test_commutation.cpp) |

@@ -178,12 +178,11 @@ struct Weakened {
 /// kInterior's own plan and current loops on a motor whose parameters are others, at a fixed speed
 Weakened run_with_plan(const PMSMModel<double>& real, double torque, double speed, double v_max, double i_max, bool trimmed) {
     static constexpr double kTs = 1e-4;
-    static constexpr float  kTsf = 1e-4F;
     static constexpr auto   kTrim = design::pid(design::Parallel{.Kp = 0.0, .Ki = 200.0}, kTs, design::ActuatorLimits{.lower = -8.0, .upper = 0.0});
     static_assert(kTrim.success);
     constexpr auto          plan = kInterior.as<float>();
     PIController            trim{kTrim.as<float>()};
-    FOController<float>     foc{{plan.Ld, plan.Lq}, plan.R, plan.lambda, current_loop_pi(kInterior.Ld, kInterior.R, 1500.0, kTs), current_loop_pi(kInterior.Lq, kInterior.R, 1500.0, kTs)};
+    FOController<float>     foc{design::foc(kInterior, kTs, {.bandwidth = 1500.0})};
     const auto              limit = static_cast<float>(v_max);
     const float             v_plan = 0.95F * limit;
     Weakened                out{};
@@ -193,7 +192,7 @@ Weakened run_with_plan(const PMSMModel<double>& real, double torque, double spee
         const DirectQuadrature<float> measured{static_cast<float>(i[0]), static_cast<float>(i[1])};
         const float                   planned = v_plan + (trimmed ? trim.step(v_plan, v.abs()) : 0.0F);
         const auto                    ref = plan.current_reference(static_cast<float>(torque), static_cast<float>(speed), {.v_max = planned, .i_max = static_cast<float>(i_max)});
-        v = foc.step(ref.i, measured, plan.omega_e(static_cast<float>(speed)), kTsf, limit).Vdq;
+        v = foc.step(ref.i, measured, static_cast<float>(speed), limit);
         i = test::rk4([&](double /*t*/, const std::array<double, 2>& z) {
             const auto dx = real(ColVec{z[0], z[1], speed}, ColVec{static_cast<double>(v.d), static_cast<double>(v.q)});
             return std::array<double, 2>{dx[0], dx[1]};
@@ -477,9 +476,7 @@ TEST_SUITE("Motor maps") {
         for (const Case& at : {Case{20.0F, 15.0F}, Case{20.0F, -15.0F}, Case{80.0F, 4.0F}, Case{80.0F, -6.0F}}) { // below the base speed, and at twice that
             CAPTURE(at.speed);
             CAPTURE(at.torque);
-            const float             L = kMotor.transient_inductance();
-            const auto              loop = current_loop_pi(m.transient_inductance(), m.transient_resistance(), 1000.0, kTs);
-            FOController<float>     foc{{L, L}, kMotor.transient_resistance(), 0.0F, loop, loop};
+            FOController<float>     foc{design::foc(m, kTs, {.bandwidth = 1000.0})};
             TurnPhase<float>        theta{};
             float                   flux = 0.01F;
             CurrentReference<float> ref{};
@@ -493,7 +490,7 @@ TEST_SUITE("Motor maps") {
                 flux += (kTsf / kMotor.rotor_time_constant()) * ((kMotor.Lm * i.d) - flux);
                 const float f_slip = kMotor.slip_frequency(flux, i.q);
                 const float turn = (static_cast<float>(kMotor.pole_pairs) * at.speed) + f_slip; // [Hz]
-                const auto  v_dq = foc.step(ref.i, i, 2 * numbers::pi_v<float> * turn, kTsf).Vdq;
+                const auto  v_dq = foc.step(ref.i, i, at.speed, 230.0F);
                 const auto  v = inverse_park_clarke_transform(v_dq, theta + TurnStep{0.5F * turn * kTsf});
                 volts = static_cast<double>(v_dq.abs());
                 theta += TurnStep{turn * kTsf};

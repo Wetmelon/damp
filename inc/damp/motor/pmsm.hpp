@@ -113,7 +113,7 @@ struct PMSMModel {
     /** @brief Returns the magnets' torque per ampere of i_q [N·m/A], the torque constant of a motor run at i_d = 0. */
     [[nodiscard]] constexpr T torque_constant() const { return torque_scale() * lambda; }
 
-    /** @brief Returns the electrical speed 2π·p·n [rad/s] at @p speed [turns/s], which `FOController::step` takes. */
+    /** @brief Returns the electrical speed 2π·p·n [rad/s] at @p speed [turns/s]. */
     [[nodiscard]] constexpr T omega_e(T speed) const { return detail::two_pi<T> * static_cast<T>(pole_pairs) * speed; }
 
     /** @brief Returns the voltage that holds the current @p i at @p speed [turns/s], in steady state [V]. */
