@@ -10,6 +10,16 @@ Check these first. The unit changed with the name, so a value carried over compi
 - `set_frequency(f)` on a `PRController` and a `RepetitiveController` takes Hz under the name it had, so an old call in rad/s still compiles. Give it a PLL's `frequency()` as it is, without the 2π;
 - the limits on an LQI's or an LQGI's integrators are in `u`'s units, where they were on `ξ ≈ ∫e·dt`: multiply the old value by the magnitude of the integrator's gain. On a PID about an operating point they no longer count `u_op`.
 
+These give **another design or another value** from the numbers you had. Compare the gains, or a [design report](guide.md#a-design-report-for-review), before you flash them:
+
+- an `InputDelay` is what comes on top of the sample and hold, in every design. Where yours counted the hold's half period too, take it off: a loop ticked in a PWM interrupt has `1.0 * kTs`, where the docs asked for `1.5 * kTs`, and a `0.5 * kTs` beside an `FOPDT` goes, as `SIMC` and `AMIGO` add it themselves;
+- `design::SIMC{}` without a `.tau_c` takes the loop's dead time for it, Skogestad's own choice, where it was 0. Write `.tau_c = 0.0` for the old, faster tuning;
+- a design at `Ts` computes its gains on the plant sampled and held there: a PID by `LoopShape` or `PolePlacement`, `design::lead`, `lag`, `lead_lag`, `pll`, and `encoder_tracker`, and `motor::current_loop_pi`. The gains were the continuous loop's, so they move the more the closer the loop's bandwidth is to the sample rate;
+- `design::adrc` puts its poles at the sampled image of its bandwidth, and its commands differ by up to a few percent;
+- an MPC's `.Ru` weighs the input at every step of the horizon, where a move that is held for many steps was weighed once. A design with an `.Ru` and fewer moves than steps gives other commands;
+- an MPC that is given a `Preview` of `y_ref` ends its plan about the last value of the preview, where it was the first;
+- `ESO::disturbance_estimate()` is f̂/b₀, in the units of the input. Take out a division by b₀ of your own. f̂ is the last entry of `state()`.
+
 ## A frequency is in Hz
 
 A `frequency` is in Hz, always. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`.
@@ -278,6 +288,27 @@ Its settings have names, and two new ones: `.settled_count`, with `.settled_shar
 | 0.7 | 0.8 |
 | --- | --- |
 | `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}};` | `AdaptationGate gate{AdaptationGateSpec{.max_step = {0.5f, 0.1f}, .min_confidence = 0.8f}};` |
+
+## An ADRC is an LQ law
+
+`design::adrc` gives a `StateFeedbackResult`, which runs as `ADRC` and has the members of every LQ law ([#91](https://github.com/Wetmelon/damp/issues/91)). It designs any order, and takes a delay, a `Handover`, and the other options of `design::state_feedback` that mean something on its plant.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `design::ADRCGains{.wc = 10.0, .wo = 50.0, .b0 = 1.0}` | `design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}` |
+| `ADRCController adrc{res};`, `ADRCResult<2>` | `ADRC adrc{res};`, and `auto` for the result |
+| `adrc.set_gains({.wc = 20.0f, .wo = 100.0f, .b0 = 1.0f})` | `adrc.set_gains(design::adrc<2>({.bandwidth = 20.0, .observer_bandwidth = 100.0, .b0 = 1.0}, kTs))` |
+| `adrc.observer()`, whose last entry is f̂ | `adrc.state_estimate()`, and `adrc.disturbance_estimate()`, which is f̂/b₀ |
+
+## An estimator's setters say whether they took the value
+
+`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)` return `false`, with nothing changed, for a value that is not finite or a covariance that is not one. So do the `reset(x)` of the filters, of `SlewLimiter`, and of `PhaseUnwrapper`. Each is `[[nodiscard]]`, so a call that drops the answer gets a warning ([#589](https://github.com/Wetmelon/damp/issues/589)).
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `filter.reset(x0);` | `if (!filter.reset(x0)) { … }`, or `static_cast<void>(filter.reset(x0));` where x0 is a constant |
+| `law.disturbance_estimate()(0)` of one disturbance | `law.disturbance_estimate()`, a number |
+| `law.set_gains(res)` with a design at another sample period | Refused, with `false`. Build the law again from the design |
 
 ## Two values have names
 
