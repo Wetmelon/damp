@@ -990,6 +990,32 @@ TEST_SUITE("rank, two_norm and QR are scale-invariant") {
         CHECK(Matrix<3, 2, T>((qm.Q * qm.R) - mixed).norm() <= T(64) * eps<T>() * T(1e-20));
     }
 
+    TEST_CASE_TEMPLATE("qr and full_qr scale with their matrix from one end of the range to the other (#871)", T, float, double) {
+        using limits = std::numeric_limits<T>;
+        const Matrix<4, 2, T> A{{T(1), T(2)}, {T(-0.5), T(1)}, {T(0.25), T(-1)}, {T(1), T(0.5)}};
+        const auto            thin = mat::qr(A);
+        const auto            full = full_qr(A);
+        const auto            scaled = [](const auto& M, int e) {
+            auto out = M;
+            for (size_t i = 0; i < M.rows(); ++i) {
+                for (size_t j = 0; j < M.cols(); ++j) {
+                    out(i, j) = std::ldexp(M(i, j), e);
+                }
+            }
+            return out;
+        };
+        // the least entry of A, 1/4, is a normal number at the one end, and the largest of R, 2.3, is finite at the other
+        for (int e = limits::min_exponent + 1; e <= limits::max_exponent - 2; ++e) {
+            CAPTURE(e);
+            const auto t = mat::qr(scaled(A, e));
+            const auto f = full_qr(scaled(A, e));
+            CHECK((t.Q - thin.Q).norm() <= T(8) * eps<T>());
+            CHECK((f.Q - full.Q).norm() <= T(8) * eps<T>());
+            CHECK((scaled(t.R, -e) - thin.R).norm() <= T(8) * eps<T>() * thin.R.norm());
+            CHECK((scaled(f.R, -e) - full.R).norm() <= T(8) * eps<T>() * full.R.norm());
+        }
+    }
+
     TEST_CASE("mat::qr drops a column as roundoff relative to its own norm") {
         const Matrix tiny{{1e-14, 2e-14}, {0.0, 1e-14}, {0.0, 0.0}};
         CHECK(no_column_dropped(mat::qr(tiny)));

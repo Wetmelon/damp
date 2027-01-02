@@ -670,7 +670,7 @@ template<typename T>
  * eigenvalues are real when @f$ p^2 + bc \ge 0 @f$, @f$ p = (a-d)/2 @f$, evaluated on the
  * entries divided by @f$ \max(|p|, |b|, |c|) @f$ so it cannot overflow. A real pair comes
  * from the root @f$ z = p + \operatorname{sign}(p)\sqrt{p^2+bc} @f$, which never cancels:
- * @f$ \lambda_0 = d + z @f$, @f$ \lambda_1 = d - (b/z)c @f$, and the rotation whose first
+ * @f$ \lambda_0 = a + (b/z)c @f$, @f$ \lambda_1 = d - (b/z)c @f$, and the rotation whose first
  * column is the eigenvector @f$ [z, c] @f$ zeroes c. Taking @f$ (a+d)/2 \pm \sqrt{\cdot} @f$
  * instead would lose a small eigenvalue next to a large one. A complex pair takes the
  * rotation by θ with @f$ (\cos 2\theta, \sin 2\theta) \propto (b+c,\, d-a) @f$, chosen with
@@ -716,8 +716,9 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
     if (disc >= T{0}) {
         const T root = scale * damp::sqrt(disc);
         const T z = p + damp::copysign(root, p);
-        const T l0 = d + z;
-        const T l1 = (z != T{0}) ? (d - ((b / z) * c)) : a; // z = 0 only when a = d and bc/scale² flushes
+        const T move = (z != T{0}) ? ((b / z) * c) : T{0}; // z = 0 only when a = d and bc/scale² flushes
+        const T l0 = a + move;                             // = d + z, which cancels where |a| ≪ |d|
+        const T l1 = d - move;
         const T r = damp::hypot(z, c);
         rotate_schur_pair(H, Z, i, z / r, c / r);
         H(i, i) = l0;

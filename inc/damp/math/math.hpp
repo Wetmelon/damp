@@ -110,6 +110,9 @@ template<typename T>
  * `damp::sqrt` and `damp::abs`. The scaling costs a division: where the squares are known to stay
  * in range, `sqrt((x * x) + (y * y))` is cheaper.
  *
+ * A NaN in x or y gives a NaN. Under `-ffast-math` a compiler may still drop one beside a larger
+ * number, so test a reading with `damp::isfinite` first.
+ *
  * @note Compare with MATLAB®'s hypot(x, y).
  * @tparam T Numeric type (floating-point)
  */
@@ -120,8 +123,8 @@ constexpr T hypot(T x, T y) {
     const T ax = damp::abs(x);
     const T ay = damp::abs(y);
     const auto [lo, hi] = damp::minmax(ax, ay);
-    if (hi == T{0}) {
-        return T{0};
+    if (!(hi > T{0})) {
+        return ax + ay; // 0, or a NaN
     }
     const T r = detail::opaque_value(lo / hi); // or g++ 17 under -ffast-math squares lo and hi first, which overflows (#690)
     return hi * damp::sqrt(T{1} + (r * r));

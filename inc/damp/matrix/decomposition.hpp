@@ -73,12 +73,12 @@ constexpr void scale_entries(Matrix<P, Q, T>& M, int exp, size_t first = 0, size
 /**
  * @brief The e for which A/2^e is safe to take column norms and rotations of, 0 where A already is.
  *
- * Up when every entry is below one, so the largest lies in [1, 2) and none is pushed toward
+ * Up when every entry is below @p least, so the largest lies in [1, 2) and none is pushed toward
  * underflow; down, by the least power of two, when a column norm √P·max|a| could overflow. A
  * graded A in between keeps its entries.
  */
 template<size_t P, size_t Q, typename T>
-[[nodiscard]] constexpr int prescale_exponent(const Matrix<P, Q, T>& A) {
+[[nodiscard]] constexpr int prescale_exponent(const Matrix<P, Q, T>& A, scalar_type_t<T> least = scalar_type_t<T>{1}) {
     using real_t = scalar_type_t<T>;
     constexpr real_t big = damp::numeric_limits<real_t>::max() / (real_t{2} * static_cast<real_t>(P));
     real_t           amax = real_t{0};
@@ -87,7 +87,7 @@ template<size_t P, size_t Q, typename T>
             amax = damp::max(amax, damp::abs(A(i, j)));
         }
     }
-    if (amax > real_t{0} && amax < real_t{1}) {
+    if (amax > real_t{0} && amax < least) {
         return binary_exponent(amax);
     }
     if (amax > big) {
@@ -919,6 +919,13 @@ template<typename T, size_t N, size_t M>
     return real_t{1} + (r0 / nrm);
 }
 
+/** @brief The e for which the reflections of A/2^e neither overflow nor lose digits to underflow: 0 but near the ends of the range. */
+template<typename T, size_t N, size_t M>
+[[nodiscard]] constexpr int reflection_exponent(const Matrix<N, M, T>& A) {
+    using real_t = scalar_type_t<T>;
+    return prescale_exponent(A, damp::numeric_limits<real_t>::min() / (eps<T>() * eps<T>()));
+}
+
 /** @brief X ← (I − β·v·vᴴ)·X on rows k…N−1, columns c0…C−1. */
 template<typename T, size_t N, size_t C>
 constexpr void apply_householder_left(Matrix<N, C, T>& X, const damp::array<T, N>& v, scalar_type_t<T> beta, size_t k, size_t c0) {
@@ -987,7 +994,8 @@ struct [[nodiscard]] QRDecomposition {
  * @return Thin QR factors
  *
  * @par Algorithm
- * A is reduced to upper-triangular form by reflections @f$ H_0 \cdots H_{s-1} @f$,
+ * A whose entries are all near the largest or the smallest number of T is first scaled by a power of
+ * two, and R scaled back. A is reduced to upper-triangular form by reflections @f$ H_0 \cdots H_{s-1} @f$,
  * @f$ s = \min(M, N-1) @f$, and the thin @f$ Q = H_0 \cdots H_{s-1} \begin{bmatrix} I \\ 0 \end{bmatrix} @f$
  * is formed by backward accumulation. @f$ \|Q^H Q - I\| @f$ is a modest multiple of ε, where
  * modified Gram–Schmidt loses orthogonality in proportion to κ(A)·ε. Each column of Q and row of R
@@ -1007,9 +1015,15 @@ constexpr QRDecomposition<T, N, M> qr(
     constexpr size_t steps = (M < N) ? M : (N - 1); // reflections; the last row needs none
     constexpr size_t K = (M < N) ? M : N;           // diagonal entries R can carry
 
+    const int                                               e = detail::reflection_exponent(A);
     Matrix<N, M, T>                                         W = A;
     damp::array<damp::array<T, N>, (steps > 0 ? steps : 1)> vs{};
     damp::array<real_t, (steps > 0 ? steps : 1)>            betas{};
+    damp::array<real_t, K>                                  column{}; // ‖A(:, j)‖/2^e
+    detail::scale_entries(W, -e);
+    for (size_t j = 0; j < K; ++j) {
+        column[j] = detail::scaled_norm2<real_t>(N, [&](size_t i) { return real_t{damp::abs(W(i, j))}; });
+    }
     for (size_t k = 0; k < steps; ++k) {
         betas[k] = detail::householder_vector(W, k, vs[k]);
         if (betas[k] != real_t{0}) {
@@ -1052,11 +1066,11 @@ constexpr QRDecomposition<T, N, M> qr(
 
     // Rank loss, relative to each column of A.
     for (size_t j = 0; j < K; ++j) {
-        const real_t col = detail::scaled_norm2<real_t>(N, [&](size_t i) { return real_t{damp::abs(A(i, j))}; });
-        if (!(damp::abs(result.R(j, j)) > rel_tol * col)) {
+        if (!(damp::abs(result.R(j, j)) > rel_tol * column[j])) {
             result.R(j, j) = T{0};
         }
     }
+    detail::scale_entries(result.R, e);
     return result;
 }
 
@@ -1103,7 +1117,7 @@ struct [[nodiscard]] FullQR {
  * @par Algorithm
  * Unitary reflections, not Gram–Schmidt, so Q is orthonormal to working precision. The
  * Householder vector uses a complex phase so v[k] avoids cancellation; for real T this reduces to
- * the usual sign choice and the reflector to I − 2·v·vᵀ/(vᵀv).
+ * the usual sign choice and the reflector to I − 2·v·vᵀ/(vᵀv). It scales A as `qr` does.
  */
 template<typename T, size_t N, size_t M>
 constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {
@@ -1111,6 +1125,8 @@ constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {
     FullQR<T, N, M> out;
     out.Q = Matrix<N, N, T>::identity();
     out.R = A;
+    const int e = detail::reflection_exponent(A);
+    detail::scale_entries(out.R, -e);
 
     constexpr size_t steps = (M < N) ? M : (N - 1); // columns to reflect
     for (size_t k = 0; k < steps; ++k) {
@@ -1138,6 +1154,7 @@ constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {
             }
         }
     }
+    detail::scale_entries(out.R, e);
     return out;
 }
 
