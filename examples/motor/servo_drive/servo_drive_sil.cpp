@@ -170,6 +170,7 @@ int main() {
             ok = false;
         }
     };
+    check(margins.phase_margin > 40.0 && margins.gain_margin_db > 6.0, "the position loop has a phase margin of 40 deg, and a gain margin of 6 dB");
     check(planned, "both targets get a plan, the second one from full speed");
     check(off_moving < 1e-3, "the shaft stays within 0.001 turns of the plan, at any speed");
     check(fastest > 109.0 && back_emf > v_max && weakest < -8.0, "the drive reaches a speed whose back-EMF is past the bus, by weakening the magnets' flux");

@@ -65,7 +65,7 @@ inline constexpr double kTorque = kMotor.peak_torque(0.0, {.i_max = kAmps}).torq
 inline constexpr auto kPosition = design::state_feedback(
     motor::RigidLoad{.J = kMotor.J}.to_state_space(), kTsPosition, design::BrysonWeights{.x_max = {0.005, 2.0}, .u_max = {kTorque}},
     design::KalmanNoise{.Q = diag(0.0, 100.0), .R = kCount * kCount / 12.0}, design::InputDisturbance{.walk = 5.0}, design::InputDelay{kLag},
-    design::ActuatorLimits{.lower = -kTorque, .upper = kTorque}, design::Require{.phase_margin = 40.0, .gain_margin_db = 6.0}
+    design::ActuatorLimits{.lower = -kTorque, .upper = kTorque}
 );
 static_assert(kPosition.success);
 
