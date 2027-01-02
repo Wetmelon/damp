@@ -165,7 +165,7 @@ public:
         const Vec3<float>     arm = out.pose.orientation.rotate(head);
         const Vec3<float>&    w = out.angular_velocity;
         const Vec3<float>     home{0.0F, 0.0F, static_cast<float>(kLinks.geometry.home_height)};
-        out.pose.translation = Translation3<float>(Vec3<float>(home + head + Vec3<float>{x.position, y.position, z.position + lift.position} - arm));
+        out.pose.translation = Translation3<float>(home + head + Vec3<float>{x.position, y.position, z.position + lift.position} - arm);
         out.velocity = Vec3<float>{x.velocity, y.velocity, z.velocity + lift.velocity} - w.cross(arm);
         out.acceleration = Vec3<float>{x.acceleration, y.acceleration, z.acceleration + lift.acceleration} - out.angular_acceleration.cross(arm) - w.cross(w.cross(arm));
         return out;

@@ -293,7 +293,7 @@ std::pair<double, double> lengths_at_most() {
             left /= steps;
         }
         Pose<double> pose{.orientation = Quaternion<double>::from_euler(EulerZYX<double>{p[5], p[4], p[3]})};
-        pose.translation = Translation3<double>(Vec3<double>(Vec3<double>{p[0], p[1], kLinks.geometry.home_height + p[2]} + kHead - pose.orientation.rotate(kHead)));
+        pose.translation = Translation3<double>(Vec3<double>{p[0], p[1], kLinks.geometry.home_height + p[2]} + kHead - pose.orientation.rotate(kHead));
         for (const double length : kRig<>.inverse(pose).values) {
             out = {damp::min(out.first, length), damp::max(out.second, length)};
         }

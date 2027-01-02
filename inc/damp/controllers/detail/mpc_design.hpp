@@ -1799,7 +1799,7 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     art.terminal = terminal_option.kind;
     if constexpr (S.nui > 0) {
         art.integer_inputs = integers;
-        art.max_iterations = budget.value_or(16 * NC * S.nui); // relaxations of the branch and bound, 16 for each integer move, as solve_miqp's for a variable
+        art.max_iterations = budget.value_or((S.nui == S.nu ? 256 : 16) * NC * S.nui); // nodes of the sphere decoder, or relaxations of the branch and bound, 16 for each integer move, as solve_miqp's for a variable
     } else {
         // the moves and the slack, then each limit's two sides, the terminal rows and ε ≥ 0
         art.max_iterations = budget.value_or(10 * (Art::NZ1 + (2 * Art::NI_box) + NT_max + Art::NS));

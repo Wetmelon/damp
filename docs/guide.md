@@ -29,7 +29,7 @@ You call the same `design::` functions in every case. The line that declares the
   - Use it for a retune that changes the structure (a PI becomes a PID, an entry of `K` becomes nonzero), for a member that a redesign assigns, or for an array of laws.
   - A `constexpr` design is still checked when the program is built, and every tick pays for the dense matrices.
 - **Designed on the MCU at startup.** Use this for a plant that is measured or identified at startup.
-  - Every design caps its iterations and reports `success` and a `DesignStatus`. Check `success` before the first tick, and keep `design::` calls out of the ISR.
+  - Every design caps its iterations and reports `success` and a `DesignStatus`. Check `success` before the first tick, and keep `design::` calls out of the ISR. [Errors](https://wetmelon.github.io/damp/errors.html) lists every status, and every call that Damp refuses at compile time with the call put right.
   - A design made at run time has no constants to fold, so its `Law<kRes, float>` does not compile. The message names the runtime it deploys as, `Law<kRes, float>::Dense law{kRes.as<float>()};`. The runtime's own name works too, `LQR law{res.as<float>()};`.
   - You can assign a new design of the same shape to that law. [`examples/control/pendulum/`](../examples/control/pendulum/) starts upright and redesigns at startup for an angle it learns then.
   - A repetitive controller's design takes its buffer size as a template argument, `design::repetitive<MaxPeriod>(spec, Ts)`. A `constexpr` design that names one gives its `Law` that buffer too, so `set_frequency()` can lengthen its period.
@@ -412,6 +412,30 @@ A law on a filter keeps commanding through a bad reading. The filter refuses it 
 
 A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `INSNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 
+## What a tick costs
+
+What a law computes per tick is fixed when you design it, but for an MPC or an MHE, whose QP takes more iterations at a limit. These are the instructions that a Cortex-M4F executes for one tick, on code from g++ 14:
+
+| Law or filter | `-O2` | `-O3` | Stack [bytes] | RAM [bytes] |
+| --- | --- | --- | --- | --- |
+| A PID with limits and a filtered derivative | 41, 50 at most | 41, 50 at most | 0 | 24 |
+| A cascade of two PIs, the outer on one tick in 10 | 58, 124 at most | 54, 118 at most | 8 | 48 |
+| An LQR on 4 states, with limits | 28 | 28 | 0 | 0 |
+| An LQI on 4 states, with limits and 3 periods of input delay | 74 | 74 | 0 | 44 |
+| An LQG with a disturbance model: 9 states in its filter, 4 readings, and limits | 236 | 237 | 32 | 64 |
+| An update of a recursive Kalman filter: 9 states, 4 readings | 3,074 | 3,109 | 476 | 396 |
+| An update of a 15-state INS filter by a position, with its lever arm | 11,013 | 4,408 | 1,928 | 1,876 |
+| An MPC on that LQG's filter: 10 steps, 5 moves, and two outputs limited | 22,000, 33,200 at most | 11,300, 19,300 at most | 1,568 | 424 |
+| An MHE over 10 steps: 4 states, 4 readings, and a state limited | 15,400, 71,200 at most | 9,800, 50,100 at most | 10,420 | 608 |
+| A nonlinear MPC of a cart-pole over 10 steps, its force and its track limited | 226,000, 275,000 at most | 114,000, 141,000 at most | 2,812 | 2,324 |
+
+- The first number is the median over a few hundred ticks on inputs that move and jump, and "at most" the largest of them.
+- The stack is the larger of the two levels'. The RAM is what the law keeps from tick to tick. The gains of a `Law<kRes, float>` are constants in flash, and take none.
+- A processor at 168 MHz executes at most 168 instructions in a microsecond. It executes fewer where flash has wait states, and a division takes 14 cycles. So read the table as a lower bound on the time, and measure your own tick on your board.
+- `-O3` pays for the laws that loop over matrices, an MPC, an MHE, and a large filter. The others are straight-line code at either level.
+
+`python tools/run_ticks.py mine.cpp` counts a tick of your own, in an emulator: a file with one `extern "C" float tick__mine(const float* x)`. It also [compares the commands](#checks-by-other-tools) with the same tick built for your PC.
+
 ## A design report for review
 
 A `constexpr` design folds into the firmware as constants, so a changed gain is a changed binary with no changed line a reviewer reads. A design report puts those numbers in a file under review. The product lists the laws it deploys in one host program built beside its SIL, a call each, and commits the program's output:
@@ -431,7 +455,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-Run it in the build. A change of a design fails it until the committed copy is rewritten with `--write`, and that file's diff is the review. [`examples/control/cart_pole/cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) is the whole program, and `make reports` rewrites its [`cart_pole_report.txt`](../examples/control/cart_pole/cart_pole_report.txt).
+Run it in the build. A change of a design fails it until the committed copy is rewritten with `--write`, and that file's diff is the review. [`examples/control/cart_pole/cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) is such a program, and `make reports` rewrites its [`cart_pole_report.txt`](../examples/control/cart_pole/cart_pole_report.txt). For a gain schedule, give a function in place of the plant, the plant at each value of the scheduling variable: the report then has the loop at every point, and halfway between each two, on the gains the law blends there (an MPC's law switches designs, and each is checked as far as it runs), as in [`scheduled_speed_report.cpp`](../examples/control/scheduled_speed/scheduled_speed_report.cpp).
 
 For each law the report gives:
 
@@ -442,6 +466,22 @@ For each law the report gives:
 - a `PASS` or `FAIL` line per check: the design succeeded, the poles are inside the unit circle, the margins meet the `design::Require` given to the report, and the margins a design given a `Require` carries agree with the report's. The report recomputes each check from the plant rather than reading it from the result, and returns false when one fails.
 
 A deployed value is written with as many digits as read back to the same `float` or `double` (`%.9g`, `%.17g`): exact, and readable in a diff, where a hex-float would be exact but not readable. A pole or a margin is written to six digits, since the host computes it at run time and may round its last bits differently. A family the report does not name yet still gets its status, its sample time, and its checksum.
+
+### Checks by other tools
+
+The report checks a design with Damp's own code. Three more checks do not rely on it:
+
+- **The loop, in python-control.** Under each loop's margins the report has the plant and the law as matrices. `python tools/check_report.py product_report.txt` reads them, closes the loop again, and compares the poles, the gain, phase, and delay margins at each input, Ms, the disk margin, and the bandwidth. It needs `pip install control`.
+- **The command, as your target computes it.** `python tools/run_ticks.py mine.cpp` builds a tick with `arm-none-eabi-g++` and runs it in an emulator of a Cortex-M4F. It builds the same tick with your PC's g++, calls both on the same inputs, and prints how far the two commands are apart, relative to the largest. On the laws of [the table above](#what-a-tick-costs) that is 2e-6 at most.
+- **What your tests run, in gcov.** The compiler runs a `constexpr` design, so the program holds only the law's tick, and gcov counts which of its lines and branches your test ran. Put the law and its test in a file of their own, and build it without optimization:
+
+```bash
+g++ -std=c++20 -O0 -fno-inline --coverage -Iinc law_test.cpp -o law_test
+./law_test
+gcov -b -c *.gcda
+```
+
+gcov prints the share for each header, and writes a copy of each header with the count beside its lines, `#####` where none of your tests went. Lines that often show up there are the filter's refusal of a reading that is not finite, and a limit that the test never reached.
 
 ### The checksum
 
