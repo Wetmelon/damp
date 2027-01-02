@@ -222,8 +222,8 @@ examples-force:
 
 # Rewrite the committed design reports after a reviewed change of a design: its diff is the review.
 reports:
-	@$(TUP) examples/build/cart_pole_report.exe
-	@cd examples && ./build/cart_pole_report.exe --write
+	@$(TUP) examples/build/cart_pole_report.exe examples/build/scheduled_speed_report.exe
+	@cd examples && ./build/cart_pole_report.exe --write && ./build/scheduled_speed_report.exe --write
 
 # Just the headline SIL plots.
 sils:
