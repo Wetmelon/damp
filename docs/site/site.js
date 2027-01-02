@@ -84,7 +84,14 @@
         return toks.map(x => x.t === "ws" || x.t === "id" ? esc(x.s) : `<span class=tk-${x.t === "op" ? "o" : x.t}>${esc(x.s)}</span>`).join("");
     };
     window.dampHighlight = hl;
-    for (const el of document.querySelectorAll("code.hl")) el.innerHTML = hl(el.textContent);
+    for (const el of document.querySelectorAll("code.hl")) {
+        const links = el.querySelectorAll("a");
+        el.innerHTML = hl(el.textContent);
+        for (const a of links) { // a link on one word, such as a call's name, goes back around its token
+            const token = [...el.children].find(x => x.textContent === a.textContent);
+            if (token) { token.replaceWith(a); a.replaceChildren(token); }
+        }
+    }
 
     // --- The theme: light, dark or the OS's; ?theme=dark forces one without saving it -------------
     const root = document.documentElement, tb = [...document.querySelectorAll(".theme button")];
