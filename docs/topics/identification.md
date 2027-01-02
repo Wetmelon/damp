@@ -8,6 +8,7 @@ Each measurement has its model and its design:
 | --- | --- | --- |
 | A step record | `design::fit_fopdt`: a gain, a dead time, and a time constant, an `FOPDT` | `design::pid` with `SIMC` or `AMIGO`, about the point the test started from |
 | A relay test | `Ultimate{.Ku, .Tu}`, with `.K` from a biased relay | `design::pid` with `LoopShape`, or with `AMIGO` where `.K` is given |
+| A frequency response | The table itself, `table()` | `design::pid` with `LoopShape`, for a crossover inside the table |
 | A frequency response | `design::extract_modes`: its resonances | `design::notch` |
 | A running loop's frequency response | `design::margins_from_frf`: its margins | A check of the law you have |
 | Steady speeds and their forces | `design::fit_friction`: a Stribeck curve | `stribeck_force`, as feedforward |

@@ -28,6 +28,8 @@
 #include "damp/design/poles.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/parts.hpp"
+#include "damp/identification/frequency_response_types.hpp" // FRFPoint
+#include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -255,6 +257,16 @@ consteval void check_ultimate_required() {
     );
 }
 
+/** @brief Refuses a Require on a measured frequency response, which is no model that a loop could be closed on. */
+template<typename... Opts>
+consteval void check_measured_required() {
+    static_assert(
+        asks_no_margins<Opts...>,
+        "LoopShape on a measured frequency response knows the plant at the points alone, which is no model for a Require to close the loop on: measure the loop with the law "
+        "in it, and read its margins with design::margins_from_frf(table)."
+    );
+}
+
 /** @brief Whether @p R is SIMC. */
 template<typename R>
 inline constexpr bool is_simc = false;
@@ -284,6 +296,7 @@ template<typename M>
 struct pid_model {
     static constexpr bool   fopdt = false;    ///< An FOPDT
     static constexpr bool   ultimate = false; ///< An Ultimate
+    static constexpr bool   measured = false; ///< A measured frequency response
     static constexpr bool   plant = false;    ///< A continuous StateSpace or TransferFunction
     static constexpr size_t order = 0;        ///< A plant's order (its states, its denominator's degree)
     static constexpr bool   all_pole = false; ///< A plant whose form has no zero (a StateSpace's is checked at run time)
@@ -300,6 +313,12 @@ struct pid_model<FOPDT<U>> : pid_model<void> {
 template<typename U>
 struct pid_model<Ultimate<U>> : pid_model<void> {
     static constexpr bool ultimate = true; ///< An Ultimate
+};
+
+/** @brief A measured frequency response. */
+template<typename U, size_t N>
+struct pid_model<damp::array<FRFPoint<U>, N>> : pid_model<void> {
+    static constexpr bool measured = true; ///< A measured frequency response
 };
 
 /** @brief A SISO StateSpace. */
@@ -332,7 +351,7 @@ struct pid_model<TransferFunction<NN, ND, U>> : pid_model<void> {
 
 /** @brief Whether design::pid takes @p Model only with Ts: a continuous model that is no PlantModel (an FOPDT, an Ultimate, a TransferFunction), or gains. */
 template<typename Model>
-inline constexpr bool pid_needs_ts = !PlantModel<Model> && (pid_model<Model>::fopdt || pid_model<Model>::ultimate || pid_model<Model>::plant);
+inline constexpr bool pid_needs_ts = !PlantModel<Model> && (pid_model<Model>::fopdt || pid_model<Model>::ultimate || pid_model<Model>::measured || pid_model<Model>::plant);
 
 /** @brief Gains in parallel form. */
 template<typename T>
@@ -380,6 +399,9 @@ consteval bool pid_delay_fits() {
         } else if constexpr (M::ultimate) {
             static_assert(!M::ultimate, "A relay test's ultimate point is measured through the loop's delay, which it holds already: no InputDelay.");
             return false;
+        } else if constexpr (M::measured) {
+            static_assert(!M::measured, "A measured frequency response has the loop's delay in its phase already: no InputDelay.");
+            return false;
         } else if constexpr (is_pole_placement<Rule> || is_poles<Rule>) {
             static_assert(
                 !is_pole_placement<Rule> && !is_poles<Rule>,
@@ -393,9 +415,9 @@ consteval bool pid_delay_fits() {
     }
 }
 
-/** @brief Whether the rule @p Rule on the model @p Model tunes a loop with a filter on its reading: SIMC, AMIGO, and LoopShape, and not on an Ultimate, whose test ran with the filter in the loop. */
+/** @brief Whether the rule @p Rule on the model @p Model tunes a loop with a filter on its reading: SIMC, AMIGO, and LoopShape, and not on an Ultimate or a measured response, whose test ran with the filter in the loop. */
 template<typename Rule, typename Model>
-inline constexpr bool tunes_through_filter = !pid_model<Model>::ultimate && !is_pole_placement<Rule> && !is_poles<Rule>;
+inline constexpr bool tunes_through_filter = !pid_model<Model>::ultimate && !pid_model<Model>::measured && !is_pole_placement<Rule> && !is_poles<Rule>;
 
 /** @brief Whether the MeasurementFilter among @p Opts, if any, fits the rule @p Rule on the model @p Model (tunes_through_filter); refused at compile time with why when it does not. */
 template<typename Rule, typename Model, typename... Opts>
@@ -407,7 +429,11 @@ consteval bool pid_filter_fits() {
         "MeasurementFilter."
     );
     static_assert(
-        kFits || pid_model<Model>::ultimate,
+        kFits || !pid_model<Model>::measured,
+        "A frequency response is measured through the filter on the reading, which it holds already: push the filtered reading to the estimator, and give no MeasurementFilter."
+    );
+    static_assert(
+        kFits || pid_model<Model>::ultimate || pid_model<Model>::measured,
         "PolePlacement and Poles place the poles of the plant without a filter on its reading: tune the loop by LoopShape{...}, which certifies it with the "
         "MeasurementFilter, or by SIMC{...} or AMIGO{} on an FOPDT."
     );
@@ -432,8 +458,8 @@ consteval bool pid_rule_fits() {
         static_assert(M::fopdt || M::ultimate, "AMIGO tunes an FOPDT model, FOPDT{.K, .L, .tau}, or a relay test's Ultimate{.Ku, .Tu, .K} with its static gain.");
         return M::fopdt || M::ultimate;
     } else if constexpr (is_loop_shape<Rule>) {
-        constexpr bool ok = (M::plant && M::order >= 1) || M::ultimate;
-        static_assert(ok, "LoopShape fits the frequency response of a StateSpace or TransferFunction with a pole, or a relay test's Ultimate{.Ku, .Tu}.");
+        constexpr bool ok = (M::plant && M::order >= 1) || M::ultimate || M::measured;
+        static_assert(ok, "LoopShape fits the frequency response of a StateSpace or TransferFunction with a pole, a relay test's Ultimate{.Ku, .Tu}, or a measured response, a table of FRFPoint.");
         return ok;
     } else if constexpr (is_pole_placement<Rule>) {
         constexpr bool ok = M::plant && M::all_pole && (M::order == 1 || M::order == 2);
@@ -559,6 +585,57 @@ template<typename T, typename U>
     LoopSpec<T> spec = loop_spec_of(rule, o);
     spec.Ts = Ts;
     return loop_shape_ultimate(m.Ku, m.Tu, spec);
+}
+
+/**
+ * @brief The response at @p omega [rad/s] of the plant measured in @p table, between the nearest valid points below and above it; nothing outside them
+ *
+ * The magnitude is interpolated as a power of the frequency, and the phase by its logarithm, the short way around, which is
+ * exact on a slope of any number of decades per decade. The points may be in any order.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<damp::complex<T>> measured_response(const damp::array<FRFPoint<T>, N>& table, T omega) {
+    const T            f = omega / (T{2} * damp::numbers::pi_v<T>);
+    const T            rounding = T{8} * eps<T>() * f; // of a crossover given as 2π times a point's frequency
+    const FRFPoint<T>* below = nullptr;
+    const FRFPoint<T>* above = nullptr;
+    for (const FRFPoint<T>& p : table) {
+        if (!p.valid || !damp::finite_positive(p.frequency) || !damp::finite_positive(p.magnitude) || !damp::isfinite(p.phase)) {
+            continue;
+        }
+        if (p.frequency <= f + rounding && (below == nullptr || p.frequency > below->frequency)) {
+            below = &p;
+        }
+        if (p.frequency >= f - rounding && (above == nullptr || p.frequency < above->frequency)) {
+            above = &p;
+        }
+    }
+    if (below == nullptr || above == nullptr) {
+        return damp::nullopt;
+    }
+    const T share = (above->frequency > below->frequency) ? damp::clamp(damp::log(f / below->frequency) / damp::log(above->frequency / below->frequency), T{0}, T{1}) : T{0};
+    const T magnitude = below->magnitude * damp::exp(share * damp::log(above->magnitude / below->magnitude));
+    const T phase = (below->phase + (share * damp::wrap(above->phase - below->phase, T{-180}, T{180}))) * (damp::numbers::pi_v<T> / T{180});
+    return damp::complex<T>{magnitude * damp::cos(phase), magnitude * damp::sin(phase)};
+}
+
+/** @brief LoopShape on a plant's measured response: the sampled law's fit at the crossover, as at an ultimate point. */
+template<size_t N, typename T, typename U>
+[[nodiscard]] constexpr PIDTuning<T> tune(const damp::array<FRFPoint<T>, N>& table, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+    if (!damp::finite_positive(Ts)) {
+        return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
+    }
+    LoopSpec<T> spec = loop_spec_of(rule, o);
+    spec.Ts = Ts;
+    if (N == 1 && spec.crossover == T{0}) {
+        spec.crossover = T{2} * damp::numbers::pi_v<T> * table[0].frequency; // the one point there is
+    }
+    const T nyquist = damp::numbers::pi_v<T> / Ts;
+    if (!damp::finite_positive(spec.crossover) || spec.crossover > static_cast<T>(0.99) * nyquist || !valid_loop_spec(spec)) {
+        return pid_invalid<T>();
+    }
+    const auto P = measured_response(table, spec.crossover);
+    return P ? fit_to_response(*P, spec) : pid_invalid<T>();
 }
 
 /**
