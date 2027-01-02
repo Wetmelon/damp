@@ -17,6 +17,7 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | The same in the wind and while it hoists, by an LQR or an MPC | `motion/` | [`motion/gantry_crane/`](motion/gantry_crane/) |
 | Two motors on one line, in the least time | `motion/` | [`motion/coordinated_joints/`](motion/coordinated_joints/) |
 | CoreXY printer on springy belts, in 3D beside one on steppers | `motion/` | [`motion/corexy/`](motion/corexy/) |
+| Mini excavator driven by its sticks, its arm's pose from IMUs, in 3D and live with a gamepad | `motion/` | [`motion/excavator/`](motion/excavator/) |
 | Six-axis arm that welds round two pipes, in 3D | `motion/` | [`motion/six_axis_arm/`](motion/six_axis_arm/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
@@ -72,9 +73,9 @@ Reference layout: `control/cart_pole/`.
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, `relay_autotune/`, …) and a grid-tied converter (`grid_sync/`) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/`, `resonance_notch/` |
-| `motion/` | `coordinated_joints/`, `corexy/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `six_axis_arm/`, `vehicle_teleop/` |
+| `motion/` | `coordinated_joints/`, `corexy/`, `excavator/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `six_axis_arm/`, `vehicle_teleop/` |
 | `motor/` | `foc/` |
-| *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
+| *(root)* | Shared helpers (`animate_3d.hpp`, `live_page.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 
 ## Plots
 
@@ -88,7 +89,16 @@ plots/
   motion/
 ```
 
-The pages whose names end in `_3d` are animations: `corexy_3d`, `six_axis_arm_3d`, and `gantry_crane_3d` under `motion/`, and `eskf_3d` and `ins_navigator_3d` under `estimation/`. Each plays in real time, moves on every refresh of the screen, and turns under the mouse. They load three.js from unpkg.com, so they need a network connection. A SIL writes one with `write_animated_scene` of [`animate_3d.hpp`](animate_3d.hpp), from a pose per frame for each body.
+The pages whose names end in `_3d` are animations: `corexy_3d`, `excavator_3d`, `six_axis_arm_3d`, and `gantry_crane_3d` under `motion/`, and `eskf_3d` and `ins_navigator_3d` under `estimation/`. Each plays in real time, moves on every refresh of the screen, and turns under the mouse. They load three.js from unpkg.com, so they need a network connection. A SIL writes one with `write_animated_scene` of [`animate_3d.hpp`](animate_3d.hpp), from a pose per frame for each body.
+
+The excavator's SIL can also run live. Start it with `--live`, open the address it prints, and drive the machine with a gamepad or the keyboard. The program then runs the firmware's tick in real time and moves the same 3D scene:
+
+```bash
+cd examples
+./build/excavator_sil.exe --live              # http://127.0.0.1:8766, or --port N; Ctrl+C stops it
+```
+
+Only this computer can reach that address, and no example listens on a port without `--live`. [`live_page.hpp`](live_page.hpp) does this for any scene of `animate_3d.hpp`.
 
 Tup reads the plot paths from `plot_outputs` in `Tupfile.lua`. Update that map when you add or rename a default plot.
 
