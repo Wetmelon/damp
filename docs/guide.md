@@ -412,6 +412,30 @@ A law on a filter keeps commanding through a bad reading. The filter refuses it 
 
 A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `INSNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 
+## What a tick costs
+
+What a law computes per tick is fixed when you design it, but for an MPC or an MHE, whose QP takes more iterations at a limit. These are the instructions that a Cortex-M4F executes for one tick, on code from g++ 14:
+
+| Law or filter | `-O2` | `-O3` | Stack [bytes] | RAM [bytes] |
+| --- | --- | --- | --- | --- |
+| A PID with limits and a filtered derivative | 41, 50 at most | 41, 50 at most | 0 | 24 |
+| A cascade of two PIs, the outer on one tick in 10 | 58, 124 at most | 54, 118 at most | 8 | 48 |
+| An LQR on 4 states, with limits | 28 | 28 | 0 | 0 |
+| An LQI on 4 states, with limits and 3 periods of input delay | 74 | 74 | 0 | 44 |
+| An LQG with a disturbance model: 9 states in its filter, 4 readings, and limits | 236 | 237 | 32 | 64 |
+| An update of a recursive Kalman filter: 9 states, 4 readings | 3,074 | 3,109 | 476 | 396 |
+| An update of a 15-state INS filter by a position, with its lever arm | 11,013 | 4,408 | 1,928 | 1,876 |
+| An MPC on that LQG's filter: 10 steps, 5 moves, and two outputs limited | 22,000, 33,200 at most | 11,300, 19,300 at most | 1,568 | 424 |
+| An MHE over 10 steps: 4 states, 4 readings, and a state limited | 15,400, 71,200 at most | 9,800, 50,100 at most | 10,420 | 608 |
+| A nonlinear MPC of a cart-pole over 10 steps, its force and its track limited | 238,000, 287,000 at most | 122,000, 149,000 at most | 2,812 | 2,324 |
+
+- The first number is the median over a few hundred ticks on inputs that move and jump, and "at most" the largest of them.
+- The stack is the larger of the two levels'. The RAM is what the law keeps from tick to tick. The gains of a `Law<kRes, float>` are constants in flash, and take none.
+- A processor at 168 MHz executes at most 168 instructions in a microsecond. It executes fewer where flash has wait states, and a division takes 14 cycles. So read the table as a lower bound on the time, and measure your own tick on your board.
+- `-O3` pays for the laws that loop over matrices, an MPC, an MHE, and a large filter. The others are straight-line code at either level.
+
+`python tools/run_ticks.py mine.cpp` counts a tick of your own, in an emulator: a file with one `extern "C" float tick__mine(const float* x)`.
+
 ## A design report for review
 
 A `constexpr` design folds into the firmware as constants, so a changed gain is a changed binary with no changed line a reviewer reads. A design report puts those numbers in a file under review. The product lists the laws it deploys in one host program built beside its SIL, a call each, and commits the program's output:
