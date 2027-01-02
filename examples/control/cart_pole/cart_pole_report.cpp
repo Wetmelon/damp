@@ -17,13 +17,9 @@
  *   cart_pole_report [--write] [path]    path: the committed copy, from examples/ by default
  */
 
-#include <cstdio>
-#include <fstream>
-#include <iostream>
-#include <sstream>
-#include <string>
-#include <string_view>
+#include <ostream>
 
+#include "../../report_main.hpp"
 #include "cart_pole_controller.hpp"
 #include "damp/workbench.hpp"
 
@@ -31,30 +27,9 @@ using namespace damp;
 using namespace damp::examples_cart_pole;
 
 int main(int argc, char** argv) {
-    bool        write = false;
-    std::string path = "control/cart_pole/cart_pole_report.txt";
-    for (int i = 1; i < argc; ++i) {
-        if (std::string_view(argv[i]) == "--write") {
-            write = true;
-        } else {
-            path = argv[i];
-        }
-    }
-
-    // The law the sketch deploys, Law<lqg, float>, on the plant it was designed on, with the margins
-    // this product asks of its loop
-    std::ostringstream report;
-    const bool         checks = analysis::write_report<float>(report, "balance", lqg, upright, design::Require{.phase_margin = 30, .gain_margin_db = 3});
-    std::cout << report.str();
-
-    if (write) {
-        std::ofstream(path, std::ios::binary) << report.str();
-        std::printf("wrote %s\n", path.c_str());
-        return checks ? 0 : 1;
-    }
-    const bool same = analysis::matches_golden(report.str(), path, std::cerr);
-    if (!checks) {
-        std::printf("FAIL: a check of the design failed: see its line above\n");
-    }
-    return (checks && same) ? 0 : 1;
+    return examples_report::report_main(argc, argv, "control/cart_pole/cart_pole_report.txt", [](std::ostream& os) {
+        // The law the sketch deploys, Law<lqg, float>, on the plant it was designed on, with the margins
+        // this product asks of its loop
+        return analysis::write_report<float>(os, "balance", lqg, upright, design::Require{.phase_margin = 30, .gain_margin_db = 3});
+    });
 }
