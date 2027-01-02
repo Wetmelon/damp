@@ -56,6 +56,8 @@ The cabin is one body on six legs, so a force on one leg moves the other five, a
 
 The law is designed at start-up, in `begin()`: with 18 states it is past the compilers' default limits. When it fails the rig stays on its brakes.
 
+For a Cortex-M7, g++ 14 at `-O2` makes 230 kB of code of it, the law's design among it, and the simulator holds 5.4 kB of RAM. A tick takes 2 µs on a PC. It has not been timed on a microcontroller.
+
 ## Up and down
 
 `start()` lifts the cabin from where the pilot climbs in, 0.45 m below home, by an S-curve planned at compile time. `stop()` gives the cue nothing more to follow, waits 4 s for it to wash out, and lowers the cabin.
