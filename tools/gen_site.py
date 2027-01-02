@@ -1774,7 +1774,7 @@ def vendor() -> None:
     VENDOR_CSS, VENDOR_JS = "vendor/fonts.css", "vendor/tex-svg.min.js"
 
 
-THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
+THEME = """<script>try{const t=localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
 
 
 SITE_SUMMARY = "Design MIMO controllers and estimators in the same C++ that runs them on the MCU: LQR, LQG, MPC, Kalman filters, and PID, at compile time. Header-only, C++20."
