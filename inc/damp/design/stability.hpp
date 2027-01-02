@@ -356,8 +356,7 @@ template<size_t NX, size_t NU, typename T>
  * numerically from n ≈ 10, or sooner when the modes spread over decades. Each stair here is
  * tested on its own, so the verdict does not degrade with n.
  *
- * @see Van Dooren, "The generalized eigenstructure problem in linear system theory,"
- *      IEEE TAC 26(1), 1981
+ * @see "The generalized eigenstructure problem in linear system theory" (Van Dooren, 1981), IEEE Trans. Autom. Control 26(1)
  * @note Compare with MATLAB®'s ctrbf.
  */
 template<size_t NX, size_t NU, typename T>

@@ -32,11 +32,11 @@
  * // a-priori bound: ‖G − G_r‖_∞ ≤ red.error_bound = 2·Σ σ_discarded
  * @endcode
  *
- * @see Moore, "Principal Component Analysis in Linear Systems," IEEE TAC 26(1),
- *      1981, https://doi.org/10.1109/TAC.1981.1102568
- * @see Glover, "All optimal Hankel-norm approximations…," Int. J. Control 39(6),
- *      1984
- * @see Antoulas, Approximation of Large-Scale Dynamical Systems, SIAM, 2005
+ * @see "Principal Component Analysis in Linear Systems" (Moore, 1981), IEEE Trans. Autom. Control 26(1),
+ *      https://doi.org/10.1109/TAC.1981.1102568
+ * @see "All optimal Hankel-norm approximations of linear multivariable systems and their L∞-error bounds" (Glover, 1984),
+ *      Int. J. Control 39(6)
+ * @see "Approximation of Large-Scale Dynamical Systems" (Antoulas, 2005)
  */
 
 #include "damp/backend.hpp"
