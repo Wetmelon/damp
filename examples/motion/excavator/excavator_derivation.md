@@ -36,18 +36,9 @@ The bucket turns further than one triangle can. Its cylinder pushes a rocker tha
 - the swing has an encoder;
 - the arm's accelerometers are levels. Each shows which way is up in its link, and the difference between two links is the joint between them.
 
-An accelerometer also feels the arm move. When the house swings at full speed, the teeth are thrown outward at 3.5 m/s², and a level there is 20° off. So the firmware computes what each accelerometer should read on an arm at the estimate that moves as the gyros say. Where the measured $`a`$ and that expectation $`e`$ differ by an angle in the arm's plane, the link is off by that angle:
+An accelerometer also feels the arm move. When the house swings at full speed, the teeth are thrown outward at 3.5 m/s², and a level there is 20° off. So `design::LinkLevels` compares each reading with what the accelerometer would read on an arm at the estimate that moves as the gyros say, and takes the difference of two links as the joint between them. [Its page](https://wetmelon.github.io/damp/runtime.SerialArmPoseFilter.html) has the formulas.
 
-```math
-\delta = \frac{a_x e_y - a_y e_x}{g^2}
-```
-
-The joint's reading is its estimate plus the $`\delta`$ of its link less the $`\delta`$ of the link before. This goes into `update_joint` with a variance that lets the joint follow it in under a second.
-
-Two choices matter here:
-
-- $`\delta`$ is the sine of the angle and not an `atan2`. The expected reading differentiates the gyros, so it has a few m/s² of noise, and the `atan2` of a reading that noisy is off by degrees on average. The product above is linear in each of the two readings, so its error averages to zero.
-- The positions that the expectation differentiates go back from the estimate by the gyros' rates alone. Taken from the filter's last estimates, they would contain its corrections, and the loop would feed itself.
+Two numbers set how the arm follows its levels: the walk of a joint, 0.01 rad after a second, and the noise of a level, 0.1 rad a tick. Together they give a joint 0.6 s to follow. The level's noise is that large because the motion taken out differentiates the gyros, whose noise of 2 mrad/s at 250 Hz becomes an acceleration of some m/s² at the teeth. A gyro's bias of 4 mrad/s is left as an error of 4 mrad/s times 0.6 s, or 0.15°.
 
 On a slope every link leans alike, the house too, so the lean drops out of each difference. The pose is then that of the arm from the tracks. To have it from the horizon, for the depth of a trench, add a `design::LinkAttitude` to the design.
 
@@ -76,7 +67,7 @@ The estimate decides where the end is, so its error is left over there: 0.5° at
 
 Its machine has what the firmware does not know: a bias of about 4 mrad/s in each gyro and of 0.05 m/s² in each accelerometer, noise on both, and valves that lag. The cylinders have hard ends. An operator, which is a proportional law on the true joints, digs under the tracks, curls, lifts, swings, dumps, and comes back in 23 s.
 
-- The filter keeps each joint of the arm within 1° and the teeth within 50 mm. They are 0.65° and 26 mm at the worst. The gyros alone end 0.6 m off.
+- The filter keeps each joint of the arm within 1° and the teeth within 50 mm. They are 0.68° and 25 mm at the worst. The gyros alone end 0.6 m off.
 - The bucket's cylinder goes to both ends with the stick held over, and never meets one at 10 mm/s or more.
 - The speeds keep the limits of speed and acceleration.
 - In each pattern, each stick moves the joint that it should, that way, and nothing else.
