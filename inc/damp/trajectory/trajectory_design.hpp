@@ -21,6 +21,7 @@
 #include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 #include "damp/trajectory/trapezoidal.hpp"       // IWYU pragma: export
+#include "damp/trajectory/waypoint_move.hpp"     // IWYU pragma: export
 
 namespace damp::design {
 
@@ -74,10 +75,14 @@ template<typename... D>
 EndBoundary(const D&...) -> EndBoundary<D...>;
 
 /**
- * @brief Lists the points that a move passes between its two ends, at the times that Times gives.
+ * @brief Lists the points that a move goes through between its two ends.
  *
- * Each point is a number for one axis, or a ColVec for several: `Waypoints{p1, p2}`, or `Waypoints{points}` from a
- * damp::array of them. The move passes each one without stopping.
+ * Each point is a ColVec, or a number for one axis: `Waypoints{p1, p2}`, or `Waypoints{points}` from a damp::array of
+ * them. What goes with them picks the path:
+ *
+ * - With Times, a smooth curve passes each point at its time, a spline. It may bulge out between two of them.
+ * - With limits, the move goes in straight lines, from rest to rest, as fast as the limits along the path let it. It stops
+ *   at each corner, or rounds it off with a CornerRadius.
  *
  * @tparam N Number of points, deduced
  * @tparam P A point's type, deduced
@@ -140,6 +145,8 @@ Times(damp::array<T, N>) -> Times<N, T>;
  * | and a JerkLimit | an S-curve, whose acceleration ramps |
  * | and a SnapLimit | an S-curve smoothed further, which few machines need |
  *
+ * With Waypoints these limits give straight lines through the points, whose corners a CornerRadius rounds off.
+ *
  * With Times, what each end gives picks the curve: a position alone is a line, a velocity too a cubic, an
  * acceleration too a quintic, which leaves and arrives smoothly, and a jerk too a septic. With Waypoints the same
  * ends give a cubic or a quintic spline.
@@ -148,6 +155,20 @@ Times(damp::array<T, N>) -> Times<N, T>;
  * Give each position as a ColVec. From rest to rest the move is a straight line, on which every axis starts and ends together. A
  * limit that is a number is along that line, and one that is a ColVec holds each axis. For joints, that is a robot's MoveJ. A
  * straight line of the tool through your inverse kinematics, a MoveL, is design::cartesian_move or design::topp.
+ *
+ * @par Through a list of points
+ * Under limits the tool goes in a straight line to each of the Waypoints, and with a CornerRadius it does not stop there:
+ *
+ * @code
+ * using Point = ColVec<2>; // [m]
+ * const auto path = design::trajectory(
+ *     design::StartBoundary{Point{0.0, 0.0}}, design::EndBoundary{Point{0.0, 0.2}}, design::Waypoints{Point{0.3, 0.0}, Point{0.3, 0.2}},
+ *     design::CornerRadius{0.01}, design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::JerkLimit{40.0}
+ * );
+ * @endcode
+ *
+ * The limits are numbers, the tool's own along the path and round the corners, so every axis is in one unit. The move looks
+ * ahead over the whole list: it slows down in time for a corner that comes after several short lines.
  *
  * @par A new target while the axis moves
  * Plan from the state that the player commanded last, and hand the move to it:
@@ -172,17 +193,19 @@ Times(damp::array<T, N>) -> Times<N, T>;
  * @param start Where the move starts, and how fast: a position, under limits the velocity too, and with a JerkLimit the acceleration, that
  *              the axis has. One past a limit comes back under it first
  * @param end   The target, inside the limits. Its velocity and acceleration are 0 where left out
- * @param opts  When: limits, or Times, and the Waypoints that go with Times, in any order, at most one of each kind
+ * @param opts  When: limits, or Times, and the Waypoints to go through, in any order, at most one of each kind
  * @return The planned move, for a Trajectory to play. For one axis it is a @ref TrapezoidalResult, a @ref ScurveResult, a
  *         @ref SnapLimitedResult, a @ref PolyTrajectoryResult, or a @ref SplineResult, and for several a @ref MoveGroupResult of them.
+ *         Through Waypoints under limits it is a @ref WaypointMoveResult.
  *
  * @par Options
- * - `Waypoints`: with Times, each passed at its own.
+ * - `Waypoints`: with Times, each passed at its own. Under limits, in straight lines from rest to rest, on two axes or more.
+ * - `CornerRadius`: with Waypoints under limits alone.
  * - `DecelerationLimit`: the AccelerationLimit's where left out.
  *
  * @par Errors
  * - `invalid_parameter`: a limit or a time that is not positive and finite, times that do not increase, an input that is not
- *   finite, a target that the axis cannot reach or leave inside its limits, a start that speeds up or slows down under a SnapLimit, or,
+ *   finite, two Waypoints at one place, a CornerRadius below 0, a target that the axis cannot reach or leave inside its limits, a start that speeds up or slows down under a SnapLimit, or,
  *   under limits along the line, a velocity or an acceleration that points off it.
  * - `not_converged`: the phases end too far from the target, or a time is so short or so long that the scalar cannot hold the curve.
  * - `singular`: the spline's system has no solution in the scalar.
@@ -192,6 +215,13 @@ Times(damp::array<T, N>) -> Times<N, T>;
  * steps. For several axes at rest the line is one move of its length, under the least of the axes' limits over their
  * shares of the line, and each axis is its share of it. For axes that move, each is planned on its own, and then again for the
  * first time that all of them can take.
+ *
+ * Through Waypoints under limits, a corner turns the velocity from one line's direction to the next at constant speed
+ * at its two ends, with an acceleration along the difference of the two: constant, or under a jerk limit a ramp up, a hold, and a
+ * ramp down. The time of that and the radius give the corner's greatest speed in closed form. One pass back from the end
+ * and one on from the start then lower the speeds that a line between two corners is too short for, and each line
+ * is a least-time move between the speeds at its ends. This is the fastest of the moves that turn so, and not of all moves
+ * within the radius.
  *
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3 and §4
  * @see "Jerk-limited Real-time Trajectory Generation with Arbitrary Target States" (Berscheid & Kröger, 2021), the S-curve's problem, and the times that the tests compare with

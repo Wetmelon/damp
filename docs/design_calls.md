@@ -305,6 +305,7 @@ A filter built from its model takes options too, in its constructor, after the m
 <!-- option-matrix: trajectory cartesian_move topp jerk_limited_axis -->
 | Option | `trajectory` | `cartesian_move` | `topp` | `JerkLimitedAxis` |
 | --- | --- | --- | --- | --- |
+| `CornerRadius` | ✓ |  |  |  |
 | `Waypoints` | ✓ |  |  |  |
 | `VelocityLimit` ¹ | ✓ | ✓ |  | ✓ |
 | `AccelerationLimit` | ✓ | ✓ |  | ✓ |
@@ -316,7 +317,7 @@ A filter built from its model takes options too, in its constructor, after the m
 | `PathSpeeds` |  |  | ✓ |  |
 
 - ¹ At most one of `VelocityLimit` and `Times` per call.
-- `Waypoints` needs `Times`.
+- `CornerRadius` needs `Waypoints`, `VelocityLimit`, and `AccelerationLimit`.
 - On `trajectory`, `VelocityLimit` needs `AccelerationLimit`.
 - On `trajectory`, `AccelerationLimit` needs `VelocityLimit`.
 - On `trajectory`, `DecelerationLimit` and `JerkLimit` each need `VelocityLimit` and `AccelerationLimit`.
@@ -331,6 +332,7 @@ A filter built from its model takes options too, in its constructor, after the m
 | and a `JerkLimit` | an acceleration | S-curve |
 | and a `SnapLimit` | a velocity | S-curve, smoothed |
 | `Times`, the end's alone | five derivatives, the same at both ends | polynomial of order 1, 3, 5, 7, 9, or 11 |
+| `Waypoints`, a `VelocityLimit`, and an `AccelerationLimit`, with or without a `JerkLimit` | a position alone, at rest | straight lines, whose corners a `CornerRadius` rounds |
 | `Waypoints`, and `Times` for each and the end | a velocity, or an acceleration too, the same at both ends | cubic or quintic spline |
 
 - A limit left out would be no limit at all, so the ones above it need it.

@@ -2,6 +2,8 @@ A trajectory is a setpoint that moves within the limits of its axis. A planned m
 
 [`design::trajectory`](design.trajectory.html) plans a move from a [`StartBoundary`](spec.StartBoundary.html) to an [`EndBoundary`](spec.EndBoundary.html), and what else you give picks the kind of move. Limits give the least time: a [`VelocityLimit`](option.VelocityLimit.html) and an [`AccelerationLimit`](option.AccelerationLimit.html) make it trapezoidal, and a [`JerkLimit`](option.JerkLimit.html) makes it an S-curve, which excites a flexible machine less. [`Times`](option.Times.html) of your own give the smoothest curve instead: `Times{0.8}` a polynomial that arrives at 0.8 s, and with [`Waypoints`](option.Waypoints.html), a time for each and then the end's, a spline through them.
 
+To go through a list of points under limits, give them as `Waypoints` and no times. The tool goes from one to the next in straight lines, as fast as its limits allow, and stops at each corner. A [`CornerRadius`](option.CornerRadius.html) rounds the corners off, as the zones of an industrial robot do, and it passes them without a stop. The plan looks ahead over the whole list, so many short lines do not slow it down, and it brakes in time for a sharp corner after them.
+
 For several axes, give each position as a `ColVec`. Which space you plan in decides what is straight:
 
 | | A robot calls it | Here |

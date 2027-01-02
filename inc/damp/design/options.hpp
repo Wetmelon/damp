@@ -141,6 +141,7 @@ struct LinkLevels {};            ///< LinkLevels: each link's accelerometer as a
 struct IMUMounts {};             ///< IMUMounts: each IMU's orientation on its link in an arm-pose filter
 struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
 struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
+struct CornerRadius {};          ///< CornerRadius: how far from a waypoint a move under limits may round its corner
 struct Waypoints {};             ///< Waypoints: the points it passes between
 struct VelocityLimit {};         ///< VelocityLimit: the velocity limit of a move
 struct AccelerationLimit {};     ///< AccelerationLimit: its acceleration limit
@@ -581,9 +582,9 @@ consteval void refuse_unmet() {
             kMet,
             "DisturbancePreview lets a tick take the measured disturbance d over the horizon: give the design a MeasuredDisturbance{.Bd = Bd} beside it, which says where d enters."
         );
-    } else if constexpr (damp::is_same_v<Need, needs<kind::Waypoints, kind::Times>>) {
+    } else if constexpr (damp::is_same_v<Need, needs<kind::CornerRadius, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit>>) {
         static_assert(
-            kMet, "design::trajectory: Waypoints go with Times, one for each and then the end's. Under limits, plan a move to each point, or give design::topp the path."
+            kMet, "design::trajectory: a CornerRadius rounds the corners of a move through Waypoints under limits: give it those beside it. With Times the move is a spline, which has no corners."
         );
     } else if constexpr (damp::is_same_v<Need, needs<kind::VelocityLimit, kind::AccelerationLimit>> || damp::is_same_v<Need, needs<kind::AccelerationLimit, kind::VelocityLimit>>) {
         static_assert(kMet, "design::trajectory takes a VelocityLimit and an AccelerationLimit together, or Times in place of both: one left out would be no limit at all.");
@@ -1115,12 +1116,12 @@ consteval bool refuse_known_option() {
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (
-        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::SnapLimit>
-        || damp::is_same_v<K, kind::Times>
+        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::CornerRadius>
+        || damp::is_same_v<K, kind::SnapLimit> || damp::is_same_v<K, kind::Times>
     ) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "Waypoints, SnapLimit, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
+            "Waypoints, CornerRadius, SnapLimit, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
             "first two arguments: design::trajectory(StartBoundary{...}, EndBoundary{...}, opts...) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
