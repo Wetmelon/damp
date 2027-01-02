@@ -116,6 +116,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Changed
 
+- An MPC whose every input takes integer values (`IntegerInputs`) finds its best plan about 40 times faster, and keeps no room for the search in the law. One of its `QPIterations` is now a node of a sphere decoder in place of a whole QP, and left out they are 256 for each move in place of 16: a design that gives its own needs a larger number (#456).
 - **Breaking:** acronyms in a type's name are in capitals, `FIRFilter`, `INSNavigator`, and `LQShape`, and `mat::eigenvalues`, `mat::lu`, `mat::qr`, `FrictionSpec`, and a FIR's `.taps` have the names their siblings had ([migrating_0.8](docs/migrating_0.8.md)) (#838).
 - **Breaking:** `InnovationGate` is `design::InnovationGate`, as every option is; braces after a reading, `{.max_nis = 9.21F}`, stay as they are ([migrating_0.8](docs/migrating_0.8.md)) (#590).
 - **Breaking:** an `AdaptationGate` takes its settings by name, `AdaptationGateSpec{.max_step, .min_confidence}`, and can also wait for a set that has settled, `.settled_count`, and that is worth a new design, `.worthwhile_share` ([migrating_0.8](docs/migrating_0.8.md)) (#817).
