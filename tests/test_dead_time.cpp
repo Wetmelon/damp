@@ -5,7 +5,7 @@
 
 /**
  * @file test_dead_time.cpp
- * @brief Dead-time compensator: analytic model + average identity vs switched pole oracle.
+ * @brief The dead time's correction: its formulas, and the average voltage of a switched leg with it.
  */
 
 #include <cmath>
@@ -17,6 +17,8 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/power/dead_time.hpp"
 #include "damp/power/modulation.hpp"
+#include "damp/power/pwm_compare.hpp"
+#include "damp/simulation/pwm_period.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
@@ -27,82 +29,24 @@ using namespace damp::power;
 
 namespace {
 
-/// Switched pole voltage oracle for centre-aligned PWM with blanking.
-double vsi_pole_voltage(
-    double           t_mod,
-    double           duty,
-    double           i_phase,
-    double           Td,
-    double           Ts,
-    double           Vdc,
-    DeadTimeBlanking blanking
-) {
-    const double d = damp::clamp(duty, 0.0, 1.0);
-    const double t_on = (1.0 - d) * (Ts * 0.5);
-    const double t_off = Ts - t_on;
-    if (blanking == DeadTimeBlanking::Complementary) {
-        if (!(d > 0.0)) {
-            return 0.0;
+/// The average voltage of each leg over a switched period with the dead time @p Td, at the currents @p i out of them: a diode
+/// ties a leg whose two switches are off to ground, or to the bus where the current flows back into it.
+template<size_t N>
+ColVec<N> avg_poles(const ColVec<N>& duties, const ColVec<N>& i, double Td, double Ts, double Vdc) {
+    const auto volts = [&](const ColVec<N>& /*x*/, const sim::PWMOutputs<N>& on) { // ẋ, so x is the volt-seconds
+        ColVec<N> v{};
+        for (size_t k = 0; k < N; ++k) {
+            v[k] = (on.main[k] || (on.off(k) && i[k] < 0.0)) ? Vdc : 0.0;
         }
-        if (!(d < 1.0)) {
-            return Vdc;
-        }
-        const bool high_on = (t_mod >= t_on + Td) && (t_mod < t_off);
-        const bool low_on = (t_mod < t_on) || (t_mod >= t_off + Td);
-        if (high_on) {
-            return Vdc;
-        }
-        if (low_on) {
-            return 0.0;
-        }
-        return (i_phase < 0.0) ? Vdc : 0.0;
-    }
-    const double t_high_start = t_on + Td;
-    const bool   ideal_high = (t_mod >= t_on) && (t_mod < t_off);
-    if (t_high_start < t_off && t_mod >= t_high_start && t_mod < t_off) {
-        return Vdc;
-    }
-    if (ideal_high && t_mod < t_high_start) {
-        return (i_phase < 0.0) ? Vdc : 0.0;
-    }
-    return 0.0;
+        return v;
+    };
+    return sim::simulate_pwm_period(volts, ColVec<N>{}, duties, Ts, {.dead_time = Td}).x / Ts;
 }
 
-ColVec<3, double> vsi_phase_voltages(double va0, double vb0, double vc0) {
-    const double vcm = (va0 + vb0 + vc0) / 3.0;
-    return ColVec<3, double>{va0 - vcm, vb0 - vcm, vc0 - vcm};
-}
-
-/// Riemann average of pole voltage over one PWM period
-double avg_pole(
-    double           duty,
-    double           i_phase,
-    double           Td,
-    double           Ts,
-    double           Vdc,
-    DeadTimeBlanking blanking,
-    int              N = 4000
-) {
-    double sum = 0.0;
-    for (int k = 0; k < N; ++k) {
-        const double t = (static_cast<double>(k) + 0.5) / static_cast<double>(N) * Ts;
-        sum += vsi_pole_voltage(t, duty, i_phase, Td, Ts, Vdc, blanking);
-    }
-    return sum / static_cast<double>(N);
-}
-
-/// Period-average star phase voltages of the switched 3φ plant (complementary blanking)
-ColVec<3, double> avg_phase(const ColVec<3, double>& d, const ColVec<3, double>& i, double Td, double Ts, double Vdc) {
-    constexpr int     N = 2000;
-    ColVec<3, double> sum{};
-    for (int k = 0; k < N; ++k) {
-        const double t = (static_cast<double>(k) + 0.5) / static_cast<double>(N) * Ts;
-        const double va = vsi_pole_voltage(t, d[0], i[0], Td, Ts, Vdc, DeadTimeBlanking::Complementary);
-        const double vb = vsi_pole_voltage(t, d[1], i[1], Td, Ts, Vdc, DeadTimeBlanking::Complementary);
-        const double vc = vsi_pole_voltage(t, d[2], i[2], Td, Ts, Vdc, DeadTimeBlanking::Complementary);
-        sum += vsi_phase_voltages(va, vb, vc);
-    }
-    return sum / static_cast<double>(N);
+/// The same of a leg whose software delays the high side's turn-on alone: the low side turns on at the falling edge.
+double avg_pole_delayed(double duty, double i, double Td, double Ts, double Vdc) {
+    const auto edges = pwm_center_aligned_compare_deadtime(duty, Td, Ts);
+    return Vdc * (edges.c_off - (i < 0.0 ? edges.c_on : edges.c_high)) / Ts;
 }
 
 /// Mean |v_avg − v*| over one electrical turn for a 3φ stage on the dead-time plant
@@ -121,7 +65,7 @@ double vsi_mean_error(const ThreePhaseVSI<double>& vsi, double Td, double Ts) {
             I * std::cos(th - phi), I * std::cos(th - phi - p120), I * std::cos(th - phi + p120)
         };
         const auto out = vsi.modulate(v_ab, {.i_abc = i_abc, .v_dc = Vdc});
-        const auto v = avg_phase(out.duties, i_abc, Td, Ts, Vdc);
+        const auto v = inverse_clarke_transform(clarke_transform(avg_poles(out.duties, i_abc, Td, Ts, Vdc))); // without the legs' common part
         const auto v_ref = inverse_clarke_transform(v_ab);
         for (size_t k = 0; k < 3; ++k) {
             err += std::abs(v[k] - v_ref[k]);
@@ -156,15 +100,15 @@ TEST_SUITE("Dead-time compensation") {
         constexpr double r = Td / Ts;
 
         // i > 0: uncompensated average loses ~ r * Vdc
-        const double avg_raw = avg_pole(d_cmd, +5.0, Td, Ts, Vdc, DeadTimeBlanking::DelayedTurnOn);
+        const double avg_raw = avg_pole_delayed(d_cmd, 5.0, Td, Ts, Vdc);
         CHECK(avg_raw == doctest::Approx((d_cmd - r) * Vdc).epsilon(0.02));
 
         const double d_comp = d_cmd + delayed.leg_duties(ColVec{+5.0})[0];
-        const double avg_comp = avg_pole(d_comp, +5.0, Td, Ts, Vdc, DeadTimeBlanking::DelayedTurnOn);
+        const double avg_comp = avg_pole_delayed(d_comp, 5.0, Td, Ts, Vdc);
         CHECK(avg_comp == doctest::Approx(d_cmd * Vdc).epsilon(0.02));
 
         // i < 0: DelayedTurnOn model has ~0 average error — compensation is 0
-        const double avg_neg = avg_pole(d_cmd, -5.0, Td, Ts, Vdc, DeadTimeBlanking::DelayedTurnOn);
+        const double avg_neg = avg_pole_delayed(d_cmd, -5.0, Td, Ts, Vdc);
         CHECK(avg_neg == doctest::Approx(d_cmd * Vdc).epsilon(0.02));
         CHECK(delayed.leg_duties(ColVec{-5.0})[0] == doctest::Approx(0.0));
     }
@@ -175,17 +119,16 @@ TEST_SUITE("Dead-time compensation") {
         constexpr double Ts = 50e-6;
         constexpr double d = 0.4;
         constexpr double r = Td / Ts;
-        const auto       blk = DeadTimeBlanking::Complementary;
-        CHECK(avg_pole(d, +3.0, Td, Ts, Vdc, blk) == doctest::Approx((d - r) * Vdc).epsilon(0.01));
-        CHECK(avg_pole(d, -3.0, Td, Ts, Vdc, blk) == doctest::Approx((d + r) * Vdc).epsilon(0.01));
+        CHECK(avg_poles(ColVec{d}, ColVec{3.0}, Td, Ts, Vdc)[0] == doctest::Approx((d - r) * Vdc).epsilon(0.01));
+        CHECK(avg_poles(ColVec{d}, ColVec{-3.0}, Td, Ts, Vdc)[0] == doctest::Approx((d + r) * Vdc).epsilon(0.01));
         // The default compensation (Complementary) cancels both signs
         for (const double i : {3.0, -3.0}) {
             const double dc = d + complementary.leg_duties(ColVec{i})[0];
-            CHECK(avg_pole(dc, i, Td, Ts, Vdc, blk) == doctest::Approx(d * Vdc).epsilon(0.01));
+            CHECK(avg_poles(ColVec{dc}, ColVec{i}, Td, Ts, Vdc)[0] == doctest::Approx(d * Vdc).epsilon(0.01));
         }
         // A leg parked on a rail does not switch: no blanking error
-        CHECK(avg_pole(1.0, 3.0, Td, Ts, Vdc, blk) == doctest::Approx(Vdc));
-        CHECK(avg_pole(0.0, -3.0, Td, Ts, Vdc, blk) == doctest::Approx(0.0));
+        CHECK(avg_poles(ColVec{1.0}, ColVec{3.0}, Td, Ts, Vdc)[0] == doctest::Approx(Vdc));
+        CHECK(avg_poles(ColVec{0.0}, ColVec{-3.0}, Td, Ts, Vdc)[0] == doctest::Approx(0.0));
     }
 
     TEST_CASE("DeadTime: ratio, smooth sign, as<U>(), and guards") {
@@ -282,8 +225,8 @@ TEST_SUITE("Dead-time compensation") {
         const BipolarHBridges<1, double> comp{.dead_time = {.duration = Td, .pwm_frequency = fs, .current_band = 0.2}};
         const auto                       bridge = [&](const BipolarHBridges<1, double>& hb, double v, double i) {
             const double d = hb.modulate(ColVec<1, double>{v}, {.i = ColVec<1, double>{i}, .v_dc = Vdc}).duties[0];
-            const auto   blk = DeadTimeBlanking::Complementary;
-            return avg_pole(d, i, Td, Ts, Vdc, blk) - avg_pole(1.0 - d, -i, Td, Ts, Vdc, blk);
+            const auto   legs = avg_poles(ColVec{d, 1.0 - d}, ColVec{i, -i}, Td, Ts, Vdc);
+            return legs[0] - legs[1];
         };
         for (const double v : {-8.0, 3.0, 12.0}) {
             for (const double i : {-2.0, 2.0}) {

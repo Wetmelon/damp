@@ -64,6 +64,9 @@ local product_dirs = {
     'motion/six_axis_arm',
     'motion/vehicle_teleop',
     'motor/foc',
+    'power/boost',
+    'power/grid_inverter',
+    'power/totem_pole_pfc',
 }
 for _, dir in ipairs(product_dirs) do
     for _, f in ipairs(tup.glob(dir .. '/*.cpp')) do
@@ -157,6 +160,18 @@ local plot_outputs = {
     foc_sil = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',
+    },
+    boost_sil = {
+        'plots/power/boost.html',
+        'plots/power/boost_ripple.html',
+    },
+    grid_inverter_sil = {
+        'plots/power/grid_inverter.html',
+        'plots/power/grid_inverter_dead_time.html',
+    },
+    totem_pole_pfc_sil = {
+        'plots/power/totem_pole_pfc.html',
+        'plots/power/totem_pole_pfc_line.html',
     },
 }
 
