@@ -77,6 +77,22 @@ constexpr auto kMhe = design::mhe<4>(kSampled, design::KalmanNoise{.Q = 0.01, .R
 constexpr auto kPll = design::pll({.frequency = 50.0, .omega_n = 60.0, .damping_ratio = 0.7}, 1e-4, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
 constexpr auto kEskf = design::eskf_imu(design::AttitudeNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
 
+// Designs made of others, an explicit MPC, an adaptive law, and the estimators without a model
+constexpr auto kSmooth = design::lowpass_1st({.cutoff = 5.0}, kTs);
+constexpr auto kPrefiltered = design::prefilter(kPi, kSmooth);
+constexpr auto kInSeries = design::series(kPi, kSmooth);
+constexpr auto kFed = design::feedforward(kPi, 0.5);
+constexpr auto kNested = design::cascade(design::pid(design::Parallel{.Kp = 0.5, .Ki = 0.1}, 0.05), kPi, design::InnerTicks{5});
+constexpr auto kOnline = design::mpc<10, 1>(kLag, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 1e-3}, design::ActuatorLimits{.lower = -2.0, .upper = 2.0}, design::TrackedOutputs{});
+constexpr auto kExplicit = design::explicit_mpc<8, 8>(
+    kOnline,
+    design::ExplicitRange{.state = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}}, .input = Bounds{.lower = ColVec{-2.0}, .upper = ColVec{2.0}}, .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}}}
+);
+constexpr auto kAdaptive = design::adaptive(2.0, [](double gain) {
+    return design::pid(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{gain}}, .C = Matrix{{1.0}}}, kTs, design::LoopShape{.crossover = 4.0});
+});
+constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 100.0}, kTs);
+
 // A PI shaped on the lag, without and with a Require, which carries its margins
 constexpr auto kShaped = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0});
 constexpr auto kRequired = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0}, design::Require{.phase_margin = 30});
@@ -329,6 +345,17 @@ TEST_SUITE("Design report") {
         CHECK(line_of(eskf, "design:") == "design: an error-state Kalman filter (design::eskf_imu, design::ins_eskf, ...)");
         CHECK(eskf.find("Q (density) (6 x 6):") != std::string::npos);
 
+        const std::string rls = report(kRls);
+        CHECK(line_of(rls, "design:") == "design: design::rls, 2 parameters");
+        CHECK(reads(rls, "memory [s]", 0.5));
+        const std::string complementary = report(design::complementary({.tau = 0.5}));
+        CHECK(line_of(complementary, "design:") == "design: design::complementary");
+        CHECK(reads(complementary, "tau [s]", 0.5));
+        const std::string mahony = report(design::mahony({.Kp = 2.0, .Ki = 0.25}));
+        CHECK(line_of(mahony, "design:") == "design: design::mahony");
+        CHECK(reads(mahony, "Ki", 0.25));
+        CHECK(line_of(mahony, "navigation frame:") == "navigation frame: NED");
+
         // each value is in the checksum: a design with one number moved has another
         static_assert(law_crc<float>(kPr) != law_crc<float>(design::pr({.Kp = 1.0, .Ki = 50.5, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{1, 5}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}})));
         static_assert(law_crc<float>(kLead) != law_crc<float>(design::lead_lag({.K = 2.0, .z = 1.5, .p = 5.0}, kTs)));
@@ -341,6 +368,46 @@ TEST_SUITE("Design report") {
         static_assert(law_crc<float>(kInnovationDob) != law_crc<float>(design::innovation_dob({.bandwidth = 71.0}, 1e-3)));
         static_assert(law_crc<float>(kMhe) != law_crc<float>(design::mhe<4>(kSampled, design::KalmanNoise{.Q = 0.02, .R = 0.1}, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {2.0}})));
         static_assert(law_crc<float>(kEsc) != 0U && law_crc<float>(kSmith) != 0U && law_crc<float>(kPll) != 0U && law_crc<float>(kEskf) != 0U);
+    }
+
+    TEST_CASE_TEMPLATE("The report of a design made of others has each part's, and a part's check that fails fails it", T, double, float) {
+        std::ostringstream os;
+        const auto         report = [&os](const auto& res, const auto&... plant) {
+            os.str("");
+            CHECK(analysis::write_report<T>(os, "whole", res, plant...));
+            CHECK(line_of(os.str(), "FAIL").empty());
+            CHECK(os.str().find("does not name") == std::string::npos);
+            return os.str();
+        };
+
+        const std::string nested = report(kNested);
+        CHECK(line_of(nested, "design:") == "design: design::cascade, 5 inner ticks per outer tick");
+        CHECK(nested.find("  outer law:\n    design: design::pid\n") != std::string::npos);
+        CHECK(nested.find("  inner law:\n    design: design::pid\n") != std::string::npos);
+        CHECK(line_of(nested, "PASS the design succeeded (inner law)") == "PASS the design succeeded (inner law)");
+
+        const std::string prefiltered = report(kPrefiltered);
+        CHECK(line_of(prefiltered, "design:") == "design: design::prefilter");
+        CHECK(prefiltered.find("  filter:\n    design: a first-order section") != std::string::npos);
+        CHECK(line_of(report(kInSeries), "design:") == "design: design::series");
+        CHECK(line_of(report(kSumOfTwo), "design:") == "design: design::augment (or feedforward), 2 terms");
+        const std::string fed = report(kFed);
+        CHECK(line_of(fed, "design:") == "design: design::augment (or feedforward), 1 term");
+        CHECK(line_of(fed, "taps (1):") == "taps (1): 0.5");
+
+        // an explicit MPC's table, and the MPC it solves with its loop on the plant
+        const std::string table = report(kExplicit, kLag, design::Require{.phase_margin = 30});
+        CHECK(line_of(table, "design:") == "design: design::explicit_mpc, " + std::to_string(kExplicit.regions.regions) + " regions");
+        CHECK(table.find("  the online MPC it solves:\n    design: design::mpc\n") != std::string::npos);
+        CHECK_FALSE(line_of(table, "PASS margins meet Require").empty());
+
+        const std::string adaptive = report(kAdaptive, StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}});
+        CHECK(line_of(adaptive, "design:") == "design: design::adaptive");
+        CHECK(line_of(adaptive, "PASS closed-loop poles inside the unit circle") == "PASS closed-loop poles inside the unit circle (first plant)");
+
+        // a margin that the inner design misses fails the whole
+        os.str("");
+        CHECK_FALSE(analysis::write_report<T>(os, "strict", kExplicit, kLag, design::Require{.phase_margin = 179}));
     }
 
     TEST_CASE("matches_golden compares line by line, a carriage return ignored") {

@@ -453,7 +453,7 @@ struct ErrorTolerance {
  *
  * @note Compare with SciPy's `scipy.integrate.solve_ivp(…, t_eval, atol, rtol, first_step, max_step)`.
  * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.4
- * @see Gustafsson, "Control-theoretic techniques for stepsize selection…," ACM TOMS 20(4), 1994
+ * @see "Control-theoretic techniques for stepsize selection in implicit Runge-Kutta methods" (Gustafsson, 1994), ACM TOMS 20(4)
  *
  * @tparam NX State dimension
  * @tparam T  Scalar type
@@ -518,7 +518,7 @@ struct AdaptiveOptions {
  *
  * @note Compare with SciPy's `scipy.integrate.solve_ivp`, its `atol` and `rtol` error control.
  * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.4
- * @see Gustafsson, "Control-theoretic techniques for stepsize selection…," ACM TOMS 20(4), 1994
+ * @see "Control-theoretic techniques for stepsize selection in implicit Runge-Kutta methods" (Gustafsson, 1994), ACM TOMS 20(4)
  *
  * @tparam NX             Number of states
  * @tparam T              Scalar type

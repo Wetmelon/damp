@@ -32,11 +32,11 @@
  * // a-priori bound: ‖G − G_r‖_∞ ≤ red.error_bound = 2·Σ σ_discarded
  * @endcode
  *
- * @see Moore, "Principal Component Analysis in Linear Systems," IEEE TAC 26(1),
- *      1981, https://doi.org/10.1109/TAC.1981.1102568
- * @see Glover, "All optimal Hankel-norm approximations…," Int. J. Control 39(6),
- *      1984
- * @see Antoulas, Approximation of Large-Scale Dynamical Systems, SIAM, 2005
+ * @see "Principal Component Analysis in Linear Systems" (Moore, 1981), IEEE Trans. Autom. Control 26(1),
+ *      https://doi.org/10.1109/TAC.1981.1102568
+ * @see "All optimal Hankel-norm approximations of linear multivariable systems and their L∞-error bounds" (Glover, 1984),
+ *      Int. J. Control 39(6)
+ * @see "Approximation of Large-Scale Dynamical Systems" (Antoulas, 2005)
  */
 
 #include "damp/backend.hpp"
@@ -129,7 +129,7 @@ struct [[nodiscard]] BalancedReductionResult {
  *
  * Transforms a stable model to balanced coordinates, where each state is as controllable as it is
  * observable. There both Gramians equal the same diagonal matrix @f$ \mathrm{diag}(\sigma) @f$ of the
- * Hankel singular values, in descending order. A state with a small σ carries little from input to
+ * Hankel singular values, in descending order. A state with a small @f$\sigma@f$ carries little from input to
  * output, and `design::balanced_reduction` removes such states.
  *
  * The original state is @f$ x = T x_b @f$, with T in the result's `transform`. The model must be
@@ -231,7 +231,7 @@ hankel_singular_values(const Sys& sys) {
  * @brief Reduces a stable model to `NR` balanced states.
  *
  * Reduces a stable model to `NR` states, the ones that carry the most from input to output. The model
- * is balanced, which orders its states by descending Hankel singular value σ, and the states after the
+ * is balanced, which orders its states by descending Hankel singular value @f$\sigma@f$, and the states after the
  * first `NR` are eliminated.
  *
  * `method` says how:

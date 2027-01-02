@@ -7,7 +7,7 @@
 
 /**
  * @file joint_path.hpp
- * @brief Defines a straight tool path, `LinearPath`, and `JointPath`, the joints along a path as the path planners store them.
+ * @brief Defines the tool paths `LinearPath`, a straight line, and `ToolPath`, a curve with the tool perpendicular to it, and `JointPath`, the joints along a path as the path planners store them.
  *
  * design::cartesian_move and design::topp solve your inverse kinematics at points of the path while they plan, and
  * store the joints there. The move they give then calls none, and its tick costs the same at every point.
@@ -16,6 +16,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/kinematics/pose.hpp"     // IWYU pragma: export
 #include "damp/kinematics/solution.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -70,6 +71,139 @@ private:
 template<typename T, size_t N>
 LinearPath(const T (&)[N], const T (&)[N]) -> LinearPath<damp::conditional_t<damp::is_integral_v<T>, double, T>, N>;
 
+namespace detail {
+
+/** @brief The scalar of the points that a curve gives. */
+template<typename Curve>
+using curve_scalar_t = typename damp::remove_cvref_t<decltype(damp::declval<const Curve&>()(0.0))>::value_type;
+
+} // namespace detail
+
+/**
+ * @brief Gives the points of a curve in space with a tool perpendicular to it, for a path planner: a weld, a bead of glue, or a cut.
+ *
+ * Describe the curve, and roughly where the tool comes from:
+ *
+ * @code
+ * // Round a flange on a plate, with the torch leaning out of the corner by 45°
+ * const auto seam = [](double u) { const auto [s, c] = damp::sincos(u * 6.2832); return Vec3<double>{0.65 + (0.1 * c), 0.1 * s, 0.35}; };
+ * const auto side = [](const Vec3<double>& p) { return Vec3<double>{p[0] - 0.65, p[1], 0.1}; };
+ *
+ * const trajectory::ToolPath weld{seam, side};
+ * const auto move = design::cartesian_move<128>(weld, arm.follow(q_now), weld.length(), kSpeed, kAccel, kJerk, kJoints);
+ * @endcode
+ *
+ * The curve is a function of a number from 0 at its start to 1 at its end, however it likes to run between them: the path
+ * measures its length, so the tool goes along it at the speed that the planner is given. It has to be smooth. At a corner
+ * the tool would have to turn on the spot, and the planner refuses the path: plan one for each side of it.
+ *
+ * The side is the direction from the curve to the tool, a Vec3 for all of it, such as straight up, or a function of the point.
+ * It need not be perpendicular to the curve: the path takes out its share along the curve, and what is left says how the tool
+ * leans. A side along the curve says nothing, and the planner refuses a path that has one.
+ *
+ * Each point is a kinematics::ToolAim, which leaves the tool's turn about itself to the arm.
+ *
+ * @par Algorithm
+ * The length is the sum of 256 chords, short by @f$ (\Delta\varphi)^2/24 @f$ of it for an arc of @f$ \Delta\varphi @f$ rad to a chord: 3·10⁻⁵ for a circle.
+ * Between their ends the curve's number is a monotone cubic in the length. The curve's direction is a central difference, one-sided at its ends.
+ *
+ * @see "Monotone Piecewise Cubic Interpolation" (Fritsch & Carlson, 1980), for the bound on the cubic's slopes
+ *
+ * @tparam Curve A function from [0, 1] to a Vec3
+ * @tparam Side  A Vec3, or a function from a point of the curve to one
+ * @tparam T     Scalar type, the curve's
+ */
+template<typename Curve, typename Side, damp::floating_point T = detail::curve_scalar_t<Curve>>
+class ToolPath {
+public:
+    /** @brief Constructs the path from the curve, and the side of it that the tool is on. */
+    constexpr ToolPath(const Curve& curve, const Side& side) : curve_(curve), side_(side) {
+        Vec3<T> last = curve_(T{0});
+        for (size_t i = 0; i < kCells; ++i) {
+            const Vec3<T> next = curve_(static_cast<T>(i + 1) * kCell);
+            ends_[i + 1] = ends_[i] + (next - last).norm();
+            last = next;
+        }
+    }
+
+    /** @brief Returns the length of the curve. */
+    [[nodiscard]] constexpr T length() const { return ends_[kCells]; }
+
+    /** @brief Returns the tool's end and its direction at the distance @p s along the curve, held at the curve's ends. Where the side is along the curve, the direction is 0. */
+    [[nodiscard]] constexpr kinematics::ToolAim<T> operator()(T s) const {
+        const T       u = number_at(s);
+        const Vec3<T> point = curve_(u);
+        const Vec3<T> along = heading(u);
+        const Vec3<T> from = side_at(point);
+        const T       square = along.dot(along);
+        const Vec3<T> out = damp::finite_positive(square) ? Vec3<T>(from - (along * (from.dot(along) / square))) : Vec3<T>{};
+        const T       reach = out.norm();
+        const bool    leans = damp::isfinite(reach) && reach > static_cast<T>(1e-3) * from.norm(); // less is the rounding of a side along the curve
+        return {.point = point, .direction = leans ? Vec3<T>(out / -reach) : Vec3<T>{}};
+    }
+
+private:
+    static constexpr size_t kCells = 256;
+    static constexpr T      kCell = T{1} / static_cast<T>(kCells);
+    static constexpr T      kStep = damp::cbrt(eps<T>()); // a central difference's best, for a curve of size 1
+
+    [[nodiscard]] constexpr Vec3<T> side_at(const Vec3<T>& point) const {
+        if constexpr (requires { Vec3<T>(side_(point)); }) {
+            return side_(point);
+        } else {
+            return side_;
+        }
+    }
+
+    /** @brief The curve's derivative at @p u, that of the parabola through three of its points, which stay in [0, 1]. */
+    [[nodiscard]] constexpr Vec3<T> slope(T u) const {
+        const T       middle = damp::clamp(u, kStep, T{1} - kStep);
+        const Vec3<T> before = curve_(middle - kStep);
+        const Vec3<T> here = curve_(middle);
+        const Vec3<T> after = curve_(middle + kStep);
+        const T       off = (u - middle) / kStep;
+        return (((after - before) * static_cast<T>(0.5)) + (((after - here) - (here - before)) * off)) / kStep;
+    }
+
+    /** @brief The way the curve goes at @p u, of any length. Where its number starts or stops, as u² does at 0, its slope says nothing, and the chord about the point does. */
+    [[nodiscard]] constexpr Vec3<T> heading(T u) const {
+        const Vec3<T> at = slope(u);
+        return (at.norm() > static_cast<T>(0.05) * length()) ? at : Vec3<T>(curve_(damp::min(u + kCell, T{1})) - curve_(damp::max(u - kCell, T{0})));
+    }
+
+    /** @brief The curve's number at the distance @p s along it. */
+    [[nodiscard]] constexpr T number_at(T s) const {
+        if (!(s > T{0})) {
+            return T{0};
+        }
+        if (s >= length()) {
+            return T{1};
+        }
+        size_t k = 0;
+        for (size_t step = kCells / 2; step > 0; step /= 2) {
+            k += (ends_[k + step] <= s) ? step : 0;
+        }
+        const T cell = ends_[k + 1] - ends_[k];
+        const T start = static_cast<T>(k) * kCell;
+        if (!damp::finite_positive(cell)) {
+            return start;
+        }
+        // du over the cell, per unit of x, at each end, no more than 3 cells: the cubic then never turns back
+        const auto rate = [&](T u) { return cell / damp::max(slope(u).norm(), cell / (T{3} * kCell)); };
+        const T    x = (s - ends_[k]) / cell;
+        const T    w = T{1} - x;
+        return start + (kCell * x * x * (T{3} - (T{2} * x))) + (x * w * ((w * rate(start)) - (x * rate(start + kCell))));
+    }
+
+    Curve                      curve_;
+    Side                       side_;
+    damp::array<T, kCells + 1> ends_{}; // the length up to each chord's end
+};
+
+/** @brief `ToolPath path{curve, side}` holds both by value, a plain function as a pointer to it. */
+template<typename Curve, typename Side>
+ToolPath(Curve, Side) -> ToolPath<Curve, Side>;
+
 } // namespace damp::trajectory
 
 namespace damp::design {
@@ -97,7 +231,7 @@ struct JointPath {
 
     damp::array<damp::array<T, NJoints>, NGrid> position{};       ///< Joint positions at each grid point, [rad] or [LU]
     damp::array<damp::array<T, NJoints>, NGrid> curvature{};      ///< d²q/ds² at each grid point
-    damp::array<T, NJoints>                     position_error{}; ///< The most each joint is off the inverse kinematics, measured midway between the grid points
+    damp::array<T, NJoints>                     position_error{}; ///< The most each joint is off the inverse kinematics, measured midway between the grid points: large where the joint jumps
     T                                           length{T{0}};     ///< Path length [LU]
     T                                           cell{T{0}};       ///< Distance between grid points [LU]
     T                                           cell_rate{T{0}};  ///< 1/cell
@@ -261,7 +395,8 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
     }
     solve_curvature(p);
 
-    for (size_t i = 0; i + 1 < NGrid; ++i) {
+    // Back from the end, where the last solve was: an inverse that starts from its last answer then stays on its branch
+    for (size_t i = NGrid - 1; i-- > 0;) {
         const T                 middle = (static_cast<T>(i) + static_cast<T>(0.5)) * p.cell;
         damp::array<T, NJoints> q{};
         const bool              reached = solve(middle, q);
@@ -273,6 +408,35 @@ template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename 
         }
     }
     return p;
+}
+
+/**
+ * @brief Whether the joints go on along the whole path, with none that jumps between two grid points.
+ *
+ * An angle that wraps at ±π, or an inverse that changes branch, steps from one grid point to the next. The spline goes
+ * through the middle of the step, so midway between the points it is off by 0.25 to 0.5 of it, and the move would
+ * swing the joint across. On a smooth path that error is 0.15 of the largest cell's travel at four grid points to a period of the joint,
+ * and 0.03 at six, so the two are told apart at 0.2. A path too fast for its grid is refused with the jumps.
+ *
+ * Both are taken as the time that the joint needs for them at its velocity limit, so the units do not matter, and a joint that hardly
+ * moves is not refused for the error of its inverse kinematics.
+ *
+ * @param p      The joints along the path, every point reached
+ * @param limits The joints' limits, valid
+ */
+template<size_t NJoints, size_t NGrid, typename T>
+[[nodiscard]] constexpr bool joints_go_on(const JointPath<NJoints, NGrid, T>& p, const JointLimits<NJoints, T>& limits) {
+    T travel{}; // the largest cell's
+    T off{};    // the spline's error, above its own rounding
+    for (size_t j = 0; j < NJoints; ++j) {
+        T size = damp::abs(p.position[0][j]);
+        for (size_t i = 0; i + 1 < NGrid; ++i) {
+            size = damp::max(size, damp::abs(p.position[i + 1][j]));
+            travel = damp::max(travel, damp::abs(p.position[i + 1][j] - p.position[i][j]) / limits.velocity[j]);
+        }
+        off = damp::max(off, (p.position_error[j] - (T{16} * eps<T>() * size)) / limits.velocity[j]);
+    }
+    return off <= static_cast<T>(0.2) * travel;
 }
 
 /** @brief A call limits the joints: a JointLimits is among @p Opts. */

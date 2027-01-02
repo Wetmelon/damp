@@ -137,12 +137,11 @@
  * @see design/invariant_set.hpp for the Gilbert–Tan terminal set
  * @see estimation/kalman.hpp for the estimator's design, and estimation/fixed_gain_observer.hpp for the
  *      observer that runs it
- * @see García, Prett & Morari, "Model Predictive Control: Theory and Practice —
- *      A Survey," Automatica 25(3), 1989, https://doi.org/10.1016/0005-1098(89)90002-2
- * @see Maciejowski, "Predictive Control with Constraints," Prentice Hall, 2002
- *      (condensed Δu formulation, ch. 2–3; soft constraints §3.4)
- * @see Rawlings, Mayne & Diehl, "Model Predictive Control: Theory, Computation,
- *      and Design," 2nd ed., Nob Hill, 2017
+ * @see "Model Predictive Control: Theory and Practice: A Survey" (García, Prett & Morari, 1989),
+ *      Automatica 25(3), https://doi.org/10.1016/0005-1098(89)90002-2
+ * @see "Predictive Control with Constraints" (Maciejowski, 2002), ch. 2–3 (the condensed Δu formulation)
+ *      and §3.4 (soft constraints)
+ * @see "Model Predictive Control: Theory, Computation, and Design" (Rawlings, Mayne & Diehl, 2017), 2nd ed.
  * @see "Linear Systems with State and Control Constraints: The Theory and
  *      Application of Maximal Output Admissible Sets" (Gilbert & Tan, 1991)
  * @see "MPC for Tracking Piecewise Constant References for Constrained Linear Systems"
