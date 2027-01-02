@@ -17,6 +17,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/llms.txt               docs/site/llms.md: how to write Damp code, and a line on each page (llmstxt.org)
     docs/site/build/llms-full.txt          the docs, and what a call needs of every design, option, and spec, in one file
     docs/site/build/options.html           every option type, by category
+    docs/site/build/gallery.html           the examples' 3D animations, from docs/site/gallery.md and examples/plots/, where `make` writes them
     docs/site/build/at-a-glance.html       every design call, its specs, and its runtime, from docs/site/at_a_glance.md
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
@@ -1627,7 +1628,7 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples?|Example call|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
     # Find a tool, the Guide, and Configuration are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages. So are the parts a law runs on (APART, the QP solvers).
-    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "gallery.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     if not compiled(re.search(r"```cpp\n.*?namespace damp;\n(.*?)```", head, re.S).group(1)):
@@ -1646,6 +1647,28 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
         warn(f"llms-full.txt is {size // 1000} KB, past its 600: a page kind or a section has grown for every design, or belongs with LEFT_OUT")
 
 
+GALLERY_BYTES = 15_000_000  # the animations and their pictures, in every publish and every clone of gh-pages
+
+
+def copy_gallery() -> None:
+    """What gallery.html shows: the pictures of docs/site/gallery/, and the animations it links to, which `make` writes into
+    examples/plots/. One that is not built is named and not a warning, as a fresh clone has none: site-publish refuses without it."""
+    out = BUILD / "gallery"
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(SITE / "gallery", out)
+    text = (BUILD / "gallery.html").read_text(encoding="utf-8")
+    for name in sorted(set(re.findall(r'(?:href|src)="gallery/([^"]+)"', text))):
+        built = next((ROOT / "examples" / "plots").glob(f"*/{name}"), None)
+        if built is not None:
+            shutil.copyfile(built, out / name)
+        elif name.endswith(".html"):
+            print(f"gen_site: the gallery's {name} is not built yet: run make")
+        elif not (out / name).exists():
+            warn(f"gallery.html shows {name}, which is not in docs/site/gallery/")
+    if (size := sum(f.stat().st_size for f in out.iterdir())) > GALLERY_BYTES:
+        warn(f"the gallery is {size / 1e6:.1f} MB, past its {GALLERY_BYTES / 1e6:.0f}")
+
+
 def check_links() -> None:
     """Every link from a page to another page of the site, to an anchor, or to a file of the repository resolves, and no page repeats an id: a warning for each that does not."""
     pages = {p.name: p.read_text(encoding="utf-8") for p in BUILD.glob("*.html")}
@@ -1660,7 +1683,7 @@ def check_links() -> None:
             repo = re.match(re.escape(GITHUB) + r"/(?:blob|tree)/main/([^#]+)", href)
             if repo and not (ROOT / repo.group(1)).exists():
                 warn(f"{name} links to {repo.group(1)}, which is no file of the repository")
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith(("vendor/", "gallery/")) or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -1704,7 +1727,7 @@ def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def package(pages: list[tuple[str, str, str]]) -> None:
     """The site as damp-docs.zip and damp-docs.tar.gz, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
-    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
+    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".webp", ".woff2")]
 
     def zip_() -> None:
         with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -3111,6 +3134,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Find a tool", "docs/find_a_tool.md", "find-a-tool.html"),
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
+    ("Gallery", "docs/site/gallery.md", "gallery.html"),
     ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
     ("Migrating to 0.8", "docs/migrating_0.8.md", "migrating-0.8.html"),
@@ -3129,7 +3153,7 @@ FULL_LISTS = [
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
 GLANCE = ("API at a glance", "docs/site/at_a_glance.md", "at-a-glance.html")  # glance_page: the text by hand, its tables from the headers
 ERRORS = ("Errors", "docs/site/errors.md", "errors.html")  # errors_page: the text by hand, its lists from DesignStatus and checks/refusals/
-START_DOCS = 5  # the sidebar's Start here; the rest are its Releases
+START_DOCS = 6  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -3149,6 +3173,8 @@ def doc_href(target: str, base: str = "", text: str = "") -> str:
     while (step := re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)) != resolved:
         resolved = step
     resolved = re.sub(r"^(?:\.\./)+", "", resolved)  # a link that climbs above the repo root, from a doc read without its base
+    if resolved.startswith("docs/site/gallery/"):  # a picture, which copy_gallery puts beside its page
+        return resolved.removeprefix("docs/site/")
     page = DOC_PAGES.get(resolved) or (TYPE_PAGES.get(text.removesuffix("()")) if resolved.startswith("inc/") and not anchor else None)
     if page:
         return page + (f"#{anchor}" if anchor else "")
@@ -3785,7 +3811,7 @@ def main() -> int:
         if file != ONE_PAGE:
             body = unique_ids(body)
             bodies[file] = (title, body)
-        if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
+        if tab != "full" and file != "gallery.html" and not file.startswith("topic."):  # the full lists are too long to print, a topic's page repeats its designs' ledes, and the single page has no folder of pictures
             pages.append((file, title, body))
         (BUILD / file).write_text(layout(file, title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
         written += 1
@@ -3845,6 +3871,7 @@ def main() -> int:
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)
     write_for_assistants(bodies, tree, designs, c)
+    copy_gallery()
     package(pages)
     check_links()
     check_takers()
