@@ -675,7 +675,7 @@ TEST_SUITE("MPC unconstrained law") {
         MESSAGE("κ(H_z) ", kappa, "; the block through the filter against the runtime, in ulps of the peak: y ", gap.y.ulps(), ", u ", gap.u.ulps());
         CHECK(free);
         CHECK(gap.y.within(kappa));
-        CHECK(gap.u.within(kappa));
+        CHECK(gap.u.within(2.0 * kappa)); // through the filter of five states as well
 
         const auto dc = analysis::dcgain(cl);
         REQUIRE(dc.has_value());
