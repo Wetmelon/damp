@@ -321,8 +321,8 @@ struct FrfSums {
  * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
  * holds one `FRFPoint` per frequency: `.frequency`, `.magnitude` (|G|, in units of y per unit of u),
  * `.phase`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
- * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
- * an open loop.
+ * to `design::pid` for a PID tuned at a crossover, to `design::extract_modes` for the resonances, or
+ * to `design::margins_from_frf` for the margins of an open loop.
  *
  * - From a stepped sine's spec, the estimator measures one point after another, in step with the
  *   `SteppedSine` designed from the same spec and `Ts`: `push()` returns true as each point is
