@@ -18,6 +18,8 @@
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), §2.1, for the two-mass system
  */
 
+#include "damp/backend.hpp"
+#include "damp/math/turns.hpp" // IWYU pragma: export
 #include "damp/motor/detail/weakening.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -108,5 +110,39 @@ struct TwoMassLoad {
         return detail::convert<T, U>(*this);
     }
 };
+
+/**
+ * @brief Takes the position out of a filter's state and returns it as a step, so that a `MultiTurn` holds the shaft's position exactly over any number of turns.
+ *
+ * In `float` a position of 10⁶ turns moves in steps of 1/16 turn. Nothing in the model of a shaft depends on where it stands, so the
+ * filter can measure its position from the last tick's, and stay near 0:
+ *
+ * @code
+ * static constinit Law<kFilter, float>::Recursive filter; // on RigidLoad, x = [position, speed]
+ * static constinit MultiTurn<float> shaft;
+ * // each tick, with encoder the reading of one turn, a TurnPhase
+ * filter.predict(ColVec{torque});
+ * filter.update(ColVec{encoder - shaft.phase()}); // the short way round, from the last position
+ * shaft += motor::take_position(filter);
+ * @endcode
+ *
+ * The shaft may turn up to half a turn between two readings. A counter of whole turns beside the encoder gives a `MultiTurn`, and its
+ * reading is `encoder - shaft`. An electrical angle, a flux observer's, fixes the shaft within one of p pole pairs, and its reading is
+ * `(theta - shaft.phase().electrical(p)) / p`.
+ *
+ * @param filter    Filter with `state()` and `set_state(x)`, such as a `KalmanFilter`, a `FixedGainObserver`, or a law's `.estimator`
+ * @param positions The states that are positions, which all move alike: {0, 2} on `TwoMassLoad`, whose two sides share one origin
+ * @return The first position, for the shaft's `MultiTurn`. 0, with nothing changed, when the filter refuses its own state
+ */
+template<typename Filter, size_t N = 1>
+constexpr TurnStep take_position(Filter& filter, const size_t (&positions)[N] = {0}) {
+    auto           x = filter.state();
+    const TurnStep step{x[positions[0]]};
+    const auto     taken = decltype(MultiTurn{x[0]})::from_count(step.count).turns();
+    for (const size_t i : positions) {
+        x[i] -= taken;
+    }
+    return filter.set_state(x) ? step : TurnStep{};
+}
 
 } // namespace damp::motor

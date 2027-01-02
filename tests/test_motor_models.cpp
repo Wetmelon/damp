@@ -640,6 +640,40 @@ TEST_SUITE("Motor models") {
         CHECK(static_cast<double>(filter.disturbance_estimate()) == doctest::Approx(-0.03).epsilon(0.05));
     }
 
+    TEST_CASE("take_position keeps a float filter's position to a count of 24 bits a turn, a million turns out as at home") {
+        static constexpr double    kTs = 1e-3;
+        static constexpr RigidLoad kLoad{.J = 2e-4, .B = 1e-4};
+        static constexpr auto      kFilter = design::kalman(
+            kLoad.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-12}, design::InputDisturbance{.walk = 0.1}
+        );
+        const auto worst_error = [](auto filter, double start) {
+            MultiTurn<float>  shaft = MultiTurn<double>{start}.as<float>();
+            MultiTurn<double> truth{start};
+            double            speed = 30.0;
+            double            worst = 0.0;
+            for (int k = 0; k < 20000; ++k) {
+                const double torque = (0.05 * std::cos(20.0 * k * kTs)) + (kLoad.B * 2 * kPi * speed);
+                const double slope = (torque - (kLoad.B * 2 * kPi * speed)) / (2 * kPi * kLoad.J);
+                truth += TurnStep{(speed * kTs) + (slope * kTs * kTs / 2)};
+                speed += slope * kTs;
+                const auto encoder = TurnPhase<float>::from_count(truth.phase().count & 0xFFFFFF00U); // one turn, 24 bits
+                filter.predict(ColVec{static_cast<float>(torque)});
+                filter.update(ColVec{encoder - shaft.phase()});
+                shaft += motor::take_position(filter);
+                worst = std::max(worst, (k > 2000) ? std::abs(shaft.as<double>() - truth) : 0.0);
+            }
+            return worst;
+        };
+        for (const double start : {0.0, 1e6, -1e6}) {
+            CHECK(worst_error(Law<kFilter, float>{}, start) < 1.5 * 0x1p-24);
+            CHECK(worst_error(Law<kFilter, float>::Recursive{}, start) < 1.5 * 0x1p-24);
+        }
+        static_assert([] {
+            KalmanFilter filter{kFilter};
+            return filter.set_state(ColVec{0.25, 3.0, 0.0}) && motor::take_position(filter) == TurnStep{0.25} && filter.state()[0] == 0.0 && filter.state()[1] == 3.0;
+        }());
+    }
+
     TEST_CASE("state feedback and MPC take every model at compile time, and their float laws hold its rest point") {
         regulates<SurfaceCase>();
         regulates<InteriorCase>();

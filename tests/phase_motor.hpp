@@ -154,8 +154,8 @@ struct SynchronousCoils {
     [[nodiscard]] double resistance(size_t /*k*/) const { return R; }
 
     // What a dq model calls the same machine
-    [[nodiscard]] double Ld() const { return leakage + (static_cast<double>(M) / 2 * (even + second)); }
-    [[nodiscard]] double Lq() const { return leakage + (static_cast<double>(M) / 2 * (even - second)); }
+    [[nodiscard]] constexpr double Ld() const { return leakage + (static_cast<double>(M) / 2 * (even + second)); }
+    [[nodiscard]] constexpr double Lq() const { return leakage + (static_cast<double>(M) / 2 * (even - second)); }
 };
 
 /** @brief An induction machine's three stator and three rotor windings, the rotor's shorted and with the stator's turns. */

@@ -11,7 +11,7 @@ end
 
 -- One-level globs (tup does not expand **). List only directories that exist in
 -- *this* tree — tup.glob hard-errors on a missing dir (pcall cannot catch it),
--- and this public tree is deliberately sparse (motor/ is the FOC slice).
+-- and this public tree is deliberately sparse.
 -- When adding a pack directory, append it here.
 local damp_dirs = {
     '../inc/damp',
