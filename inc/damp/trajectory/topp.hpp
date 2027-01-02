@@ -317,14 +317,13 @@ using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
  * machine, design::cartesian_move has a jerk limit along the path.
  *
  * @code
- * const auto ik = [&](const Vec3<double>& p) {
- *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
- * };
- * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ * // A seam, as u goes from 0 to 1, with the tool straight above it
+ * const auto                 seam = [](double u) { return Vec3<double>{0.5 - (0.2 * u), -0.2 + (0.5 * u), 0.25}; };
+ * const trajectory::ToolPath path{seam, Vec3<double>{0.0, 0.0, 1.0}};
  *
- * constexpr design::JointLimits kJoints{.velocity = {2.0, 2.0, 2.5, 3.0}, .acceleration = {10.0, 10.0, 15.0, 20.0}};
+ * constexpr design::JointLimits kJoints{.velocity = {2.0, 2.0, 2.5, 3.0, 3.0, 3.0}, .acceleration = {10.0, 10.0, 15.0, 20.0, 20.0, 20.0}};
  *
- * trajectory::Trajectory move{design::topp<64>(path, ik, path.length(), kJoints)};
+ * trajectory::Trajectory move{design::topp<64>(path, arm.follow(q_now), path.length(), kJoints)};
  * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
  * @endcode
  *
@@ -356,7 +355,7 @@ using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
  *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), an
  *   end speed that is negative, above what the limits allow there, or out of reach of the other end, or a
  *   path on which a joint jumps: an angle that wraps at ±π, an inverse that changes branch, or a joint too fast for NGrid points
- *   (`joints.position_error` is then large). Keep an angle near the one before it, by whole turns, and it goes on through ±π.
+ *   (`joints.position_error` is then large). An arm's `follow` goes on through ±π. In your own, keep an angle near the one before it, by whole turns.
  *   The move holds the path's start.
  * - `not_converged`: the schedule does not keep the limits to the rounding of T.
  *
@@ -364,8 +363,8 @@ using topp_options = option_set<kind::JointLimits, kind::PathSpeeds>;
  * - `JointLimits`: one entry per joint of the inverse kinematics. The call needs one.
  *
  * @tparam NGrid Points on the path the move is timed at (≥ 2)
- * @param path   Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a trajectory::LinearPath or your own
- * @param ik     Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path
+ * @param path   Path geometry, a callable from the arc length s ∈ [0, length] to a task point: a trajectory::LinearPath, a trajectory::ToolPath, or your own
+ * @param ik     Inverse kinematics, a callable from a task point to a kinematics::JointSolution, on one branch along the path: `arm.follow(q_now)` of a kinematics::SerialArm, or your own
  * @param length Path length [LU], whose scalar the move is planned in
  * @param opts   The JointLimits, and PathSpeeds where an end is not at rest, in any order, at most one of each kind
  * @return The move (TOPPResult), with `success` and `status`
