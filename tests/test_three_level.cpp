@@ -122,8 +122,8 @@ Phases phases_at(double theta, double M, double phi, double amps) {
 
 /**
  * Runs the two capacitors of a three-phase converter's bus from a midpoint off by @p start of V_dc/2, and returns the
- * average error over the last line cycle. With @p held the current loops hold the currents: they scale each command
- * until the leg applies it from the half of the bus it uses.
+ * average error over the last line cycle. With @p held the load's neutral is at the midpoint, and the current loops hold
+ * each leg's own voltage: they scale each command until the leg applies it from the half of the bus it uses.
  */
 double midpoint_after(const NeutralPointBalance<double>& balance, double M, double phi, double start, bool held) {
     constexpr double                C = 470e-6;
@@ -376,7 +376,7 @@ TEST_SUITE("Three-level legs") {
         }
     }
 
-    TEST_CASE("three phases: with the currents held, the midpoint runs off below the gain the docs give, and not above it") {
+    TEST_CASE("three phases with their neutral at the midpoint: with each leg's voltage held, the midpoint runs off below the gain the docs give, and not above it") {
         // At unity power factor and M = 1, out of the bus: the limit is π/4
         CHECK(std::abs(midpoint_after({.gain = 0.6}, 1.0, 0.0, -0.02, true)) > 0.5);
         CHECK(std::abs(midpoint_after({.gain = 1.0}, 1.0, 0.0, -0.02, true)) < 1e-3);
