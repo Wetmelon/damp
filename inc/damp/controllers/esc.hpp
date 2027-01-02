@@ -258,8 +258,8 @@ consteval void check_esc_options() {
  *        corners, deployed at Ts.
  *
  * Designs an extremum-seeking controller, which drives an input û toward the extremum of an unknown
- * input-to-objective map J(u). It uses only the measured J: no model and no derivative. It adds a
- * small sinusoidal dither to the input, correlates the ripple in J with that dither to estimate the
+ * input-to-objective map @f$J(u)@f$. It uses only the measured @f$J@f$: no model and no derivative. It adds a
+ * small sinusoidal dither to the input, correlates the ripple in @f$J@f$ with that dither to estimate the
  * local gradient, and integrates the gradient to climb or descend the map. Deploy as `Law<kRes, T>`
  * or construct an `ExtremumSeekingController` from the result. A maximum power point tracker (MPPT)
  * is the common case, which `design::esc_mppt` sets up.

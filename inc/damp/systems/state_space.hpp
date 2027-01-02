@@ -853,7 +853,7 @@ template<size_t NY, typename T, size_t NF>
  * Example: a summer on a controlled-source command
  * (@f$ v_{\mathrm{sw}} = u + V_{\mathrm{out}} @f$). Returns NU=1, same NY.
  * An ill-posed algebraic loop (@f$ 1 - k^\top D_{\cdot,\mathrm{iu}} @f$ lost to
- * cancellation, relative to the terms forming it) is @c nullopt.
+ * cancellation, relative to the terms forming it), or one that is not finite, is @c nullopt.
  *
  * Noise: G is kept; H is the exact output map of v,
  * @f$ H + D_{\cdot,\mathrm{iu}} (1 - k^\top D_{\cdot,\mathrm{iu}})^{-1} k^\top H @f$. The path of
@@ -883,7 +883,7 @@ template<StateSpaceModel Sys, size_t NF>
         den -= kvec[i] * sys.D(i, iu);
         den_scale += damp::abs(kvec[i] * sys.D(i, iu));
     }
-    if (!(damp::abs(den) > static_cast<T>(NY + 1) * T{64} * eps<T>() * den_scale)) {
+    if (!damp::isfinite(den) || !(damp::abs(den) > static_cast<T>(NY + 1) * T{64} * eps<T>() * den_scale)) {
         return damp::nullopt;
     }
     const T inv = T{1} / den;

@@ -23,6 +23,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/detail/binomial.hpp"
+#include "damp/design/flexible_mode.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -36,16 +37,6 @@
 #include "damp/trajectory/trajectory_types.hpp"
 
 namespace damp::design {
-
-/**
- * @struct FlexibleMode
- * @brief Describes the second-order mode an input shaper leaves at rest.
- */
-template<typename T = double>
-struct FlexibleMode {
-    T omega_n{T{0}};       ///< Natural frequency ωn [rad/s] (> 0): √(k/m) of a mass on a spring, √(g/L) of a load on a cable
-    T damping_ratio{T{0}}; ///< Damping ratio ζ ∈ [0, 1): 0, left out, is an undamped mode
-};
 
 /**
  * @brief Shapes with 2 impulses, the shortest sequence that leaves the mode at rest: half a damped period long, and the least robust to an error in the frequency.
@@ -348,8 +339,8 @@ struct [[nodiscard]] InputShaperResult {
  * constexpr auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
  * static constinit Law<kShaper, float> shaper;
  *
- * shaper.reset(position);                   // once: a shaper of an absolute position starts there
- * const float command = shaper.step(target); // each tick
+ * const bool started = shaper.reset(position); // once: a shaper of an absolute position starts there
+ * const float command = shaper.step(target);   // each tick
  * @endcode
  *
  * The shaped command reaches a constant target exactly. Each impulse falls on the nearest sample.

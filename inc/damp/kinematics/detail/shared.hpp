@@ -34,4 +34,14 @@ template<typename T>
     return detail::all_finite(p.translation) && detail::all_finite(p.orientation);
 }
 
+/** @brief An array of ones. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::array<T, N> all_ones() {
+    damp::array<T, N> out{};
+    for (T& v : out) {
+        v = T{1};
+    }
+    return out;
+}
+
 } // namespace damp::kinematics::detail

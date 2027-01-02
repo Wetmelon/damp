@@ -98,6 +98,7 @@ struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each p
 struct SwitchHysteresis {};      ///< SwitchHysteresis: how far past a boundary a table of MPC designs switches
 struct DisturbancePreview {};    ///< DisturbancePreview: an MPC's tick takes its measured disturbance over the horizon
 struct SlackWeight {};           ///< SlackWeight: the price of an MPC's soft limits
+struct AllocationCost {};        ///< AllocationCost: which axis gives way first, and each actuator's share of the work, in a control allocation
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
@@ -136,9 +137,11 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
 struct Require {};               ///< Require: the margins a law's loop must have on the plant it was designed on, or the design is refused
 struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
 struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
+struct LinkLevels {};            ///< LinkLevels: each link's accelerometer as a level in an arm-pose filter
 struct IMUMounts {};             ///< IMUMounts: each IMU's orientation on its link in an arm-pose filter
 struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
 struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
+struct CornerRadius {};          ///< CornerRadius: how far from a waypoint a move under limits may round its corner
 struct Waypoints {};             ///< Waypoints: the points it passes between
 struct VelocityLimit {};         ///< VelocityLimit: the velocity limit of a move
 struct AccelerationLimit {};     ///< AccelerationLimit: its acceleration limit
@@ -403,6 +406,8 @@ consteval void at_most_one() {
         );
     } else if constexpr (damp::is_same_v<Kind, kind::SlackWeight>) {
         static_assert(N <= 1, "One SlackWeight prices every soft limit: SlackWeight{1e6}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::AllocationCost>) {
+        static_assert(N <= 1, "One AllocationCost weighs every axis and every actuator: AllocationCost{.Qy = ..., .Ru = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::QPIterations>) {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegerInputs>) {
@@ -577,9 +582,9 @@ consteval void refuse_unmet() {
             kMet,
             "DisturbancePreview lets a tick take the measured disturbance d over the horizon: give the design a MeasuredDisturbance{.Bd = Bd} beside it, which says where d enters."
         );
-    } else if constexpr (damp::is_same_v<Need, needs<kind::Waypoints, kind::Times>>) {
+    } else if constexpr (damp::is_same_v<Need, needs<kind::CornerRadius, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit>>) {
         static_assert(
-            kMet, "design::trajectory: Waypoints go with Times, one for each and then the end's. Under limits, plan a move to each point, or give design::topp the path."
+            kMet, "design::trajectory: a CornerRadius rounds the corners of a move through Waypoints under limits: give it those beside it. With Times the move is a spline, which has no corners."
         );
     } else if constexpr (damp::is_same_v<Need, needs<kind::VelocityLimit, kind::AccelerationLimit>> || damp::is_same_v<Need, needs<kind::AccelerationLimit, kind::VelocityLimit>>) {
         static_assert(kMet, "design::trajectory takes a VelocityLimit and an AccelerationLimit together, or Times in place of both: one left out would be no limit at all.");
@@ -816,7 +821,7 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
-            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a repetitive controller runs under design::augment's, "
+            "relay_test, series, augment, feedforward, actuator_map, and control_allocation, not of this design; a repetitive controller runs under design::augment's, "
             "and a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
@@ -958,7 +963,13 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::QPIterations>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "QPIterations is an option of design::mpc and mhe, the designs that solve a QP, not of this design "
+            "QPIterations is an option of design::mpc, mhe, and control_allocation, the designs that solve a QP, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::AllocationCost>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "AllocationCost is an option of design::control_allocation, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter>) {
@@ -1098,19 +1109,19 @@ consteval bool refuse_known_option() {
             "Separation is an option of design::cascade, which holds both loops, not of this design: design::cascade(outer, close_loop(plant, inner), Separation{5}) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::IMUMounts>) {
+    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::LinkLevels> || damp::is_same_v<K, kind::IMUMounts>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "LinkAttitude and IMUMounts are options of design::serial_arm_pose, not of this design "
+            "LinkAttitude, LinkLevels, and IMUMounts are options of design::serial_arm_pose, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (
-        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::SnapLimit>
-        || damp::is_same_v<K, kind::Times>
+        damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::CornerRadius>
+        || damp::is_same_v<K, kind::SnapLimit> || damp::is_same_v<K, kind::Times>
     ) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "Waypoints, SnapLimit, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
+            "Waypoints, CornerRadius, SnapLimit, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
             "first two arguments: design::trajectory(StartBoundary{...}, EndBoundary{...}, opts...) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );

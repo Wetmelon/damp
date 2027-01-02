@@ -143,6 +143,23 @@ TEST_SUITE("svd") {
         CHECK(rank_from_svd(s) == 2);
     }
 
+    TEST_CASE("the vectors of a 16×16 are orthonormal to a few eps in float (#873)") {
+        std::mt19937                          gen(11);
+        std::uniform_real_distribution<float> entry(-1.0F, 1.0F);
+        for (int k = 0; k < 20; ++k) {
+            CAPTURE(k);
+            Matrix<16, 16, float> A{};
+            for (size_t i = 0; i < 16; ++i) {
+                for (size_t j = 0; j < 16; ++j) {
+                    A(i, j) = entry(gen);
+                }
+            }
+            const auto s = mat::svd(A);
+            REQUIRE(s.success);
+            CHECK(((s.singular_U.transpose() * s.singular_U) - Matrix<16, 16, float>::identity()).norm() < 32.0F * eps<float>());
+        }
+    }
+
     TEST_CASE("Complex matrix reconstructs with unitary factors") {
         const Matrix<3, 2, complex<double>> A = {
             {{1.0, 1.0}, {2.0, -1.0}},

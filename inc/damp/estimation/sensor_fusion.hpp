@@ -417,7 +417,7 @@ struct [[nodiscard]] MadgwickResult {
  *
  * Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a
  * magnetometer, or from the first two alone. Each step integrates the gyroscope's rates, and turns the
- * estimate toward the directions that the accelerometer and the magnetometer give, at a rate the gain β
+ * estimate toward the directions that the accelerometer and the magnetometer give, at a rate the gain @f$\beta@f$
  * sets. It has one gain and no estimate of the gyroscope's bias. For a bias estimate, see
  * `design::mahony`, and for a covariance too, `design::eskf_marg`. The result runs on MadgwickFilter
  * (`MadgwickFilter filt{res.as<float>()}`), or as `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or

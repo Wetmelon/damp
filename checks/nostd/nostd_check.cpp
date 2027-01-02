@@ -127,7 +127,9 @@ bool robotics_run() {
     arm_pose.update_joint(0, 0.1F);
     arm_pose.update_position(4, {0.5F, 0.1F, 0.2F});
     const SerialArm<4, float> arm(kArm.as<float>());
-    const bool                arm_ok = arm_pose.last_status() == UpdateStatus::ok && arm.inverse(arm_pose.tip(), arm_pose.state(), TaskAxes::position_yaw());
+    const Posture             posture{.joints = {0.0F, 0.0F, 0.0F, 0.0F}};
+    const bool                arm_ok = arm_pose.last_status() == UpdateStatus::ok && arm.inverse(arm_pose.tip(), arm_pose.state(), TaskAxes::position_yaw())
+                     && arm.inverse(arm_pose.tip(), arm_pose.state(), posture, TaskAxes::position_yaw()) && arm.follow(arm_pose.state(), posture).last()[0] == arm_pose.state()[0];
 
     const StewartPlatform<float> rig(kRig.as<float>());
     const Pose<float>            home{.orientation = {}, .translation = {0.0F, 0.0F, 1.2F}};

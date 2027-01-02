@@ -59,7 +59,7 @@ int main() {
     constexpr double t_settled = 30.0; // the checks read the last 30 s, the navigator settled
     constexpr int    n = static_cast<int>((t_end / kTs) + 0.5);
     constexpr int    fix_every = 50;   // GPS and heading at 2 Hz
-    constexpr int    frame_every = 10; // animate at 10 frames a second
+    constexpr int    frame_every = 10; // 10 frames a second, which the page interpolates
 
     fmt::print("===== INSNavigator: GPS and heading at 2 Hz on a biased IMU (host SIL) =====\n\n");
     fmt::print("{:.0f} Hz IMU, gyro {:.4f} rad/s/√Hz, accelerometer {:.3f} m/s²/√Hz; GPS {:.1f} m, heading {:.2f} rad (1σ)\n", 1.0 / kTs, kGyroDensity, kAccelDensity, kPositionStd, kHeadingStd);
@@ -93,7 +93,6 @@ int main() {
     Polyline3                             path_free;
     Polyline3                             path_nav;
     std::vector<std::array<Polyline3, 3>> moving; // per frame: the vehicle's body axes
-    std::vector<double>                   times;
 
     for (int k = 0; k <= n; ++k) {
         const double t = static_cast<double>(k) * kTs;
@@ -146,7 +145,6 @@ int main() {
             append(path_nav, p_nav);
             const auto axes = body_axes_at(truth.q, truth.p, 10.0);
             moving.push_back({axes[0], axes[1], axes[2]});
-            times.push_back(t);
         }
     }
 
@@ -176,7 +174,7 @@ int main() {
     const Polyline3                     ground = ground_rect(xmin, xmax, ymin, ymax);
     const SceneBox                      box = fit_scene_box(xmin, xmax, ymin, ymax, -5.0, 5.0);
     std::vector<std::vector<Polyline3>> frames;
-    for (std::size_t f = 0; f < times.size(); ++f) {
+    for (std::size_t f = 0; f < moving.size(); ++f) {
         frames.push_back({
             ground,
             path_truth,
@@ -204,7 +202,6 @@ int main() {
         "plots/estimation/ins_navigator_3d.html",
         styles,
         frames,
-        times,
         frame_every * kTs,
         "INSNavigator — truth (green), the IMU alone (orange), GPS + heading at 2 Hz (cyan)",
         box

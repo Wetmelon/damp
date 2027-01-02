@@ -47,8 +47,7 @@
  * converter's front end does. Sin/cos encoders and scales are at baseband already.
  *
  * @see Analog Devices AN-263 / the AD2S resolver-to-digital converter tracking loop.
- * @see Heidenhain, "Interfaces of HEIDENHAIN Encoders" — 1 Vpp sin/cos signals and
- *      interpolation.
+ * @see "Interfaces of HEIDENHAIN Encoders" (Heidenhain): the 1 Vpp sine and cosine signals, and their interpolation
  */
 
 #include "damp/backend.hpp"
