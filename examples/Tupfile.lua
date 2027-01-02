@@ -42,6 +42,7 @@ local product_dirs = {
     'control/relay_autotune',
     'control/grid_sync',
     'control/servo_cascade',
+    'control/swing_up',
     'control/trajectory_feedforward',
     'control/scheduled_speed',
     'control/scheduled_mpc',
@@ -116,6 +117,10 @@ local plot_outputs = {
     joint_inertia_sil = {'plots/estimation/joint_inertia.html'},
     cart_pole_sil = {
         'plots/control/cart_pole_lqg.html',
+    },
+    swing_up_sil = {
+        'plots/control/swing_up.html',
+        'plots/control/swing_up_3d.html',
     },
     adrc_sil = {
         'plots/control/adrc_vs_pid.html',

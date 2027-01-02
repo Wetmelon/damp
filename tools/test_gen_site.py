@@ -351,6 +351,20 @@ class Errors(unittest.TestCase):
         self.assertEqual(self.errors(("Cost cost, double Ts", "`period`: not finite")), [["period", "Not finite"]])
 
 
+class Refusals(unittest.TestCase):
+    def test_refusal_cases(self) -> None:
+        """A case of checks/refusals/ gives its message, what was wrong without the file that checks it, and the call both ways."""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "twice.cpp").write_text(
+                "// expect-error: one thing twice\n// only-on: clang\n// Copyright\n// SPDX\n// A filter given\n// twice (design/options.hpp, at_most_one).\n"
+                '#include "plants.hpp"\n\nconstexpr auto k = design::pid(kTs, Tf{}\n#ifndef FIXED\n                     , Tf{}\n#endif\n);\n', encoding="utf-8")
+            (Path(folder) / "wrong.cpp").write_text(
+                '// expect-error: bad_weights\n// A weight.\n#include "damp/control.hpp"\n\nusing namespace damp;\n\n#ifdef FIXED\nint good;\n#else\nint bad;\n#endif\n', encoding="utf-8")
+            weight, twice = gen_site.refusal_cases(Path(folder))
+        self.assertEqual(weight, ("bad_weights", "A weight.", "int bad;", "int good;"))
+        self.assertEqual(twice, ("one thing twice", "A filter given twice.", "constexpr auto k = design::pid(kTs, Tf{}, Tf{});", "constexpr auto k = design::pid(kTs, Tf{});"))
+
+
 class Words(unittest.TestCase):
     def test_capitalized(self) -> None:
         for said, shown in (("not finite", "Not finite"), ("a PI at it", "A PI at it"), ("a <code>Limits</code>", "A <code>Limits</code>"), ("x over its length", "x over its length"), ("wc_max is", "wc_max is")):

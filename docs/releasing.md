@@ -16,8 +16,8 @@ Everything that has to be updated for a release, in order. `make release-status`
 
 1. **The tag**: `git tag -a vX.Y.Z -m "X.Y.Z"`, then `git push origin main vX.Y.Z`. It goes first, because the packages are made from it. Don't move a tag once it is pushed.
 2. **The GitHub release**: notes of about 15 lines (AGENTS.md has the rules), and five files attached. `make release-library` makes `damp-library.zip` and `damp-library.tar.gz` in `build/release/`: `inc/`, the license, and what CMake and PlatformIO read. `make site` makes `damp-docs.zip`, `damp-docs.tar.gz`, and `damp-docs.html` in `docs/site/build/`. The site and users' CMake files link to `damp-library`, so its name stays the same, without a version, and its files aren't replaced.
-3. **The site**: `make site-publish`, from a clean `main`. It goes after the release, because its download links and its CMake lines are the release's files.
-4. **PlatformIO**: `git -c core.autocrlf=false archive vX.Y.Z` into an empty folder (without the option, git on Windows packs CRLF headers), then `pio pkg pack` there, a look at what it packed, and `pio pkg publish <file>.tar.gz --owner wetmelon --type library`. The registry takes a few minutes. A published version can't be changed.
+3. **The site**: `make site-publish`, from a clean `main` that `make` has built, whose examples write the gallery's animations. It goes after the release, because its download links and its CMake lines are the release's files.
+4. **PlatformIO**: the maintainer publishes the tag's package to the registry, which takes a few minutes. A published version can't be changed.
 5. **The check**: `make release-status`.
 6. **The news**: a post under Announcements in the GitHub Discussions, and the milestone closed.
 
@@ -32,4 +32,4 @@ These say what Damp does, and no check covers them:
 
 ## The site alone
 
-Push `main`, then run `make site-publish`. The site describes `main` and shows the last release's version, so don't publish pages for an API that isn't released yet.
+Push `main`, run `make`, then `make site-publish`. The site describes `main` and shows the last release's version, so don't publish pages for an API that isn't released yet.

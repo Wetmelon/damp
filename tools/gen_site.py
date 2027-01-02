@@ -17,6 +17,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/llms.txt               docs/site/llms.md: how to write Damp code, and a line on each page (llmstxt.org)
     docs/site/build/llms-full.txt          the docs, and what a call needs of every design, option, and spec, in one file
     docs/site/build/options.html           every option type, by category
+    docs/site/build/gallery.html           the examples' 3D animations, from docs/site/gallery.md and examples/plots/, where `make` writes them
     docs/site/build/at-a-glance.html       every design call, its specs, and its runtime, from docs/site/at_a_glance.md
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
@@ -113,7 +114,7 @@ BLOCKS: dict[str, list[str]] = {
     "Design reports and checksums": ["analysis/design_report.hpp", "law_crc.hpp"],
     "LQ shape": ["controllers/lq_shape.hpp"],
     "Observer shape": ["estimation/observer_shape.hpp"],
-    "MPC shape": ["controllers/mpc_shape.hpp"],
+    "MPC shape": ["controllers/mpc_shape.hpp", "controllers/nmpc_shape.hpp"],
     "MHE shape": ["estimation/mhe_shape.hpp"],
     "QP results and bounds": ["design/qp_types.hpp"],
     "Safety filters": ["controllers/action_governor.hpp"],
@@ -262,7 +263,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Laws and limits", []),
         ("Single-loop control", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback", ["state_feedback", "state_feedforward", "output_inverse"]),
-        ("Model predictive control", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
+        ("Model predictive control", ["mpc", "nmpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
         ("Cascade control", ["cascade", "close_loop", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
         ("Adaptive control", ["schedule", "adaptive", "parameter_estimator", "first_order_plant_estimator", "parameter_drift_monitor"]),
         ("Stability margins", ["loop_margins"]),
@@ -292,7 +293,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Laws and limits", ["Law"]),
         ("Single-loop control", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
         ("State feedback", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
-        ("Model predictive control", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
+        ("Model predictive control", ["MPC", "NMPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
         ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Adaptive control", ["Scheduled", "Adaptive", "PlantParameterEstimator", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
@@ -396,7 +397,7 @@ TOPIC_ORDER = {
 LEFT_OUT = {"Trajectories", "Robot kinematics", "DC-DC converters", "Modulation and PWM", "Bridges and three-level legs", "Losses and temperature", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
-    "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
+    "mpc": "model-predictive", "nmpc": "nonlinear model", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
     "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance observer", "innovation_dob": "on your prediction",
     "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
     "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
@@ -414,6 +415,7 @@ TOPIC_HINTS = {
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
+    ("nmpc", "cost"): ["LQRCost", "BrysonWeights"],
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
     ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
@@ -1653,7 +1655,7 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples?|Example call|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
     # Find a tool, the Guide, and Configuration are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages. So are the parts a law runs on (APART, the QP solvers).
-    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "gallery.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     if not compiled(re.search(r"```cpp\n.*?namespace damp;\n(.*?)```", head, re.S).group(1)):
@@ -1672,6 +1674,28 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
         warn(f"llms-full.txt is {size // 1000} KB, past its 600: a page kind or a section has grown for every design, or belongs with LEFT_OUT")
 
 
+GALLERY_BYTES = 15_000_000  # the animations and their pictures, in every publish and every clone of gh-pages
+
+
+def copy_gallery() -> None:
+    """What gallery.html shows: the pictures of docs/site/gallery/, and the animations it links to, which `make` writes into
+    examples/plots/. One that is not built is named and not a warning, as a fresh clone has none: site-publish refuses without it."""
+    out = BUILD / "gallery"
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(SITE / "gallery", out)
+    text = (BUILD / "gallery.html").read_text(encoding="utf-8")
+    for name in sorted(set(re.findall(r'(?:href|src)="gallery/([^"]+)"', text))):
+        built = next((ROOT / "examples" / "plots").glob(f"*/{name}"), None)
+        if built is not None:
+            shutil.copyfile(built, out / name)
+        elif name.endswith(".html"):
+            print(f"gen_site: the gallery's {name} is not built yet: run make")
+        elif not (out / name).exists():
+            warn(f"gallery.html shows {name}, which is not in docs/site/gallery/")
+    if (size := sum(f.stat().st_size for f in out.iterdir())) > GALLERY_BYTES:
+        warn(f"the gallery is {size / 1e6:.1f} MB, past its {GALLERY_BYTES / 1e6:.0f}")
+
+
 def check_links() -> None:
     """Every link from a page to another page of the site, to an anchor, or to a file of the repository resolves, and no page repeats an id: a warning for each that does not."""
     pages = {p.name: p.read_text(encoding="utf-8") for p in BUILD.glob("*.html")}
@@ -1686,7 +1710,7 @@ def check_links() -> None:
             repo = re.match(re.escape(GITHUB) + r"/(?:blob|tree)/main/([^#]+)", href)
             if repo and not (ROOT / repo.group(1)).exists():
                 warn(f"{name} links to {repo.group(1)}, which is no file of the repository")
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith(("vendor/", "gallery/")) or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -1730,7 +1754,7 @@ def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def package(pages: list[tuple[str, str, str]]) -> None:
     """The site as damp-docs.zip and damp-docs.tar.gz, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
-    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
+    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".webp", ".woff2")]
 
     def zip_() -> None:
         with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -1946,7 +1970,7 @@ def nav_html(current: str, tree: list[Topic]) -> str:
             is_open = " open" if any(inside for _, inside in shown) else ""
             is_open = " open" if is_open or group_file(group) == current else ""
             out.append(f'<details class="cat grp" name="group"{is_open}><summary>{link(group_file(group), group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
-    lists = [GLANCE] + [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
+    lists = [GLANCE, ERRORS] + [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
 
@@ -2502,7 +2526,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     status = next((bare_type(v) for v in c.members(rec, "variables") if v.findtext("name") == "status"), "DesignStatus") if rec is not None else "DesignStatus"
     errs = error_rows(d)
     by_form = any(form for _, form, _ in errs)
-    section("errors", "Errors", table([status, "Form", "When"] if by_form else [status, "When"], [[f"<code>{esc(s)}</code>", *([form] if by_form else []), when] for s, form, when in errs], "errs" if by_form else "") if errs else "", toc, body)
+    section("errors", "Errors", table([status, "Form", "When"] if by_form else [status, "When"], [[f'<a href="{ERRORS[2]}#{esc(s)}"><code>{esc(s)}</code></a>' if status == "DesignStatus" else f"<code>{esc(s)}</code>", *([form] if by_form else []), when] for s, form, when in errs], "errs" if by_form else "") if errs else "", toc, body)
 
     algo = "".join(blocks(secs.get("Algorithm", []), c) for _, secs in d.parts)
     section("algorithm", "Algorithm", algo, toc, body)
@@ -3137,6 +3161,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Find a tool", "docs/find_a_tool.md", "find-a-tool.html"),
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
+    ("Gallery", "docs/site/gallery.md", "gallery.html"),
     ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
     ("Migrating to 0.8", "docs/migrating_0.8.md", "migrating-0.8.html"),
@@ -3154,7 +3179,8 @@ FULL_LISTS = [
 ]
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
 GLANCE = ("API at a glance", "docs/site/at_a_glance.md", "at-a-glance.html")  # glance_page: the text by hand, its tables from the headers
-START_DOCS = 5  # the sidebar's Start here; the rest are its Releases
+ERRORS = ("Errors", "docs/site/errors.md", "errors.html")  # errors_page: the text by hand, its lists from DesignStatus and checks/refusals/
+START_DOCS = 6  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -3174,6 +3200,8 @@ def doc_href(target: str, base: str = "", text: str = "") -> str:
     while (step := re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)) != resolved:
         resolved = step
     resolved = re.sub(r"^(?:\.\./)+", "", resolved)  # a link that climbs above the repo root, from a doc read without its base
+    if resolved.startswith("docs/site/gallery/"):  # a picture, which copy_gallery puts beside its page
+        return resolved.removeprefix("docs/site/")
     page = DOC_PAGES.get(resolved) or (TYPE_PAGES.get(text.removesuffix("()")) if resolved.startswith("inc/") and not anchor else None)
     if page:
         return page + (f"#{anchor}" if anchor else "")
@@ -3407,7 +3435,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     return "\n".join(body), toc
 
 
-def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option_recs: list, spec_recs: list, headings: list[tuple[str, str, str]]) -> str:
+def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option_recs: list, spec_recs: list, headings: list[tuple[str, ...]]) -> str:
     """search.js: an entry per page, per type and function of a block page, per heading of the docs, per example, and per public name without a
     page, each [its href, its name, where it is, its summary, more words that find it, the names it is known by elsewhere]. The words are a
     page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own.
@@ -3468,8 +3496,8 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
 
     # In the order that breaks a tie: what a reader is most likely after comes first.
     functions(more=False)
-    for href, text, doc in headings:
-        add(href, text, doc, "")
+    for href, text, doc, *about in headings:
+        add(href, text, doc, about[0] if about else "")
     for cat, names in CATEGORIES["runtime"]:
         for n in names:
             add(page_file("runtime", n), n, "Runtime", brief(c.records[n][0], c), cat)
@@ -3631,6 +3659,70 @@ def glance_page(designs: dict[str, Design], takers: Takers, c: Corpus) -> tuple[
     return f'<h1 class="title">{esc(title)}</h1><p class="lede">{first}</p>{rest}', toc
 
 
+def refusal_cases(folder: Path = ROOT / "checks" / "refusals") -> list[tuple[str, str, str, str]]:
+    """The compile errors that checks/refusals/ tests, by their text: each the message, what was wrong, the code that is refused, and the code put right."""
+    def variant(lines: list[str], fixed: bool) -> str:
+        out, keep = [], [True]
+        for x in lines:
+            if m := re.match(r"\s*#if(n?)def FIXED\b", x):
+                keep.append((m.group(1) == "") == fixed)
+            elif re.match(r"\s*#else\b", x) and len(keep) > 1:
+                keep[-1] = not keep[-1]
+            elif re.match(r"\s*#endif\b", x) and len(keep) > 1:
+                keep.pop()
+            elif all(keep):
+                out.append(x)
+        return re.sub(r"\n{3,}", "\n\n", re.sub(r"\n\s*([,)])", r"\1", "\n".join(out))).strip()  # an argument left out by the #ifdef leaves its comma on a line of its own
+
+    literal = r'"((?:[^"\\\n]|\\.)*)"'
+    texts = [t.replace('\\"', '"') for h in sorted((INC / "damp").rglob("*.hpp"))  # each message whole: a case's first line has the part that its test looks for
+             for m in re.finditer(rf"{literal}(?:\s*{literal})*", re.sub(r"(?m)^\s*(//|\*).*$", "", h.read_text(encoding="utf-8")))
+             if len(t := "".join(re.findall(literal, m.group(0)))) > 40]
+    cases = []
+    for path in sorted(folder.glob("*.cpp")):
+        lines = path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+        part = lines[0].removeprefix("// expect-error:").strip()
+        message = part if re.fullmatch(r"\w+", part) else min((t for t in texts if part in t), key=len, default=part)
+        head = next(i for i, x in enumerate(lines) if x.startswith("#"))
+        what = " ".join(x.removeprefix("//").strip() for x in lines[1:head] if not re.match(r"// (Copyright|SPDX|only-on)", x))
+        what = re.sub(r"\s*\((?:#\d+|[^()]*\.(?:hpp|md)\b(?:[^()]|\([^()]*\))*)\)", "", what).strip()  # where the check is, for who changes it
+        code = [x for x in lines[head:] if not re.match(r'#include|using namespace damp;', x)]
+        cases.append((message, what.rstrip(".") + "." if what else "", variant(code, False), variant(code, True)))
+    return sorted(cases, key=lambda x: x[0].lower())
+
+
+def errors_page(c: Corpus) -> tuple[str, list[tuple[str, str]], list[tuple[str, str, str]]]:
+    """errors.html: docs/site/errors.md with every DesignStatus, the plants that the cases design on, and every refusal in place of its {statuses}, {plants}, and {refusals}; and for the search the anchor, the name, and the text of each."""
+    title, body, heads = doc_page(ERRORS[1])
+    statuses = [(e.findtext("name") or "", blocks_of_enum(e, c)) for e in c.root.iter("enumConstant") if (e.findtext("loc/loc/location/shortPath") or "") == "damp/design/status.hpp"]
+    found, entries, seen = [], [], {}
+    for message, what, wrong, right in refusal_cases():
+        name = message if len(message) < 130 else re.match(r".{40,}?(?=[.:;](?:\s|$)|,\s|\s\()|.{0,120}\b", message).group(0)  # its first clause
+        id_ = "refused-" + slug(" ".join(message.split()[:9]))
+        seen[id_] = seen.get(id_, 0) + 1
+        id_ += f"-{seen[id_]}" if seen[id_] > 1 else ""
+        found.append((id_, name, message + " " + what))
+        entries.append(f'<details id="{id_}"><summary>{esc(name)}</summary>{f"<p>{esc(message)}</p>" if name != message else ""}<p>{esc(what)}</p><p>Refused:</p><pre><code class=hl>{esc(wrong)}</code></pre><p>Put right:</p><pre><code class=hl>{esc(right)}</code></pre></details>')
+    plants = (ROOT / "checks" / "refusals" / "plants.hpp").read_text(encoding="utf-8").replace("\r\n", "\n").split("using namespace damp;")[1].strip()
+    tables = {
+        "plants": f"<pre><code class=hl>{esc(plants)}</code></pre>",
+        "statuses": table(["DesignStatus", "What it says"], [[f'<code id="{esc(n)}">{esc(n)}</code>', text] for n, text in statuses]),
+        "refusals": "".join(entries),
+    }
+    for name, html_ in tables.items():
+        if not html_ or body.count(f"<p>{{{name}}}</p>") != 1:
+            sys.exit(f"gen_site: {ERRORS[1]} needs one paragraph {{{name}}}, and its list an entry")
+        body = body.replace(f"<p>{{{name}}}</p>", html_)
+    first, rest = re.match(r"<p>(.*?)</p>\n?(.*)", body, re.S).groups()
+    return f'<h1 class="title">{esc(title)}</h1><p class="lede">{first}</p>{rest}', heads, [(n, n, plain_text(text)) for n, text in statuses] + found
+
+
+def blocks_of_enum(e: ET.Element, c: Corpus) -> str:
+    """What an enum's constant says: its brief, as the page shows it."""
+    b = e.find("doc/brief")
+    return stopped(inlines(b, c)) if b is not None else ""
+
+
 def spec_types(c: Corpus, options: set[str], option_kinds: set[str], labels: dict[str, str]) -> list[tuple[str, ET.Element]]:
     """The spec types, each with its kind ("" for none): the types of a kind no design takes as an option (LQRCost, SIMC),
     and the record a design call's positional argument names, not an option (InnovationDOBSpec, Parallel, FOPDT)."""
@@ -3746,7 +3838,7 @@ def main() -> int:
         if file != ONE_PAGE:
             body = unique_ids(body)
             bodies[file] = (title, body)
-        if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
+        if tab != "full" and file != "gallery.html" and not file.startswith("topic."):  # the full lists are too long to print, a topic's page repeats its designs' ledes, and the single page has no folder of pictures
             pages.append((file, title, body))
         (BUILD / file).write_text(layout(file, title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
         written += 1
@@ -3773,7 +3865,7 @@ def main() -> int:
         group = GROUP_OF[t.title]
         via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != t.title else ""
         write(topic_file(t.title), t.title, f'<a href="designs.html">Topics</a>{via}', topic_page(t, designs, c), "design")
-    headings: list[tuple[str, str, str]] = []
+    headings: list[tuple[str, ...]] = []  # the href, the text, where it is, and what it says where that is more than its text
     for _, src, page in DOCS:
         title, body, toc = doc_page(src)
         if page in [p for _, _, p in DOCS[:START_DOCS]]:
@@ -3782,6 +3874,9 @@ def main() -> int:
     glance = glance_page(designs, takers, c)
     headings += [(GLANCE[2], GLANCE[0], "Full list")] + [(f"{GLANCE[2]}#{id_}", plain_text(text), GLANCE[0]) for id_, text in re.findall(r'<h2 id="([^"]+)">(.*?)</h', glance[0])]
     write(GLANCE[2], GLANCE[0], '<a href="index.html">Home</a>', glance, "full")
+    errors, toc, refusals = errors_page(c)
+    headings += [(ERRORS[2], ERRORS[0], "Full list")] + [(f"{ERRORS[2]}#{id_}", name, "Compile error" if id_.startswith("refused-") else "DesignStatus", said) for id_, name, said in refusals]
+    write(ERRORS[2], ERRORS[0], '<a href="index.html">Home</a>', (errors, toc), "full")
     for file, title, page in full_lists(c):
         write(file, title, '<a href="index.html">Home</a>', page, "full")
     write(MATLAB_PAGE, "MATLAB® names", '<a href="index.html">Home</a>', matlab_page(c), "full")
@@ -3803,6 +3898,7 @@ def main() -> int:
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)
     write_for_assistants(bodies, tree, designs, c)
+    copy_gallery()
     package(pages)
     check_links()
     check_takers()

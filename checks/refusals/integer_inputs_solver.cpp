@@ -1,4 +1,4 @@
-// expect-error: A law with IntegerInputs solves its QP by branch and bound on its own active-set solver
+// expect-error: A law with IntegerInputs searches the integer plans with its own solver
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // Another QP solver named to an MPC with an IntegerInputs (controllers/detail/mpc_core.hpp, MPCCore).

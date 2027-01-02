@@ -108,5 +108,6 @@ write_current(speed_tick(law, speed_target, read_speed())); // set_schedule(|spe
 | [`scheduled_speed_controller.hpp`](scheduled_speed_controller.hpp) | The motor, its plant at each speed, the table, and the tick |
 | [`scheduled_speed_sketch.cpp`](scheduled_speed_sketch.cpp) | Flashable sketch: the speed in, the current command out |
 | [`scheduled_speed_sil.cpp`](scheduled_speed_sil.cpp) | The motor under the sketch's tick across its speed range, checked |
+| [`scheduled_speed_report.cpp`](scheduled_speed_report.cpp) | The design report: the loop's poles and margins at each speed of the table, 62° of phase margin and 15.9 dB at all four |
 
 Related examples: [`../pid/`](../pid/) (one SIMC PI per hardware variant), [`../servo_cascade/`](../servo_cascade/). The design note: [`docs/design/gain_scheduling.md`](../../../docs/design/gain_scheduling.md).

@@ -21,6 +21,7 @@
 #include "damp/controllers/detail/integer_values.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/qp_store.hpp"
+#include "damp/controllers/detail/sphere_decoder.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/mpc_shape.hpp"
@@ -232,7 +233,12 @@ struct QpOf {
     using type = Q; ///< The type
 };
 
-/** @brief The type of the QP an MPC's tick solves, from its store @p Slots: a gain without rows, an explicit MPC's piecewise-affine law, the branch and bound with integer inputs, or the solver policy, sized. */
+/** @brief What solves the QP of an MPC of the shape @p S with integer inputs: a sphere decoder where every input is one, a branch and bound where others are not. */
+template<MPCShape S, typename T, typename Artifacts = design::MPCArtifacts<S, T>>
+using integer_solver_t = damp::conditional_t<
+    S.nui == S.nu, SphereDecoder<Artifacts::NZ1, Artifacts::NI1, S.nc * S.nu, T>, IntegerSolver<Artifacts::NZ1, Artifacts::NI1, S.nc * S.nui, T>>;
+
+/** @brief The type of the QP an MPC's tick solves, from its store @p Slots: a gain without rows, an explicit MPC's piecewise-affine law, the branch and bound with some integer inputs, the sphere decoder with every input one, or the solver policy, sized. */
 template<MPCShape S, typename T, typename Solver, typename Slots>
 consteval auto mpc_qp() {
     using Artifacts = design::MPCArtifacts<S, T>;
@@ -243,7 +249,7 @@ consteval auto mpc_qp() {
     } else if constexpr (piecewise_affine_solver<Solver, S.nxl() + S.nu + S.ndm() + S.nz, T>) {
         return QpOf<ExplicitMove<Solver>>{};
     } else if constexpr (S.nui > 0) {
-        return QpOf<typename Slots::template Integer<IntegerSolver<NV, NI, S.nc * S.nui, T>>>{};
+        return QpOf<typename Slots::template Integer<integer_solver_t<S, T>>>{};
     } else {
         return QpOf<typename Slots::template Active<Solver, NV, NI>>{};
     }
@@ -344,7 +350,7 @@ struct MpcConstants {
     static constexpr auto kQp = kDesign.art;                                                                                                ///< The QP's data
     static constexpr auto kFactor = factor_or_zero(kQp.H);                                                                                  ///< The factor of H
     static constexpr auto kRows = QPRows<decltype(kDesign.art)::NI1, T>::of(two_sided(kQp.A_con, Bounds<decltype(kDesign.art)::NI1, T>{})); ///< The norms of the rows
-    static constexpr auto kInteger = slot_value(kDesign.qp);                                                                                ///< The factor and the integer moves of a branch and bound
+    static constexpr auto kInteger = slot_value(kDesign.qp);                                                                                ///< What the search for integer plans keeps: IntegerSolver, or SphereDecoder
     static constexpr auto kGain = map_or_none<T>(free_gain_of(kDesign.qp));                                                                 ///< The first move's gain of a QP without rows
 
     template<typename, Changes C>
@@ -385,7 +391,7 @@ struct MpcConstants {
     using Point = damp::conditional_t<C == Changes::never, TypeConstant<kPoint>, StartedValue<kPoint>>;
 };
 
-/** @brief Whether an MPC of the shape @p S runs on the solver policy @p Solver: with integer inputs only on the default's name, in whose place its branch and bound runs. */
+/** @brief Whether an MPC of the shape @p S runs on the solver policy @p Solver: with integer inputs only on the default's name, in whose place the search for integer plans runs. */
 template<MPCShape S, typename Solver>
 inline constexpr bool solves_integer_inputs = S.nui == 0 || damp::is_same_v<Solver, WarmStartActiveSetSolver>;
 
@@ -421,7 +427,7 @@ inline constexpr bool takes_disturbance_preview = S.nmp > 0;
  * onto a hard ceiling).
  *
  * With integer inputs (an IntegerInputs) the QP is a mixed-integer one, which detail::IntegerSolver
- * searches on the factor of H it keeps. Its variables are the moves, so an integer plan needs an integer
+ * searches on the factor of H it keeps, and detail::SphereDecoder where every input is one. Its variables are the moves, so an integer plan needs an integer
  * to move from: held_input() is the input applied, rounded on those inputs, and the command is that
  * integer plus an integer move, clamped into limits that are integers, exact in the scalar. About an
  * operating point u_op need not be an integer: the QP's held input and u rows are deviations from it,
@@ -567,7 +573,8 @@ public:
     static constexpr size_t NZ1 = Artifacts::NZ1;
     static constexpr size_t NI1 = Artifacts::NI1;
     static constexpr size_t NYS = Artifacts::NYS;
-    static constexpr bool   kInteger = NUI > 0;            ///< Some moves are integers: a branch and bound solves the QP
+    static constexpr bool   kInteger = NUI > 0;            ///< Some moves are integers: a search for integer plans solves the QP
+    static constexpr bool   kAllInteger = NUI == NU;       ///< Every move is: the search is a sphere decoder, which needs no room of its own
     static constexpr bool   kFree = NI1 == 0 && !kInteger; ///< The QP has no rows (a `constexpr` design without a limit, on its Law): its first move is a gain on the gradient, and nothing solves
 
     /** @brief The solver is an explicit MPC's piecewise-affine law (design::explicit_mpc): a lookup in θ = [x; u_prev; d; y_ref] in place of the QP. */
@@ -578,7 +585,7 @@ public:
 
     static_assert(
         detail::solves_integer_inputs<S, Solver>,
-        "A law with IntegerInputs solves its QP by branch and bound on its own active-set solver, and takes no other: MPC law{res}, or Law<kRes, T>."
+        "A law with IntegerInputs searches the integer plans with its own solver, and takes no other: MPC law{res}, or Law<kRes, T>."
     );
 
     // what the ticks take
@@ -657,7 +664,7 @@ private:
 
     static constexpr detail::Changes kLimits = kLimitsFixed ? detail::Changes::never : detail::Changes::at_run_time; ///< Whether set_limits writes the limits
 
-    using QP = decltype(detail::mpc_qp<S, T, Solver, Slots>())::type; ///< The tick's QP: on the solver policy, sized, the branch and bound with integer inputs, the piecewise-affine law, or the gain
+    using QP = decltype(detail::mpc_qp<S, T, Solver, Slots>())::type; ///< The tick's QP: on the solver policy, sized, the search with integer inputs, the piecewise-affine law, or the gain
     using QpData = Slots::template QpData<Artifacts, kLimits>;        ///< The QP's data, and the bounds and limits in force
 
     using TargetD = Slots::template TargetD<NXE + NU, NDM>;
@@ -675,7 +682,7 @@ private:
 
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NXL, T>>;
     using HeldMap = detail::maybe<kSomeHeld, typename Slots::template HeldMap<NY, NREF>, detail::LqSlot::held_outputs>;
-    using Search = detail::maybe<kInteger, detail::IntegerSearch<NZ1, NI1, NC * NUI, T>, detail::LqSlot::mpc_search>; ///< The branch and bound's room (none without integer inputs)
+    using Search = detail::maybe<(kInteger && !kAllInteger), detail::IntegerSearch<NZ1, NI1, NC * NUI, T>, detail::LqSlot::mpc_search>; ///< The branch and bound's room (none without integer inputs, or with every input one)
     using HeldMeasured = detail::maybe<kHeldMeasured, ColVec<NM, T>, detail::LqSlot::held_measured>;
     using ActuatorMove = detail::maybe<(NDU > 0), typename Slots::template Move<Bounds<NDU, T>, kLimits>, detail::LqSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
     using MoveCut = detail::maybe<(NDU > 0), bool, detail::LqSlot::move_cut>;                                                             ///< Whether the last move was at an end of the move limit (none without an ActuatorRateLimits)
@@ -694,7 +701,7 @@ private:
     [[no_unique_address]] QpData         art_{};                             ///< The design's QP: its data and scales, and the bounds and limits in force
     [[no_unique_address]] ActuatorMove   move_{};                            ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     QP                                   qp_{};                              ///< The QP's solver, and the rows in the form it takes
-    [[no_unique_address]] Search         search_{};                          ///< The room its branch and bound works in: no value of a tick's is kept (integer inputs)
+    [[no_unique_address]] Search         search_{};                          ///< The room its branch and bound works in: no value of a tick's is kept (integer inputs beside others)
     [[no_unique_address]] MeasuredState  x_{};                               ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};                          ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};                             ///< The target's outputs per unit reference (0 < NZ < NY)
@@ -1686,17 +1693,21 @@ private:
         if constexpr (kFree) {
             take_free_gain();
         } else if constexpr (kInteger) {
-            damp::array<bool, NZ1> whole{};
-            for (size_t m = 0; m < NC; ++m) {
-                for (const size_t j : art().integer_inputs) {
-                    if (j < NU) {
-                        whole[(m * NU) + j] = true;
-                    }
-                }
-            }
             if (valid()) {
-                detail::IntegerSolver<NZ1, NI1, NC * NUI, T> solver{};
-                solver.prepare(art().H, whole);
+                detail::integer_solver_t<S, T> solver{};
+                if constexpr (kAllInteger) {
+                    solver.prepare(art().H, art().A_con);
+                } else {
+                    damp::array<bool, NZ1> whole{};
+                    for (size_t m = 0; m < NC; ++m) {
+                        for (const size_t j : art().integer_inputs) {
+                            if (j < NU) {
+                                whole[(m * NU) + j] = true;
+                            }
+                        }
+                    }
+                    solver.prepare(art().H, whole);
+                }
                 qp_ = QP{solver};
             }
         } else if constexpr (!kExplicit) {
@@ -1879,7 +1890,9 @@ private:
                 // seeds each solve with the previous active set; the artifacts' QP
                 // matrices are constant by construction, so its cache contract holds.
                 const auto qp = [&] {
-                    if constexpr (kInteger) {
+                    if constexpr (kAllInteger) {
+                        return qp_.value().solve(art().H, f, art().A_con, b, art().max_iterations);
+                    } else if constexpr (kInteger) {
                         return qp_.value().solve(search_, art().H, f, art().A_con, b, art().max_iterations);
                     } else {
                         return qp_.solve(art().H, f, art().A_con, b, art().max_iterations);
