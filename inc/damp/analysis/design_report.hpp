@@ -34,6 +34,8 @@ using ::damp::detail::closed_on;
 using ::damp::detail::domain_of;
 using ::damp::detail::law_crc_of;
 using ::damp::detail::lq_design_of;
+using ::damp::detail::schedule_family;
+using ::damp::detail::selected_design;
 using ::damp::detail::TimeDomain;
 
 // ---- numbers ---------------------------------------------------------------------------
@@ -195,6 +197,14 @@ concept ScheduleReport = requires(const R& r) {
     r.designs;
 };
 
+/** @brief A nonlinear MPC's result: its model, and the LQR it is near its point. */
+template<typename R>
+concept NmpcReport = requires(const R& r) {
+    r.model;
+    r.terminal;
+    r.K;
+};
+
 /** @brief An LQ law's result. */
 template<typename R>
 concept LqReport = requires { typename lq_design_of<R>::Scalar; };
@@ -341,6 +351,8 @@ template<typename R>
         }
     } else if constexpr (MpcReport<R>) {
         return "design::mpc";
+    } else if constexpr (NmpcReport<R>) {
+        return "design::nmpc";
     } else if constexpr (ExplicitMpcReport<R>) {
         return "design::explicit_mpc, " + std::to_string(res.regions.regions) + " regions";
     } else if constexpr (CompositeReport<R>) {
@@ -600,6 +612,9 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
         if constexpr (requires { r.estimator.L; }) {
             gains(os, indent, r.estimator);
         }
+    } else if constexpr (NmpcReport<R>) {
+        os << indent << "QP: at most " << r.max_iterations << " iterations a tick\n";
+        value(os, indent, "K (near the operating point, no limit active)", r.K);
     } else if constexpr (requires { r.b0; r.a1; }) {
         os << indent << "coefficients:\n";
         value(os, in, "b0", r.b0);
@@ -657,36 +672,52 @@ template<size_t N, typename T>
     return out;
 }
 
-/** @brief The eigenvalues of the law @p law closed on the sampled plant @p sys, as design::loop_margins closes it: a state holds the command where a reading feeds it through. */
-template<typename R, StateSpaceModel Sys, StateSpaceModel Law>
+/** @brief The plant @p plant as a law of the period @p Ts closes on it: sampled, with its delays and the filter on its reading among @p delays; for a law without a period, the continuous plant as it is. */
+template<typename P, typename T, typename... Opts>
+[[nodiscard]] auto plant_in_loop(const P& plant, T Ts, const Opts&... delays) {
+    auto out = design::detail::plant_at_inner_period(plant, Ts, delays...);
+    if constexpr (sizeof...(Opts) == 0) {
+        if (const auto& given = design::detail::plant_of(plant); Ts == T{0} && given.Ts == T{0}) {
+            out.law = {.A = given.A, .B = given.B, .C = given.C, .D = given.D};
+            out.status = design::DesignStatus::ok;
+        }
+    }
+    return out;
+}
+
+/** @brief Calls @p f with the references of the law @p law and the plant that it is closed on, as A, B, and the law's readings of the state: as design::loop_margins closes it, a state holds the command where a reading feeds it through. */
+template<typename R, StateSpaceModel Sys, StateSpaceModel Law, typename F>
     requires damp::is_same_v<typename Sys::scalar, typename Law::scalar> && (Law::outputs == Sys::inputs)
-[[nodiscard]] std::vector<std::complex<double>> closed_on_plant(const Sys& sys, const Law& law) {
+auto with_loop(const Sys& sys, const Law& law, const F& f) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
     using T = Sys::scalar;
-    constexpr size_t NR = design::detail::InnerLaw<R>::references;
-    constexpr size_t NZ = Law::inputs - NR;
-    const auto       readings = design::detail::loop_readings<R, NZ>(design::detail::without_noise(sys));
+    constexpr size_t                              NR = design::detail::InnerLaw<R>::references;
+    constexpr size_t                              NZ = Law::inputs - NR;
+    const auto                                    readings = design::detail::loop_readings<R, NZ>(design::detail::without_noise(sys));
+    constexpr damp::integral_constant<size_t, NR> references{};
     if (mat::all_of(readings.F, [](T v) { return v == T{0}; })) {
-        return sorted_eigenvalues(closed_on<NR>(sys.A, sys.B, readings.S, law).A);
+        return f(references, sys.A, sys.B, readings.S);
     }
     const auto held = design::detail::held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = readings.S, .D = readings.F, .Ts = sys.Ts});
-    return sorted_eigenvalues(closed_on<NR>(held.A, held.B, held.C, law).A);
+    return f(references, held.A, held.B, held.C);
 }
 
-/**
- * @brief The closed loop's eigenvalues: the plant @p plant at the law's period, its delays and
- *        the filter on its reading among @p delays, closed with the law's tick (`res.to_state_space()`). Empty where the plant
- *        cannot be sampled at the law's period.
- */
-template<typename R, typename P, typename... Opts>
-[[nodiscard]] std::vector<std::complex<double>> closed_loop_poles(const R& res, const P& plant, const Opts&... delays) {
-    const auto law = res.to_state_space();
-    const auto sampled = design::detail::plant_at_inner_period(plant, law.Ts, delays...);
-    if (sampled.status != design::DesignStatus::ok) {
-        return {};
+/** @brief Writes @p M on one line, a row in each pair of brackets, to 9 significant digits. */
+template<size_t R, size_t C, typename V>
+void one_line(std::ostream& os, const std::string& indent, const std::string& name, const Matrix<R, C, V>& M) {
+    os << indent << name << " = [";
+    for (size_t i = 0; i < R; ++i) {
+        os << (i == 0 ? "[" : ", [");
+        for (size_t j = 0; j < C; ++j) {
+            const auto v = static_cast<double>(M(i, j));
+            char       buf[40]{};
+            std::snprintf(buf, sizeof(buf), "%.9g", v == 0.0 ? 0.0 : v); // -0 reads as 0
+            os << (j == 0 ? "" : ", ") << buf;
+        }
+        os << ']';
     }
-    return closed_on_plant<R>(sampled.law, law);
+    os << "]\n";
 }
 
 /** @brief The name of a design's status, as the enumerator is spelled. */
@@ -735,6 +766,13 @@ struct Checks {
         lines.push_back(std::string(pass ? "PASS " : "FAIL ") + what);
         passed = passed && pass;
     }
+
+    /** @brief Records the checks of @p part, with @p name behind each. */
+    void add_part(const Checks& part, const std::string& name) {
+        for (const auto& line : part.lines) {
+            add(line.rfind("PASS", 0) == 0, line.substr(5) + " (" + name + ")");
+        }
+    }
 };
 
 /** @brief Writes the margins @p m at each plant input, and checks them against @p req where one is given. */
@@ -766,12 +804,14 @@ inline std::string required(const design::Require& req) {
     return out.empty() ? "nothing" : out;
 }
 
-/** @brief Writes the loop of the law @p res on @p plant: its closed-loop poles and its margins, each checked, recomputed here rather than read from the result. */
+/** @brief Writes the loop of the law @p res on @p plant: its closed-loop poles and its margins, each checked, recomputed here rather than read from the result; returns the margins. */
 template<typename R, typename P, typename... Opts>
-void loop(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const P& plant, const Opts&... opts) {
-    const auto domain = domain_of(res.to_state_space().Ts);
-    const auto e = with_delays([&](const auto&... d) { return closed_loop_poles(res, plant, d...); }, opts...);
-    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", e, domain);
+auto closed_loop(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const P& plant, const Opts&... opts) {
+    const auto law = res.to_state_space();
+    const auto domain = domain_of(law.Ts);
+    const auto sampled = with_delays([&](const auto&... d) { return plant_in_loop(plant, law.Ts, d...); }, opts...);
+    const auto e = with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) { return sorted_eigenvalues(closed_on<references.value>(A, B, S, law).A); });
+    const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", sampled.status == design::DesignStatus::ok ? e : std::vector<std::complex<double>>{}, domain);
     checks.add(stable, domain == TimeDomain::discrete ? "closed-loop poles inside the unit circle" : "closed-loop poles in the left half-plane");
 
     const auto m = with_delays([&](const auto&... d) { return design::loop_margins(plant, res, d...); }, opts...);
@@ -780,11 +820,27 @@ void loop(std::ostream& os, const std::string& indent, Checks& checks, const R& 
     } else {
         os << indent << "margins at the plant's inputs, loop-at-a-time:\n";
         margins(os, indent + "  ", m);
+        // For another tool to close again: tools/check_report.py
+        with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) {
+            using PlantA = damp::remove_cvref_t<decltype(A)>;
+            using PlantB = damp::remove_cvref_t<decltype(B)>;
+            constexpr Matrix<damp::remove_cvref_t<decltype(S)>::rows(), PlantB::cols(), typename PlantB::value_type> none{};
+            os << indent << "this loop as matrices, at a period of " << rounded(static_cast<double>(law.Ts)) << " s:\n";
+            one_line(os, indent + "  ", "plant [A B; C 0], states " + std::to_string(PlantA::rows()), vcat(hcat(A, B), hcat(S, none)));
+            one_line(os, indent + "  ", "law [A B; C D], states " + std::to_string(damp::remove_cvref_t<decltype(law)>::states) + ", references " + std::to_string(references.value), vcat(hcat(law.A, law.B), hcat(law.C, law.D)));
+        });
     }
     if constexpr (design::detail::option_count<design::kind::Require, Opts...> > 0) {
         const design::Require req = design::detail::the<design::kind::Require>(opts...);
         checks.add(m.meets(req), "margins meet Require: " + required(req));
     }
+    return m;
+}
+
+/** @brief Writes the loop of the law @p res on @p plant (closed_loop), and checks the margins a design carries against it. */
+template<typename R, typename P, typename... Opts>
+void loop(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const P& plant, const Opts&... opts) {
+    const auto m = closed_loop(os, indent, checks, res, plant, opts...);
     if constexpr (requires { res.margins.phase_margin; }) {
         // The design computed its margins under constant evaluation, these at run time: the same to a part in 10⁶
         const auto& carried = res.margins;
@@ -809,6 +865,54 @@ void own_poles(std::ostream& os, const std::string& indent, Checks& checks, cons
             checks.add(stable_poles(os, indent, "poles", e, TimeDomain::discrete), "poles inside the unit circle");
         }
     }
+}
+
+/** @brief The filter @p f with the model and the innovation gain of @p g, what its error poles and its law's loop read. */
+template<typename Filter, typename Gains>
+void take_filter(Filter& f, const Gains& g) {
+    f.sys.A = g.model.A;
+    f.sys.B = g.model.B;
+    f.sys.C = g.model.C;
+    f.sys.D = g.model.D;
+    f.M = g.M;
+    f.L = g.model.A * g.M;
+}
+
+/** @brief The design a schedule's law runs halfway between its points @p a and @p b: @p a with the two's gains blended, for its loop and its poles alone (an LQ design's S and e stay @p a 's). */
+template<typename D>
+[[nodiscard]] D halfway(const D& a, const D& b) {
+    using Family = schedule_family<D>;
+    using U = design::detail::design_scalar_t<D>;
+    const auto g = Family::blend(Family::template gains_of<U>(a), Family::template gains_of<U>(b), U{0.5});
+    D          out = a;
+    if constexpr (ObserverReport<D>) {
+        take_filter(out, g.filter);
+    } else if constexpr (LqReport<D>) {
+        out.K = g.K;
+        if constexpr (D::kTarget) {
+            out.target.target_y_ref = g.target_y_ref;
+            out.target.target_d = g.target_d;
+        }
+        if constexpr (D::kEstimated) {
+            take_filter(out.estimator, g.filter);
+        }
+    } else {
+        out.gains = g.gains; // a PID's
+    }
+    return out;
+}
+
+/** @brief Writes the loop of @p res at @p p, between two points of a schedule, on the plant there (@p rest), or the poles of a filter's own, its checks with @p name behind each. */
+template<typename R, typename U, typename... Rest>
+void write_between(std::ostream& os, const std::string& indent, Checks& checks, const std::string& name, const R& res, U p, const Rest&... rest) {
+    Checks inner{};
+    os << indent << name << ", at " << exact(p) << ":\n";
+    if constexpr (sizeof...(Rest) > 0 && LoopReport<R>) {
+        [&](const auto& plant_at, const auto&... opts) { static_cast<void>(closed_loop(os, indent + "  ", inner, res, plant_at(p), opts...)); }(rest...);
+    } else {
+        own_poles(os, indent + "  ", inner, res);
+    }
+    checks.add_part(inner, name);
 }
 
 /** @brief The sample time the design deploys at, where it has one. */
@@ -878,9 +982,7 @@ void write_part(std::ostream& os, const std::string& indent, Checks& checks, con
     } else {
         Checks inner{};
         write_one<T>(os, indent + "  ", inner, part, rest...);
-        for (const auto& line : inner.lines) {
-            checks.add(line.rfind("PASS", 0) == 0, line.substr(5) + " (" + name + ")");
-        }
+        checks.add_part(inner, name);
     }
 }
 
@@ -906,7 +1008,32 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
         }
         for (size_t i = 0; i < D::kPoints; ++i) {
             const std::string name = "point " + std::to_string(i);
-            write_part<T>(os, indent, checks, name + " at " + exact(deployed.points(i, 0)), name, res.designs[i]);
+            const std::string heading = name + " at " + exact(deployed.points(i, 0));
+            if constexpr (sizeof...(Rest) > 0) {
+                [&](const auto& plant_at, const auto&... opts) {
+                    constexpr bool kFunction = requires { plant_at(res.points(i, 0)); };
+                    static_assert(kFunction, "The report of a schedule takes the plant as the schedule's own design function does, a function of the scheduling variable: write_report<T>(os, name, table, plant_at, opts...).");
+                    if constexpr (kFunction) {
+                        write_part<T>(os, indent, checks, heading, name, res.designs[i], plant_at(res.points(i, 0)), opts...);
+                    }
+                }(rest...);
+            } else {
+                write_part<T>(os, indent, checks, heading, name, res.designs[i]);
+            }
+        }
+        // Between its points: halfway, where a blend of two designs is furthest from both, or for a law that switches designs, each of the two as far as it runs
+        if constexpr ((sizeof...(Rest) > 0 && LoopReport<damp::remove_cvref_t<decltype(res.designs[0])>>) || ObserverReport<damp::remove_cvref_t<decltype(res.designs[0])>>) {
+            for (size_t i = 0; i + 1 < D::kPoints; ++i) {
+                const std::string from = std::to_string(i);
+                const std::string to = std::to_string(i + 1);
+                const auto        middle = res.points(i) + ((res.points(i + 1) - res.points(i)) / 2);
+                if constexpr (selected_design<damp::remove_cvref_t<decltype(res.designs[0])>>) {
+                    write_between(os, indent, checks, "point " + from + "'s design where it gives way to point " + to + "'s", res.designs[i], middle + res.hysteresis, rest...);
+                    write_between(os, indent, checks, "point " + to + "'s design where it gives way to point " + from + "'s", res.designs[i + 1], middle - res.hysteresis, rest...);
+                } else {
+                    write_between(os, indent, checks, "halfway between points " + from + " and " + to, halfway(res.designs[i], res.designs[i + 1]), middle, rest...);
+                }
+            }
         }
         return;
     } else if constexpr (ExplicitMpcReport<D>) {
@@ -976,6 +1103,12 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * - with a plant, for a linear law (design::pid, pr, lead_lag, adrc, smith_predictor,
  *   state_feedback, or mpc): the closed loop's poles on that plant at the law's period, and its
  *   margins (design::loop_margins); without one, a filter's or an estimator's own poles;
+ * - under the margins, the loop that they are of as matrices, to nine digits: the plant at the law's period, and the law from
+ *   [y_ref; what it reads] to u. `tools/check_report.py` reads them from the file and checks the poles and the margins in python-control;
+ * - with a function that gives the plant at each value of the scheduling variable, for a schedule: the same at each of its points,
+ *   and halfway between each two, with the gains the law blends there on the plant there. An MPC's law switches designs instead:
+ *   each of the two is checked where it gives way to the other, its `SwitchHysteresis` included. A table of filters has the error
+ *   poles at the same places, without a plant. Each check holds the variable still: how fast it may move is for the simulation;
  * - a line per check, PASS or FAIL: the design succeeded, the poles are inside the stability
  *   boundary, the margins meet the Require given here, and the margins a design given a Require
  *   carries agree with the ones computed here.
@@ -992,13 +1125,14 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * @param os   Where to write
  * @param name The law's name in the product, the report's heading
  * @param res  The design's result
- * @param rest Optional: the plant the law was designed on, then design::Require and the design's
+ * @param rest Optional: the plant the law was designed on (a schedule's as a function of the scheduling variable), then design::Require and the design's
  *             InputDelay, OutputDelay, and MeasurementFilter
  * @return Whether every check passed.
  *
  * @note Compare with MATLAB®'s Simulink Report Generator, which writes a model's parameters to a
  *       document, and the IEC Certification Kit's checksums of a model and its generated code.
  * @see damp::law_crc, design::loop_margins, analysis::matches_golden
+ * @see "Research on gain scheduling" (Rugh and Shamma, 2000), on what a loop checked at frozen values of the variable shows
  */
 template<typename T, typename R, typename... Rest>
 bool write_report(std::ostream& os, std::string_view name, const R& res, const Rest&... rest) {
