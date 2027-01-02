@@ -28,8 +28,10 @@
 using namespace damp;
 using namespace damp::kinematics;
 using design::ArmPoseNoise;
+using design::DesignStatus;
 using design::IMUMounts;
 using design::LinkAttitude;
+using design::LinkLevels;
 
 namespace {
 
@@ -636,7 +638,6 @@ TEST_SUITE("SerialArmPoseFilter") {
     }
 
     TEST_CASE("the design refuses a bad chain, noise or attitude frame, and says which") {
-        using design::DesignStatus;
         constexpr auto chain = digger_chain();
         constexpr auto good = design::serial_arm_pose(chain, ArmPoseNoise{.angle_walk = 0.02}, LinkAttitude{.frame = 4, .noise = kImu});
         static_assert(good.success && good.attitude.frame == 4);
@@ -825,9 +826,184 @@ TEST_SUITE("SerialArmPoseFilter") {
         using Plain = SerialArmPoseFilter<4, float>;
         using Mounted = SerialArmPoseFilter<4, float, ArmPoseParts::mounts>;
         using Tilting = SerialArmPoseFilter<4, float, ArmPoseParts::attitude>;
+        using Levelled = SerialArmPoseFilter<4, float, ArmPoseParts::levels>;
+        using Placed = SerialArmPoseFilter<4, float, ArmPoseParts::levels | ArmPoseParts::places>;
+        static_assert(sizeof(Levelled) >= sizeof(Plain) + (5 * sizeof(Vec3<float>)));
+        static_assert(sizeof(Placed) >= sizeof(Levelled) + (5 * sizeof(Vec3<float>))); // no positions given, none held
         static_assert(std::is_same_v<decltype(filt), SerialArmPoseFilter<4, double>>);
         static_assert(sizeof(Mounted) >= sizeof(Plain) + sizeof(Plain::Mounts));
         static_assert(sizeof(Tilting) >= sizeof(Plain) + sizeof(ESKFOrientationFilter<float, 3>));
+    }
+
+    // ---- the accelerometers as levels ---------------------------------------------------
+
+    /// A digging arm whose IMUs have a bias and noise, on a base turned by `R0`, each IMU at `places` in its link's frame: the worst error of each joint after the first `settle` s of `end`.
+    struct DigRun {
+        double                       bias = 0.0;  // [rad/s], of every gyro, and 10 times it of every accelerometer [m/s²]
+        double                       noise = 0.0; // the same
+        Quaternion<double>           R0 = Quaternion<double>::identity();
+        damp::array<Pose<double>, 5> places{};
+        bool                         encoder = true; // on the swing
+        double                       end = 60.0;
+        double                       settle = 5.0;
+
+        template<typename Filter>
+        damp::array<double, 4> operator()(Filter& filt) const {
+            constexpr double                       dt = 0.004;
+            const SerialArm<4, double>             arm(design::serial_arm(digger_chain()));
+            std::mt19937                           rng(7);
+            std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+            damp::array<double, 4>                 worst{};
+            damp::array<double, 4>                 before = dig(-dt);
+            damp::array<double, 4>                 last = dig(0.0);
+            for (int k = 1; k <= static_cast<int>(end / dt); ++k) {
+                const auto now = dig(k * dt);
+                auto       imus = synthetic_arm_imus(arm, before, last, now, dt, NavFrame::ENU, places, R0);
+                for (size_t i = 0; i < 5; ++i) {
+                    for (size_t a = 0; a < 3; ++a) {
+                        const double sign = ((i + a) % 2 == 0) ? 1.0 : -1.0;
+                        imus[i].gyro[a] += (sign * bias) + (noise * std::sqrt(3.0) * uniform(rng));
+                        imus[i].accel[a] += 10.0 * ((sign * bias) + (noise * std::sqrt(3.0) * uniform(rng)));
+                    }
+                }
+                using T = damp::remove_cvref_t<decltype(filt.state()[0])>;
+                damp::array<IMUSample<T>, 5> fed{};
+                for (size_t i = 0; i < 5; ++i) {
+                    fed[i] = {.gyro = damp::as<T>(imus[i].gyro), .accel = damp::as<T>(imus[i].accel)};
+                }
+                filt.step(fed, static_cast<T>(dt));
+                CHECK(filt.last_status() == UpdateStatus::ok);
+                if (encoder) {
+                    filt.update_joint(0, static_cast<T>(now[0]));
+                }
+                before = last;
+                last = now;
+                for (size_t j = 0; j < 4 && k * dt > settle; ++j) {
+                    worst[j] = damp::max(worst[j], std::abs(double(filt.state()[j]) - now[j]));
+                }
+            }
+            return worst;
+        }
+    };
+
+    constexpr ArmPoseNoise<double> kDrifting{.angle_walk = 0.01, .initial_angle_std = 0.5, .angle_std = 1e-3};
+
+    TEST_CASE_TEMPLATE("the links' accelerometers take out the gyros' drift, from any start and on a slope", T, float, double) {
+        const auto levels = design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels{.angle_std = 0.1});
+        REQUIRE(levels.success);
+        const auto   slope = Quaternion<double>::from_axis_angle(Vec3<double>{0.6, 0.8, 0.0}, 0.2).value();
+        const DigRun biased{.bias = 0.004, .noise = 0.002};
+
+        SerialArmPoseFilter gyros(design::serial_arm_pose(digger_chain(), kDrifting).template as<T>(), damp::array<T, 4>{});
+        REQUIRE(gyros.reset({T(dig(0.0)[0]), T(dig(0.0)[1]), T(dig(0.0)[2]), T(dig(0.0)[3])}));
+        CHECK(biased(gyros)[1] > 0.1); // 4 mrad/s for 60 s
+
+        for (const auto& R0 : {Quaternion<double>::identity(), slope}) {
+            DigRun run = biased;
+            run.R0 = R0;
+            SerialArmPoseFilter filt(levels.template as<T>(), damp::array<T, 4>{T(0), T(0.2), T(-0.9), T(-0.2)}); // off by up to 0.6 rad
+            const auto          worst = run(filt);
+            for (size_t j = 1; j < 4; ++j) {
+                CAPTURE(j);
+                CHECK(worst[j] < 0.025);
+            }
+        }
+    }
+
+    TEST_CASE("a joint about the vertical takes nothing from the levels, and on a slope it does") {
+        const auto          levels = design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels{.angle_std = 0.1});
+        SerialArmPoseFilter with(levels, dig(0.0));
+        SerialArmPoseFilter without(design::serial_arm_pose(digger_chain(), kDrifting), dig(0.0));
+        const DigRun        flat{.bias = 0.004, .encoder = false, .end = 4.0, .settle = 0.0};
+        CHECK(std::abs(flat(with)[0] - flat(without)[0]) < 1e-9);
+        CHECK(with.covariance()(0, 0) == doctest::Approx(without.covariance()(0, 0)).epsilon(1e-9)); // and does not claim to have
+
+        // On a side slope of 20° that an attitude filter knows, the swing's axis leans, and the levels find the swing.
+        const auto R0 = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.35).value();
+        auto       start = dig(0.0);
+        start[0] += 0.3;
+        SerialArmPoseFilter tilted(design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels{.angle_std = 0.1}, LinkAttitude{.frame = 0, .noise = kImu}), start);
+        REQUIRE(tilted.attitude().set_orientation(R0));
+        const DigRun side{.R0 = R0, .encoder = false, .end = 60.0, .settle = 30.0};
+        CHECK(side(tilted)[0] < 0.01);
+    }
+
+    TEST_CASE("an IMU away from its frame's origin feels another motion, which its position takes out") {
+        damp::array<Pose<double>, 5> places{};
+        damp::array<Vec3<double>, 5> positions{};
+        positions[2] = {-3.0, 0.3, 0.1}; // partway along the boom
+        positions[3] = {-2.0, 0.2, -0.1};
+        positions[4] = {-0.7, 0.0, 0.0};
+        for (size_t i = 0; i < 5; ++i) {
+            places[i].translation = positions[i];
+        }
+        places[3].orientation = Quaternion<double>::from_axis_angle(Vec3<double>{0.0, 0.6, 0.8}, 1.1).value();
+        IMUMounts<5> turned{};
+        turned.orientation[3] = places[3].orientation;
+
+        // A level's variance this small follows the accelerometers at once, and takes every error of theirs
+        const LinkLevels    sharp{.angle_std = 1e-3, .position = positions};
+        const LinkLevels    unplaced{.angle_std = 1e-3};
+        SerialArmPoseFilter filt(design::serial_arm_pose(digger_chain(), kDrifting, sharp, turned), dig(0.0));
+        SerialArmPoseFilter wrong(design::serial_arm_pose(digger_chain(), kDrifting, unplaced, turned), dig(0.0));
+        const DigRun        clean{.places = places, .end = 10.0, .settle = 0.5};
+        const auto          with = clean(filt);
+        const auto          without = clean(wrong);
+        for (size_t j = 1; j < 4; ++j) {
+            CAPTURE(j);
+            CHECK(with[j] < 1e-3);
+        }
+        CHECK(damp::max(without[1], damp::max(without[2], without[3])) > 5.0 * damp::max(with[1], damp::max(with[2], with[3])));
+    }
+
+    TEST_CASE("an accelerometer that is not finite leaves out its own joints, and the gyros go on") {
+        const auto                 q0 = dig(0.0);
+        SerialArmPoseFilter        filt(design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels{.angle_std = 0.1}), q0);
+        const SerialArm<4, double> arm(design::serial_arm(digger_chain()));
+        auto                       imus = synthetic_arm_imus(arm, q0, q0, q0, 0.01);
+        filt.step(imus, 0.01);
+        filt.step(imus, 0.01);
+        const auto P = filt.covariance();
+        imus[2].accel[1] = damp::test::runtime_nan<double>();
+        filt.step(imus, 0.01);
+        CHECK(filt.last_status() == UpdateStatus::refused);
+        const double walk = 0.01 * 0.01 * 0.01;
+        CHECK(filt.covariance()(1, 1) == doctest::Approx(P(1, 1) + walk).epsilon(1e-12)); // the boom's two links are 1 and 2, and the dipper's 2 and 3
+        CHECK(filt.covariance()(2, 2) == doctest::Approx(P(2, 2) + walk).epsilon(1e-12));
+        CHECK(filt.covariance()(3, 3) < P(3, 3)); // the bucket's are 3 and 4
+        imus[2].accel[1] = 0.0;
+        filt.step(imus, 0.01);
+        CHECK(filt.last_status() == UpdateStatus::ok);
+    }
+
+    TEST_CASE("the design refuses levels without a deviation and a position that is not finite, and ticks with a stroke in a constant expression") {
+        // A position for each of an arm's frames, or none: another count does not compile (checks/refusals/arm_pose_levels.cpp)
+        static_assert(design::detail::levels_fit<4> && design::detail::levels_fit<4, LinkLevels<>> && design::detail::levels_fit<4, LinkAttitude<>, LinkLevels<5, float>>);
+        static_assert(!design::detail::levels_fit<4, LinkLevels<4>> && !design::detail::levels_fit<4, LinkLevels<6>, IMUMounts<5>>);
+
+        CHECK(design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels<>{}).status == DesignStatus::bad_weights);
+        CHECK(design::serial_arm_pose(digger_chain(), kDrifting, LinkLevels{.angle_std = -0.1}).status == DesignStatus::bad_weights);
+        LinkLevels<5> lost{.angle_std = 0.1};
+        lost.position[3][1] = damp::test::runtime_nan<double>();
+        CHECK(design::serial_arm_pose(digger_chain(), kDrifting, lost).status == DesignStatus::invalid_parameter);
+
+        constexpr bool kRuns = [] {
+            auto chain = digger_chain();
+            chain.joints[2].type = JointType::prismatic;
+            chain.joints[2].lower = 0.0;
+            chain.joints[2].upper = 2.0;
+            const damp::array<double, 4> q0{0.0, 0.3, 1.0, -0.5};
+            SerialArmPoseFilter          filt(
+                design::serial_arm_pose(chain, ArmPoseNoise{.angle_walk = 0.01, .length_walk = 0.01, .initial_angle_std = 0.5, .initial_length_std = 0.1}, LinkLevels{.angle_std = 0.1}),
+                damp::array<double, 4>{0.0, 0.4, 1.0, -0.6}
+            );
+            const auto imus = synthetic_arm_imus(SerialArm<4, double>(design::serial_arm(chain)), q0, q0, q0, 0.01);
+            for (int k = 0; k < 20; ++k) {
+                filt.step(imus, 0.01);
+            }
+            return damp::abs(filt.state()[1] - 0.3) < 0.01 && filt.state()[2] == 1.0 && damp::abs(filt.state()[3] + 0.5) < 0.01;
+        }();
+        static_assert(kRuns);
     }
 
     TEST_CASE("float tracks double, the gyros alone and with sparse readings, on a tilted machine") {

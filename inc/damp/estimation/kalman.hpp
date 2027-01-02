@@ -79,12 +79,12 @@ namespace design {
  *        for the process noise Q and the measurement noise R.
  *
  * Designs a steady-state Kalman filter, which estimates a plant's states from noisy readings with a constant
- * gain. Its innovation gain M minimizes the steady-state error covariance, for process noise of covariance Q
- * and measurement noise of covariance R. `design::kalman` is
+ * gain. Its innovation gain @f$M@f$ minimizes the steady-state error covariance, for process noise of covariance @f$Q@f$
+ * and measurement noise of covariance @f$R@f$. `design::kalman` is
  * `design::observer` with a KalmanNoise, under the name you would search for: the same design and the
  * same result, the Kalman kind of ObserverResult (KalmanResult). Run the result on FixedGainObserver,
- * which holds M and updates no covariance (`FixedGainObserver obs{res}`), or on KalmanFilter, which
- * starts from P∞ and propagates P each tick (`KalmanFilter filt{res}`).
+ * which holds @f$M@f$ and updates no covariance (`FixedGainObserver obs{res}`), or on KalmanFilter, which
+ * starts from @f$P_\infty@f$ and propagates @f$P@f$ each tick (`KalmanFilter filt{res}`).
  *
  * This form takes a discrete plant (Ts > 0), with Q the covariance added per step. There is no
  * continuous-time (Kalman–Bucy) design. For a continuous plant with a noise density, pass the sample

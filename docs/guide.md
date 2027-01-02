@@ -436,7 +436,7 @@ Run it in the build. A change of a design fails it until the committed copy is r
 For each law the report gives:
 
 - the design's family and kind (`design::state_feedback, LQG`), its status, its sample time, and its sizes;
-- its values as the `Law` holds them, in the scalar it deploys in: a PID's gains, an LQ law's `K` and its target's maps, a filter's model with `L` and `M`, an MPC's QP sizes, iteration budget, and unconstrained law, a filter's coefficients, and each grid point of a schedule;
+- its values as the `Law` holds them, in the scalar it deploys in: a PID's gains, an LQ law's `K` and its target's maps, a filter's model with `L` and `M`, an MPC's QP sizes, iteration budget, and unconstrained law, a filter's coefficients, each grid point of a schedule, each part of a composite (a cascade's two laws, or a law and its prefilter), and an explicit MPC's table with the MPC it solves;
 - its limits and its operating point;
 - given the plant, for a linear law: the closed loop's poles on that plant at the law's period, and the margins of `design::loop_margins`. Without one, a filter's or an estimator's own poles;
 - a `PASS` or `FAIL` line per check: the design succeeded, the poles are inside the unit circle, the margins meet the `design::Require` given to the report, and the margins a design given a `Require` carries agree with the report's. The report recomputes each check from the plant rather than reading it from the result, and returns false when one fails.
@@ -449,7 +449,7 @@ A deployed value is written with as many digits as read back to the same `float`
 
 ```cpp
 static constexpr uint32_t law_checksum = law_crc<float>(lqg); // log it at boot
-static_assert(law_checksum == 0xB981F119U);                   // or pin the reviewed value: a changed gain fails the build
+static_assert(law_checksum == 0x9E1CE819U);                   // or pin the value in the report: a changed gain fails the build
 ```
 
 Either way, the binary on the bench names the design a review signed off. The checksum is computed from the design, not read back from flash, so it doesn't check the memory the constants sit in. `law_crc`'s reference page lists the bytes it covers.

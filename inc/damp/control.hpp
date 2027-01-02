@@ -70,6 +70,7 @@
 #include "damp/design/anti_windup.hpp"        // IWYU pragma: export
 #include "damp/design/bryson_weights.hpp"     // IWYU pragma: export
 #include "damp/design/close_loop.hpp"         // IWYU pragma: export
+#include "damp/design/flexible_mode.hpp"      // IWYU pragma: export
 #include "damp/design/fopdt.hpp"              // IWYU pragma: export
 #include "damp/design/handover.hpp"           // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"      // IWYU pragma: export
@@ -102,6 +103,7 @@
 #include "damp/controllers/adrc.hpp"                   // IWYU pragma: export
 #include "damp/controllers/cascade.hpp"                // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export
+#include "damp/controllers/control_allocation.hpp"     // IWYU pragma: export
 #include "damp/controllers/esc.hpp"                    // IWYU pragma: export
 #include "damp/controllers/explicit_mpc.hpp"           // IWYU pragma: export
 #include "damp/controllers/feedforward.hpp"            // IWYU pragma: export
@@ -159,6 +161,7 @@
 #include "damp/identification/parameter_estimation.hpp"  // IWYU pragma: export
 #include "damp/identification/parameter_estimator.hpp"   // IWYU pragma: export
 #include "damp/identification/relay_autotune.hpp"        // IWYU pragma: export
+#include "damp/identification/ring_down_fit.hpp"         // IWYU pragma: export
 #include "damp/identification/rls.hpp"                   // IWYU pragma: export
 #include "damp/identification/state_variable_filter.hpp" // IWYU pragma: export
 

@@ -88,6 +88,9 @@ struct JerkLimit {
  * - It is slow to plan, 17 to 34 times the work of an S-curve. Make the move `constexpr`, or plan it at start-up, and
  *   not on a tick.
  * - It takes a new target only at rest or at a steady speed, and refuses a start that speeds up or slows down.
+ * - A move that passes through a stop, as one that starts away from its target does, keeps the lower of the acceleration and the
+ *   deceleration limit throughout. Where the two are far apart, plan to a stop first and then to the target: with an acceleration
+ *   limit of a quarter of the deceleration's, that takes 21 % longer than a plain S-curve, and the one move twice as long.
  *
  * @tparam L A number or a ColVec, as the VelocityLimit's
  */

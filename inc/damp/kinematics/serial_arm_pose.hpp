@@ -133,14 +133,67 @@ struct LinkAttitude {
 };
 
 /**
+ * @struct LinkLevels
+ * @brief Keeps an arm's joints from drifting by the accelerometer of each link's IMU, with no other sensor.
+ *
+ * Each accelerometer shows which way is up in its link, and the difference between two links is the
+ * joint between them. The filter reads them on every tick. An accelerometer also feels the arm move, so
+ * the filter takes out the motion that the gyros show, and a machine that swings or digs does not lean
+ * its estimate.
+ *
+ * - A level says nothing about a turn around the vertical, such as an excavator's swing. The filter takes
+ *   from each joint what its axis shows, and nothing where the axis is vertical: give that joint an
+ *   encoder, and read it with `update_joint`.
+ * - On a slope every link leans alike, and the lean drops out. The base's z has to point up, roughly: an
+ *   arm mounted on a wall, or on a machine that rolls far over, needs a LinkAttitude too.
+ * - It takes no stroke of a prismatic joint, and takes a stroke to move slowly.
+ *
+ * @code
+ * constexpr auto kPose = design::serial_arm_pose(
+ *     kArm.chain,
+ *     design::ArmPoseNoise{.angle_walk = 0.01, .initial_angle_std = 0.5},
+ *     design::LinkLevels{.angle_std = 0.1}
+ * );
+ * @endcode
+ *
+ * With `.angle_walk` it sets how fast a joint follows its levels: in about
+ * `.angle_std` · √Ts / `.angle_walk` seconds, 0.6 s for the numbers above at 250 Hz. A slower
+ * filter averages more noise, and a gyro's bias then turns a joint by more, by the bias times that time.
+ *
+ * @tparam M Number of positions: the arm's joints and one more, or 0 for none
+ * @tparam T Scalar type
+ */
+template<size_t M = 0, typename T = double>
+struct LinkLevels {
+    using option_kind = kind::LinkLevels; ///< Its kind of design option
+    T                       angle_std{};  ///< One tick's level of one joint, 1σ [rad], > 0 (required): the accelerometers' noise over g, and the noise of the motion taken out, which the gyros' noise over Ts makes several times larger
+    damp::array<Vec3<T>, M> position{};   ///< Where each IMU sits in its link's DH frame [length], base first. Left out: at the frame's origin, which is the link's far end
+
+    /** @brief Converts the option to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr LinkLevels<M, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/** @brief LinkLevels{.angle_std = s}: every IMU at its frame's origin. */
+template<typename T>
+    requires(damp::is_arithmetic_v<T>)
+LinkLevels(T) -> LinkLevels<0, detail::literal_scalar_t<T>>;
+/** @brief LinkLevels{.angle_std = s, .position = positions}: the count from the array. */
+template<typename T, size_t M, typename U>
+    requires(damp::is_arithmetic_v<T>)
+LinkLevels(T, damp::array<Vec3<U>, M>) -> LinkLevels<M, U>;
+
+/**
  * @struct IMUMounts
  * @brief Gives each IMU's orientation in its link's DH frame, for IMUs that are not aligned with it.
  *
  * One quaternion per DH frame, base first, each turning the IMU's axes into the frame's. List them,
  * or set @c orientation entry by entry on an IMUMounts of N + 1, whose entries start at the
  * identity. Another count than the arm's N + 1 frames does not compile. Left out, every IMU is
- * aligned with its frame and the filter turns no reading. Where an IMU sits along its link does not
- * matter to the filter.
+ * aligned with its frame and the filter turns no reading. Where an IMU sits along its link matters only
+ * to a LinkLevels, which takes the positions.
  *
  * @tparam M DH frames, the arm's joints and one more
  * @tparam T Scalar type
@@ -169,6 +222,8 @@ enum class ArmPoseParts : uint8_t {
     none = 0,           ///< The joints alone
     attitude = 1U << 0, ///< A LinkAttitude's attitude filter
     mounts = 1U << 1,   ///< The orientations of IMUMounts
+    levels = 1U << 2,   ///< A LinkLevels' variance, and the gyros of the tick before
+    places = 1U << 3,   ///< A LinkLevels' positions of the IMUs
 };
 
 } // namespace damp::design
@@ -183,6 +238,8 @@ inline constexpr bool is_parts<design::ArmPoseParts> = true;
 enum class ArmPoseSlot : uint8_t {
     attitude, ///< The attitude filter or its design (a design without a LinkAttitude)
     mounts,   ///< The IMUs' orientations (a design without IMUMounts)
+    levels,   ///< The accelerometers as levels (a design without a LinkLevels)
+    places,   ///< The IMUs' positions (a design whose LinkLevels gives none)
 };
 
 } // namespace damp::detail
@@ -223,6 +280,8 @@ template<size_t N, typename T = double, ArmPoseParts kParts = ArmPoseParts::none
 struct [[nodiscard]] SerialArmPoseResult {
     using Attitude = detail::maybe<detail::has(kParts, ArmPoseParts::attitude), LinkAttitudeResult<T>, detail::ArmPoseSlot::attitude>;       ///< The attitude filter's design, or nothing
     using Mounts = detail::maybe<detail::has(kParts, ArmPoseParts::mounts), damp::array<Quaternion<T>, N + 1>, detail::ArmPoseSlot::mounts>; ///< The IMUs' orientations, or nothing
+    using Levels = detail::maybe<detail::has(kParts, ArmPoseParts::levels), T, detail::ArmPoseSlot::levels>;                                 ///< The variance of a level, or nothing
+    using Places = detail::maybe<detail::has(kParts, ArmPoseParts::places), damp::array<Vec3<T>, N + 1>, detail::ArmPoseSlot::places>;       ///< The IMUs' positions, or nothing
 
     kinematics::DHChain<N, T> chain{};      ///< The arm
     ColVec<N, T>              Q{};          ///< Process-noise density on each joint's rate, the diagonal of Q, which each tick integrates over its dt
@@ -232,6 +291,8 @@ struct [[nodiscard]] SerialArmPoseResult {
 
     [[no_unique_address]] Attitude attitude{}; ///< The LinkAttitude's design: none without one
     [[no_unique_address]] Mounts   mounts{};   ///< Each IMU's orientation in its link's DH frame: none without IMUMounts
+    [[no_unique_address]] Levels   R_level{};  ///< Variance of one tick's level of a joint: none without a LinkLevels
+    [[no_unique_address]] Places   places{};   ///< Where each IMU sits in its link's DH frame: none without a LinkLevels that gives it
 
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -248,8 +309,8 @@ struct [[nodiscard]] SerialArmPoseResult {
 
 namespace detail {
 
-/** @brief The options design::serial_arm_pose takes: an attitude filter on one link, and how the IMUs are mounted. */
-using serial_arm_pose_options = option_set<kind::LinkAttitude, kind::IMUMounts>;
+/** @brief The options design::serial_arm_pose takes: an attitude filter on one link, the accelerometers as levels, and how the IMUs are mounted. */
+using serial_arm_pose_options = option_set<kind::LinkAttitude, kind::LinkLevels, kind::IMUMounts>;
 
 /** @brief The kinds design::serial_arm_pose's noise takes: an ArmPoseNoise, by its type. */
 using serial_arm_pose_spec = spec_set<kind::ArmPoseNoise>;
@@ -266,15 +327,25 @@ template<size_t N, typename T>
     return ok;
 }
 
-/** @brief Every mount of an arm's IMUs is finite. */
-template<size_t M, typename T>
-[[nodiscard]] constexpr bool mounts_finite(const damp::array<Quaternion<T>, M>& mounts) {
+/** @brief Every mount of an arm's IMUs is finite: their orientations, or their positions. */
+template<typename V, size_t M>
+[[nodiscard]] constexpr bool mounts_finite(const damp::array<V, M>& mounts) {
     bool ok = true;
     for (const auto& q : mounts) {
         ok = ok && all_finite(q);
     }
     return ok;
 }
+
+/** @brief The number of positions in a LinkLevels: 0 in any other option. */
+template<typename Opt>
+inline constexpr size_t level_positions = 0;
+template<size_t M, typename T>
+inline constexpr size_t level_positions<LinkLevels<M, T>> = M;
+
+/** @brief Whether the LinkLevels among @p Opts, if any, gives a position for each of an arm's N + 1 frames, or none. */
+template<size_t N, typename... Opts>
+inline constexpr bool levels_fit = ((level_positions<Opts> == 0 || level_positions<Opts> == N + 1) && ...);
 
 } // namespace detail
 
@@ -284,10 +355,11 @@ template<size_t M, typename T>
  * Designs a filter that estimates an arm's joints from an inertial sensor on each link, for a machine without
  * joint encoders, such as an excavator.
  *
- * The filter's state is the arm's joint vector. The links' gyros give the joints' rates, and an
- * encoder, a length sensor or a position reading, as often as it comes, takes out their drift. It
- * runs as SerialArmPoseFilter, at any rate: each tick takes its own dt. The filter holds the options
- * the design is given and nothing for those left out.
+ * The filter's state is the arm's joint vector. The links' gyros give the joints' rates, and something
+ * absolute takes out their drift: the same IMUs' accelerometers, with a `LinkLevels`, or an encoder, a
+ * length sensor, or a position reading, as often as it comes. It runs as SerialArmPoseFilter, at any
+ * rate: each tick takes its own dt. The filter holds the options the design is given and nothing for
+ * those left out.
  *
  * @code
  * constexpr auto kPose = design::serial_arm_pose(
@@ -305,9 +377,9 @@ template<size_t M, typename T>
  *
  * @par Errors
  * - `invalid_parameter`: a chain that is not valid(), a LinkAttitude on a frame past N or with a gate that is
- *   negative or not finite, or a mount that is not finite.
+ *   negative or not finite, or a mount or a position that is not finite.
  * - `bad_weights`: a deviation or a density that is negative or not finite, an arm with a prismatic joint and no
- *   `length_walk` or `initial_length_std`, or a LinkAttitude with no `accel_std`.
+ *   `length_walk` or `initial_length_std`, a LinkAttitude with no `accel_std`, or a LinkLevels with no `angle_std`.
  *
  * @par Algorithm
  * Each joint is a random walk about its integrated gyro rate, so the process noise is a diagonal
@@ -320,7 +392,13 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
 [[nodiscard]] constexpr auto serial_arm_pose(const kinematics::DHChain<N, T>& chain, const Spec& noise = Spec{}, const Opts&... opts) {
     detail::serial_arm_pose_options::check<Opts...>();
     constexpr ArmPoseParts kParts = detail::part_if(detail::option_count<kind::LinkAttitude, Opts...> > 0, ArmPoseParts::attitude)
-                                  | detail::part_if(detail::option_count<kind::IMUMounts, Opts...> > 0, ArmPoseParts::mounts);
+                                  | detail::part_if(detail::option_count<kind::IMUMounts, Opts...> > 0, ArmPoseParts::mounts)
+                                  | detail::part_if(detail::option_count<kind::LinkLevels, Opts...> > 0, ArmPoseParts::levels)
+                                  | detail::part_if(((detail::level_positions<Opts> > 0) || ...), ArmPoseParts::places);
+    static_assert(
+        detail::levels_fit<N, Opts...>,
+        "LinkLevels holds one position per DH frame, the arm's joints and one more, base first, or none: LinkLevels{.angle_std = ..., .position = ...}."
+    );
     using Result = SerialArmPoseResult<N, T, kParts>;
     if constexpr (!detail::serial_arm_pose_spec::check<Spec>()) {
         return Result{};
@@ -361,6 +439,19 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
             if constexpr (kPerFrame) {
                 r.mounts = mounts.orientation;
                 if (!detail::mounts_finite(r.mounts)) {
+                    return detail::refused<Result>(DesignStatus::invalid_parameter);
+                }
+            }
+        }
+        if constexpr (detail::has(kParts, ArmPoseParts::levels) && detail::levels_fit<N, Opts...>) {
+            const auto levels = damp::as<T>(detail::the<kind::LinkLevels>(opts...));
+            if (!damp::finite_positive(levels.angle_std)) {
+                return detail::refused<Result>(DesignStatus::bad_weights);
+            }
+            r.R_level = levels.angle_std * levels.angle_std;
+            if constexpr (detail::has(kParts, ArmPoseParts::places)) {
+                r.places = levels.position;
+                if (!detail::mounts_finite(r.places)) {
                     return detail::refused<Result>(DesignStatus::invalid_parameter);
                 }
             }
@@ -406,6 +497,14 @@ struct LinkAttitudeFilter {
     ColVec<6, T>                P0{};               ///< The diagonal of its starting covariance, which reset() returns to
 };
 
+/** @brief What a design with a LinkLevels holds between its ticks. */
+template<size_t M, typename T>
+struct LinkLevelState {
+    T                       R{};         ///< Variance of one tick's level of a joint
+    damp::array<Vec3<T>, M> rates{};     ///< Each link's rate at the last tick, in its DH frame [rad/s]
+    bool                    seen{false}; ///< There was a last tick since the start
+};
+
 } // namespace detail
 
 /**
@@ -440,8 +539,20 @@ template<size_t N, typename T>
  *    with the gyros as they read: a z bias the two share cancels where their axes are parallel
  *    (α = 0). A prismatic joint's rate is 0, since no gyro sees a stroke.
  * 3. q integrates the rates, wrapped or clamped into the joints' limits, and P grows by Q_c dt.
+ * 4. With a LinkLevels, each link's accelerometer is compared with what it would read on an arm at q̂
+ *    that moves as the gyros say. With a the one and f the other, both turned into the world, the link is
+ *    off by the small rotation a × f/g², but for a turn around the vertical, which a level does not show.
+ *    The difference of two links along the axis n of the joint between them corrects that joint,
+ *    @f[
+ *      n \cdot \frac{a_{j+1} \times f_{j+1} - a_j \times f_j}{g^2}
+ *        = \big(1 - (n \cdot \hat g)^2\big)\,\delta q_j + v ,
+ *    @f]
+ *    which fades out by itself as the axis comes near the vertical. The cross product and not an angle:
+ *    f differentiates the gyros and is noisy, and the average of an angle of noisy vectors is off, while the
+ *    product is linear in each. The motion in f comes from the gyros alone and never from q̂'s own
+ *    changes, which hold the corrections.
  *
- * The gyros alone drift, so the pose needs absolute readings, as often as they come:
+ * The gyros alone drift, so the pose needs absolute readings: a LinkLevels, or, as often as they come,
  * update_joint (an encoder, a length sensor), update_position, and update_height. Each is a
  * Joseph-form Kalman update. The attitude's uncertainty is not in P: a position reading corrects
  * the joints and takes the attitude as known.
@@ -471,7 +582,7 @@ template<size_t N, typename T>
  * @tparam N      Number of joints
  * @tparam T      Scalar type (default float for embedded)
  * @tparam kParts The options its design was given, deduced from it: without a LinkAttitude or
- *                IMUMounts the filter holds nothing for it and runs nothing of it
+ *                the others the filter holds nothing for it and runs nothing of it
  *
  * @see design::serial_arm_pose
  */
@@ -479,6 +590,8 @@ template<size_t N, typename T = float, design::ArmPoseParts kParts = design::Arm
 class SerialArmPoseFilter {
     static constexpr bool kAttitude = detail::has(kParts, design::ArmPoseParts::attitude); ///< It runs an attitude filter on one link
     static constexpr bool kMounts = detail::has(kParts, design::ArmPoseParts::mounts);     ///< It turns each IMU's readings into its link's axes
+    static constexpr bool kLevels = detail::has(kParts, design::ArmPoseParts::levels);     ///< It reads the links' accelerometers as levels
+    static constexpr bool kPlaces = detail::has(kParts, design::ArmPoseParts::places);     ///< Its IMUs sit elsewhere than at their frames' origins
 
 public:
     using Joints = damp::array<T, N>;                 ///< One value per joint: rad, or length on a prismatic joint
@@ -525,6 +638,14 @@ public:
         if constexpr (kMounts) {
             design_valid_ = set_mounts(detail::member_as<U, T>(result.mounts)) && design_valid_;
         }
+        if constexpr (kLevels) {
+            levels_.R = static_cast<T>(result.R_level);
+            design_valid_ = damp::finite_positive(levels_.R) && design_valid_;
+        }
+        if constexpr (kPlaces) {
+            places_ = detail::member_as<U, T>(result.places);
+            design_valid_ = design::detail::mounts_finite(places_) && design_valid_;
+        }
         for (size_t j = 0; j < N; ++j) {
             const auto [s, c] = damp::sincos(arm_.chain().joints[j].alpha);
             axis_y_[j] = s;
@@ -548,12 +669,16 @@ public:
           axis_y_(detail::member_as<U, T>(other.axis_y_)),
           axis_z_(detail::member_as<U, T>(other.axis_z_)),
           mounts_(detail::member_as<U, T>(other.mounts_)),
+          places_(detail::member_as<U, T>(other.places_)),
           fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           last_status_(other.last_status_),
           design_valid_(other.design_valid_),
           start_valid_(other.start_valid_) {
         if constexpr (kAttitude) {
             attitude_ = {.filter = ESKFOrientationFilter<T, 3>(other.attitude_.filter), .frame = other.attitude_.frame, .nav = other.attitude_.nav, .P0 = damp::as<T>(other.attitude_.P0)};
+        }
+        if constexpr (kLevels) {
+            levels_ = {.R = static_cast<T>(other.levels_.R), .rates = detail::member_as<U, T>(other.levels_.rates), .seen = other.levels_.seen};
         }
     }
 
@@ -734,7 +859,7 @@ public:
     // ---- the tick -----------------------------------------------------------------------
 
     /**
-     * @brief Runs one period of the IMUs: the attitude filter's tick, then the joints' rates integrated over dt.
+     * @brief Runs one period of the IMUs: the attitude filter's tick, the joints' rates integrated over dt, and the links' levels.
      * @param imus One sample per DH frame, base first, each in its IMU's own axes
      * @param dt   Time since the last tick [s]; one that is not finite or is negative is refused (last_status())
      */
@@ -762,6 +887,9 @@ public:
             parent = child;
         }
         hold_limits(q_);
+        if constexpr (kLevels) {
+            record(level_joints(imus, dt) && last_status_ == UpdateStatus::ok);
+        }
     }
 
     /** @brief Runs one tick, predict(imus, dt), and returns the joint estimate q̂. */
@@ -917,6 +1045,73 @@ private:
         fit_ = {};
         last_status_ = UpdateStatus::ok;
         hold_limits(q_);
+        if constexpr (kLevels) {
+            levels_.seen = false;
+        }
+    }
+
+    /**
+     * @brief Corrects each revolute joint by the levels of its two links (step 4 of the tick): false where an accelerometer is not finite, whose joints are left out
+     *
+     * The first tick after a start has no rates to differentiate, and only keeps its own.
+     */
+    constexpr bool level_joints(const Imus& imus, T dt) {
+        damp::array<Vec3<T>, N + 1> change{}; // each link's angular acceleration, in its frame
+        for (size_t i = 0; i <= N; ++i) {
+            const Vec3<T> rate = in_link(i, imus[i].gyro);
+            change[i] = (dt > T{0}) ? (rate - levels_.rates[i]) * (T{1} / dt) : Vec3<T>{};
+            levels_.rates[i] = rate;
+        }
+        const bool seen = levels_.seen;
+        levels_.seen = true;
+        if (!seen || !(dt > T{0})) {
+            return true;
+        }
+        return detail::correct_estimate(q_, [this, &imus, &change](Joints& q) {
+            Vec3<T> up = gravity_nav<T>(NavFrame::ENU);
+            if constexpr (kAttitude) {
+                up = gravity_nav<T>(attitude_.nav);
+            }
+            up = up * T{-1}; // what an accelerometer at rest reads
+            const T                     g2 = up.dot(up);
+            const Joints                at = q;
+            const Frames                f = frames_world(q);
+            Vec3<T>                     origin{}; // the acceleration of this link's frame
+            damp::array<Vec3<T>, N + 1> off{};    // each link's error, as a rotation in the world
+            damp::array<bool, N + 1>    read{};
+            bool                        all_read = true;
+            for (size_t i = 0; i <= N; ++i) {
+                const Vec3<T> w = f[i].orientation.rotate(levels_.rates[i]);
+                const Vec3<T> dw = f[i].orientation.rotate(change[i]);
+                const auto    about = [&w, &dw](const Vec3<T>& r) { return dw.cross(r) + w.cross(w.cross(r)); };
+                if (i > 0) {
+                    origin = origin + about(f[i].translation - f[i - 1].translation);
+                }
+                Vec3<T> felt = up + origin;
+                if constexpr (kPlaces) {
+                    felt = felt + about(f[i].orientation.rotate(places_[i]));
+                }
+                read[i] = detail::all_finite(imus[i].accel);
+                all_read = all_read && read[i];
+                if (read[i]) {
+                    off[i] = f[i].orientation.rotate(in_link(i, imus[i].accel)).cross(felt) * (T{1} / g2);
+                }
+            }
+            for (size_t j = 0; j < N; ++j) {
+                if (arm_.chain().joints[j].type != JointType::revolute || !read[j] || !read[j + 1]) {
+                    continue;
+                }
+                const Vec3<T>   axis = f[j].orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}});
+                const T         vertical = axis.dot(up);
+                Matrix<1, N, T> H{};
+                H(0, j) = T{1} - (vertical * vertical / g2);
+                // less what the joints before this one have already moved it by
+                const T                  innovation = axis.dot(off[j + 1] - off[j]) - (H(0, j) * (q[j] - at[j]));
+                detail::InnovationFit<T> fit{};
+                all_read = fuse(q, P_, H, innovation, levels_.R, fit, detail::NoGate{}) == UpdateStatus::ok && all_read;
+            }
+            return all_read;
+        });
     }
 
     /** @brief frames_world() at joint values @p q. */
@@ -1059,6 +1254,8 @@ private:
 
     using HeldAttitude = detail::maybe<kAttitude, detail::LinkAttitudeFilter<T>, detail::ArmPoseSlot::attitude>; ///< The attitude filter, or nothing
     using HeldMounts = detail::maybe<kMounts, Mounts, detail::ArmPoseSlot::mounts>;                              ///< The mounts, or nothing
+    using HeldLevels = detail::maybe<kLevels, detail::LinkLevelState<N + 1, T>, detail::ArmPoseSlot::levels>;    ///< The levels' variance and the last rates, or nothing
+    using HeldPlaces = detail::maybe<kPlaces, damp::array<Vec3<T>, N + 1>, detail::ArmPoseSlot::places>;         ///< The IMUs' positions, or nothing
 
     SerialArm<N, T> arm_{};
     Joints          q_{};
@@ -1073,6 +1270,8 @@ private:
     Joints          axis_z_{};     ///< cos α: and z
 
     [[no_unique_address]] HeldMounts   mounts_{};
+    [[no_unique_address]] HeldPlaces   places_{};
+    [[no_unique_address]] HeldLevels   levels_{};
     [[no_unique_address]] HeldAttitude attitude_{};
 
     detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected

@@ -191,7 +191,7 @@ constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
  *
  * Designs a mixed second- and third-order generalized integrator (MSTOGI) as a state-space model, which
  * band-passes a signal about one frequency and gives the same signal 90° behind, free of the input's DC
- * offset. The quadrature of a `design::sogi` passes an offset with the gain α, which corrupts a phase
+ * offset. The quadrature of a `design::sogi` passes an offset with the gain @f$\alpha@f$, which corrupts a phase
  * read from the pair. This one tracks the offset with a third integrator and subtracts it. Its input is
  * the signal `v`, and its two outputs are the band-passed signal `v′` and the quadrature. Both have unity
  * gain at the center frequency. The model is for simulation and analysis. On a target, run an `MSTOGI`,

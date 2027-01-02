@@ -62,7 +62,7 @@
  * reset(x0, P0) with one that is.
  *
  * The SerialArmPoseFilter is built from its design and the joints' start, on one store with its
- * parts deduced. Its table meets a LinkAttitude or none and IMUMounts or none, each on an arm of
+ * parts deduced. Its table meets a LinkAttitude, a LinkLevels, and IMUMounts, each or none, on an arm of
  * revolute joints and on one with a prismatic joint. Each case checks 1, 2, 3, and 6 on the joints,
  * P, the rates, and the attitude filter's state, 7 on a gyro, a dt, a joint's reading, and a
  * position, that a refused setter changes nothing, that an InnovationGate that passes a reading
@@ -1338,19 +1338,24 @@ void check_model_contract() {
 struct ArmAxes {
     bool attitude = false; ///< A LinkAttitude on the frame after the first joint
     bool mounts = false;   ///< IMUMounts, each IMU turned from its link's frame
+    bool levels = false;   ///< A LinkLevels, with the IMUs' positions
 };
 
-// Every combination of the two, each run on both arms: the second joint's type is no part of the filter's.
+// Every combination of the three, each run on both arms: the second joint's type is no part of the filter's.
 constexpr ArmAxes kArmAxes[] = {
     {false, false},
     {true, false},
     {false, true},
     {true, true},
+    {false, false, true},
+    {true, false, true},
+    {false, true, true},
+    {true, true, true},
 };
 
 /** @brief Whether every option of @p a is among @p b's. */
 constexpr bool within(const ArmAxes& a, const ArmAxes& b) {
-    return (!a.attitude || b.attitude) && (!a.mounts || b.mounts);
+    return (!a.attitude || b.attitude) && (!a.mounts || b.mounts) && (!a.levels || b.levels);
 }
 
 /** @brief A swing and a boom, or with @p telescope a swing and a stroke along its axis. */
@@ -1375,14 +1380,25 @@ struct ArmPose {
             const design::ArmPoseNoise noise{.angle_walk = 0.05, .length_walk = 0.02, .initial_angle_std = 0.2, .initial_length_std = 0.1, .angle_std = 0.01, .length_std = 0.005, .position_std = 0.03};
             const design::LinkAttitude link{.frame = 1, .noise = design::AttitudeNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}};
             const design::IMUMounts    mounts{Quaternion<double>{}, *Quaternion<double>::from_axis_angle({0.0, 0.0, 1.0}, 0.5), *Quaternion<double>::from_axis_angle({1.0, 0.0, 0.0}, -0.25)};
-            if constexpr (A.attitude && A.mounts) {
-                return design::serial_arm_pose(chain, noise, link, mounts);
-            } else if constexpr (A.attitude) {
-                return design::serial_arm_pose(chain, noise, link);
-            } else if constexpr (A.mounts) {
-                return design::serial_arm_pose(chain, noise, mounts);
+            const design::LinkLevels   levels{.angle_std = 0.1, .position = damp::array<Vec3<double>, 3>{Vec3<double>{}, Vec3<double>{-0.1, 0.05, 0.0}, Vec3<double>{-1.0, 0.0, 0.1}}};
+            const auto                 with_mounts = [&](const auto&... opts) {
+                if constexpr (A.mounts) {
+                    return design::serial_arm_pose(chain, noise, opts..., mounts);
+                } else {
+                    return design::serial_arm_pose(chain, noise, opts...);
+                }
+            };
+            const auto with_levels = [&](const auto&... opts) {
+                if constexpr (A.levels) {
+                    return with_mounts(opts..., levels);
+                } else {
+                    return with_mounts(opts...);
+                }
+            };
+            if constexpr (A.attitude) {
+                return with_levels(link);
             } else {
-                return design::serial_arm_pose(chain, noise);
+                return with_levels();
             }
         }
 

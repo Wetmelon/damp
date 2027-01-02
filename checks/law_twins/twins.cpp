@@ -93,6 +93,9 @@ static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise,
 namespace feedforward {
 static constexpr auto kRes = design::state_feedforward(StateSpace{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {pick(1.0, 3.0)}}, .C = {{1.0, 0.0}}}, kTs);
 }
+namespace allocation {
+static constexpr auto kRes = design::control_allocation(Matrix{{1.0, pick(1.0, 2.0)}}, design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}});
+}
 namespace inverse {
 static constexpr auto kRes = design::output_inverse<3>(StateSpace{.A = {{pick(-2.0, -8.0)}}, .B = {{2.0}}, .C = {{1.0}}}, kTs);
 }
@@ -317,6 +320,7 @@ TwinRun run_all() {
     TWIN_CASE(lqgi, loop);
     TWIN_CASE(lqg_disturbance, loop);
     TWIN_CASE(feedforward, ([](auto& ff, int k) { return ff.control(ColVec{wave(k), wave(k + 1)}, ColVec{wave(k + 1), wave(k + 2)}); }));
+    TWIN_CASE(allocation, ([](auto& share, int k) { return share.step(ColVec{wave(k)})(0); }));
     TWIN_CASE(inverse, ([](auto& inv, int k) { return inv.step(damp::array{ColVec{wave(k)}, ColVec{wave(k + 1)}, ColVec{wave(k + 2)}}).u[0]; }));
     TWIN_CASE(mpc_state, state);
     TWIN_CASE(mpc, loop);

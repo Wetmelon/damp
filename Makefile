@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils reports \
-        refs docs site site-test site-check site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-test site-check doc-examples site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -175,6 +175,7 @@ clang-tests:
 	@$(TUP) clang-tests
 	@$(call run_each,$(CLANG_RUNNERS))
 	$(call report_skips,"the refusal cases on clang:clang-tests/build/refusals/*.ok")
+	@$(MAKE) --no-print-directory doc-examples
 
 # The filters' suites with -flto (release-checks/lto/Tupfile.lua).
 lto-check:
@@ -278,6 +279,10 @@ doxygen-style-check:
 # its header): the check fails on a difference, and option-table rewrites them.
 option-table-check:
 	@$(PYTHON) tools/option_table.py
+
+# The @code examples in the headers' comments, compiled for syntax with clang (#865), about a minute: part of clang-tests.
+doc-examples:
+	@$(PYTHON) tools/doc_examples.py
 
 option-table:
 	@$(PYTHON) tools/option_table.py --write

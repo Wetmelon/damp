@@ -12,6 +12,8 @@ With the trolley at $`p`$ and the cable at an angle $`\theta`$ from vertical:
 
 A cable of $`L = 5\,\mathrm{m}`$ gives $`f = \omega/2\pi = 0.223\,\mathrm{Hz}`$, a swing of 4.5 s, with a damping ratio $`\zeta = 0.01`$. The frequency depends on the length and not on the load's mass. The SIL integrates this model, and a trolley that follows its speed command with a 0.1 s lag.
 
+If you do not know the cable's length or the damping, measure them: pull the load aside, let it go, and log its angle while the trolley stands still. `design::fit_ring_down(angle, Ts).mode` is then the mode that `design::input_shaper` takes. The SIL logs 30 s of a 3° swing through an encoder of 2,000 counts a turn. The fit finds the frequency within 0.2 %, and gives the same shaper.
+
 ## The command
 
 `design::trajectory` plans the move, an S-curve, and the shaper filters its speed, which is what a crane's drive takes. The impulses add up to 1, so the shaped speed covers the same distance. A speed is 0 at rest, so the shaper starts empty. A drive that takes a position would shape the position instead, after a `reset(position)`.

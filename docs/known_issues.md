@@ -64,7 +64,7 @@ Windows x64 aligns the stack to 16 bytes. With AVX enabled, MinGW GCC copies som
 
 - **Compilers:** Confirmed on `x86_64-w64-mingw32` GCC 14.2, 15.2, and 16.2. Trunk is fixed by [8aaa5f6e62](https://github.com/gcc-mirror/gcc/commit/8aaa5f6e62), so GCC 17.1 is the first release with the fix unless it is backported. Only the Windows x64 target is affected: elsewhere GCC realigns the stack.
 - **Trigger:** A 64-byte aggregate with AVX-512, for example `-march=native` on Zen 4 or an AVX-512 Intel host, or a 32-byte one with `-mavx` on GCC 15 and 16. GCC 14 copies the 32-byte case as two 16-byte halves.
-- **Damp:** Its headers pass `Matrix` and option structs by value, so they are exposed like any code. This repo's own build tunes for the host (`-mtune=native`) and never targets it (`-march=native`): see `Tuprules.lua`.
+- **Damp:** Its headers pass `Matrix` and option structs by value, so they are exposed like any code. This repo's own build never targets the host (`-march=native`): see `Tuprules.lua`.
 - **Your code:** With MinGW GCC 16 or older, leave out `-march=native`. If you need AVX, add `-Wa,-muse-unaligned-vector-move`: the assembler then rewrites every aligned vector move as an unaligned one. `-mprefer-vector-width=128` also clears the 64-byte case.
 
 ```cpp

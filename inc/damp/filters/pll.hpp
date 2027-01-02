@@ -373,7 +373,7 @@ struct pll_result<T, Input<U>> {
  *        phase loop's natural frequency and damping ratio.
  *
  * Designs a phase-locked loop (PLL), which locks onto the phase and the frequency of a sine, such as a
- * grid's voltage. Give it the nominal frequency, and the natural frequency ωn and the damping ζ of its
+ * grid's voltage. Give it the nominal frequency, and the natural frequency @f$\omega_n@f$ and the damping @f$\zeta@f$ of its
  * phase loop. An input option says what it locks to, and so which runtime runs it: `ThreePhasePLL` on
  * balanced phases, the default, `SinglePhasePLL` with a `SinglePhase`, and `DSOGIPLL` with a
  * `PositiveSequence`, on an unbalanced or distorted grid.

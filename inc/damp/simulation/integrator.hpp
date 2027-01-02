@@ -558,7 +558,7 @@ private:
  *
  * @note Compare with MATLAB®'s ode23tb().
  * @see "Analysis and implementation of TR-BDF2" (Hosea & Shampine, 1996)
- * @see Bank et al., "Transient simulation of silicon devices and circuits" (1985)
+ * @see "Transient simulation of silicon devices and circuits" (Bank et al., 1985)
  *
  * @tparam NX Number of states
  * @tparam T  Scalar type
