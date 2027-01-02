@@ -438,8 +438,8 @@ constexpr Matrix<N, N, T> lower_inverse(const Matrix<N, N, T>& L) {
  * | `planned_states()`, `planned_inputs()` | the plan of the last tick, from now on |
  * | `last_iterations()`, `last_qp_status()` | what the last tick's QP took, and how it ended |
  *
- * A tick on a Cortex-M4F executes 0.24 million instructions for a cart-pole (4 states) over 10 steps, and 0.8 million over 40, where the worst one, after a
- * blow, takes 4 million: 24 ms at 168 MHz at the least. Its stack is about as large as the law itself.
+ * A tick on a Cortex-M4F executes 0.23 million instructions for a cart-pole (4 states) over 10 steps, and 0.7 million over 40, where the worst one, after a
+ * blow, takes 3.8 million: 23 ms at 168 MHz at the least. `-O3` halves the usual tick. Its stack is about as large as the law itself.
  *
  * The law's memory is its plan: NP·(NX² + 2·NX·NU + NU²) numbers for the model along it and the law about it, and (NP·NU)² or so for each kind of limit.
  *
@@ -781,36 +781,40 @@ private:
 
     /** @brief The QP's rows: what a correction w of each step does, through the law about the plan, to the inputs, their rates, and the limited states of the steps from there on. */
     constexpr void write_rows() {
-        Matrix<NX, NV, T> moved{}; // of the state, by each of the corrections so far
-        Matrix<NU, NV, T> before{};
+        const Design& d = design();
         rows_.A = {};
-        for (size_t k = 0; k < NP; ++k) {
-            const Stage&      s = stage_[k];
-            Matrix<NU, NV, T> input = -(s.K * moved);
-            for (size_t i = 0; i < NU; ++i) {
-                for (size_t j = 0; j <= i; ++j) {
-                    input(j, (k * NU) + i) += s.Li(i, j); // v = L⁻ᵀ w
+        for (size_t c = 0; c < NP * NU; ++c) { // a correction moves nothing before its own step: column by column, from there on
+            const size_t first = c / NU;
+            State        dx{};
+            Input        before{};
+            for (size_t k = first; k < NP; ++k) {
+                const Stage& s = stage_[k];
+                Input        du = -(s.K * dx);
+                if (k == first) {
+                    for (size_t j = 0; j <= c % NU; ++j) {
+                        du(j) = s.Li(c % NU, j); // v = L⁻ᵀ w
+                    }
                 }
+                dx = (s.model.A * dx) + (s.model.B * du);
+                size_t row = k * S.rows();
+                for (size_t i = 0; i < S.nuc; ++i, ++row) {
+                    rows_.A(row, c) = du(i);
+                }
+                for (size_t i = 0; i < S.ndu; ++i, ++row) {
+                    rows_.A(row, c) = du(i) - before(i);
+                }
+                for (size_t i = 0; i < NXC; ++i, ++row) {
+                    rows_.A(row, c) = dx(d.limited_states[i]);
+                }
+                before = du;
             }
-            moved = (s.model.A * moved) + (s.model.B * input);
-            const size_t at = k * S.rows();
-            for (size_t c = 0; c < NV; ++c) {
-                for (size_t i = 0; i < S.nuc; ++i) {
-                    rows_.A(at + i, c) = input(i, c);
-                }
-                for (size_t i = 0; i < S.ndu; ++i) {
-                    rows_.A(at + S.nuc + i, c) = input(i, c) - before(i, c);
-                }
-                for (size_t i = 0; i < NXC; ++i) {
-                    rows_.A(at + S.nuc + S.ndu + i, c) = moved(design().limited_states[i], c);
-                }
+        }
+        for (size_t k = 0; k < NP; ++k) { // the slack is the last variable
+            for (size_t i = 0; i < NXC; ++i) {
+                const size_t row = (k * S.rows()) + S.nuc + S.ndu + i;
+                rows_.A(row, NV - 1) = -kPerSlack * d.softness.upper(i);
+                rows_.lower_offset(row) = -kPerSlack * (d.softness.upper(i) + d.softness.lower(i));
             }
-            for (size_t i = 0; i < NXC; ++i) { // the slack is the last variable
-                const size_t row = at + S.nuc + S.ndu + i;
-                rows_.A(row, NV - 1) = -kPerSlack * design().softness.upper(i);
-                rows_.lower_offset(row) = -kPerSlack * (design().softness.upper(i) + design().softness.lower(i));
-            }
-            before = input;
         }
         warm_.advance(S.rows());
     }
