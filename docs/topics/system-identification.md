@@ -6,6 +6,7 @@ Which method to use depends on what you want from the model:
 | --- | --- | --- |
 | A PID tuned with no model at all | [`design::relay_test`](design.relay_test.html), which needs no tuning of its own and holds the plant near its point | Its `Ultimate` to `design::pid` with `LoopShape`, or with `AMIGO` when an asymmetric relay also measured the static gain |
 | A PID on a plant that settles | A step test, fitted with [`design::fit_fopdt`](design.fit_fopdt.html) | Its `FOPDT` to `design::pid` with `SIMC` |
+| A PID on a plant that is hard to model, such as a flexible axis | A sine sweep into a [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html) | Its table to `design::pid` with `LoopShape` |
 | A resonance | A [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html), then [`design::extract_modes`](design.extract_modes.html) | `design::notch` |
 | A loop's margins, measured | A `FrequencyResponseEstimator` | [`design::margins_from_frf`](design.margins_from_frf.html) |
 | Friction | The steady forces of a speed sweep, in [`design::fit_friction`](design.fit_friction.html) | `stribeck_force`, as feedforward |
