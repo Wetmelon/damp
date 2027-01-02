@@ -52,7 +52,8 @@ make tests             # build tests, then run
 make doctor            # each tool the checks use: found or not, its version, what it covers, its tup.config key
 make ci                # make without the formatting and the examples
 make release-check     # before a release: make, clang-tests and every check below, each skip a failure
-make clang-tests       # build the test runners with clang too, then run (about 70 s)
+make clang-tests       # build the test runners with clang too, then run (about 70 s), and compile the headers' examples
+make doc-examples      # the headers' examples alone: each @code block compiled for syntax with clang (about a minute)
 make codegen-budget    # rewrite checks/codegen/budget.txt from the reference ticks' build
 make codegen-release-check  # the codegen budget's slower builds, and the estimate fence on TI's compilers (release-checks/codegen/)
 make lto-check         # the filters' suites linked with -flto, g++ and clang (release-checks/lto/)
@@ -340,6 +341,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   method, its source (`@see`), what it guards against, its limits. Not in the
   CHANGELOG.
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the weights.
+- An example in a header compiles: `make doc-examples` (`tools/doc_examples.py`) compiles each `@code` block, and takes a name that the block does not declare as the reader's own. An example that needs a plant of other sizes than the usual two states gets it in the script's `GIVEN`, and a block that shows a shape and not code starts with `// sketch`.
 - `@brief`, `@param`, `@return`, and `///<` are ASCII or Unicode, never LaTeX in any spelling: clangd shows them in editor hovers.
 
 ### Reference pages

@@ -705,7 +705,7 @@ constexpr auto parameter_estimator(const F& model, const ColVec<NP, T>& nominal,
  * void tick(float y, float u) {
  *     fit.update(y);   // the reading
  *     fit.predict(u);  // the force held to the next one
- *     if (fit.confidence() > 0.9F) { … fit.parameters() … }
+ *     if (fit.confidence() > 0.9F) { mass = fit.parameters()[0]; }
  * }
  * @endcode
  *
