@@ -257,7 +257,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
-        ("System identification", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("System identification", ["relay_test", "fit_fopdt", "fit_ring_down", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
         ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
