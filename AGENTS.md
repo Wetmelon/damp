@@ -55,6 +55,7 @@ make release-check     # before a release: make, clang-tests and every check bel
 make clang-tests       # build the test runners with clang too, then run (about 70 s), and compile the headers' examples
 make doc-examples      # the headers' examples alone: each @code block compiled for syntax with clang (about a minute)
 make codegen-budget    # rewrite checks/codegen/budget.txt from the reference ticks' build
+make run-ticks         # what each reference tick executes, in an emulator of a Cortex-M4F: loops as often as they run
 make codegen-release-check  # the codegen budget's slower builds, and the estimate fence on TI's compilers (release-checks/codegen/)
 make lto-check         # the filters' suites linked with -flto, g++ and clang (release-checks/lto/)
 make flag-matrix       # the test runners at -O1 to -Oz, with and without fast-math, g++ and clang (release-checks/flags/)
