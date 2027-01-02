@@ -13,7 +13,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
+#include "damp/power/detail/shared.hpp"
 
 namespace damp::power {
 
@@ -66,7 +66,7 @@ struct FETLossModel {
     /** @brief Returns the same model in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FETLossModel<U> as() const {
-        return ::damp::detail::convert<T, U>(*this);
+        return detail::convert<T, U>(*this);
     }
 };
 
