@@ -100,7 +100,7 @@ using control_allocation_options = option_set<kind::ActuatorLimits, kind::Alloca
 
 /** @brief Whether @p Opts gives each of @p NU actuators a range: a control allocation has nothing to do without one. */
 template<size_t NU, typename... Opts>
-inline constexpr bool allocation_bounded = option_t<kind::ActuatorLimits, ActuatorLimits<0, double>, Opts...>::inputs == NU;
+inline constexpr bool allocation_bounded = option_t<kind::ActuatorLimits, ActuatorLimits<NU + 1, double>, Opts...>::inputs == NU; // without one, a size that does not fit
 
 /** @brief Whether the AllocationCost among @p Opts, if any, has a weight for each of @p NW axes and @p NU actuators. */
 template<size_t NU, size_t NW, typename... Opts>
