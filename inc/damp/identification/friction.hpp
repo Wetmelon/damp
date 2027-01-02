@@ -323,14 +323,16 @@ constexpr FrictionFitResult<T> fit_friction(const damp::array<T, N>& speed, cons
     // Bayesian information criterion, n·ln(SSR₀/SSR₁) > 2·ln n; otherwise they are fitting noise.
     // One without data past 2·vs (where e^{−(v/vs)²} < 2 %) leaves Fc and Fv unidentified, and one on
     // fewer speeds than parameters (Fc, Fs, vs, Fv; with the offset, v and −v apart) leaves vs so: refuse.
+    // There every vs fits alike and rounding picks it, so where it landed in the range says nothing.
     const T    vs = damp::exp(log_vs);
     const T    n = static_cast<T>(s.n);
     const T    edge = static_cast<T>(0.01) * step; // within 1% of a grid step of the range's bottom
     const auto with_dip = detail::friction_linear_fit(s, vs, true);
     const auto without = detail::friction_linear_fit(s, vs, false);
-    const bool dip = with_dip.ok && !(log_vs - lo < edge) && with_dip.theta[1] > T{0} && without.ssr > s.rounding
+    const bool few = s.levels < 4 || s.points < 5;
+    const bool dip = with_dip.ok && (few || !(log_vs - lo < edge)) && with_dip.theta[1] > T{0} && without.ssr > s.rounding
                   && without.ssr > with_dip.ssr * damp::exp(T{2} * damp::log(n) / n);
-    if (dip && (s.v_max < T{2} * vs || s.levels < 4 || s.points < 5)) {
+    if (dip && (few || s.v_max < T{2} * vs)) {
         return detail::refused<Result>(DesignStatus::singular);
     }
     const auto& fit = dip ? with_dip : without;

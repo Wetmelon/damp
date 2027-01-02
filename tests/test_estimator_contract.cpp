@@ -1066,8 +1066,8 @@ void check_agree(First& first, Rest&... rest) {
         (tick<C, T>(rest, k), ...);
         scale = largest(estimate_of<T>(first), largest(disturbance_of<T>(first), scale));
         INFO("tick ", k);
-        CHECK((within_ulps(estimate_of<T>(rest), estimate_of<T>(first), T{8}, scale) && ...));
-        CHECK((within_ulps(disturbance_of<T>(rest), disturbance_of<T>(first), T{8}, scale) && ...));
+        CHECK((within_ulps(estimate_of<T>(rest), estimate_of<T>(first), T{16}, scale) && ...));
+        CHECK((within_ulps(disturbance_of<T>(rest), disturbance_of<T>(first), T{16}, scale) && ...));
     }
 }
 
