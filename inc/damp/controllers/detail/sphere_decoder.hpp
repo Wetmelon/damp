@@ -240,11 +240,13 @@ private:
         /** @brief Takes the one nearest the center, so of the least cost, of those left. */
         constexpr Taken take(T half, T e0) {
             const bool down = below >= lowest && (!(above <= highest) || center - below <= above - center);
-            const T    z = down ? below : above;
-            const bool any = down || above <= highest;
+            if (!down && !(above <= highest)) {
+                return {}; // none left: above may be the largest number of T, whose cost is past it
+            }
+            const T z = down ? below : above;
             (down ? below : above) += down ? T{-1} : T{1};
             const T e = z + e0;
-            return {any, z, (before + (slope * e)) + (half * (e + shift) * (e + shift))};
+            return {true, z, (before + (slope * e)) + (half * (e + shift) * (e + shift))};
         }
     };
 
