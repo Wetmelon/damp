@@ -11,8 +11,15 @@
 
 #include "damp/control.hpp"
 #include "damp/motion_pack.hpp"
+#include "damp/motor/cogging.hpp"
+#include "damp/motor/commutation.hpp"
+#include "damp/motor/current_limits.hpp"
+#include "damp/motor/dc_motor.hpp"
 #include "damp/motor/foc.hpp"
-#include "damp/motor/spm.hpp"
+#include "damp/motor/induction_motor.hpp"
+#include "damp/motor/mechanical_load.hpp"
+#include "damp/motor/pmsm.hpp"
+#include "damp/motor/stepper.hpp"
 #include "damp/power_pack.hpp"
 
 using namespace damp;
@@ -211,6 +218,29 @@ bool bridges_run() {
     return half.duties[0] > 0.6F && pfc.duties[1] > 0.5F && !legs.clipped && legs.offset > 0.0F && legs.v_sat[0] > 99.0F;
 }
 
+// The motors: each model at rest, and the current for a torque past the base speed
+bool motors_run() {
+    constexpr motor::PMSMModel           pmsm{.R = 0.02F, .Ld = 0.2e-3F, .Lq = 0.5e-3F, .lambda = 0.05F, .pole_pairs = 4, .J = 5e-3F};
+    constexpr motor::InductionMotorModel induction{.Rs = 0.5F, .Rr = 0.4F, .Ls = 62e-3F, .Lr = 62.5e-3F, .Lm = 60e-3F, .pole_pairs = 2, .J = 0.02F};
+    constexpr motor::DCMotorModel        dc{.R = 1.0F, .L = 0.5e-3F, .Kt = 0.05F, .J = 2e-5F, .B = 1e-5F};
+    constexpr motor::SEPEXModel          sepex{.Ra = 0.02F, .La = 0.1e-3F, .Rf = 1.0F, .Lf = 0.05F, .Laf = 0.01F, .J = 0.05F};
+    constexpr motor::StepperModel        stepper{.R = 0.9F, .L = 2.5e-3F, .lambda = 0.004F, .J = 3e-5F};
+    const bool                           rests = design::linearize(pmsm, pmsm.rest_point(20.0F)).at_rest() && design::linearize(induction, induction.rest_point(20.0F, 0.5F)).at_rest()
+                                              && design::linearize(dc, dc.rest_point(20.0F)).at_rest() && design::linearize(sepex, sepex.rest_point(20.0F, 15.0F)).at_rest()
+                                              && design::linearize(stepper, stepper.rest_point(0.01F, 2.0F)).at_rest();
+    const auto                           weakened = pmsm.current_reference(5.0F, 100.0F, {.v_max = 100.0F, .i_max = 150.0F});
+    const auto                           flux = induction.current_reference(5.0F, 80.0F, {.v_max = 200.0F, .i_max = 30.0F}, 8.0F);
+    const auto                           field = sepex.current_reference(5.0F, 100.0F, {.v_max = 48.0F, .i_max = 300.0F}, 15.0F);
+    const auto                           ceiling = motor::bus_current_ceiling(10.0F, 480.0F, 50.0F, 48.0F, Bounds<1, float>{.upper = 20.0F});
+    motor::HallDecoder<float>            hall{};
+    motor::CoggingCalibration<4, float>  cogging{};
+    cogging.record(TurnPhase<float>{0.1F}, 1.0F, 0.5F);
+    const auto rotor = hall.update(true, false, false, 1e-4F);
+    return rests && !weakened.limited && weakened.i.d < pmsm.mtpa(5.0F).d && !flux.limited && flux.i.d < 8.0F && !field.limited && field.i_f < 15.0F && ceiling > 10.0F
+        && motor::six_step(rotor.sector).high == 1 && !cogging.result().success && motor::RigidLoad<float>{.J = 1e-4F}.to_state_space().B(1, 0) > 0.0F
+        && motor::TwoMassLoad<float>{.J_motor = 1e-4F, .J_load = 1e-4F, .stiffness = 50.0F}.to_state_space().A(1, 0) < 0.0F;
+}
+
 bool friction_runs() {
     LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
     const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
@@ -228,5 +258,5 @@ int main() {
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
+    return (ok && laws_run() && friction_runs() && power_runs() && converters_run() && bridges_run() && motors_run() && lands(trapezoid) && lands(scurve) && lands(quintic) && lands(spline) && path_lands(cartesian) && path_lands(topp) && others_run() && robotics_run()) ? 0 : 1;
 }

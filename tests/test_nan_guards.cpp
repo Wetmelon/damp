@@ -81,7 +81,6 @@
 #include "damp/math/turns.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/motor/spm.hpp"
 #include "damp/power/modulation.hpp"
 #include "damp/simulation/cached_zoh.hpp"
 #include "damp/simulation/hybrid.hpp"
@@ -1432,24 +1431,6 @@ TEST_SUITE("NaN guards") {
         CHECK(six.clipped);
         CHECK(six.duties[1] == static_cast<T>(0.5));
         CHECK(power::thipwm_zero_sequence<T>(AlphaBeta<T>{nan, T{0}}) == T{0});
-    }
-
-    TEST_CASE_TEMPLATE("SPM envelope helpers return no current for a non-finite parameter or speed", T, float, double) {
-        const T we{T{100}};
-        const T v{T{24}};
-        const T i_max{T{10}};
-        const T lq{static_cast<T>(1e-3)};
-        const T r{static_cast<T>(0.1)};
-        const T psi{static_cast<T>(0.01)};
-        REQUIRE(motor::spm::max_iq(we, v, i_max, lq, r, psi) > T{0});
-        for (const T bad : non_finite<T>()) {
-            CHECK(motor::spm::max_iq(bad, v, i_max, lq, r, psi) == T{0});
-            CHECK(motor::spm::max_iq(we, bad, i_max, lq, r, psi) == T{0});
-            CHECK(motor::spm::max_iq(we, v, bad, lq, r, psi) == T{0});
-            CHECK(motor::spm::max_iq(we, v, i_max, bad, r, psi) == T{0});
-            CHECK(motor::spm::max_iq(we, v, i_max, lq, r, bad) == T{0});
-            CHECK(motor::spm::max_torque_at_speed(T{10}, v, i_max, lq, r, psi, bad).iq == T{0});
-        }
     }
 
     TEST_CASE_TEMPLATE("host helpers refuse a non-finite step, tolerance or span", T, float, double) {

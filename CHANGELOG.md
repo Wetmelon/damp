@@ -123,10 +123,14 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `power::ThreeLevelLegs` runs the PWM of one or more NPC, T-type, or ANPC legs on a split bus, two duties for each leg, and its `NeutralPointBalance` keeps the midpoint at half the bus without taking voltage from a command (#470, #479).
 - `power::HalfBridgeMap` and `power::TotemPoleMap` turn a voltage into the duties of a half-bridge inverter and of a totem-pole power-factor corrector, whose current loop keeps one sign convention through the whole line cycle (#470).
 - `thermal::cauer_ambient_network` models a stack of layers in absolute temperature, for a `design::kalman` that estimates the junction from a reading elsewhere (#468).
+- `motor::PMSMModel`, `InductionMotorModel`, `DCMotorModel`, `SEPEXModel`, and `StepperModel` are models of motors for `design::linearize`, whose result every design takes as its plant, and `motor::RigidLoad` and `TwoMassLoad` are what they turn (#472).
+- `current_reference(torque, speed, limit)` of a motor's model gives the current that makes a torque with the least loss, and weakens the field above the base speed, inside the inverter's voltage and current; `peak_torque` gives the torque-speed curve (#472).
+- `motor::bus_current_ceiling` keeps a battery's current inside its limits, `motor::HallDecoder` and `six_step` run a brushless motor on Hall sensors, and `motor::CoggingCalibration` measures a cogging torque for a feedforward (#472).
 
 ### Changed
 
 - **Breaking:** an inverter's modulation is in `damp/power/modulation.hpp`, in `damp::power`, and `damp/motor/modulation.hpp` is gone. Its schemes are `PWMScheme::SVPWM` and on, and `Modulator` is `ThreePhaseVSI` ([migrating_0.8](docs/migrating_0.8.md)) (#468).
+- **Breaking:** `damp/motor/spm.hpp` is gone: `motor::PMSMModel` in `damp/motor/pmsm.hpp` has its formulas, for motors with and without saliency, with a shaft's speed in turns/s. `motor::constant_power_torque_limit` is gone too ([migrating_0.8](docs/migrating_0.8.md)) (#472).
 - An MPC whose every input takes integer values (`IntegerInputs`) finds its best plan about 40 times faster, and keeps no room for the search in the law. One of its `QPIterations` is now a node of a sphere decoder in place of a whole QP, and left out they are 256 for each move in place of 16: a design that gives its own needs a larger number (#456).
 - **Breaking:** acronyms in a type's name are in capitals, `FIRFilter`, `INSNavigator`, and `LQShape`, and `mat::eigenvalues`, `mat::lu`, `mat::qr`, `FrictionSpec`, and a FIR's `.taps` have the names their siblings had ([migrating_0.8](docs/migrating_0.8.md)) (#838).
 - **Breaking:** `InnovationGate` is `design::InnovationGate`, as every option is; braces after a reading, `{.max_nis = 9.21F}`, stay as they are ([migrating_0.8](docs/migrating_0.8.md)) (#590).

@@ -334,6 +334,21 @@ An inverter's modulation serves a grid as well as a motor, so it moved from `dam
 | `motor::linear_modulation_voltage(v_dc)` | `power::linear_voltage_limit(v_dc, scheme)`, or `vsi.vmax(v_dc)` |
 | `motor::dpwm_zero_sequence(v_abc, v_dc, scheme, v_ab)` | `power::modulation_zero_sequence(v_abc, v_ab, v_dc, scheme)` |
 
+## One model for every synchronous motor
+
+`damp/motor/spm.hpp` held the formulas of a surface-magnet motor, each with the parameters as its arguments. `damp/motor/pmsm.hpp` has one model, `motor::PMSMModel`, for surface, interior, and reluctance motors, and the formulas are its functions. Speeds of a shaft are in turns/s in the whole motor pack.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `#include "damp/motor/spm.hpp"` | `#include "damp/motor/pmsm.hpp"`, and `constexpr motor::PMSMModel kMotor{.R = R, .Ld = L, .Lq = L, .lambda = psi, .pole_pairs = 7};` |
+| `motor::spm::flux_from_Kv(p, Kv)`, `flux_from_torque_constant(p, Kt)` | `motor::flux_from_Kv(Kv, p)`, `motor::flux_from_torque_constant(Kt, p)`, with the pole pairs last, as an integer |
+| `motor::spm::torque_constant_from_flux(p, psi)`, `torque(p, psi, i_q)` | `kMotor.torque_constant()`, `kMotor.torque({.d = 0.0, .q = i_q})` |
+| `motor::spm::iq_from_torque(T, p, psi)` | `kMotor.mtpa(T)`, a dq current, or `kMotor.current_reference(T, speed, limit)` inside the drive's limits |
+| `motor::spm::steady_state_vdq(omega_e, Ldq, R, psi, i)`, `steady_state_voltage_magnitude(…)` | `kMotor.voltage(i, speed)`, and its `.abs()` |
+| `motor::spm::max_torque_at_speed(omega_mech, …)`, `max_iq(omega_e, …)`, `torque_speed_envelope<N>(…)` | `kMotor.peak_torque(speed, {.v_max = v, .i_max = i})`, which weakens the field above the base speed, where the old functions held i_d at 0 |
+| `motor::spm::motor_constant(Kt, R)` | `kMotor.torque(i) / sqrt(kMotor.copper_loss(i))`. The old one was √1.5 times too high, as it left the factor 3/2 out of the copper loss |
+| `motor::constant_power_torque_limit(P, omega, T_peak)` | `min(T_peak, P / (2π·speed))`, or `motor::bus_current_ceiling` for a limit on the electrical power |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

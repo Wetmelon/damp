@@ -13,7 +13,6 @@
 #include "damp/design/status.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/motor/foc.hpp"
-#include "damp/motor/spm.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -346,33 +345,9 @@ TEST_SUITE("FOC Controller") {
         CHECK(cmd.Vdq.q == doctest::Approx(applied.q).epsilon(1e-4f));
     }
 
-    TEST_CASE("SPM datasheet constant conversions") {
-        using namespace damp::motor;
-        using damp::motor::spm::flux_from_Kv;
-        using damp::motor::spm::flux_from_torque_constant;
-        using damp::motor::spm::iq_from_torque;
-        using damp::motor::spm::motor_constant;
-        using damp::motor::spm::torque_constant_from_flux;
-        using damp::motor::spm::torque_constant_from_Kv;
-
-        const double p = 7.0;
-        const double lambda = 0.00295;
-
-        const double Kt = torque_constant_from_flux(p, lambda);
-        CHECK(Kt == doctest::Approx(1.5 * p * lambda));
-        CHECK(flux_from_torque_constant(p, Kt) == doctest::Approx(lambda));
-        CHECK(iq_from_torque(2.0, p, lambda) == doctest::Approx(2.0 / Kt));
-
-        const double Kv = 270.0;
-        CHECK(torque_constant_from_Kv(Kv) * Kv == doctest::Approx(8.2699).epsilon(1e-3));
-        CHECK(flux_from_Kv(p, Kv) == doctest::Approx(flux_from_torque_constant(p, torque_constant_from_Kv(Kv))));
-        CHECK(motor_constant(Kt, 0.039) == doctest::Approx(Kt / std::sqrt(0.039)));
-
+    TEST_CASE("the voltage circle is the linear range of SVPWM") {
+        using damp::motor::voltage_circle_radius;
         CHECK(voltage_circle_radius(24.0) == doctest::Approx(24.0 / std::sqrt(3.0)));
         CHECK(voltage_circle_radius(24.0, 0.9) == doctest::Approx(0.9 * 24.0 / std::sqrt(3.0)));
-
-        // Unloaded SPMSM (Id = Iq = 0): ω_base = Vmax / λ
-        const double Vmax = voltage_circle_radius(24.0);
-        CHECK(Vmax / lambda == doctest::Approx(24.0 / std::sqrt(3.0) / lambda));
     }
 }

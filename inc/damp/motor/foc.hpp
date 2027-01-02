@@ -12,8 +12,8 @@
  * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is a
  * design::pid design, current_loop_pi's internal-model gains on 1/(L s + R) held over Ts, or any rule
  * on it.
- * Frame transforms and modulation belong to the machine adapter. Plant torque /
- * capability maps live in kit headers (spm.hpp; the IPM one is not yet public), not here.
+ * Frame transforms and modulation belong to the machine adapter. The motors' models, and the maps from a
+ * torque to the current for it, are in pmsm.hpp and induction_motor.hpp.
  */
 
 
@@ -24,6 +24,10 @@
 #include "damp/math/transforms.hpp"
 
 namespace damp::motor {
+
+namespace detail {
+using ::damp::detail::one_minus_exp_neg_over_x; ///< The core's (1 − e^{−x})/x, named once in the motor pack
+} // namespace detail
 
 /**
  * @brief Designs the PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, on the plant
@@ -75,24 +79,6 @@ current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_
  * @defgroup foc_design Field-Oriented Control Design
  * @brief Closed-form maps for current loops and SVPWM geometry.
  */
-
-/**
- * @brief Constant-power torque ceiling Tₘₐₓ = P_rated / |ω|.
- * @ingroup foc_design
- * @param P_rated   [W] rated / base-speed power
- * @param omega_rad [rad/s] mechanical speed
- * @param T_peak    [Nm] peak torque in the constant-torque region
- * @param omega_min [rad/s] speed floor (avoid /0)
- * @return Tₘₐₓ [Nm]
- */
-template<typename T = double>
-[[nodiscard]] constexpr T constant_power_torque_limit(T P_rated, T omega_rad, T T_peak, T omega_min = static_cast<T>(1e-3)) {
-    const T w = damp::abs(omega_rad);
-    if (w <= omega_min) {
-        return T_peak;
-    }
-    return damp::min(T_peak, P_rated / w);
-}
 
 /**
  * @brief SVPWM voltage-circle radius Vₘₐₓ = m · Vdc / √3.

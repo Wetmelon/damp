@@ -27,7 +27,7 @@ CATS = [
     # --- Shared helpers (public core; full packs deferred) ---
     ("trajectory",  "Trajectories (motion pack, opt-in)"),
     ("kinematics",  "Robot kinematics (motion pack, opt-in)"),
-    ("motor",       "Motor control pack (if present)"),
+    ("motor",       "Motor models and control (motor pack, opt-in)"),
     ("power",       "Power electronics (power pack, opt-in)"),
     ("thermal",     "Thermal networks and derating (power pack, opt-in)"),
     # --- Embedded helpers ---
@@ -296,7 +296,7 @@ out = [
     "(variant gains as `constexpr`); same runtime objects in SIL. "
     "Scope: [docs/known_limitations.md](docs/known_limitations.md).\n",
     "`damp::design::` is the design-time shelf (not for PWM-rate): heavy solvers and "
-    "Result structs. The motion pack, the power pack, and the motor FOC slice are opt-in, outside `control.hpp`.\n",
+    "Result structs. The motion pack, the power pack, and the motor pack are opt-in, outside `control.hpp`.\n",
 ]
 
 # Group labels before the first category of each ring (blockquote, not ## — keeps TOC clean).
