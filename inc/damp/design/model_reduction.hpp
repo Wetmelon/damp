@@ -129,7 +129,7 @@ struct [[nodiscard]] BalancedReductionResult {
  *
  * Transforms a stable model to balanced coordinates, where each state is as controllable as it is
  * observable. There both Gramians equal the same diagonal matrix @f$ \mathrm{diag}(\sigma) @f$ of the
- * Hankel singular values, in descending order. A state with a small σ carries little from input to
+ * Hankel singular values, in descending order. A state with a small @f$\sigma@f$ carries little from input to
  * output, and `design::balanced_reduction` removes such states.
  *
  * The original state is @f$ x = T x_b @f$, with T in the result's `transform`. The model must be
@@ -231,7 +231,7 @@ hankel_singular_values(const Sys& sys) {
  * @brief Reduces a stable model to `NR` balanced states.
  *
  * Reduces a stable model to `NR` states, the ones that carry the most from input to output. The model
- * is balanced, which orders its states by descending Hankel singular value σ, and the states after the
+ * is balanced, which orders its states by descending Hankel singular value @f$\sigma@f$, and the states after the
  * first `NR` are eliminated.
  *
  * `method` says how:

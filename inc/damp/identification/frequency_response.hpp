@@ -624,8 +624,8 @@ constexpr FRFFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @brief Finds the gain crossover and the phase crossover of the table, and the margin at each.
  *
  * Computes the gain and phase margins of a loop from its measured frequency response. Give it the
- * open loop L, the controller times the plant. A table of the plant alone gives the margins of unity
- * feedback around it. To measure L on the running loop, add the excitation at the plant's input and
+ * open loop @f$L@f$, the controller times the plant. A table of the plant alone gives the margins of unity
+ * feedback around it. To measure @f$L@f$ on the running loop, add the excitation at the plant's input and
  * push the controller's output negated, as `FrequencyResponseEstimator` says. For the margins of a
  * model rather than a measurement, use `analysis::bode` or `analysis::disk_margin` on the host.
  *
