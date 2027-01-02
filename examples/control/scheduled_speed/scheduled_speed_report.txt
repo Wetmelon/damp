@@ -106,6 +106,36 @@ law speed (in float)
     margins at the plant's inputs, loop-at-a-time:
       input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
                Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+  halfway between points 0 and 1, at 150:
+    closed-loop poles on the plant (5):
+        -0.274104 + 0i  |z| = 0.274104
+        0 + 0i  |z| = 0
+        0.393075 + 0i  |z| = 0.393075
+        0.915807 + 0i  |z| = 0.915807
+        0.965171 + 0i  |z| = 0.965171
+    margins at the plant's inputs, loop-at-a-time:
+      input 0: gain margin 15.9347 dB rising, unbounded dB falling (at 613.5 rad/s); phase margin 62.4881 deg (at 99.0879 rad/s); delay margin 0.0110066 s
+               Ms 1.26254 (at 323.012 rad/s); disk margin 1.21021 (12.1804 dB, 62.3566 deg); bandwidth 64.0728 rad/s
+  halfway between points 1 and 2, at 450:
+    closed-loop poles on the plant (5):
+        -0.274106 + 0i  |z| = 0.274106
+        0 + 0i  |z| = 0
+        0.393092 + 0i  |z| = 0.393092
+        0.915697 + 0i  |z| = 0.915697
+        0.965217 + 0i  |z| = 0.965217
+    margins at the plant's inputs, loop-at-a-time:
+      input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
+               Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
+  halfway between points 2 and 3, at 750:
+    closed-loop poles on the plant (5):
+        -0.274106 + 0i  |z| = 0.274106
+        0 + 0i  |z| = 0
+        0.393092 + 0i  |z| = 0.393092
+        0.915697 + 0i  |z| = 0.915697
+        0.965217 + 0i  |z| = 0.965217
+    margins at the plant's inputs, loop-at-a-time:
+      input 0: gain margin 15.9351 dB rising, unbounded dB falling (at 613.532 rad/s); phase margin 62.517 deg (at 99.0879 rad/s); delay margin 0.0110117 s
+               Ms 1.26248 (at 323.163 rad/s); disk margin 1.21075 (12.1878 dB, 62.3794 deg); bandwidth 64.1123 rad/s
   checks:
     PASS the design succeeded
     PASS the design succeeded (point 0)
@@ -120,4 +150,10 @@ law speed (in float)
     PASS the design succeeded (point 3)
     PASS closed-loop poles inside the unit circle (point 3)
     PASS margins meet Require: phase margin >= 60 deg, gain margin >= 12 dB both ways (point 3)
+    PASS closed-loop poles inside the unit circle (halfway between points 0 and 1)
+    PASS margins meet Require: phase margin >= 60 deg, gain margin >= 12 dB both ways (halfway between points 0 and 1)
+    PASS closed-loop poles inside the unit circle (halfway between points 1 and 2)
+    PASS margins meet Require: phase margin >= 60 deg, gain margin >= 12 dB both ways (halfway between points 1 and 2)
+    PASS closed-loop poles inside the unit circle (halfway between points 2 and 3)
+    PASS margins meet Require: phase margin >= 60 deg, gain margin >= 12 dB both ways (halfway between points 2 and 3)
 
