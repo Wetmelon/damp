@@ -5,7 +5,7 @@
 
 /**
  * @file scheduled_speed_report.cpp
- * @brief Spindle speed loop: the design report of the table of PIs the sketch deploys, with the loop at each of its speeds
+ * @brief Spindle speed loop: the design report of the table of PIs the sketch deploys, with the loop at each of its speeds and between them
  *
  * `make` runs it: it fails when the report differs from its committed copy, scheduled_speed_report.txt, or when the loop
  * misses its margins at one of the speeds. After a reviewed change of the design, `make reports` writes the copy anew.
