@@ -292,6 +292,9 @@ namespace damp {
 
 namespace detail {
 
+/** @brief The kinds of limits an allocation takes at run time. */
+using allocation_limit_kinds = option_set<design::kind::ActuatorLimits>;
+
 /** @brief Each actuator's range, as set_limits lays options over it. */
 template<size_t NU, typename T>
 struct AllocationLimits {
@@ -500,7 +503,7 @@ public:
     template<typename... Opts>
         requires(!Store::constant)
     [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
-        return detail::set_limit_options<design::detail::option_set<design::kind::ActuatorLimits>>(*this, opts...);
+        return detail::set_limit_options<detail::allocation_limit_kinds>(*this, opts...);
     }
 
     /**
