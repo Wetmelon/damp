@@ -329,7 +329,7 @@ TwinRun run_all() {
     TWIN_CASE(lqgi, loop);
     TWIN_CASE(lqg_disturbance, loop);
     TWIN_CASE(feedforward, ([](auto& ff, int k) { return ff.control(ColVec{wave(k), wave(k + 1)}, ColVec{wave(k + 1), wave(k + 2)}); }));
-    TWIN_CASE(nonlinear, ([](auto& law, int k) { return law.step(ColVec{wave(k), 0.1F}); }));
+    TWIN_CASE(nonlinear, ([](auto& of, int k) { return of.step(ColVec{wave(k), 0.1F}); }));
     TWIN_CASE(allocation, ([](auto& share, int k) { return share.step(ColVec{wave(k)})(0); }));
     TWIN_CASE(inverse, ([](auto& inv, int k) { return inv.step(damp::array{ColVec{wave(k)}, ColVec{wave(k + 1)}, ColVec{wave(k + 2)}}).u[0]; }));
     TWIN_CASE(mpc_state, state);
