@@ -113,7 +113,7 @@ BLOCKS: dict[str, list[str]] = {
     "Design reports and checksums": ["analysis/design_report.hpp", "law_crc.hpp"],
     "LQ shape": ["controllers/lq_shape.hpp"],
     "Observer shape": ["estimation/observer_shape.hpp"],
-    "MPC shape": ["controllers/mpc_shape.hpp"],
+    "MPC shape": ["controllers/mpc_shape.hpp", "controllers/nmpc_shape.hpp"],
     "MHE shape": ["estimation/mhe_shape.hpp"],
     "QP results and bounds": ["design/qp_types.hpp"],
     "Safety filters": ["controllers/action_governor.hpp"],
@@ -246,7 +246,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Laws and limits", []),
         ("Single-loop control", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback", ["state_feedback", "state_feedforward", "output_inverse"]),
-        ("Model predictive control", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
+        ("Model predictive control", ["mpc", "nmpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
         ("Cascade control", ["cascade", "close_loop", "prefilter", "series", "augment", "feedforward", "actuator_map", "per_channel"]),
         ("Adaptive control", ["schedule", "adaptive", "parameter_estimator", "first_order_plant_estimator", "parameter_drift_monitor"]),
         ("Stability margins", ["loop_margins"]),
@@ -272,7 +272,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Laws and limits", ["Law"]),
         ("Single-loop control", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "SwitchedController"]),
         ("State feedback", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
-        ("Model predictive control", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
+        ("Model predictive control", ["MPC", "NMPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "ADMMSolver", "InteriorPointSolver"]),
         ("Cascade control", ["Cascade", "Prefilter", "Series", "Sum", "Feedforward", "ActuatorMap", "PerChannel"]),
         ("Adaptive control", ["Scheduled", "Adaptive", "PlantParameterEstimator", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Nonlinear control", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
@@ -375,7 +375,7 @@ TOPIC_ORDER = {
 LEFT_OUT = {"Trajectories", "Robot kinematics", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
-    "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
+    "mpc": "model-predictive", "nmpc": "nonlinear model", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
     "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance observer", "innovation_dob": "on your prediction",
     "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
     "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
@@ -393,6 +393,7 @@ TOPIC_HINTS = {
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
+    ("nmpc", "cost"): ["LQRCost", "BrysonWeights"],
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
     ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
