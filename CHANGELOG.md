@@ -34,6 +34,8 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 - `kinematics::mount(rail, arm)` makes one arm of an arm and what carries it: a rail, a turntable, or another robot.
 - `examples/motion/arm_on_rail/` lays a 3 m bead of glue with a six-axis arm on a rail, in 3D beside the same machine with its rail left to follow the tool, which takes 1.5 times as long.
 - The docs have a topic on overactuated systems: a force shared among more motors than it has axes, and the spare joints of an arm.
+- `StewartPlatform::inverse` of a `PlatformMotion` gives each leg's length, speed, and acceleration in closed form, for the legs' feedforward.
+- `examples/motion/flight_simulator/` is a cabin on a Stewart platform: a washout that no stick can drive past the legs' stroke, the legs' forces, and one LQG for the six. Its SIL plays a flight in 3D, and with `--live` you fly it in a browser with a gamepad or the keyboard.
 - `examples/motion/excavator/` estimates a mini excavator's arm from an IMU on each link and drives its cylinders by its two sticks, to rest at their ends. Its SIL plays a dig in 3D, and with `--live` you drive the same firmware in a browser with a gamepad or the keyboard.
 - `saturated()` on every law that keeps its last command says whether that command is at one of its limits, on u or on its rate. A law with an `ActuatorRateLimits` holds at most one more word for it (#590).
 - `InnovationGate{.max_nis = 6.63}` among the options of `design::state_feedback` and `design::mpc`, with a `KalmanNoise`, puts every reading of the law's filter behind the gate: a glitch costs that reading alone, and the integrators hold for that tick (#590).

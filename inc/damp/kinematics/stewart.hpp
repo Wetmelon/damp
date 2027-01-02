@@ -26,6 +26,7 @@
 #include "damp/matrix/matrix.hpp"    // Matrix, Mat3
 #include "damp/matrix/solve.hpp"     // mat::solve
 #include "damp/toolbox/bounds.hpp"
+#include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export (a leg's length, speed, and acceleration)
 
 namespace damp::kinematics {
 
@@ -74,6 +75,28 @@ struct StewartGeometry {
     /** @brief Converts to another scalar type. */
     template<typename U>
     [[nodiscard]] constexpr StewartGeometry<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief Holds where a platform is and how it moves: its pose, its velocity, and its acceleration, as a motion simulator commands them.
+ *
+ * Every vector is in the base's axes, and the linear ones are the platform's origin's.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct PlatformMotion {
+    Pose<T> pose{};                 ///< Where it is
+    Vec3<T> velocity{};             ///< Its origin's [LU/s]
+    Vec3<T> angular_velocity{};     ///< [rad/s]
+    Vec3<T> acceleration{};         ///< Its origin's [LU/s²], without gravity
+    Vec3<T> angular_acceleration{}; ///< [rad/s²]
+
+    /** @brief Converts to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr PlatformMotion<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -185,12 +208,60 @@ public:
     }
 
     /**
+     * @brief Returns the length, the speed, and the acceleration of each leg while the platform moves.
+     *
+     * The lengths go to the legs' position loops, and the speeds and the accelerations to their feedforward. They are in closed
+     * form, so no leg's setpoint is differenced.
+     *
+     * @code
+     * const auto legs = rig.inverse(motion); // each tick, from the motion that the cueing asks for
+     * if (legs) { drive(legs.values[0].position, legs.values[0].velocity, legs.values[0].acceleration); }
+     * @endcode
+     *
+     * @return A TrajectoryState for each leg, its jerk 0, with the statuses of the inverse of a pose. `invalid` also names a motion
+     *         that is not finite, and a leg of no length.
+     *
+     * @par Algorithm
+     * Leg i's upper anchor moves at @f$ \dot r = v + \omega \times R p_i @f$ and accelerates at
+     * @f$ \ddot r = a + \alpha \times R p_i + \omega \times (\omega \times R p_i) @f$. With u the leg's direction,
+     * @f$ \dot L = u \cdot \dot r @f$ and @f$ \ddot L = u \cdot \ddot r + (\|\dot r\|^2 - \dot L^2)/L @f$, whose last term is the
+     * leg's own turning.
+     */
+    constexpr Solution<damp::array<TrajectoryState<T>, kStewartLegs>, T> inverse(const PlatformMotion<T>& motion) const {
+        Solution<damp::array<TrajectoryState<T>, kStewartLegs>, T> out{};
+        if (!valid_ || !detail::pose_finite(motion.pose) || !detail::all_finite(motion.velocity) || !detail::all_finite(motion.angular_velocity)
+            || !detail::all_finite(motion.acceleration) || !detail::all_finite(motion.angular_acceleration)) {
+            return out;
+        }
+        const Legs legs = legs_at(motion.pose);
+        bool       inside = true;
+        for (size_t i = 0; i < kStewartLegs; ++i) {
+            if (!damp::finite_positive(legs.length[i])) {
+                return out;
+            }
+            const Vec3<T> along = legs.leg[i] / legs.length[i];
+            const Vec3<T> turning = motion.angular_velocity.cross(legs.arm[i]);
+            const Vec3<T> speed = motion.velocity + turning;
+            const Vec3<T> gain = motion.acceleration + motion.angular_acceleration.cross(legs.arm[i]) + motion.angular_velocity.cross(turning);
+            const T       rate = along.dot(speed);
+            const Vec3<T> sideways = speed - (along * rate); // |ṙ|² − L̇², with no difference of squares
+            out.values[i] = {.position = legs.length[i], .velocity = rate, .acceleration = along.dot(gain) + (sideways.dot(sideways) / legs.length[i])};
+            inside = inside && g_.limits.contains(legs.length[i]);
+        }
+        out.status = inside ? SolutionStatus::ok : SolutionStatus::outside_limits;
+        return out;
+    }
+
+    /**
      * @brief Returns the Jacobian at a pose: the platform's velocity to the legs' rates.
      *
      * Maps a spatial platform twist `[v; ω]` (world frame) to leg-length rates
      * `L̇ = J·[v; ω]`. The first three columns of each row are `ûᵢ`; the last
      * three are `(R·pᵢ) × ûᵢ`. Used by @ref forward and for singularity checks.
      * Zero for a platform that is not valid().
+     *
+     * Its transpose maps the legs' forces to the force and the moment that they put on the platform at its origin, so the
+     * legs that hold `w = [F; M]` push with `mat::solve(rig.jacobian(pose).transpose(), w)`.
      */
     constexpr Matrix<kStewartLegs, kStewartLegs, T> jacobian(const Pose<T>& pose) const {
         if (!valid_) {

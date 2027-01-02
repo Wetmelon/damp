@@ -56,6 +56,7 @@ local product_dirs = {
     'motion/coordinated_joints',
     'motion/corexy',
     'motion/excavator',
+    'motion/flight_simulator',
     'motion/gantry_crane',
     'motion/input_shaper',
     'motion/profile_gallery',
@@ -140,6 +141,7 @@ local plot_outputs = {
     coordinated_joints_sil = {'plots/motion/coordinated_joints.html'},
     corexy_sil = {'plots/motion/corexy_3d.html'},
     excavator_sil = {'plots/motion/excavator_3d.html'},
+    flight_simulator_sil = {'plots/motion/flight_simulator_3d.html'},
     gantry_crane_sil = {
         'plots/motion/gantry_crane.html',
         'plots/motion/gantry_crane_3d.html',
