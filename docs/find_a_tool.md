@@ -302,6 +302,7 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 | --- | --- | --- |
 | Model a motor to design its controller (PMSM, SPM, IPM, BLDC, synchronous reluctance, induction, ACIM, brushed DC, SEPEX, stepper) | `motor::PMSMModel` and its siblings → `design::linearize(model, model.rest_point(speed))` → any design | [`test_topic_motor_models.cpp`](../tests/test_topic_motor_models.cpp) |
 | Turn a datasheet's Kv, torque constant, or holding torque into a flux linkage | `motor::flux_from_Kv`, `motor::flux_from_torque_constant`, or `motor::flux_from_holding_torque` | [`test_motor_maps.cpp`](../tests/test_motor_maps.cpp) |
+| Measure a motor on its own drive: resistance, inductances, encoder direction, pole pairs, offset, and flux (commissioning, motor identification, encoder alignment) | `motor::WindingTest`, `motor::EncoderTest`, and `motor::FluxTest` → a `motor::PMSMModel` | [`test_motor_commissioning.cpp`](../tests/test_motor_commissioning.cpp) |
 
 ### Motor estimators
 

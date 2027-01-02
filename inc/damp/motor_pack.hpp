@@ -18,6 +18,7 @@
  * | flux_observer.hpp | `design::flux_observer`: the angle and the speed without a sensor |
  * | foc.hpp | `design::foc`: the two current loops of field-oriented control |
  * | current_limits.hpp | `DriveLimit`, and what a battery leaves of the current |
+ * | commissioning.hpp | `WindingTest`, `EncoderTest`, and `FluxTest`, which measure a motor on its own drive |
  * | commutation.hpp | `HallDecoder` and `six_step`, for a motor without an encoder |
  * | cogging.hpp | `CoggingCalibration`, and the table that it makes |
  *
@@ -33,6 +34,7 @@
  */
 
 #include "damp/motor/cogging.hpp"         // IWYU pragma: export
+#include "damp/motor/commissioning.hpp"   // IWYU pragma: export
 #include "damp/motor/commutation.hpp"     // IWYU pragma: export
 #include "damp/motor/current_limits.hpp"  // IWYU pragma: export
 #include "damp/motor/dc_motor.hpp"        // IWYU pragma: export

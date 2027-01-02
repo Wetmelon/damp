@@ -144,6 +144,7 @@ BLOCKS: dict[str, list[str]] = {
     "DC motors": ["motor/dc_motor.hpp"],
     "Steppers": ["motor/stepper.hpp"],
     "Mechanical loads": ["motor/mechanical_load.hpp"],
+    "Motor commissioning": ["motor/commissioning.hpp"],
     "Drive and battery limits": ["motor/current_limits.hpp"],
     "Field-oriented control": ["motor/foc.hpp"],
     "Six-step commutation": ["motor/commutation.hpp"],
@@ -220,7 +221,7 @@ CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and est
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 POWER_BLOCKS = {"DC-DC converters": ["Buck converter", "Boost converter", "Inverting buck-boost converter", "Four-switch buck-boost converter", "Cuk converter", "SEPIC converter", "Zeta converter", "Readings, duties, and concepts"], "Modulation and PWM": ["Inverter modulation", "Timer compares"], "Bridges and three-level legs": ["Half bridge", "Three-level legs", "Totem-pole corrector"], "Losses and temperature": ["Junction temperature and derating", "Thermal networks"]}  # the power pack's
-MOTOR_BLOCKS = {"Motor models": ["Synchronous motors", "Induction motors", "DC motors", "Steppers", "Mechanical loads"], "Motor currents": ["Drive and battery limits", "Field-oriented control", "Six-step commutation", "Cogging torque"]}  # the motor pack's
+MOTOR_BLOCKS = {"Motor models": ["Synchronous motors", "Induction motors", "DC motors", "Steppers", "Mechanical loads", "Motor commissioning"], "Motor currents": ["Drive and battery limits", "Field-oriented control", "Six-step commutation", "Cogging torque"]}  # the motor pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 

@@ -507,6 +507,34 @@ TEST_SUITE("Motor maps") {
         }
     }
 
+    TEST_CASE("a voltage that follows the frequency turns an induction motor, a slip below it, under a load") {
+        // The tick of the model's page, on the six windings: 4 V a hertz and 8 V of boost, up to 40 Hz in a second
+        const auto&                                     m = kInduction;
+        const test::InductionCoils                      coils{.Rs = m.Rs, .Rr = m.Rr, .leakage_s = m.Ls - m.Lm, .leakage_r = m.Lr - m.Lm, .mutual = m.Lm / 1.5};
+        const test::PhaseMotor<6, test::InductionCoils> machine{.coils = coils, .pole_pairs = 2.0, .J = m.J, .load = 8.0};
+        constexpr double                                kTs = 2e-4;
+        constexpr float                                 kTsf = 2e-4F;
+        constexpr float                                 kRamp = 40.0F; // [Hz/s]
+        TurnPhase<float>                                theta{};
+        float                                           frequency = 0.0F;
+        auto                                            y = machine.with_currents({}, 0.0, 0.0);
+        for (int k = 0; k < 10000; ++k) { // 2 s
+            frequency += damp::clamp(40.0F - frequency, -kRamp * kTsf, kRamp * kTsf);
+            theta += TurnStep{frequency * kTsf};
+            const float length = damp::min(8.0F + (4.0F * damp::abs(frequency)), 200.0F);
+            const auto  v = inverse_park_clarke_transform(DirectQuadrature<float>{.d = length, .q = 0.0F}, theta);
+            y = test::rk4([&](double /*t*/, const std::array<double, 8>& z) { return machine.derivative(z, {static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2]), 0.0, 0.0, 0.0}); }, 0.0, y, kTs);
+        }
+        const double speed = y[7] / (2 * kPi);
+        const double synchronous = 40.0 / 2.0;
+        CHECK(speed < synchronous);
+        CHECK(speed > 0.93 * synchronous);
+        // and by the slip that the model has for that torque at the flux that the voltage holds
+        const double flux = m.Lm * 168.0 / (2 * kPi * 40.0 * m.Ls);
+        const double i_q = 8.0 / m.torque(flux, 1.0);
+        CHECK(synchronous - speed == doctest::Approx(m.slip_frequency(flux, i_q) / 2.0).epsilon(0.15));
+    }
+
     TEST_CASE("the ceiling keeps the battery's current at its limits, driving, braking, and at standstill") {
         // The current follows its reference within a few ticks; the bus's current is the power into the motor over its voltage
         constexpr auto  battery = Bounds<1, float>{.lower = -5.0F, .upper = 20.0F};

@@ -63,6 +63,16 @@ namespace damp::motor {
  * Its current loops see the transient plant, `transient_inductance()` and `transient_resistance()`: give them to
  * `current_loop_pi`.
  *
+ * A pump or a fan does without all of that. Its voltage follows the frequency (V/f), which keeps the flux about constant, and the motor
+ * turns a slip below it, with neither an encoder nor a current loop:
+ *
+ * @code
+ * frequency += clamp(frequency_ref - frequency, -kRamp * kTs, kRamp * kTs); // slowly enough for the motor to follow
+ * theta += TurnStep{frequency * kTs};
+ * const float length = min(kBoost + (kVoltsPerHertz * abs(frequency)), v_max); // the boost makes up for the resistance at a low speed
+ * const auto  v_ab = inverse_park_transform(DirectQuadrature<float>{.d = length, .q = 0.0f}, theta);
+ * @endcode
+ *
  * It leaves out the iron's losses and its saturation, the winding's temperature, and the rotor bars' skin effect, which raises
  * R_r at a start on the mains.
  */
