@@ -125,38 +125,33 @@ inline constexpr double       kBranch = 0.08;        // [m], and of its branch, 
 inline constexpr Vec3<double> kAxes{0.8, 0.0, 0.35}; // [m], where the two pipes' axes cross
 inline constexpr double       kLean = 0.4;           // [rad], the torch's, off the standing pipe and out of the corner
 
-/// Once round the branch [m]
-inline constexpr double kSeam = 2.0 * damp::numbers::pi_v<double> * kBranch;
-
-/** @brief The torch on the seam, at a distance @p s round the branch from its top [m]: the end of its wire in the corner, and the torch leaning out of it. */
-[[nodiscard]] constexpr Pose<double> torch(double s) {
-    const auto [sine, cosine] = damp::sincos(s / kBranch);
-    const double       y = kBranch * sine;
-    const double       depth = damp::sqrt((kPipe * kPipe) - (y * y));
-    const Vec3<double> off_branch{0.0, sine, cosine};
-    const Vec3<double> off_pipe{-depth / kPipe, y / kPipe, 0.0};
-    const Vec3<double> out = (off_branch * damp::sin(kLean)) + (off_pipe * damp::cos(kLean));
-    // The torch lies along this line and points back down it. It gets there from level by the shortest turn, so a lap does not wind up the wrist.
-    const Vec3<double>       back = out / out.norm();
-    const double             half = damp::sqrt(0.5 * (1.0 - back[0]));
-    const double             level = damp::sqrt(0.5);
-    const Quaternion<double> turn{half, 0.0, 0.5 * back[2] / half, -0.5 * back[1] / half};
-    return {.orientation = turn * Quaternion<double>{0.0, level, 0.0, level}, .translation = Translation3<double>(kAxes + Vec3<double>{-depth, y, kBranch * cosine})};
+/** @brief The corner between the pipes, once round the branch from its top as @p u goes from 0 to 1. */
+[[nodiscard]] constexpr Vec3<double> seam(double u) {
+    const auto [sine, cosine] = damp::sincos(2.0 * damp::numbers::pi_v<double> * u);
+    const double y = kBranch * sine;
+    return kAxes + Vec3<double>{-damp::sqrt((kPipe * kPipe) - (y * y)), y, kBranch * cosine};
 }
+
+/** @brief The side of the seam that the torch is on: straight off the standing pipe, leaning away from the branch. */
+[[nodiscard]] constexpr Vec3<double> side(const Vec3<double>& p) {
+    const Vec3<double> off_pipe{(p[0] - kAxes[0]) / kPipe, p[1] / kPipe, 0.0};
+    const Vec3<double> off_branch{0.0, p[1] / kBranch, (p[2] - kAxes[2]) / kBranch};
+    return (off_pipe * damp::cos(kLean)) + (off_branch * damp::sin(kLean));
+}
+
+/// The torch along the seam, perpendicular to it
+[[nodiscard]] constexpr auto torch_path() { return trajectory::ToolPath{seam, side}; }
 
 // ---- The moves -----------------------------------------------------------------------------
 
-inline constexpr Joints<> kHome{-0.9, 3.1, -0.9, 0.0, 1.0, 0.0};  // [rad], beside the pipes, where the way to the seam is clear
-inline constexpr Joints<> kAtSeam{0.0, 2.6, -0.3, 0.0, 1.2, 0.0}; // amid the seam's own, where its inverse kinematics starts
+inline constexpr Joints<> kHome{-0.9, 3.1, -0.9, 0.0, 1.0, 0.0}; // [rad], beside the pipes, where the way to the seam is clear
 
-inline constexpr double kWeldSpeed = 0.04; // [m/s], of the torch round the branch
-
-/** @brief The joints that hold the torch somewhere. */
-[[nodiscard]] constexpr auto joints_at(const Pose<double>& p) { return kArm<>.inverse(p, kAtSeam); }
-static_assert(joints_at(torch(0.0)), "the arm reaches the seam");
+inline constexpr double kWeldSpeed = 0.04; // [m/s], of the torch along the seam
 
 /// What a move may ask of each joint
 inline constexpr design::JointLimits kJoints{.velocity = {2.5, 2.5, 3.0, 5.0, 5.0, 6.0}, .acceleration = {12.0, 12.0, 15.0, 40.0, 40.0, 60.0}};
+
+static_assert(kArm<>.follow(kHome)(torch_path()(0.0)), "the arm reaches the seam");
 
 /** @brief A value of each joint, as a vector. */
 [[nodiscard]] constexpr ColVec<6> each(const auto& of) {
@@ -175,15 +170,19 @@ inline constexpr design::JointLimits kJoints{.velocity = {2.5, 2.5, 3.0, 5.0, 5.
     );
 }
 
-/** @brief Round the seam at the weld's speed, which the joints may slow. */
+/** @brief Round the seam at the weld's speed, which the joints may slow. The arm gets there from home, which settles its elbow and its wrist. */
 [[nodiscard]] constexpr auto plan_weld() {
+    const auto path = torch_path();
     return design::cartesian_move<128>(
-        torch, joints_at, kSeam, design::VelocityLimit{kWeldSpeed}, design::AccelerationLimit{0.2}, design::JerkLimit{4.0}, kJoints
+        path, kArm<>.follow(kHome), path.length(), design::VelocityLimit{kWeldSpeed}, design::AccelerationLimit{0.2}, design::JerkLimit{4.0}, kJoints
     );
 }
 
 /** @brief Round it again in the least time that the joints allow, to scan the weld. */
-[[nodiscard]] constexpr auto plan_scan() { return design::topp<128>(torch, joints_at, kSeam, kJoints); }
+[[nodiscard]] constexpr auto plan_scan() {
+    const auto path = torch_path();
+    return design::topp<128>(path, kArm<>.follow(kHome), path.length(), kJoints);
+}
 
 // ---- The law -------------------------------------------------------------------------------
 
@@ -192,14 +191,14 @@ inline constexpr Joints<> kTorqueMax{350.0, 350.0, 180.0, 40.0, 40.0, 20.0}; // 
 /**
  * @brief One LQG for the six joints, on how far each is off its plan
  *
- * Its model is the arm's inertia in the middle of the seam, with what each joint's torque does to the others. The filter also
+ * Its model is the arm's inertia at the joints @p at, with what each joint's torque does to the others. The filter also
  * estimates the torque that the arm's own model gets wrong at each joint, such as friction and a heavier torch. The law may add
  * 30 % of what each motor has, and the moves are planned to need less than the rest.
  */
-[[nodiscard]] constexpr auto arm_law() {
+[[nodiscard]] constexpr auto arm_law(const Joints<>& at) {
     const StateSpace plant{
         .A = vcat(hcat(Matrix<6, 6>{}, Matrix<6, 6>::identity()), Matrix<6, 12>{}),
-        .B = vcat(Matrix<6, 6>{}, *mat::solve(inertia(kModel, kAtSeam), Matrix<6, 6>::identity())),
+        .B = vcat(Matrix<6, 6>{}, *mat::solve(inertia(kModel, at), Matrix<6, 6>::identity())),
         .C = hcat(Matrix<6, 6>::identity(), Matrix<6, 6>{}),
     };
     constexpr double r = kCount * kCount / 12.0;
@@ -225,19 +224,19 @@ enum class Stage : uint8_t {
 struct Welder {
     using JointMove = runtime_t<decltype(plan_joint_move(kHome, kHome)), float>;
 
-    JointMove                               approach{};
-    runtime_t<decltype(plan_weld()), float> weld{};
-    runtime_t<decltype(plan_scan()), float> scan{};
-    JointMove                               retreat{};
-    runtime_t<decltype(arm_law()), float>   law{};
+    JointMove                                  approach{};
+    runtime_t<decltype(plan_weld()), float>    weld{};
+    runtime_t<decltype(plan_scan()), float>    scan{};
+    JointMove                                  retreat{};
+    runtime_t<decltype(arm_law(kHome)), float> law{};
 
     /** @brief Plans the moves and designs the law, once at start-up. False when one of them failed: then the arm must stay on its brakes. */
     [[nodiscard]] constexpr bool begin() {
-        const auto start = joints_at(torch(0.0)); // and the lap's end
-        law = damp::as<float>(arm_law());
-        return start && law.valid() && approach.set_profile(damp::as<float>(plan_joint_move(kHome, start.values)))
-            && weld.set_profile(damp::as<float>(plan_weld())) && scan.set_profile(damp::as<float>(plan_scan()))
-            && retreat.set_profile(damp::as<float>(plan_joint_move(start.values, kHome)));
+        const auto lap = plan_weld();
+        const auto start = lap.joints.position[0]; // and the lap's end
+        law = damp::as<float>(arm_law(start));
+        return law.valid() && weld.set_profile(damp::as<float>(lap)) && scan.set_profile(damp::as<float>(plan_scan()))
+            && approach.set_profile(damp::as<float>(plan_joint_move(kHome, start))) && retreat.set_profile(damp::as<float>(plan_joint_move(start, kHome)));
     }
 
     /** @brief Which move plays. */
