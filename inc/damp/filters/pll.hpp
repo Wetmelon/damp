@@ -1245,7 +1245,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     [[nodiscard]] static constexpr auto gain_set() {
         using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input) ? Washout::held : Washout::none, Checked::where_declared>;
         const auto d = damp::as<T>(Res);
-        return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
+        return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional<Set>{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
     }
     /** @brief The loop filter's design. */
     template<size_t I>
