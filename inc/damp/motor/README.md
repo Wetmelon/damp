@@ -20,6 +20,6 @@ Models of electric motors, estimators of their angle and load, the currents that
 
 A shaft's speed is in turns/s and its angle in turns, and the parameters are in SI.
 
-Teaching demo: `examples/motor/foc/` (nameplate → FOC tick → host SIL plots).
+Teaching demo: `examples/motor/foc/` (nameplate → FOC tick → host SIL plots), and `examples/motor/servo_drive/`, a whole drive.
 
 The drive around these lands later.
