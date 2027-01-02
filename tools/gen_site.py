@@ -159,7 +159,7 @@ BLOCKS: dict[str, list[str]] = {
     "Stability tests": ["design/stability.hpp"],
     "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
     "Time response and metrics": ["analysis/time_response.hpp", "analysis/run_metrics.hpp", "analysis/linspace.hpp"],
-    "Simulation": ["simulation/simulate.hpp", "simulation/hybrid.hpp", "simulation/multirate.hpp", "simulation/sampled_options.hpp"],
+    "Simulation": ["simulation/simulate.hpp", "simulation/hybrid.hpp", "simulation/pwm_period.hpp", "simulation/multirate.hpp", "simulation/sampled_options.hpp"],
     "Integrators and cached ZOH": ["simulation/integrator.hpp", "simulation/solver.hpp", "simulation/cached_zoh.hpp"],
     "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
     "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp", "simulation/smoother.hpp"],

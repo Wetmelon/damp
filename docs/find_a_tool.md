@@ -262,7 +262,7 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 | Goal | Use | Example |
 | --- | --- | --- |
 | Model a switching converter to design its controller (buck, boost, buck-boost, four-switch, Ćuk, SEPIC, Zeta, averaged model, small-signal model) | `power::BoostModel` and its siblings → `design::linearize(model, model.rest_point(v_out))` → any design | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
-| Regulate a converter's output voltage and limit its current (average current mode control, voltage loop around a current loop, CC/CV) | `design::cascade` of two `design::pid`, the outer on `design::close_loop` of the model behind its duty map | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
+| Regulate a converter's output voltage and limit its current (average current mode control, voltage loop around a current loop, CC/CV) | `design::cascade` of two `design::pid`, the outer on `design::close_loop` of the model behind its duty map | [`boost/`](../examples/power/boost/) |
 | Control an inductor's current at any input and output voltage (a charger, duty feedforward) | `design::pid` on 1/(L·s) → `power::BuckMap`, `BoostMap`, `BuckBoostMap`, or `FourSwitchBuckBoostMap` | [`test_topic_dc_dc_converters.cpp`](../tests/test_topic_dc_dc_converters.cpp) |
 | Find a converter's right-half-plane zeros | `transmission_zeros(lin.to_state_space())` on its linearization | [`test_dcdc_models.cpp`](../tests/test_dcdc_models.cpp) |
 
@@ -273,8 +273,8 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 | Turn a voltage into the duties of an NPC, a T-type (TNPC), or an ANPC inverter (three-level, multilevel, neutral-point clamped) | `power::ThreeLevelLegs<N>` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
 | Keep the midpoint of a split bus balanced (neutral-point voltage) | `power::NeutralPointBalance`, the `.balance` of the legs | [`test_three_level.cpp`](../tests/test_three_level.cpp) |
 | Run a single-phase inverter | `power::BipolarHBridges<1>` for a full bridge (H-bridge), or `power::HalfBridgeMap` against the middle of the bus | [`test_half_bridge.cpp`](../tests/test_half_bridge.cpp) |
-| Run a totem-pole bridgeless PFC (power-factor correction, active front end) | `power::TotemPoleMap` behind a current loop on signed quantities, and a loop on the bus voltage that commands the power | [`test_converter_loops.cpp`](../tests/test_converter_loops.cpp) |
-| Control a three-phase converter's currents on a grid (dq current control, decoupling, grid-tied inverter) | `design::pll`, a `design::pid` for each axis, and `power::ThreePhaseVSI` or `power::ThreeLevelLegs<3>` | [`test_topic_bridges_and_three_level_legs.cpp`](../tests/test_topic_bridges_and_three_level_legs.cpp) |
+| Run a totem-pole bridgeless PFC (power-factor correction, active front end) | `power::TotemPoleMap` behind a current loop on signed quantities, and a loop on the bus voltage that commands the power | [`totem_pole_pfc/`](../examples/power/totem_pole_pfc/) |
+| Control a three-phase converter's currents on a grid (dq current control, decoupling, grid-tied inverter) | `design::pll`, a `design::pid` for each axis, and `power::ThreePhaseVSI` or `power::ThreeLevelLegs<3>` | [`grid_inverter/`](../examples/power/grid_inverter/), and [`grid_sync/`](../examples/control/grid_sync/) without the switches |
 
 ### Losses and temperature
 
@@ -282,7 +282,7 @@ These and the next three topics are in `damp/power_pack.hpp`, which `control.hpp
 | --- | --- | --- |
 | Estimate the junction temperature of a MOSFET or an IGBT from its case | `thermal::JunctionEstimator` on a `power::FETLossModel` and a thermal network | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
 | Make a plant from a transient thermal impedance (Foster, Cauer, RC network) | `thermal::foster_network`, `thermal::cauer_network`, or `thermal::cauer_ambient_network` | [`test_thermal_network.cpp`](../tests/test_thermal_network.cpp) |
-| Reduce the current as a part gets hot | `thermal::Derating{thermal::derate_window(start, cutoff), fault}` | [`test_topic_losses_and_temperature.cpp`](../tests/test_topic_losses_and_temperature.cpp) |
+| Reduce the current as a part gets hot | `thermal::Derating{thermal::derate_window(start, cutoff), fault}` | [`grid_inverter/`](../examples/power/grid_inverter/) |
 
 ### Motor models
 
@@ -313,6 +313,7 @@ These are in `damp/workbench.hpp`, for the host only.
 | Check a law in software in the loop (SIL) before the hardware | `sim::simulate_sampled`, or `sim::simulate_lti_siso` for a SISO law, with the firmware's `Law<kRes, float>` | [`lqi/`](../examples/control/lqi/) SIL |
 | Measure a step's rise time, overshoot, and settling time | `analysis::step_info`, and `analysis::error_info` for the recovery from a load | [`lqi/`](../examples/control/lqi/) SIL |
 | Run a SIL over tolerances or random plants (Monte Carlo) | `sim::corners` or `sim::samples`, then `sim::sweep(cases, run)` | [`sweep.hpp`](../inc/damp/simulation/sweep.hpp) |
+| Simulate a switching converter or an inverter with its ripple and its dead time (switched model, PWM simulation) | `sim::simulate_pwm_period(circuit, x, duties, Ts, {.dead_time = Td})`, around the tick | [`boost/`](../examples/power/boost/) SIL |
 | Simulate a cascade whose loops tick at different rates | `sim::simulate_two_rate`, or `sim::simulate_multirate` with `fires_at` | [`multirate.hpp`](../inc/damp/simulation/multirate.hpp) |
 | Read a SIL's plant through sensor noise and an ADC | `sim::noisy(output, sigma, seed)`, and `sim::quantize(y, lsb, lo, hi)` in the tick | [`noise.hpp`](../inc/damp/simulation/noise.hpp) |
 | Save a simulation to a CSV or NumPy file | `sim::write_csv(path, run, names)` or `sim::write_npy(path, run)` | [`trace_export.hpp`](../inc/damp/simulation/trace_export.hpp) |

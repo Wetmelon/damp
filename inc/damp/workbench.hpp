@@ -46,6 +46,7 @@
 #include "damp/simulation/multirate.hpp"       // IWYU pragma: export  (multi-rate cascade SIL harness)
 #include "damp/simulation/noise.hpp"           // IWYU pragma: export  (seeded noise for SIL readings)
 #include "damp/simulation/npy_export.hpp"      // IWYU pragma: export  (dense trace → .npy)
+#include "damp/simulation/pwm_period.hpp"      // IWYU pragma: export  (a switched converter, a PWM period at a time)
 #include "damp/simulation/quantize.hpp"        // IWYU pragma: export  (ADC quantizer for SIL readings)
 #include "damp/simulation/recorder.hpp"        // IWYU pragma: export  (a tick's named signals)
 #include "damp/simulation/sampled_options.hpp" // IWYU pragma: export  (TickJitter, LogStride)

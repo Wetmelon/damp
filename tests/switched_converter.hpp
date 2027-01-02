@@ -17,12 +17,12 @@
  * three-phase converter is a source of its own, at one value over a period: give it the one in the period's middle.
  */
 
-#include <algorithm>
 #include <cstddef>
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/simulation/pwm_period.hpp"
 
 namespace damp::test {
 
@@ -34,69 +34,30 @@ struct PeriodRun {
     double     i_least{}; ///< The least sum of the inductor currents: a diode conducts through its whole interval where it stays above 0
 };
 
-/// Runs ẋ = f(x) over @p span seconds in small RK4 steps, adding ∫x dt to @p area.
-template<size_t NL, size_t NX, typename F>
-void integrate(const F& f, double span, PeriodRun<NX>& run, ColVec<NX>& area) {
-    constexpr int n = 24;
-    const double  h = span / n;
-    for (int k = 0; k < n; ++k) {
-        const ColVec<NX> k1 = f(run.x);
-        const ColVec<NX> mid = run.x + (k1 * (0.5 * h));
-        const ColVec<NX> k2 = f(mid);
-        const ColVec<NX> k3 = f(ColVec<NX>{run.x + (k2 * (0.5 * h))});
-        const ColVec<NX> k4 = f(ColVec<NX>{run.x + (k3 * h)});
-        const ColVec<NX> next = run.x + ((k1 + (k2 * 2.0) + (k3 * 2.0) + k4) * (h / 6.0));
-        area += (run.x + next) * (0.5 * h);
-        run.x = next;
+/// Runs one period of a circuit, ẋ = circuit(x, on), with each switch's pulse centered in it. The first @p NL states are the inductors' currents.
+template<size_t NL, typename Circuit, size_t NX, size_t NQ>
+PeriodRun<NX> run_period(const Circuit& circuit, const ColVec<NX>& x0, const ColVec<NQ>& d, double Ts) {
+    double     i_least = 1e9;
+    const auto run = sim::simulate_pwm_period(circuit, x0, d, Ts, {}, [&](double /*t*/, const ColVec<NX>& x, const auto& /*on*/) {
         double i = 0.0;
         for (size_t j = 0; j < NL; ++j) {
-            i += run.x[j];
+            i += x[j];
         }
-        run.i_least = damp::min(run.i_least, i);
-    }
+        i_least = damp::min(i_least, i);
+    });
+    return {.x = run.x, .average = run.average, .i_least = i_least};
 }
 
-/**
- * @brief Runs one period of a switched circuit, ẋ = circuit(x, q), with each switch's pulse centered in the period.
- *
- * Switch j is closed for |t − Ts/2| < d[j]·Ts/2, so the period starts in the middle of the open interval, where
- * the ripple crosses its average. The edges are steps of their own.
- *
- * @tparam NL The inductors, whose currents are the first states
- */
+/// Runs one period of a switched circuit, ẋ = circuit(x, q), q the switches that are closed.
 template<size_t NL, typename Circuit, size_t NX, size_t NQ>
 PeriodRun<NX> switched_period(const Circuit& circuit, const ColVec<NX>& x0, const ColVec<NQ>& d, double Ts) {
-    constexpr size_t        NE = (2 * NQ) + 2;
-    damp::array<double, NE> edges{0.0, 1.0};
-    for (size_t j = 0; j < NQ; ++j) {
-        edges[2 + (2 * j)] = 0.5 * (1.0 - d[j]);
-        edges[3 + (2 * j)] = 0.5 * (1.0 + d[j]);
-    }
-    std::sort(edges.begin(), edges.end());
-    PeriodRun<NX> run{.x = x0, .average = {}, .i_least = 1e9};
-    ColVec<NX>    area{};
-    for (size_t k = 0; k + 1 < NE; ++k) {
-        if (edges[k + 1] <= edges[k]) {
-            continue;
-        }
-        damp::array<bool, NQ> q{};
-        for (size_t j = 0; j < NQ; ++j) {
-            q[j] = damp::abs((0.5 * (edges[k] + edges[k + 1])) - 0.5) < 0.5 * d[j];
-        }
-        integrate<NL>([&](const ColVec<NX>& x) { return circuit(x, q); }, (edges[k + 1] - edges[k]) * Ts, run, area);
-    }
-    run.average = area / Ts;
-    return run;
+    return run_period<NL>([&](const ColVec<NX>& x, const sim::PWMOutputs<NQ>& on) { return circuit(x, on.main); }, x0, d, Ts);
 }
 
 /// Runs one period of an averaged model at the duties @p d, for its average over the same time.
 template<size_t NL, typename Model, size_t NX, size_t NU>
 PeriodRun<NX> averaged_period(const Model& model, const ColVec<NX>& x0, const ColVec<NU>& d, double Ts) {
-    PeriodRun<NX> run{.x = x0, .average = {}, .i_least = 1e9};
-    ColVec<NX>    area{};
-    integrate<NL>([&](const ColVec<NX>& x) { return ColVec<NX>{model(x, d)}; }, Ts, run, area);
-    run.average = area / Ts;
-    return run;
+    return run_period<NL>([&](const ColVec<NX>& x, const auto& /*on*/) { return ColVec<NX>{model(x, d)}; }, x0, d, Ts);
 }
 
 using Switch = damp::array<bool, 1>;  ///< Whether the active switch is closed; the diode, or its synchronous switch, is where it is open

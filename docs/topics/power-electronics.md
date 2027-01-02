@@ -16,4 +16,6 @@ Whatever the converter, the tick has three steps:
 
 The duties wait for the timer, which loads them at the start of the next period. Design each current loop with that wait, `design::InputDelay{kTs}`. The textbook gains of a current loop at a twentieth of the switching frequency, Kp = 2ωL and Kᵢ = ω²L, have 59° of phase margin without it and 18° with it.
 
+Three examples have a whole converter each, from the designs to the tick in the PWM interrupt, and run it on a circuit that is simulated switch by switch: a [boost converter](https://github.com/Wetmelon/damp/tree/main/examples/power/boost), a [totem-pole power-factor corrector](https://github.com/Wetmelon/damp/tree/main/examples/power/totem_pole_pfc), and a [three-level grid inverter](https://github.com/Wetmelon/damp/tree/main/examples/power/grid_inverter). For a circuit of your own, [`sim::simulate_pwm_period`](block.simulation.html) steps it through a PWM period.
+
 The pack is `damp/power_pack.hpp`, which `control.hpp` leaves out: include it, or the one header you use. Its types are in `damp::power` and `damp::thermal`.
