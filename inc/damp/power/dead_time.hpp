@@ -48,11 +48,9 @@
  *       model. It does not cancel instantaneous PWM ripple or IGBT/diode
  *       on-state drops (those need a separate resistance/Vce model).
  *
- * @see D. Leggate, R. J. Kerkman, "Pulse-based dead-time compensator for PWM
- *      voltage inverters," IEEE Trans. Ind. Electron., vol. 44, no. 2,
- *      pp. 191–197, Apr. 1997. doi:10.1109/41.564157
- * @see D. G. Holmes, T. A. Lipo, "Pulse Width Modulation for Power Converters:
- *      Principles and Practice," IEEE Press / Wiley, 2003, ch. 6.
+ * @see "Pulse-based dead-time compensator for PWM voltage inverters" (Leggate & Kerkman, 1997),
+ *      IEEE Trans. Ind. Electron. 44(2), pp. 191–197. doi:10.1109/41.564157
+ * @see "Pulse Width Modulation for Power Converters: Principles and Practice" (Holmes & Lipo, 2003), ch. 6
  * @see modulation.hpp for the duties it corrects
  *
  * Example (FOC duty path):
