@@ -212,6 +212,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Fixed
 
+- The `Law` of a filter, of a PLL, and of a `design::series`, `actuator_map`, or `repetitive` compiles on a toolchain without the C++ standard headers (`ETL_NO_STL`), where it did not.
 - A Kalman update with an `InnovationGate` compiles on TI's C29 compiler at `-O2` and up, which ran out of registers.
 - `mat::qr` and `mat::full_qr` are right for entries near the largest number of the type, where R came out wrong by as much as its own size under `-ffast-math`, and keep their digits near the smallest (#871).
 - `mix` refuses a loop with a NaN in it under `-ffast-math` too, and `hypot`, the `abs` of a complex number, and `mat::det` return a NaN for one, where they could return 0 (#870).
