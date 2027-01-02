@@ -73,6 +73,7 @@ Vec3<double> end_of_torch(const Joints<>& q) { return kArm<>.forward(q).translat
 
 Run run(Welder machine) {
     Run                       out{};
+    const auto                path = torch_path();
     std::vector<Vec3<double>> aim{end_of_torch(kHome)}; // where the torch's end should be at each tick
     Plan                      to{};
     ColVec<12>                x0{};
@@ -96,7 +97,7 @@ Run run(Welder machine) {
             return torque;
         }
         to = machine.next();
-        const auto on_seam = [](const auto& lap) { return Vec3<double>{torch(static_cast<double>(lap.profile().path(lap.time()).position)).translation}; };
+        const auto on_seam = [&path](const auto& lap) { return path(static_cast<double>(lap.profile().path(lap.time()).position)).point; };
         Joints<>   plan{};
         for (size_t j = 0; j < 6; ++j) {
             plan[j] = static_cast<double>(to[j].position);
@@ -254,7 +255,7 @@ int main() {
     const Use  scan_use = use_of(scan);
     const Run  r = run(machine);
 
-    fmt::print("Once round the seam, {:.0f} mm about the branch:\n", 1e3 * kSeam);
+    fmt::print("Once round the seam, {:.0f} mm:\n", 1e3 * torch_path().length());
     fmt::print("  the weld takes {:5.2f} s, the torch at most {:.3f} mm off, and the joints use {:.0f} % of their limits\n", weld.duration, 1e3 * r.worst[at_stage(Stage::weld)], 100.0 * weld_use.most);
     fmt::print("  the scan takes {:5.2f} s, the torch at most {:.3f} mm off, a joint within a tenth of a limit {:.0f} % of the time\n", scan.duration, 1e3 * r.worst[at_stage(Stage::scan)], 100.0 * scan_use.busy);
     fmt::print("To the seam and home again: at most {:.3f} mm and {:.3f} mm off\n", 1e3 * r.worst[at_stage(Stage::approach)], 1e3 * r.worst[at_stage(Stage::retreat)]);

@@ -210,6 +210,9 @@ struct [[nodiscard]] SerialArmResult {
 
 namespace damp::kinematics {
 
+template<size_t N, typename T>
+class ArmFollower;
+
 /**
  * @brief Solves the forward and inverse kinematics and the Jacobian of a serial arm of N joints.
  *
@@ -315,7 +318,7 @@ public:
      * limit, where it stays. The seed and every step are held to the joint limits, a joint whose
      * range is one whole turn (DHJoint::continuous) goes on through ±π, and a locked one is left
      * out of the step. The iteration budget is fixed. The values are within the limits, so the angle of a
-     * joint that goes on through ±π steps by a whole turn there, which design::topp and design::cartesian_move refuse.
+     * joint that goes on through ±π steps by a whole turn there, which design::topp and design::cartesian_move refuse: give them follow().
      *
      * @param target   Desired end-effector pose.
      * @param seed     Joint values to start from, such as the current ones; they fix the branch.
@@ -327,62 +330,66 @@ public:
      *         setting is negative.
      */
     [[nodiscard]] constexpr JointSolution<N, T> inverse(const Pose<T>& target, const damp::array<T, N>& seed, const TaskAxes& axes = {}, const IKSpec<T>& settings = {}) const {
-        JointSolution<N, T> out{.values = seed};
-        const T             lam2 = settings.damping * settings.damping;
-        if (!valid_ || !detail::pose_finite(target) || !detail::all_finite(seed) || !damp::finite_non_negative(settings.damping)
-            || !damp::isfinite(lam2) || !damp::finite_non_negative(settings.tolerance)) {
-            return out;
-        }
-        out.status = SolutionStatus::not_converged;
-        const T tol = (settings.tolerance > T{0}) ? settings.tolerance : T{64} * eps<T>() * damp::max(T{1}, reach_);
-
         const damp::array<bool, 6> controlled{axes.x, axes.y, axes.z, axes.rx, axes.ry, axes.rz};
-        damp::array<T, N>          q = seed;
-        for (size_t i = 0; i < N; ++i) {
-            q[i] = chain_.joints[i].hold(q[i]);
-        }
-        for (size_t it = 0;; ++it) {
-            const Frames       f = frames(q);
-            const ColVec<6, T> e = task_error(target, f[N], controlled);
-            const T            residual = e.norm();
-            if (it == 0 || (damp::isfinite(residual) && residual < out.residual)) { // a step may go uphill: keep the best
-                out.values = q;
-                out.residual = residual;
-            }
-            if (damp::isfinite(residual) && residual <= tol) {
-                out.status = SolutionStatus::ok;
-                return out;
-            }
-            if (!damp::isfinite(residual) || it == settings.iterations) {
-                return out;
-            }
-
-            // y = (JJᵀ + λ²I)⁻¹ e   (6×6 solve), then Δq = Jᵀ y.
-            const Matrix<6, N, T> J = step_jacobian(f, controlled);
-            Matrix<6, 6, T>       A = J * J.transpose();
+        return solve(detail::pose_finite(target), seed, settings, [&](const Frames& f) {
+            Step step{.error = task_error(target, f[N], controlled), .jacobian = step_jacobian(f, controlled)};
             for (size_t i = 0; i < 6; ++i) {
-                A(i, i) = controlled[i] ? (A(i, i) + lam2) : T{1}; // a row left out is 0 = 0, solvable with no damping too
+                step.free(i, i) = controlled[i] ? T{0} : T{1};
             }
-            const auto y = mat::solve(A, e);
-            if (!y) {
-                return out; // singular: no damping, at a singularity
-            }
-            const Matrix<N, 1, T> dq = J.transpose() * y.value();
-            T                     turn{};
-            for (size_t i = 0; i < N; ++i) {
-                if (!damp::isfinite(dq(i, 0))) {
-                    return out;
-                }
-                if (chain_.joints[i].type == JointType::revolute) {
-                    turn = damp::max(turn, damp::abs(dq(i, 0)));
-                }
-            }
-            const T scale = kMaxTurn / damp::max(turn, kMaxTurn);
-            for (size_t i = 0; i < N; ++i) {
-                q[i] = chain_.joints[i].hold(q[i] + (scale * dq(i, 0)));
-            }
-        }
+            return step;
+        });
     }
+
+    /**
+     * @brief Returns joint values that put the tool's end at a point with the tool pointing along a direction, its turn about that direction left free.
+     *
+     * It iterates as the inverse of a Pose does. Of the turns about the tool that answer it, it takes one near the seed's, so a
+     * joint whose axis is the tool's stays where it was.
+     *
+     * @param target   Where the tool's end is to be, and the way that the tool is to point.
+     * @param seed     Joint values to start from, such as the current ones; they fix the branch and the turn.
+     * @param settings Iterations, damping, and tolerance.
+     * @return The joint values, and in `residual` the norm of the position's error and the angle [rad] between the two
+     *         directions. The statuses are those of the inverse of a Pose. `invalid` also names a direction of length 0.
+     */
+    [[nodiscard]] constexpr JointSolution<N, T> inverse(const ToolAim<T>& target, const damp::array<T, N>& seed, const IKSpec<T>& settings = {}) const {
+        const T       length = target.direction.norm();
+        const bool    usable = detail::all_finite(target.point) && damp::finite_positive(length);
+        const Vec3<T> asked = usable ? Vec3<T>(target.direction / length) : Vec3<T>{};
+        return solve(usable, seed, settings, [&](const Frames& f) {
+            const Vec3<T> points = f[N].orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}});
+            const Vec3<T> apart = target.point - static_cast<const Vec3<T>&>(f[N].translation);
+            const Vec3<T> turn = turn_between(points, asked, f[N]);
+
+            Step step{.jacobian = step_jacobian(f, {true, true, true, true, true, true})};
+            for (size_t i = 0; i < 3; ++i) {
+                step.error[i] = apart[i];
+                step.error[i + 3] = turn[i];
+                for (size_t k = 0; k < 3; ++k) {
+                    step.free(i + 3, k + 3) = points[i] * points[k];
+                }
+            }
+            for (size_t j = 0; j < N; ++j) { // what a joint turns the tool about itself does not count
+                const T about = (step.jacobian(3, j) * points[0]) + (step.jacobian(4, j) * points[1]) + (step.jacobian(5, j) * points[2]);
+                for (size_t i = 0; i < 3; ++i) {
+                    step.jacobian(i + 3, j) -= about * points[i];
+                }
+            }
+            return step;
+        });
+    }
+
+    /**
+     * @brief Returns an inverse kinematics for a path planner, which starts each solve from the last answer.
+     *
+     * @code
+     * const auto move = design::topp<64>(path, arm.follow(q_now), path.length(), kJoints);
+     * @endcode
+     *
+     * @param start Joint values to start from, such as the current ones; they fix the branch.
+     * @return An ArmFollower, for design::cartesian_move and design::topp.
+     */
+    [[nodiscard]] constexpr ArmFollower<N, T> follow(const damp::array<T, N>& start) const { return ArmFollower<N, T>(*this, start); }
 
     // ---- singularities ------------------------------------------------------------------
 
@@ -428,6 +435,84 @@ public:
     }
 
 private:
+    /** @brief One step of an inverse: the task's error, the Jacobian to it, and the projector on the directions that it leaves free, where both are 0. */
+    struct Step {
+        ColVec<6, T>    error{};
+        Matrix<6, N, T> jacobian{};
+        Matrix<6, 6, T> free{};
+    };
+
+    /** @brief Damped least squares from @p seed, on the Step that @p step_at gives at the arm's frames; @p usable is false for a target that cannot be read. */
+    template<typename StepAt>
+    [[nodiscard]] constexpr JointSolution<N, T> solve(bool usable, const damp::array<T, N>& seed, const IKSpec<T>& settings, const StepAt& step_at) const {
+        JointSolution<N, T> out{.values = seed};
+        const T             lam2 = settings.damping * settings.damping;
+        if (!valid_ || !usable || !detail::all_finite(seed) || !damp::finite_non_negative(settings.damping)
+            || !damp::isfinite(lam2) || !damp::finite_non_negative(settings.tolerance)) {
+            return out;
+        }
+        out.status = SolutionStatus::not_converged;
+        const T tol = (settings.tolerance > T{0}) ? settings.tolerance : T{64} * eps<T>() * damp::max(T{1}, reach_);
+
+        damp::array<T, N> q = seed;
+        for (size_t i = 0; i < N; ++i) {
+            q[i] = chain_.joints[i].hold(q[i]);
+        }
+        for (size_t it = 0;; ++it) {
+            const Step step = step_at(frames(q));
+            const T    residual = step.error.norm();
+            if (it == 0 || (damp::isfinite(residual) && residual < out.residual)) { // a step may go uphill: keep the best
+                out.values = q;
+                out.residual = residual;
+            }
+            if (damp::isfinite(residual) && residual <= tol) {
+                out.status = SolutionStatus::ok;
+                return out;
+            }
+            if (!damp::isfinite(residual) || it == settings.iterations) {
+                return out;
+            }
+
+            // y = (JJᵀ + λ²I)⁻¹ e   (6×6 solve), then Δq = Jᵀ y. What is left free is 0 = 0 there, solvable with no damping too.
+            Matrix<6, 6, T> A = step.jacobian * step.jacobian.transpose();
+            for (size_t i = 0; i < 6; ++i) {
+                for (size_t k = 0; k < 6; ++k) {
+                    A(i, k) += (T{1} - lam2) * step.free(i, k);
+                }
+                A(i, i) += lam2;
+            }
+            const auto y = mat::solve(A, step.error);
+            if (!y) {
+                return out; // singular: no damping, at a singularity
+            }
+            const Matrix<N, 1, T> dq = step.jacobian.transpose() * y.value();
+            T                     turn{};
+            for (size_t i = 0; i < N; ++i) {
+                if (!damp::isfinite(dq(i, 0))) {
+                    return out;
+                }
+                if (chain_.joints[i].type == JointType::revolute) {
+                    turn = damp::max(turn, damp::abs(dq(i, 0)));
+                }
+            }
+            const T scale = kMaxTurn / damp::max(turn, kMaxTurn);
+            for (size_t i = 0; i < N; ++i) {
+                q[i] = chain_.joints[i].hold(q[i] + (scale * dq(i, 0)));
+            }
+        }
+    }
+
+    /** @brief The rotation vector of the shortest turn from @p from to @p to, both of norm 1. Where they are opposite it is half a turn about the x axis of @p tool, whose z axis @p from is. */
+    [[nodiscard]] static constexpr Vec3<T> turn_between(const Vec3<T>& from, const Vec3<T>& to, const Pose<T>& tool) {
+        const Vec3<T> axis = from.cross(to);
+        const T       sine = axis.norm();
+        const T       cosine = from.dot(to);
+        if (sine > eps<T>()) {
+            return axis * (damp::atan2(sine, cosine) / sine);
+        }
+        return (cosine < T{0}) ? Vec3<T>(tool.orientation.rotate(Vec3<T>{damp::numbers::pi_v<T>, T{0}, T{0}})) : axis;
+    }
+
     /** @brief √det(JJᵀ) for N ≥ 6, √det(JᵀJ) below: the product of J's singular values, as |∏ Rᵢᵢ| of a QR of J or Jᵀ. */
     [[nodiscard]] static constexpr T volume(const Matrix<6, N, T>& J) {
         const auto r = [&J] {
@@ -526,6 +611,47 @@ private:
     damp::array<Pose<T>, N> at_zero_{};    ///< Each joint's transform at joint value 0
     T                       reach_{};      ///< DHChain::reach
     bool                    valid_{false}; ///< From a successful design
+};
+
+/**
+ * @brief Solves an arm's inverse kinematics along a path, each point from the last answer, for design::cartesian_move and design::topp.
+ *
+ * SerialArm::follow makes one. It takes each point of the path as a Pose or as a ToolAim, and stays on the branch that it
+ * starts on. The angle of a joint whose range is one whole turn goes on through ±π, where SerialArm::inverse steps back by a
+ * turn: past there it is outside the joint's limits by whole turns, as a commanded angle that goes on has to be.
+ *
+ * A planner asks for the points in their order, and back again, so that it is never far from the last answer.
+ *
+ * @tparam N Number of joints
+ * @tparam T Scalar type
+ */
+template<size_t N, typename T = double>
+class ArmFollower {
+public:
+    /** @brief Constructs it from the arm, which it copies, and the joint values to start from. */
+    constexpr ArmFollower(const SerialArm<N, T>& arm, const damp::array<T, N>& start) : arm_(arm), last_(start) {}
+
+    /** @brief Returns the joint values for the next point, a Pose or a ToolAim. A point that is not solved leaves the last answer where it was. */
+    template<typename Target>
+    [[nodiscard]] constexpr JointSolution<N, T> operator()(const Target& target) const {
+        JointSolution<N, T> out = arm_.inverse(target, last_);
+        if (out) {
+            for (size_t j = 0; j < N; ++j) {
+                if (arm_.chain().joints[j].continuous()) {
+                    out.values[j] = last_[j] + damp::wrap_pi(out.values[j] - last_[j]);
+                }
+            }
+            last_ = out.values;
+        }
+        return out;
+    }
+
+    /** @brief Returns the last answer: the joint values at the last point solved, or those it started from. */
+    [[nodiscard]] constexpr const damp::array<T, N>& last() const { return last_; }
+
+private:
+    SerialArm<N, T>           arm_;
+    mutable damp::array<T, N> last_; // a planner takes its inverse kinematics as const
 };
 
 /** @brief Names a SerialArm with six joints, a 6R industrial arm. */
