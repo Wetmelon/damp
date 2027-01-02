@@ -376,7 +376,8 @@ inline void append_pose(json& out, const Pose<double>& p) {
   {
     "imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+      "mp4-muxer": "https://unpkg.com/mp4-muxer@5.2.1/build/mp4-muxer.mjs"
     }
   }
   </script>
@@ -385,6 +386,7 @@ inline void append_pose(json& out, const Pose<double>& p) {
   <div id="bar">
     <button type="button" id="btnPlay">Play</button>
     <button type="button" id="btnPause">Pause</button>
+    <button type="button" id="btnRecord" title="Plays once from the start, and saves the picture as a video">Record</button>
     <button type="button" id="btnTheme" title="Theme: system / light / dark">Theme: system</button>
     <span id="tlabel">t = 0.00 s</span>
     <span id="hint">Space = play/pause · left-drag orbit · right-drag pan · scroll zoom</span>
@@ -763,11 +765,135 @@ inline void append_pose(json& out, const Pose<double>& p) {
       show((Number(scrub.value) || 0) * dtSec);
     });
 
+    // A recording is the 3D view with the page's text drawn over it, on a canvas of its own. The browser encodes it, one
+    // frame for each 1/60 s of the animation however long it takes, so it drops none on a busy computer.
+    const btnRecord = document.getElementById('btnRecord');
+    const film = document.createElement('canvas');
+    const kFilmRate = 60;
+    let filming = null;
+    btnRecord.hidden = !window.VideoEncoder;
+
+    function drawFilm() {
+      const g = film.getContext('2d');
+      const k = film.width / canvas.clientWidth;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(canvas, 0, 0, film.width, film.height);
+      g.setTransform(k, 0, 0, k, 0, 0);
+      const box = (e) => e.getBoundingClientRect();
+      if (!leg.hidden) {
+        const r = box(leg);
+        g.fillStyle = getComputedStyle(leg).backgroundColor;
+        g.fillRect(r.left, r.top, r.width, r.height);
+        for (const line of leg.querySelectorAll('div:not(#scale) > i')) {
+          const l = box(line);
+          g.strokeStyle = line.style.borderTopColor;
+          g.lineWidth = 3;
+          g.setLineDash(line.style.borderTopStyle === 'dashed' ? [5, 3] : []);
+          g.beginPath();
+          g.moveTo(l.left, l.top + 1.5);
+          g.lineTo(l.right, l.top + 1.5);
+          g.stroke();
+        }
+        const bar = leg.querySelector('#scale b');
+        if (bar) {
+          const b = box(bar);
+          g.fillStyle = g.createLinearGradient(b.left, 0, b.right, 0);
+          ramp.forEach((c, i) => g.fillStyle.addColorStop(i / (ramp.length - 1), '#' + c.getHexString()));
+          g.fillRect(b.left, b.top, b.width, b.height);
+        }
+      }
+      // Word by word, where the page has each, so that a line that wraps there wraps here
+      g.textBaseline = 'middle';
+      const range = document.createRange();
+      for (const root of [leg, document.getElementById('caption'), ...tags]) {
+        const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (!root.hidden && texts.nextNode()) {
+          const style = getComputedStyle(texts.currentNode.parentElement);
+          g.font = style.font;
+          g.fillStyle = style.color;
+          for (const word of texts.currentNode.data.matchAll(/\S+/g)) {
+            range.setStart(texts.currentNode, word.index);
+            range.setEnd(texts.currentNode, word.index + word[0].length);
+            const r = box(range);
+            g.fillText(word[0], r.left, r.top + r.height / 2);
+          }
+        }
+      }
+    }
+
+    async function record() {
+      // No larger than full HD, and of an even size, as H.264 has to be
+      const k = Math.min(window.devicePixelRatio || 1, 1920 / canvas.clientWidth, 1080 / canvas.clientHeight);
+      const width = film.width = 2 * Math.floor(canvas.clientWidth * k / 2);
+      const height = film.height = 2 * Math.floor(canvas.clientHeight * k / 2);
+      // Under 10 MB where the length is known, so that it goes in a comment on GitHub
+      const config = { codec: 'avc1.64002A', width, height, framerate: kFilmRate, bitrate: Math.round(live ? 8e6 : Math.min(8e6, 72e6 / tEnd)), avc: { format: 'avc' } };
+      const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
+      const file = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width, height, frameRate: kFilmRate }, fastStart: 'in-memory' });
+      const encoder = new VideoEncoder({ output: (chunk, meta) => file.addVideoChunk(chunk, meta), error: (e) => { btnRecord.textContent = 'Record'; filming = null; console.error(e); } });
+      encoder.configure(config);
+      if (!live) {
+        pause();
+        show(0);
+      }
+      // The first frame alone: an encoder can take seconds to start, which a live machine would not wait for
+      renderer.render(scene3, camera);
+      addFrame(encoder, 0);
+      await encoder.flush();
+      if (!live) show(1 / kFilmRate);
+      filming = { encoder, file, frames: 1, started: performance.now() };
+      btnRecord.textContent = 'Stop and save';
+    }
+
+    function addFrame(encoder, k) {
+      drawFilm();
+      const frame = new VideoFrame(film, { timestamp: Math.round(k * 1e6 / kFilmRate), duration: Math.round(1e6 / kFilmRate) });
+      encoder.encode(frame, { keyFrame: k % (2 * kFilmRate) === 0 });
+      frame.close();
+    }
+
+    /** After each refresh: adds the picture, and moves the animation on by a frame. A live one goes on by itself. */
+    function filmFrame(now) {
+      const { encoder, started } = filming;
+      if (encoder.encodeQueueSize > 4) return; // it catches up first
+      const k = live ? 1 + Math.floor((now - started) * 0.001 * kFilmRate) : filming.frames;
+      if (k < filming.frames) return;
+      addFrame(encoder, k);
+      filming.frames = k + 1;
+      if (live) return;
+      if (filming.frames > tEnd * kFilmRate) saveFilm();
+      else show(filming.frames / kFilmRate);
+    }
+
+    async function saveFilm() {
+      const { encoder, file } = filming;
+      filming = null;
+      btnRecord.textContent = 'Saving';
+      await encoder.flush();
+      encoder.close();
+      file.finalize();
+      const save = document.createElement('a');
+      save.href = URL.createObjectURL(new Blob([file.target.buffer], { type: 'video/mp4' }));
+      save.download = document.title.replace(/\W+/g, '_') + '.mp4';
+      save.click();
+      setTimeout(() => URL.revokeObjectURL(save.href), 60000);
+      play();
+      btnRecord.textContent = 'Record';
+    }
+
+    btnRecord.onclick = () => {
+      if (filming) saveFilm();
+      else if (btnRecord.textContent === 'Record') {
+        btnRecord.textContent = 'Starting';
+        record().catch((e) => { btnRecord.textContent = 'Record'; console.error(e); });
+      }
+    };
+
     show(0);
     if (live || !window.matchMedia('(prefers-reduced-motion: reduce)').matches) play();
 
     function loop(now) {
-      if (playing && !live) {
+      if (playing && !live && !filming) {
         const next = time + Math.max(now - lastWall, 0) * 0.001;
         lastWall = now;
         show(next > tEnd ? 0 : next); // and again from the start
@@ -775,6 +901,7 @@ inline void append_pose(json& out, const Pose<double>& p) {
       controls.update();
       renderer.render(scene3, camera);
       placeLabels();
+      if (filming) filmFrame(now);
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
