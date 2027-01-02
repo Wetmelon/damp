@@ -88,7 +88,7 @@ LISTS_PARTS = {"per_channel"}  # design functions whose pack is what they list, 
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
-DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
+DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "PMSMModel", "Matrix", "ColVec"}
 # The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
 # CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
