@@ -79,7 +79,7 @@ One table for each topic. The page of each design has its options and its limits
 | Weight an MPC by tolerances (Bryson's rule) | `design::mpc` with `BrysonWeights{.y_max, .u_max, .du_max}` | [`test_mpc_bryson.cpp`](../tests/test_mpc_bryson.cpp) |
 | Command an on-off or stepped actuator beside a continuous one (mixed-integer MPC, hybrid MPC, a relay, a tap changer, a gear) | `design::mpc` with `design::IntegerInputs` | [`test_mpc_integer.cpp`](../tests/test_mpc_integer.cpp) |
 | Plan a long MPC horizon with a few moves, so that the tick stays short (move blocking, input blocking) | `design::mpc` with `design::HoldSteps` | [`test_mpc_hold_steps.cpp`](../tests/test_mpc_hold_steps.cpp) |
-| Limit a combination of signals: a power or flow budget that several actuators share, a two-axis current inside its circle (coupled or mixed input/output constraints, polytopic constraints, control allocation) | `design::mpc` with `design::CoupledLimits` | [`test_mpc_coupled_limits.cpp`](../tests/test_mpc_coupled_limits.cpp) |
+| Limit a combination of signals: a power or flow budget that several actuators share, a two-axis current inside its circle (coupled or mixed input/output constraints, polytopic constraints) | `design::mpc` with `design::CoupledLimits` | [`test_mpc_coupled_limits.cpp`](../tests/test_mpc_coupled_limits.cpp) |
 | Act ahead of a load or a road grade that is known in advance (measured-disturbance preview, disturbance feedforward over a horizon) | `design::mpc` with a `MeasuredDisturbance` and `design::DisturbancePreview` | [`test_mpc_disturbance_preview.cpp`](../tests/test_mpc_disturbance_preview.cpp) |
 | Run an MPC over a plant that changes with its operating point (gain-scheduled MPC; MATLAB®'s Multiple MPC Controllers block, `mpcmoveMultiple`) | `design::schedule` with `design::mpc` designs → `Law<kTable, T>`, `set_schedule(p)`; `design::SwitchHysteresis` for a noisy variable | [`examples/control/scheduled_mpc/`](../examples/control/scheduled_mpc/) |
 | Run an MPC, or another law, on a plant linearized or identified again at run time (adaptive MPC, adaptive control, successive linearization; MATLAB®'s Adaptive MPC Controller block, `mpcmoveAdaptive`) | `design::adaptive(plant, design_at)` → `Law<kLoop, float>`, `set_plant(plant)` when the plant changes | [`test_adaptive.cpp`](../tests/test_adaptive.cpp) |
@@ -127,6 +127,13 @@ One table for each topic. The page of each design has its options and its limits
 | Reject a bounded disturbance on a plant you model poorly (sliding mode) | `design::smc` → `SMCController`, or `design::stsmc` → `STSMCController` for a continuous command | [`test_topic_nonlinear_control.cpp`](../tests/test_topic_nonlinear_control.cpp) |
 | Find the input that maximizes or minimizes a measured quantity (MPPT, efficiency) | `design::esc` → `ExtremumSeekingController`, or `design::esc_mppt` for a maximum power point | [`test_esc.cpp`](../tests/test_esc.cpp) |
 | Keep a command inside coupled limits or a safe set (safety filter, projection, control barrier function) | `ActionGovernor` after the law, with rows from `cbf_relative_degree_1` or `cbf_relative_degree_2`; `project_affine` is one projection | [`test_topic_nonlinear_control.cpp`](../tests/test_topic_nonlinear_control.cpp) |
+
+### Overactuated systems
+
+| Goal | Use | Example |
+| --- | --- | --- |
+| Share a force among more motors than it has axes, each inside its limits (control allocation, thrust allocation, a wafer stage, a multirotor, a failed motor) | A law for the axes, then a QP on each tick, `WarmStartActiveSetSolver::On<NV, NI, T>` | [`test_topic_overactuated_systems.cpp`](../tests/test_topic_overactuated_systems.cpp) |
+| Choose where the spare joints of an arm go: a rail, a seventh axis, a turntable, or a robot on a robot (redundancy resolution, null space, posture task, external axis) | `kinematics::Posture{.joints, .weights}` in `arm.inverse` or `arm.follow`, on a chain from `kinematics::mount` | [`arm_on_rail/`](../examples/motion/arm_on_rail/) |
 
 ### Kalman filters and observers
 
