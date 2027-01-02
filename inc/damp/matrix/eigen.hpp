@@ -109,7 +109,7 @@ namespace detail {
  * similarity that multiplies the column by F and the row by 1/F. @c apply is
  * false when the step would not shrink c + r by the LAPACK factor 0.95.
  *
- * @see LAPACK xGEBAL (scale-only), Parlett & Reinsch (1969)
+ * @see "Balancing a matrix for calculation of eigenvalues and eigenvectors" (Parlett & Reinsch, 1969); LAPACK xGEBAL (its scaling alone)
  */
 template<typename T>
 struct GebalStep {
@@ -797,7 +797,7 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
  * @param floor A subdiagonal entry at most this is also taken as zero: 0, or reduction_roundoff on
  *              the second pass of schur_reduce
  * @return true if every eigenvalue deflated within the iteration budget.
- * @see EISPACK `hqr2`; Golub & Van Loan, "Matrix Computations" §7.5
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.5; EISPACK `hqr2`
  * @see "A New Deflation Criterion for the QR Algorithm" (Ahues & Tisseur, 1997), LAPACK Working Note 122
  *
  * Indexing: EISPACK/Golub–Van Loan use a signed active-block cursor that
