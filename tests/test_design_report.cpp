@@ -214,6 +214,24 @@ TEST_SUITE("Design report") {
         CHECK(again.str() == r);
     }
 
+    TEST_CASE("a loop is written as matrices too, which another tool closes again") {
+        std::ostringstream   os;
+        constexpr StateSpace kStore{.A = Matrix{{1.0}}, .B = Matrix{{0.5}}, .C = Matrix{{1.0}}, .Ts = 0.25};
+        CHECK(analysis::write_report<double>(os, "gain", design::state_feedback(kStore, design::LQRCost{.Q = 1.0, .R = 0.0}), kStore));
+        const std::string r = os.str();
+        CHECK(line_of(r, "this loop as matrices") == "this loop as matrices, at a period of 0.25 s:");
+        CHECK(line_of(r, "plant [A B; C 0]") == "plant [A B; C 0], states 1 = [[1, 0.5], [1, 0]]");
+        CHECK(line_of(r, "law [A B; C D]") == "law [A B; C D], states 0, references 0 = [[-2]]"); // R = 0: deadbeat, K = A/B
+    }
+
+    TEST_CASE("a law without a period closes on the continuous plant as it is") {
+        std::ostringstream os;
+        CHECK(analysis::write_report<double>(os, "servo", design::state_feedback(kMotor, design::LQRCost{.Q = diag(100.0, 1.0), .R = 1.0}), kMotor));
+        CHECK(line_of(os.str(), "closed-loop poles on the plant") == "closed-loop poles on the plant (2):");
+        CHECK(line_of(os.str(), "PASS closed-loop") == "PASS closed-loop poles in the left half-plane");
+        CHECK(line_of(os.str(), "plant [A B; C 0]").rfind("plant [A B; C 0], states 2 = [[0, 1, 0], [0, -10, 20], ", 0) == 0);
+    }
+
     TEST_CASE("A margin the loop misses fails its check, and the report says so") {
         std::ostringstream os;
         CHECK_FALSE(analysis::write_report<float>(os, "speed", kPi, kLag, design::Require{.phase_margin = 80}));
@@ -252,6 +270,97 @@ TEST_SUITE("Design report") {
         // K reads back to the gain the law holds in T
         const std::string k = r.substr(r.find("K (1 x 1):") + 10);
         CHECK(static_cast<T>(std::stod(k)) == static_cast<T>(kLqr.K(0, 0)));
+    }
+
+    TEST_CASE("a schedule's report has the loop at each of its points, on the plant there") {
+        const auto         plant_at = [](double p) { return StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0 / (1.0 + p)}}, .C = Matrix{{1.0}}}; };
+        std::ostringstream os;
+        CHECK(analysis::write_report<float>(os, "table", kTable, plant_at, design::Require{.phase_margin = 45}));
+        const std::string r = os.str();
+        for (size_t i = 0; i < 3; ++i) {
+            const std::string at = " (point " + std::to_string(i) + ")";
+            CHECK(r.find("PASS closed-loop poles inside the unit circle" + at) != std::string::npos);
+            CHECK(r.find("PASS margins meet Require: phase margin >= 45 deg" + at) != std::string::npos);
+            // the margins of that point's own loop
+            const auto m = design::loop_margins(plant_at(kTable.points(i, 0)), kTable.designs[i]);
+            CHECK(r.substr(r.find("point " + std::to_string(i) + " at")).find("phase margin " + analysis::detail::rounded(m.phase_margin)) != std::string::npos);
+        }
+        // a point that misses is named
+        os.str("");
+        CHECK_FALSE(analysis::write_report<float>(os, "table", kTable, [](double p) { return StateSpace{.A = Matrix{{p - 1.5}}, .B = Matrix{{1e-3}}, .C = Matrix{{1.0}}}; }));
+        CHECK(os.str().find("PASS closed-loop poles inside the unit circle (point 0)") != std::string::npos);
+        CHECK(os.str().find("FAIL closed-loop poles inside the unit circle (point 2)") != std::string::npos);
+    }
+
+    TEST_CASE("a schedule's report has the loop between its points, with the gains its law runs there") {
+        // The halfway gains of each family are those of its law at the same value of the variable
+        const auto lag_at = [](double p) { return StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0 / (1.0 + p)}}, .C = Matrix{{1.0}}}; };
+        {
+            Law<kTable, double>::Dense law{kTable};
+            REQUIRE(law.set_schedule(0.5));
+            const auto mid = analysis::detail::halfway(kTable.designs[0], kTable.designs[1]);
+            CHECK(mid.gains.Kp == doctest::Approx(law.gains().Kp).epsilon(1e-12));
+            CHECK(mid.gains.Ki == doctest::Approx(law.gains().Ki).epsilon(1e-12));
+            std::ostringstream os;
+            CHECK(analysis::write_report<float>(os, "table", kTable, lag_at, design::Require{.phase_margin = 45}));
+            const std::string between = os.str().substr(os.str().find("halfway between points 0 and 1, at 0.5:"));
+            CHECK(between.find("phase margin " + analysis::detail::rounded(design::loop_margins(lag_at(0.5), mid).phase_margin)) != std::string::npos);
+            CHECK(os.str().find("PASS margins meet Require: phase margin >= 45 deg (halfway between points 1 and 2)") != std::string::npos);
+        }
+        // A plant that is unstable only between the points fails there, and there alone
+        {
+            std::ostringstream os;
+            CHECK_FALSE(analysis::write_report<float>(os, "table", kTable, [&](double p) { return StateSpace{.A = Matrix{{p == 2.0 ? 50.0 : -1.0}}, .B = lag_at(p).B, .C = Matrix{{1.0}}}; }));
+            CHECK(os.str().find("PASS closed-loop poles inside the unit circle (point 2)") != std::string::npos);
+            CHECK(os.str().find("PASS closed-loop poles inside the unit circle (halfway between points 0 and 1)") != std::string::npos);
+            CHECK(os.str().find("FAIL closed-loop poles inside the unit circle (halfway between points 1 and 2)") != std::string::npos);
+        }
+        // An LQG: its gain, its target's maps, and its filter
+        constexpr auto mass_at = [](double m) { return StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -0.1 / m}}, .B = Matrix{{0.0}, {1.0 / m}}, .C = Matrix{{1.0, 0.0}}}; };
+        {
+            static constexpr auto lqg = design::schedule({1.0, 3.0}, [&](double m) {
+                return design::state_feedback(mass_at(m), 0.01, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(1e-4, 1.0), .R = 1e-4}, design::TrackedOutputs{});
+            });
+            static_assert(lqg.success);
+            Law<lqg, double>::Dense law{lqg};
+            REQUIRE(law.set_schedule(2.0));
+            const auto mid = analysis::detail::halfway(lqg.designs[0], lqg.designs[1]);
+            CHECK((mid.K - law.gains()).norm() < 1e-12);
+            CHECK((mid.target.target_y_ref - law.target.target_y_ref).norm() < 1e-12);
+            CHECK((mid.estimator.sys.A - law.estimator.model().A).norm() < 1e-12);
+            std::ostringstream os;
+            CHECK(analysis::write_report<float>(os, "lqg", lqg, mass_at));
+            CHECK(os.str().find("PASS closed-loop poles inside the unit circle (halfway between points 0 and 1)") != std::string::npos);
+        }
+        // A filter's own table, which needs no plant
+        {
+            const auto         filters = design::schedule({1.0, 3.0}, [&](double m) { return design::kalman(mass_at(m), 0.01, design::KalmanNoise{.Q = diag(1e-4, 1.0), .R = 1e-4}); });
+            std::ostringstream os;
+            CHECK(analysis::write_report<float>(os, "filter", filters));
+            CHECK(os.str().find("PASS error poles inside the unit circle (halfway between points 0 and 1)") != std::string::npos);
+        }
+        // An MPC's law runs one design, past the boundary by the hysteresis
+        {
+            const auto mpc = design::schedule({1.0, 3.0}, [&](double m) { return design::mpc<10, 3>(mass_at(m), 0.05, design::MPCCost{}); }, design::SwitchHysteresis{.margin = 0.25});
+            REQUIRE(mpc.success);
+            std::ostringstream os;
+            CHECK(analysis::write_report<float>(os, "mpc", mpc, mass_at));
+            CHECK(os.str().find("point 0's design where it gives way to point 1's, at 2.25:") != std::string::npos);
+            CHECK(os.str().find("point 1's design where it gives way to point 0's, at 1.75:") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("a nonlinear MPC's report has its law near the point, its limits, and its point") {
+        struct Lever {
+            constexpr ColVec<2, double> operator()(const ColVec<2, double>& x, const ColVec<1, double>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+            constexpr ColVec<2, float>  operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+        };
+        constexpr auto     kPlan = design::nmpc<8>(Lever{}, 0.05, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = 0.0}, design::ActuatorLimits{.lower = -2.0, .upper = 2.0});
+        std::ostringstream os;
+        CHECK(analysis::write_report<float>(os, "lever", kPlan));
+        CHECK(line_of(os.str(), "design:") == "design: design::nmpc");
+        CHECK(line_of(os.str(), "actuator:") == "actuator: [-2, 2]");
+        CHECK(line_of(os.str(), "K (near the operating point") != "");
     }
 
     TEST_CASE_TEMPLATE("Each further family's report: its name, its values, and a checksum that moves with a gain", T, double, float) {

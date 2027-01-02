@@ -13,6 +13,7 @@
  *   scheduled_speed_controller.hpp  — this file (the motor, its plant at each speed, the table, and the tick)
  *   scheduled_speed_sketch.cpp      — the firmware loop: the speed in, the current command out (float deploy)
  *   scheduled_speed_sil.cpp         — host SIL: the motor under the sketch's tick across its speed range, checked
+ *   scheduled_speed_report.cpp      — host: the design report, with the loop's poles and margins at each speed of the table
  *   scheduled_speed_derivation.md   — the model, the table, and the bands the SIL checks
  *
  * Copy this header + sketch onto target; replace the speed read and the current write, and the motor's
