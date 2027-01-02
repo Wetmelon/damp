@@ -222,7 +222,7 @@ template<size_t NP, typename F, typename Cost, typename... Opts>
  * bring it to its reference at the least cost without passing a limit. It applies the first of them.
  *
  * Its cost is an LQR's. Near the operating point, and while no limit is active, the law is
- * design::state_feedback's with the same cost:
+ * design::state_feedback's with the same cost. Give it the model, the sample time, that cost, the point to bring the plant to, and the limits.
  *
  * @code
  * // A cart with a pendulum on it: x = [position, speed, angle from upright, its rate], u = the force [N]
@@ -338,6 +338,10 @@ constexpr auto nmpc(F model, TTs Ts, const Cost& cost, const Opts&... opts) {
 
 namespace detail {
 
+/** @brief What an NMPC's ticks take: the state, and a planned trajectory; no y_ref and no measured disturbance. */
+template<NMPCShape S, typename T>
+using NMPCTickShape = TickShape<T, S.nu, S.nx, S.nx, 0, S.nx, TickParts::none, ColVec<0, T>>;
+
 /** @brief Where an NMPC keeps its design: in the object, any value at run time. */
 template<typename Design>
 struct HeldNMPC {
@@ -444,9 +448,9 @@ constexpr Matrix<N, N, T> lower_inverse(const Matrix<N, N, T>& L) {
  * @see design::nmpc
  */
 template<NMPCShape S, typename F, typename T = float, typename Store = detail::HeldNMPC<design::NMPCResult<F, S, T>>>
-class NMPC : public detail::TickForms<NMPC<S, F, T, Store>, detail::TickShape<T, S.nu, S.nx, S.nx, 0, S.nx, detail::TickParts::none, ColVec<0, T>>> {
-    using Forms = detail::TickForms<NMPC, detail::TickShape<T, S.nu, S.nx, S.nx, 0, S.nx, detail::TickParts::none, ColVec<0, T>>>; ///< The tick forms, shared with the LQ laws and MPC
-    friend Forms;                                                                                                                  ///< tick_control, tick_step, and tick_track
+class NMPC : public detail::TickForms<NMPC<S, F, T, Store>, detail::NMPCTickShape<S, T>> {
+    using Forms = detail::TickForms<NMPC, detail::NMPCTickShape<S, T>>; ///< The tick forms, shared with the LQ laws and MPC
+    friend Forms;                                                       ///< tick_control, tick_step, and tick_track
 
     // the sizes
     static constexpr size_t NX = S.nx;
@@ -1040,6 +1044,7 @@ private:
             return false;
         }
         design_.set(next);
+        prepared_ = false; // the next control() reads the plan anew
         return true;
     }
 
