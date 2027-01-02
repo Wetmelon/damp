@@ -15,6 +15,6 @@ Which law depends on the plant and on what you want from it:
 | A plant you model poorly, under a bounded disturbance | Sliding mode | [Nonlinear control](topic.nonlinear-control.html) |
 | A measured quantity to maximize or minimize | Extremum seeking | [Nonlinear control](topic.nonlinear-control.html) |
 | A set that the command must stay inside | A safety filter around any law | [Nonlinear control](topic.nonlinear-control.html) |
-| More actuators than motions to control, such as fourteen motors under a stage, or an arm on a rail | A law for the motions, and a small QP that shares the work | [Overactuated systems](topic.overactuated-systems.html) |
+| More actuators than motions to control, such as fourteen motors under a stage, or an arm on a rail | A law for the motions, and a `control_allocation` that shares the work | [Overactuated systems](topic.overactuated-systems.html) |
 
 The [Guide](guide.html) covers what every law shares: limits and anti-windup, delays, who owns a law, and bumpless handover with `track`.
