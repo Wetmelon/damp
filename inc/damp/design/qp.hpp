@@ -382,7 +382,7 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  * @endcode
  *
  * For the inputs of an `MPC` that take integer values, give the design an `IntegerInputs`: the law then
- * runs this search each tick.
+ * searches its integer plans each tick, by this method, or faster where every input is an integer.
  *
  * @note Compare with MATLAB®'s `mpc` with integer manipulated variables, and its `BranchBound`
  *       options.

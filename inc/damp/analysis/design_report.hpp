@@ -34,6 +34,8 @@ using ::damp::detail::closed_on;
 using ::damp::detail::domain_of;
 using ::damp::detail::law_crc_of;
 using ::damp::detail::lq_design_of;
+using ::damp::detail::schedule_family;
+using ::damp::detail::selected_design;
 using ::damp::detail::TimeDomain;
 
 // ---- numbers ---------------------------------------------------------------------------
@@ -852,7 +854,7 @@ void take_filter(Filter& f, const Gains& g) {
 /** @brief The design a schedule's law runs halfway between its points @p a and @p b: @p a with the two's gains blended, for its loop and its poles alone (an LQ design's S and e stay @p a 's). */
 template<typename D>
 [[nodiscard]] D halfway(const D& a, const D& b) {
-    using Family = damp::detail::schedule_family<D>;
+    using Family = schedule_family<D>;
     using U = design::detail::design_scalar_t<D>;
     const auto g = Family::blend(Family::template gains_of<U>(a), Family::template gains_of<U>(b), U{0.5});
     D          out = a;
@@ -998,7 +1000,7 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
                 const std::string from = std::to_string(i);
                 const std::string to = std::to_string(i + 1);
                 const auto        middle = res.points(i) + ((res.points(i + 1) - res.points(i)) / 2);
-                if constexpr (damp::detail::selected_design<damp::remove_cvref_t<decltype(res.designs[0])>>) {
+                if constexpr (selected_design<damp::remove_cvref_t<decltype(res.designs[0])>>) {
                     write_between(os, indent, checks, "point " + from + "'s design where it gives way to point " + to + "'s", res.designs[i], middle + res.hysteresis, rest...);
                     write_between(os, indent, checks, "point " + to + "'s design where it gives way to point " + from + "'s", res.designs[i + 1], middle - res.hysteresis, rest...);
                 } else {
