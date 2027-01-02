@@ -174,6 +174,22 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
+### Nonlinear MPC
+
+<!-- option-matrix: nmpc -->
+| Option | `nmpc` |
+| --- | --- |
+| `ActuatorLimits` | ✓ |
+| `ActuatorRateLimits` | ✓ |
+| `StateLimits` | ✓ |
+| `QPIterations` | ✓ |
+| `OperatingPoint` | ✓ |
+| `RestTolerance` | ✓ |
+<!-- /option-matrix -->
+
+- The first argument is the model itself, ẋ = f(x, u), and not a linearization of it: a struct with a call operator, or a lambda. Then come `Ts` and the cost, an `LQRCost` or `BrysonWeights`.
+- The `OperatingPoint` is not optional: it is the point that the law brings the plant to, and the model has to be at rest there.
+
 ### Schedules
 
 <!-- option-matrix: schedule -->

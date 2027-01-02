@@ -32,44 +32,37 @@ namespace design {
  * reported as `not_detectable`: (A, C) is what to change.
  */
 enum class [[nodiscard]] DesignStatus : uint8_t {
-    /** @brief This design's checks passed (not a robustness certificate). */
+    /** @brief The design passed its checks. They say nothing of its margins, unless a Require asked for them. */
     ok = 0,
-    /** @brief (A, B) fails PBH, or the closed-loop poles fail this design's Hurwitz/Schur test. */
+    /** @brief No input reaches an unstable mode of the plant (A and B), or the loop that came out is unstable. */
     not_stabilizable,
-    /**
-     * @brief (A, C) cannot be detected (estimator designs, through the dual), or a disturbance
-     *        model's augmented [x; d] cannot.
-     */
+    /** @brief No reading shows an unstable mode of the plant (A and C), or the disturbance that a disturbance model adds to it. */
     not_detectable,
     /**
-     * @brief Iteration cap reached, the Schur form did not isolate the stable subspace, or the
-     *        result overflowed the range of T (a discretization whose unstable mode grows past it
-     *        within one period).
+     * @brief The design's iteration ran to its limit, or a number passed the range of the scalar type, as an unstable mode sampled
+     *        over a long period does.
      */
     not_converged,
     /**
-     * @brief Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a
-     *        target with no unique steady state.
+     * @brief A matrix that the design divides by is singular: two inputs that do the same, an R + BᵀSB or an innovation covariance
+     *        without an inverse, or a target with no one steady state.
      */
     singular,
     /**
-     * @brief Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not
-     *        PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with
-     *        integral action, a weight or noise entry that is not finite.
+     * @brief A weight or a noise that cannot be one: not symmetric, not finite, a Q that is not positive semidefinite, or an R or an
+     *        integrator's Q that is not positive definite. Or a mode on the stability boundary, such as an integrator, that Q does not weight.
      */
     bad_weights,
-    /** @brief Pole placement cannot assign the requested spectrum, or rounding moves the loop's poles away from it. */
+    /** @brief The poles asked for cannot be placed on this plant, or rounding moves the loop's poles away from them. */
     not_placeable,
     /**
-     * @brief Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this
-     *        time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the
-     *        sampled form.
+     * @brief A Ts that is not finite and positive, one given for a plant that is discrete already, or a continuous plant without one where the design needs it.
+     *        Empty braces in its place, fn(plant, {}, …), are a Ts of 0.
      */
     invalid_sample_time,
     /**
-     * @brief A scalar design input outside its domain: a cutoff outside (0, Nyquist), a
-     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box, or one no
-     *        command can meet.
+     * @brief A number out of its range: a cutoff past half the sample rate, a gain, a time constant, a damping ratio, or a bandwidth that is not
+     *        positive, or a limit whose lower end is above its upper one or that no command meets.
      */
     invalid_parameter,
     /**
