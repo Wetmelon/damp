@@ -685,10 +685,10 @@ template<typename P, typename T, typename... Opts>
     return out;
 }
 
-/** @brief Calls @p f with the references of the law @p law and the plant that it is closed on, as A, B, and the law's readings of the state: as design::loop_margins closes it, a state holds the command where a reading feeds it through. */
-template<typename R, StateSpaceModel Sys, StateSpaceModel Law, typename F>
+/** @brief Calls @p f with the references of the law @p Law of the design @p R and the plant that it is closed on, as A, B, and the law's readings of the state: as design::loop_margins closes it, a state holds the command where a reading feeds it through. */
+template<typename R, StateSpaceModel Law, StateSpaceModel Sys, typename F>
     requires damp::is_same_v<typename Sys::scalar, typename Law::scalar> && (Law::outputs == Sys::inputs)
-auto with_loop(const Sys& sys, const Law& law, const F& f) {
+auto with_loop(const Sys& sys, const F& f) {
     constexpr size_t NX = Sys::states;
     constexpr size_t NU = Sys::inputs;
     using T = Sys::scalar;
@@ -810,7 +810,7 @@ auto closed_loop(std::ostream& os, const std::string& indent, Checks& checks, co
     const auto law = res.to_state_space();
     const auto domain = domain_of(law.Ts);
     const auto sampled = with_delays([&](const auto&... d) { return plant_in_loop(plant, law.Ts, d...); }, opts...);
-    const auto e = with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) { return sorted_eigenvalues(closed_on<references.value>(A, B, S, law).A); });
+    const auto e = with_loop<R, damp::remove_cvref_t<decltype(law)>>(sampled.law, [&](auto references, const auto& A, const auto& B, const auto& S) { return sorted_eigenvalues(closed_on<references.value>(A, B, S, law).A); });
     const bool stable = stable_poles(os, indent, "closed-loop poles on the plant", sampled.status == design::DesignStatus::ok ? e : std::vector<std::complex<double>>{}, domain);
     checks.add(stable, domain == TimeDomain::discrete ? "closed-loop poles inside the unit circle" : "closed-loop poles in the left half-plane");
 
@@ -821,7 +821,7 @@ auto closed_loop(std::ostream& os, const std::string& indent, Checks& checks, co
         os << indent << "margins at the plant's inputs, loop-at-a-time:\n";
         margins(os, indent + "  ", m);
         // For another tool to close again: tools/check_report.py
-        with_loop<R>(sampled.law, law, [&](auto references, const auto& A, const auto& B, const auto& S) {
+        with_loop<R, damp::remove_cvref_t<decltype(law)>>(sampled.law, [&](auto references, const auto& A, const auto& B, const auto& S) {
             using PlantA = damp::remove_cvref_t<decltype(A)>;
             using PlantB = damp::remove_cvref_t<decltype(B)>;
             constexpr Matrix<damp::remove_cvref_t<decltype(S)>::rows(), PlantB::cols(), typename PlantB::value_type> none{};
