@@ -4,6 +4,6 @@ A serial arm of any number of joints is a table of Denavit–Hartenberg paramete
 
 An inverse returns its values with a status, and tests false when the point is out of reach or outside the joints' limits. Test it before you command the joints.
 
-[`design::serial_arm_pose`](design.serial_arm_pose.html) estimates an arm's joints from an IMU on each link, for a machine without joint encoders such as an excavator. The gyros carry the estimate between readings, and an encoder, a length sensor, or a position reading corrects its drift.
+[`design::serial_arm_pose`](design.serial_arm_pose.html) estimates an arm's joints from an IMU on each link, for a machine without joint encoders such as an excavator. The gyros carry the estimate between readings, and an encoder, a length sensor, or a position reading corrects its drift. The links' accelerometers can correct it too, as levels: the [excavator example](https://github.com/Wetmelon/damp/tree/main/examples/motion/excavator) does that, and needs no sensor in its cylinders.
 
 These headers are outside `control.hpp`: include the one you use, or `damp/motion_pack.hpp`. To plan a tool's move through an arm's inverse, see [Trajectories](topic.trajectories.html).
