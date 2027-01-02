@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 
 namespace damp::power {
 
@@ -60,6 +61,12 @@ struct FETLossModel {
         const T conduction = i_rms * i_rms * rds;
         const T switching = pwm_frequency * switching_energy * (v_dc / v_ref) * (i_rms / i_ref);
         return leg_count * (conduction + switching);
+    }
+
+    /** @brief Returns the same model in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr FETLossModel<U> as() const {
+        return ::damp::detail::convert<T, U>(*this);
     }
 };
 
