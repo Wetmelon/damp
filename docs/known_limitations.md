@@ -258,6 +258,12 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - A hard output limit that the plan rides at full input can read `Infeasible` on about one tick in a hundred, because the rounded state lies past what the input can still reach.
   - `as<float>()` refuses a design whose Hessian does not factor in `float`, at a condition number of about `1e6` or more. A long horizon on an integrating or unstable plant causes this, and so does a small move weight.
 
+- **An arm with spare joints (`kinematics::Posture`):**
+  - The inverse finds the joints nearest the posture on the branch that the seed is on. Another elbow may be nearer, and it does not look for it.
+  - Where a joint reaches its limit, the joints' path has a corner. `design::topp` and `design::cartesian_move` go through it on a spline, so the joints leave the inverse's answer there by up to `joints.position_error`. Use more points, or a heavier weight on that joint.
+  - It costs about ten times the inverse without a posture, as each step solves two QPs. On a PC an answer in `float` takes about 0.1 ms.
+  - The weights settle each point of a path on its own. Nothing searches for the spare joints' way along the whole path that takes the least time.
+
 ## Stack
 
 - Matrices are passed and returned by value, so the peak stack of a routine is a multiple of the matrices it works on.
