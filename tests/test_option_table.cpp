@@ -372,7 +372,7 @@ static_assert(takes_exactly<
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::LinkLevels, kind::IMUMounts>);
 static_assert(takes_exactly<
-              detail::trajectory_options, kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
+              detail::trajectory_options, kind::Waypoints, kind::CornerRadius, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
               kind::JerkLimit, kind::SnapLimit>);
 static_assert(takes_exactly<detail::cartesian_move_options, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::JointLimits>);
 static_assert(takes_exactly<detail::topp_options, kind::JointLimits, kind::PathSpeeds>);
@@ -430,7 +430,7 @@ static_assert(needs_exactly<
               detail::needs<kind::InnovationGate, kind::ArrivalCost>>);  // the same covariance, which grows past the steady-state one while readings are missing
 static_assert(needs_exactly<
               detail::trajectory_options,
-              detail::needs<kind::Waypoints, kind::Times>,
+              detail::needs<kind::CornerRadius, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit>, // a spline has no corners
               detail::needs<kind::VelocityLimit, kind::AccelerationLimit>,
               detail::needs<kind::AccelerationLimit, kind::VelocityLimit>,
               detail::needs<kind::DecelerationLimit, kind::VelocityLimit, kind::AccelerationLimit>,
@@ -475,7 +475,8 @@ static_assert(!detail::trajectory_options::unique<VelocityLimit<>, VelocityLimit
 static_assert(!detail::trajectory_options::met<VelocityLimit<>> && !detail::trajectory_options::met<AccelerationLimit<>, JerkLimit<>>);
 static_assert(detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, DecelerationLimit<>>);
 static_assert(!detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, SnapLimit<>> && detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, JerkLimit<>, SnapLimit<>>);
-static_assert(!detail::trajectory_options::met<Waypoints<1, double>, VelocityLimit<>, AccelerationLimit<>> && detail::trajectory_options::met<Waypoints<1, double>, Times<2>>);
+static_assert(detail::trajectory_options::met<Waypoints<1, double>, VelocityLimit<>, AccelerationLimit<>, CornerRadius<>> && detail::trajectory_options::met<Waypoints<1, double>, Times<2>>);
+static_assert(!detail::trajectory_options::met<Waypoints<1, double>, Times<2>, CornerRadius<>> && !detail::trajectory_options::met<VelocityLimit<>, AccelerationLimit<>, CornerRadius<>>);
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
