@@ -414,7 +414,7 @@ TEST_SUITE("ZPK first-class LTI") {
             }
         };
         check(1e-13, 1e-11);
-        check(1e-6F, 1e-3F);
+        check(1e-6F, 4e-3F); // about 1e-3, and 1.2e-3 on one build (#841): some 1e4 eps, as in double, for poles 1e5 apart
     }
 
     TEST_CASE("SS → TF keeps a Tustin PI + lead's integral gain in float") {

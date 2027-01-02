@@ -280,9 +280,9 @@ struct [[nodiscard]] ExplicitMPCResult {
  *
  * Solves an MPC ahead of time over a range of states and references, so that each tick looks up its
  * gains in place of solving a QP. The range is over the QP's parameter,
- * θ = [x; u_prev; d; y_ref]: the state, the input held from the last tick, the disturbance channels,
- * and the reference. On each polyhedral region of θ the optimal set of active limits is fixed, and
- * the first move is affine in θ there. The law then finds θ's region and applies its map: no
+ * @f$\theta = [x;\; u_\mathrm{prev};\; d;\; y_\mathrm{ref}]@f$: the state, the input held from the last tick, the disturbance channels,
+ * and the reference. On each polyhedral region of @f$\theta@f$ the optimal set of active limits is fixed, and
+ * the first move is affine in @f$\theta@f$ there. The law then finds the region and applies its map: no
  * iterations, and a worst-case time set by the region, facet, and hyperplane counts. This suits a fast loop with a
  * small problem, and a certification that wants no iterative solver on the target.
  *

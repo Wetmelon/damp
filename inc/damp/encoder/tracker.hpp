@@ -204,7 +204,8 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * @f]
  * which tend to @f$2\omega_n@f$ and @f$\omega_n^2@f$ at a small @f$\omega_n T_s@f$.
  *
- * @see ODrive's encoder PLL (fw-v0.5.6), whose gains are the limits at a small ω_n·Ts
+ * @see ODrive's encoder PLL, whose gains are the limits at a small ω_n·Ts:
+ *      https://github.com/odriverobotics/ODrive/blob/fw-v0.5.6/Firmware/MotorControl/encoder.cpp
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>

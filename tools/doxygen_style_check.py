@@ -11,6 +11,7 @@ Fails (exit 1) if any of the following appear in inc/damp/**/*.hpp:
     @retval / @tparam) or on ///< member one-liners — use Unicode there;
     LaTeX is fine in the detailed description body
   - a /** doc block right after another: the first documents nothing
+  - an @see that names the author before the title: "Title" (Author, Year), §…
   - a public @brief that opens with a noun and a colon ("The … of …: …"), not
     with its verb (AGENTS.md, "A brief's voice")
 
@@ -53,6 +54,7 @@ BANG_MEMBER = re.compile(r"//!<")
 LEADING_TRIPLE = re.compile(r"^\s*///(?![/<])")
 NOTE_EQUIV = re.compile(r"@note\s+Equivalent to MATLAB")
 NOTE_MIRROR = re.compile(r"@note\s+Mirrors MATLAB")
+SEE_AUTHOR_FIRST = re.compile(r'@see (?:[^"`@]*, "|[^"`@(]*\((?:19|20)\d\d\))')
 # **bold** that is not the /** comment opener or **/ closer
 BOLD = re.compile(r"(?<!/)\*\*(?!\*)([^*\n]+)\*\*")
 
@@ -207,6 +209,8 @@ def check_file(path: Path) -> list[str]:
                 f"{rel}:{i}: use Unicode math on @brief/@param/@return/@tparam/member one-liners "
                 f"(LaTeX @f$ ok in detailed body only)"
             )
+        if SEE_AUTHOR_FIRST.search(line) and rel != "inc/damp/motor/modulation.hpp":  # that file moves to the power pack (#468)
+            issues.append(f'{rel}:{i}: cite the title first: @see "Title" (Author, Year)')
         # strip /** and **/ noise for bold search
         stripped = line.replace("/**", "").replace("**/", "")
         for m in BOLD.finditer(stripped):

@@ -522,7 +522,7 @@ template<typename T>
  * Designs a first-order low-pass, which smooths a signal and rolls off at 20 dB per decade above its
  * cutoff. The DC gain is 1, and the step response rises without overshoot with the time constant
  * 1/(2π·cutoff). It is the RC filter of an analog front end, and the one-pole smoother an exponential moving
- * average (EMA) is: give the cutoff 1/(2πτ) for a time constant τ.
+ * average (EMA) is: give the cutoff @f$1/(2\pi\tau)@f$ for a time constant @f$\tau@f$.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
@@ -697,7 +697,7 @@ constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T T
  * @brief Designs the continuous second-order low-pass, for an analysis in s.
  *
  * Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per
- * decade above its cutoff. The default Q is the Butterworth response, the flattest passband. The DC gain
+ * decade above its cutoff. The default @f$Q@f$ is the Butterworth response, the flattest passband. The DC gain
  * is 1. For a Butterworth low-pass of another order, use `design::lowpass`.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
@@ -797,7 +797,7 @@ constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
  * @brief Designs the continuous second-order high-pass, for an analysis in s.
  *
  * Designs a second-order high-pass with a quality factor you set, which removes the DC part and
- * the slow drift of a signal. Below its cutoff it rolls off at 40 dB per decade. The default Q is the
+ * the slow drift of a signal. Below its cutoff it rolls off at 40 dB per decade. The default @f$Q@f$ is the
  * Butterworth response, the flattest passband. The gain is 1 far above the cutoff. For a Butterworth
  * high-pass of another order, use `design::highpass`.
  *
@@ -885,7 +885,7 @@ constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
  * @brief Designs the continuous second-order band-pass, for an analysis in s.
  *
  * Designs a second-order band-pass, which passes a band around one frequency and rejects DC and high
- * frequencies. At the center the gain is 1 and the phase 0. The −3 dB bandwidth is center/Q.
+ * frequencies. At the center the gain is 1 and the phase 0. The −3 dB bandwidth is center/@f$Q@f$.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
@@ -971,7 +971,7 @@ constexpr BiquadResult<T> bandpass(const ResonanceSpec<T>& spec, T Ts) {
  *
  * Designs a notch, which removes a narrow band around one frequency. Use it on a mechanical resonance or
  * on mains hum at 50 or 60 Hz. The gain is 0 at the center and 1 at DC and at high frequencies, and the −3 dB
- * bandwidth is center/Q.
+ * bandwidth is center/@f$Q@f$.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
@@ -1056,7 +1056,7 @@ constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
  * @brief Designs the continuous second-order all-pass, for an analysis in s.
  *
  * Designs a second-order all-pass, which shifts the phase around one frequency and leaves the gain at 1.
- * The phase falls from 0 at DC to −360° at high frequencies and is −180° at the center. A higher Q makes
+ * The phase falls from 0 at DC to −360° at high frequencies and is −180° at the center. A higher @f$Q@f$ makes
  * it fall more steeply there.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
@@ -1201,7 +1201,7 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> butterworth_sections(T fc, T
  * @brief Designs a Butterworth high-pass of order N in sections, which BiquadCascade runs.
  *
  * Designs a Butterworth high-pass of any order as a cascade of second-order sections. The gain is 0 at
- * DC, −3 dB at the cutoff exactly, and 1 at Nyquist. Below the cutoff the filter rolls off at 20·N dB per
+ * DC, −3 dB at the cutoff exactly, and 1 at Nyquist. Below the cutoff the filter rolls off at @f$20N@f$ dB per
  * decade.
  *
  * @code
@@ -1263,7 +1263,7 @@ constexpr void multiply_section(damp::array<T, N>& p, T c1, T c2) {
  * @brief Designs the continuous Butterworth low-pass of order N, for an analysis in s.
  *
  * Designs a Butterworth low-pass, the filter with the flattest passband for its order. The DC gain is 1,
- * the gain at the cutoff is −3 dB, and above it the filter rolls off at 20·N dB per decade.
+ * the gain at the cutoff is −3 dB, and above it the filter rolls off at @f$20N@f$ dB per decade.
  *
  * The result is a transfer function in s, of order 1 to 4, to analyze a loop with. Give `Ts` for a filter
  * to run, of any order.
@@ -1352,7 +1352,7 @@ constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
  * @brief Designs a peaking section from its center, its gain, and its Q, which `Biquad` runs.
  *
  * Designs a peaking section, which boosts or cuts a band around one frequency. The gain is `gain_db` at
- * the center and 0 dB at DC and at Nyquist. A cut undoes a boost of the same size, center, and Q.
+ * the center and 0 dB at DC and at Nyquist. A cut undoes a boost of the same size, center, and @f$Q@f$.
  *
  * @code
  * constexpr double kTs = 1.0 / 48000.0;

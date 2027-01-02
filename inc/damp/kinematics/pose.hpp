@@ -112,3 +112,28 @@ struct Pose {
 };
 
 } // namespace damp
+
+namespace damp::kinematics {
+
+/**
+ * @brief Holds where the end of a tool is to be and which way the tool points, with its turn about that direction left free.
+ *
+ * It is the target of a tool that is the same all round: a welding torch, a glue nozzle, a mill, or a drill. The tool
+ * points along the z axis of an arm's last frame, out of the flange. SerialArm::inverse takes it in place of a Pose, and
+ * trajectory::ToolPath gives one for each point of a seam.
+ *
+ * @tparam T Scalar type (floating point)
+ */
+template<typename T = double>
+struct ToolAim {
+    Vec3<T> point{};     ///< The tool's end, in the base frame
+    Vec3<T> direction{}; ///< The way the tool points, in the base frame, of any length but 0
+
+    /** @brief Converts to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr ToolAim<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+} // namespace damp::kinematics

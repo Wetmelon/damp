@@ -12,6 +12,7 @@
  * hoist takes the load to others. Host only. Flashable path: input_shaper_sketch.cpp + input_shaper_controller.hpp.
  */
 
+#include <cmath>
 #include <vector>
 
 #include "damp/simulation/plot_plotly.hpp"
@@ -71,6 +72,19 @@ Run run(double cable, bool shaped, bool turn_back = false) {
     return out;
 }
 
+/** The load's own swing, logged as the firmware would: pulled 3 degrees aside and let go, 30 s of it through an encoder of 2000 counts a turn. */
+design::RingDownFitResult<float> measure_swing(double cable) {
+    constexpr double         kCount = 2.0 * numbers::pi_v<double> / 2000.0; // [rad]
+    const auto               load = [cable](double, const ColVec<2>& x) { return ColVec{x(1), -(kGravity / cable * damp::sin(x(0))) - (2.0 * kDamping * swing_omega(cable) * x(1))}; };
+    ColVec<2>                x{3.0 * numbers::pi_v<double> / 180.0, 0.0};
+    damp::array<float, 1500> angle{};
+    for (size_t i = 0; i < angle.size(); ++i) {
+        angle[i] = static_cast<float>(kCount * std::round(x(0) / kCount));
+        x = sim::RK4<2>{}.evolve(load, x, static_cast<double>(i) * kTs, kTs).x;
+    }
+    return design::fit_ring_down(angle, static_cast<float>(kTs));
+}
+
 } // namespace
 
 int main() {
@@ -92,6 +106,11 @@ int main() {
     fmt::print("  with it:            at {:.2f} s, and {:.1f} cm\n", shaped.ended, 100.0 * shaped.left);
     fmt::print("  turned back to 2 m at 4 s: {:.1f} cm, against {:.1f} cm without it, and the trolley rests at {:.4f} m\n", 100.0 * back.left, 100.0 * back_bare.left, back.rest);
 
+    const auto   swing = measure_swing(kCable);
+    const double measured = static_cast<double>(swing.mode.omega_n) / (2.0 * numbers::pi_v<double>);
+    const auto   commissioned = design::input_shaper(swing.mode, static_cast<float>(kTs), design::EI{.tolerance = 0.05F});
+    fmt::print("  30 s of the load's own swing give {:.4f} Hz and a damping ratio of {:.4f}, and a shaper with {} ticks of delay, against {}\n", measured, static_cast<double>(swing.mode.damping_ratio), commissioned.max_delay(), kShaper.max_delay());
+
     fmt::print("\n  cable    swing     without   with      left\n");
     std::vector<double> lengths{};
     std::vector<double> without{};
@@ -109,6 +128,9 @@ int main() {
         }
     }
 
+    check(swing.success && damp::abs((static_cast<double>(swing.mode.omega_n) / swing_omega(kCable)) - 1.0) < 2e-3, "the swing's own record gives its frequency within 0.2 %");
+    check(damp::abs(static_cast<double>(swing.mode.damping_ratio) - kDamping) < 1e-3, "and its damping ratio within 0.001");
+    check(commissioned.success && commissioned.max_delay() + 1 >= kShaper.max_delay() && commissioned.max_delay() <= kShaper.max_delay() + 1, "the shaper designed on that record is the nameplate's, within a tick");
     check(bare.left > 0.2, "without the shaper the load sways more than 20 cm after the move");
     check(shaped.left < 0.055 * bare.left, "at the cable's design length the shaper leaves its 5 % of that");
     check(worst_in_band < 0.055, "from 3.5 m to 7.5 m of cable it leaves no more than that");

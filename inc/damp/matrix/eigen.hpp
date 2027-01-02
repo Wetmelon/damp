@@ -109,7 +109,7 @@ namespace detail {
  * similarity that multiplies the column by F and the row by 1/F. @c apply is
  * false when the step would not shrink c + r by the LAPACK factor 0.95.
  *
- * @see LAPACK xGEBAL (scale-only), Parlett & Reinsch (1969)
+ * @see "Balancing a matrix for calculation of eigenvalues and eigenvectors" (Parlett & Reinsch, 1969); LAPACK xGEBAL (its scaling alone)
  */
 template<typename T>
 struct GebalStep {
@@ -670,7 +670,7 @@ template<typename T>
  * eigenvalues are real when @f$ p^2 + bc \ge 0 @f$, @f$ p = (a-d)/2 @f$, evaluated on the
  * entries divided by @f$ \max(|p|, |b|, |c|) @f$ so it cannot overflow. A real pair comes
  * from the root @f$ z = p + \operatorname{sign}(p)\sqrt{p^2+bc} @f$, which never cancels:
- * @f$ \lambda_0 = d + z @f$, @f$ \lambda_1 = d - (b/z)c @f$, and the rotation whose first
+ * @f$ \lambda_0 = a + (b/z)c @f$, @f$ \lambda_1 = d - (b/z)c @f$, and the rotation whose first
  * column is the eigenvector @f$ [z, c] @f$ zeroes c. Taking @f$ (a+d)/2 \pm \sqrt{\cdot} @f$
  * instead would lose a small eigenvalue next to a large one. A complex pair takes the
  * rotation by θ with @f$ (\cos 2\theta, \sin 2\theta) \propto (b+c,\, d-a) @f$, chosen with
@@ -716,8 +716,9 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
     if (disc >= T{0}) {
         const T root = scale * damp::sqrt(disc);
         const T z = p + damp::copysign(root, p);
-        const T l0 = d + z;
-        const T l1 = (z != T{0}) ? (d - ((b / z) * c)) : a; // z = 0 only when a = d and bc/scale² flushes
+        const T move = (z != T{0}) ? ((b / z) * c) : T{0}; // z = 0 only when a = d and bc/scale² flushes
+        const T l0 = a + move;                             // = d + z, which cancels where |a| ≪ |d|
+        const T l1 = d - move;
         const T r = damp::hypot(z, c);
         rotate_schur_pair(H, Z, i, z / r, c / r);
         H(i, i) = l0;
@@ -797,7 +798,7 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
  * @param floor A subdiagonal entry at most this is also taken as zero: 0, or reduction_roundoff on
  *              the second pass of schur_reduce
  * @return true if every eigenvalue deflated within the iteration budget.
- * @see EISPACK `hqr2`; Golub & Van Loan, "Matrix Computations" §7.5
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.5; EISPACK `hqr2`
  * @see "A New Deflation Criterion for the QR Algorithm" (Ahues & Tisseur, 1997), LAPACK Working Note 122
  *
  * Indexing: EISPACK/Golub–Van Loan use a signed active-block cursor that

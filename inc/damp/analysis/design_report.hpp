@@ -291,13 +291,46 @@ concept EskfReport = !ObserverReport<R> && requires(const R& r) {
     r.P0;
 } && !requires(const R& r) { r.chain; };
 
+/** @brief An explicit MPC's result: the online design, and the regions that replace its QP. */
+template<typename R>
+concept ExplicitMpcReport = requires(const R& r) {
+    r.mpc.mpc.H;
+    r.regions.regions;
+};
+
+/** @brief A design made of others, such as a cascade or a law with a prefilter: its parts, each a design. */
+template<typename R>
+concept CompositeReport = requires(const R& r) {
+    R::parts;
+    r.template part<0>().status;
+};
+
+/** @brief An adaptive law's result: the design on the first plant, which it starts on. */
+template<typename R>
+concept AdaptiveReport = !CompositeReport<R> && requires(const R& r) { r.law.status; };
+
+/** @brief A recursive least-squares estimator's result. */
+template<typename R>
+concept RlsReport = requires(const R& r) {
+    r.gains.memory;
+    r.lambda;
+    r.theta0;
+};
+
+/** @brief A complementary, a Mahony, or a Madgwick filter's result: a gain or two, and the navigation frame. */
+template<typename R>
+concept OrientationReport = requires(const R& r) {
+    r.gains;
+    r.frame;
+} && (requires(const R& r) { r.gains.tau; } || requires(const R& r) { r.gains.beta; } || requires(const R& r) { r.gains.Ki; });
+
 /** @brief A linear law's result, which closes a loop on a plant (design::loop_margins takes it). */
 template<typename R>
 concept LoopReport = requires(const R& r) { r.to_state_space(); } && (design::detail::siso_law_result<R> || design::detail::state_law_result<R>);
 
 /** @brief The design's family, and its kind where the family has several. */
 template<typename R>
-[[nodiscard]] std::string family(const R& /*res*/) {
+[[nodiscard]] std::string family([[maybe_unused]] const R& res) {
     if constexpr (LqReport<R>) {
         if constexpr (requires(const R& r) { r.adrc_spec.observer_bandwidth; }) {
             return "design::adrc"; // an LQ law's result too, of a kind the names below do not have
@@ -308,6 +341,30 @@ template<typename R>
         }
     } else if constexpr (MpcReport<R>) {
         return "design::mpc";
+    } else if constexpr (ExplicitMpcReport<R>) {
+        return "design::explicit_mpc, " + std::to_string(res.regions.regions) + " regions";
+    } else if constexpr (CompositeReport<R>) {
+        if constexpr (requires { res.inner_ticks; }) {
+            return "design::cascade, " + std::to_string(res.inner_ticks) + " inner ticks per outer tick";
+        } else if constexpr (requires { res.dc_gain; }) {
+            return "design::series";
+        } else if constexpr (requires { res.filter; }) {
+            return "design::prefilter";
+        } else if constexpr (requires { res.terms; }) {
+            return "design::augment (or feedforward), " + std::to_string(R::parts - 1) + (R::parts == 2 ? " term" : " terms"); // a number fed forward is a term too
+        } else if constexpr (requires { res.gain; }) {
+            return "design::feedforward";
+        } else if constexpr (requires { res.map; }) {
+            return "design::actuator_map";
+        } else {
+            return "design::per_channel, " + std::to_string(R::parts) + " channels";
+        }
+    } else if constexpr (AdaptiveReport<R>) {
+        return "design::adaptive";
+    } else if constexpr (RlsReport<R>) {
+        return "design::rls, " + std::to_string(damp::remove_cvref_t<decltype(res.theta0)>::rows()) + " parameters";
+    } else if constexpr (OrientationReport<R>) {
+        return requires { res.gains.tau; } ? "design::complementary" : (requires { res.gains.beta; } ? "design::madgwick" : "design::mahony");
     } else if constexpr (PidReport<R>) {
         return "design::pid";
     } else if constexpr (ObserverReport<R>) {
@@ -404,7 +461,7 @@ void other_gains(std::ostream& os, const std::string& indent, const R& r) {
     }
 }
 
-/** @brief Writes the values of an estimator that is no linear filter on a model: an ESO, a DOB, an MHE, a PLL, or an error-state filter. */
+/** @brief Writes the values of an estimator that is no linear filter on a model: an ESO, a DOB, an MHE, a PLL, an RLS, or an orientation filter. */
 template<typename R>
 void estimator_values(std::ostream& os, const std::string& indent, const R& r) {
     const std::string in = indent + "  ";
@@ -445,6 +502,24 @@ void estimator_values(std::ostream& os, const std::string& indent, const R& r) {
         value(os, in, "Ki", r.loop_filter.gains.Ki);
         value(os, in, "tracking time [s]", r.loop_filter.gains.tracking_time);
         os << in << "band [Hz]: [" << exact(r.limits.lower) << ", " << exact(r.limits.upper) << "]\n";
+    } else if constexpr (RlsReport<R>) {
+        os << indent << "estimator:\n";
+        value(os, in, "memory [s]", r.gains.memory);
+        value(os, in, "forgetting factor", r.lambda);
+        value(os, in, "p0", r.gains.p0);
+        value(os, in, "theta0", r.theta0);
+        value(os, in, "parameter limits", r.limits.parameters);
+    } else if constexpr (OrientationReport<R>) {
+        os << indent << "filter:\n";
+        if constexpr (requires { r.gains.tau; }) {
+            value(os, in, "tau [s]", r.gains.tau);
+        } else if constexpr (requires { r.gains.beta; }) {
+            value(os, in, "beta [rad/s]", r.gains.beta);
+        } else {
+            value(os, in, "Kp", r.gains.Kp);
+            value(os, in, "Ki", r.gains.Ki);
+        }
+        os << in << "navigation frame: " << (r.frame == NavFrame::NED ? "NED" : "ENU") << '\n';
     } else if constexpr (EskfReport<R>) {
         os << indent << "filter:\n";
         value(os, in, "Q (density)", r.Q);
@@ -468,7 +543,7 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
         value(os, in, "tracking time [s]", r.gains.tracking_time);
     } else if constexpr (PrReport<R> || LeadLagReport<R> || SmcReport<R> || StsmcReport<R> || EscReport<R> || RepetitiveReport<R>) {
         other_gains(os, indent, r);
-    } else if constexpr (EsoReport<R> || DobReport<R> || InnovationDobReport<R> || MheReport<R> || PllReport<R> || EskfReport<R>) {
+    } else if constexpr (EsoReport<R> || DobReport<R> || InnovationDobReport<R> || MheReport<R> || PllReport<R> || RlsReport<R> || OrientationReport<R> || EskfReport<R>) {
         estimator_values(os, indent, r);
     } else if constexpr (SmithReport<R>) {
         gains(os, indent, r.pid);
@@ -729,8 +804,10 @@ void own_poles(std::ostream& os, const std::string& indent, Checks& checks, cons
         checks.add(stable_poles(os, indent, "error poles, eig(A - L C)", e, TimeDomain::discrete), "error poles inside the unit circle");
     } else if constexpr (!LoopReport<R> && requires { res.to_state_space().A; }) {
         const auto sys = res.to_state_space();
-        const auto e = sorted_eigenvalues(damp::as<double>(sys.A));
-        checks.add(stable_poles(os, indent, "poles", e, TimeDomain::discrete), "poles inside the unit circle");
+        if constexpr (decltype(sys.A)::rows() > 0) { // a gain, such as an FIR of one tap, has no pole to check
+            const auto e = sorted_eigenvalues(damp::as<double>(sys.A));
+            checks.add(stable_poles(os, indent, "poles", e, TimeDomain::discrete), "poles inside the unit circle");
+        }
     }
 }
 
@@ -761,6 +838,52 @@ void sizes(std::ostream& os, const std::string& indent, const R& /*r*/) {
     }
 }
 
+/** @brief The name of part @p i of a composite's design, as a reviewer finds it: the outer and the inner law, a law and its filter or its terms, or a channel. */
+template<typename R>
+[[nodiscard]] std::string part_name(size_t i) {
+    if constexpr (requires(const R& r) { r.inner_ticks; }) {
+        return i == 0 ? "outer law" : "inner law";
+    } else if constexpr (requires(const R& r) { r.channels; }) {
+        return "channel " + std::to_string(i);
+    } else if constexpr (requires(const R& r) { r.terms; }) {
+        return i == 0 ? "law" : "term " + std::to_string(i);
+    } else {
+        return i == 0 ? "law" : "filter";
+    }
+}
+
+/** @brief Writes what a composite's design holds beside its parts: a gain, and the limits on the command it gives. */
+template<typename R>
+void composite_values(std::ostream& os, const std::string& indent, const R& r) {
+    if constexpr (requires { r.references; }) {
+        list(os, indent, "driven references", r.references, r.references.size());
+    }
+    if constexpr (requires { r.gain; }) {
+        value(os, indent, "gain", r.gain);
+    }
+    if constexpr (requires { r.dc_gain; }) {
+        value(os, indent, "filter's gain at DC", r.dc_gain);
+    }
+}
+
+template<typename T, typename R, typename... Rest>
+void write_one(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const Rest&... rest);
+
+/** @brief Writes the report of @p part, a design inside another, under @p heading, its checks among @p checks with @p name behind each. */
+template<typename T, typename R, typename... Rest>
+void write_part(std::ostream& os, const std::string& indent, Checks& checks, const std::string& heading, const std::string& name, const R& part, const Rest&... rest) {
+    os << indent << heading << ":\n";
+    if constexpr (damp::is_same_v<R, design::Through>) {
+        os << indent << "  design::Through: no filter\n";
+    } else {
+        Checks inner{};
+        write_one<T>(os, indent + "  ", inner, part, rest...);
+        for (const auto& line : inner.lines) {
+            checks.add(line.rfind("PASS", 0) == 0, line.substr(5) + " (" + name + ")");
+        }
+    }
+}
+
 /** @brief Writes the report of @p res deployed in @p T, its loop on @p plant where one is given (Plant void: none). */
 template<typename T, typename R, typename... Rest>
 void write_one(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const Rest&... rest) {
@@ -782,14 +905,28 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
             value(os, indent, "switch hysteresis", deployed.hysteresis);
         }
         for (size_t i = 0; i < D::kPoints; ++i) {
-            os << indent << "point " << i << " at " << exact(deployed.points(i, 0)) << ":\n";
-            Checks inner{};
-            write_one<T>(os, indent + "  ", inner, res.designs[i]);
-            for (const auto& line : inner.lines) {
-                checks.add(line.rfind("PASS", 0) == 0, line.substr(5) + " (point " + std::to_string(i) + ")");
-            }
+            const std::string name = "point " + std::to_string(i);
+            write_part<T>(os, indent, checks, name + " at " + exact(deployed.points(i, 0)), name, res.designs[i]);
         }
         return;
+    } else if constexpr (ExplicitMpcReport<D>) {
+        const auto& table = deployed.regions;
+        size_t      facets = 0;
+        for (size_t i = 0; i < table.regions; ++i) {
+            facets += static_cast<size_t>(table.facet_count[i]);
+        }
+        os << indent << "table: " << table.regions << " regions, " << table.plane_count << " hyperplanes, " << facets << " facets\n";
+        value(os, indent, "range of [x; u_prev; d; y_ref]", table.range);
+        write_part<T>(os, indent, checks, "the online MPC it solves", "online", res.mpc, rest...);
+        return;
+    } else if constexpr (AdaptiveReport<D>) {
+        write_part<T>(os, indent, checks, "the law on the first plant", "first plant", res.law, rest...);
+        return;
+    } else if constexpr (CompositeReport<D>) {
+        composite_values(os, indent, deployed);
+        [&]<size_t... I>(std::index_sequence<I...>) {
+            (write_part<T>(os, indent, checks, part_name<R>(I), part_name<R>(I), res.template part<I>()), ...);
+        }(std::make_index_sequence<R::parts>{});
     }
     gains(os, indent, deployed);
     if constexpr (requires { deployed.limits; }) {
@@ -833,7 +970,8 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * - its values as the Law holds them in `T`, under the names an engineer knows: a PID's gains, an
  *   LQ law's K and its target's maps, a filter's model and gains, an MPC's QP sizes and its
  *   unconstrained law, a filter's coefficients, an observer's bandwidth and gains, an MHE's window,
- *   a PLL's phase loop, and each point of a schedule;
+ *   a PLL's phase loop, each point of a schedule, each part of a composite (a cascade's two laws, or
+ *   a law and its prefilter), and an explicit MPC's table with the MPC it solves;
  * - its limits and its operating point;
  * - with a plant, for a linear law (design::pid, pr, lead_lag, adrc, smith_predictor,
  *   state_feedback, or mpc): the closed loop's poles on that plant at the law's period, and its
