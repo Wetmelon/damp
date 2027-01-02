@@ -1,4 +1,4 @@
-// expect-error: LinkAttitude and IMUMounts are options of design::serial_arm_pose
+// expect-error: LinkAttitude, LinkLevels, and IMUMounts are options of design::serial_arm_pose
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // An arm-pose filter's option on another design (design/options.hpp, refuse_known_option).

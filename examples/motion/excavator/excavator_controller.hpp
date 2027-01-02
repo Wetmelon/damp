@@ -125,13 +125,10 @@ inline constexpr Bounds<3, T> kEnds{
 
 // ---- The pose filter -----------------------------------------------------------------------
 
-/// The arm may start anywhere. Its walk is for what the gyros' biases turn a joint by, a few mrad/s.
-inline constexpr auto kPose = design::serial_arm_pose(kChain, design::ArmPoseNoise{.angle_walk = 0.01, .initial_angle_std = 0.5, .angle_std = 0.001});
+/// The gyros turn the joints, and the accelerometers, as levels, keep them from drifting. The arm may start anywhere. Its walk is for what the gyros' biases
+/// turn a joint by, a few mrad/s. A level is noisy by the rates that its motion is taken from, and with these numbers a joint follows it in 0.6 s.
+inline constexpr auto kPose = design::serial_arm_pose(kChain, design::ArmPoseNoise{.angle_walk = 0.01, .initial_angle_std = 0.5, .angle_std = 0.001}, design::LinkLevels{.angle_std = 0.1});
 static_assert(kPose.success);
-
-/// An accelerometer as a level [rad²], with the noise of the rates that its motion is taken from. A joint follows it in under a second.
-inline constexpr float kLevelVariance = 0.1F * 0.1F;
-inline constexpr float kGravity = 9.81F; // [m/s²]
 
 // ---- The sticks ----------------------------------------------------------------------------
 
@@ -180,7 +177,8 @@ public:
      * @return The speeds for the valves to give
      */
     constexpr Speeds step(const Sticks& sticks, StickPattern pattern, const Imus& imus, float encoder) {
-        estimate(imus, encoder);
+        pose_.predict(imus, kTs);
+        pose_.update_joint(swing, encoder); // which no level shows
         return drive(sticks, pattern);
     }
 
@@ -190,38 +188,6 @@ public:
     [[nodiscard]] constexpr const auto& axes() const { return axes_; }
 
 private:
-    /** @brief The gyros turn the joints, and the accelerometers, as levels, keep them from drifting. */
-    constexpr void estimate(const Imus& imus, float encoder) {
-        pose_.predict(imus, kTs);
-        pose_.update_joint(swing, encoder);
-
-        // What the accelerometers should read, on an arm at the estimate that moves as the gyros say
-        const Joints<> q = pose_.state();
-        const Joints<> rates = pose_.joint_rates();
-        Joints<>       last{};
-        Joints<>       before{};
-        for (size_t j = 0; j < 4; ++j) {
-            last[j] = q[j] - (kTs * rates[j]);
-            before[j] = last[j] - (kTs * rates_[j]);
-        }
-        rates_ = rates;
-        const auto expected = kinematics::synthetic_arm_imus(pose_.arm(), before, last, q, kTs);
-
-        // Where one reads an angle away from that in the arm's plane, its link is off by that angle. The sine of it does:
-        // an atan2 would make a steady error of the gyros' noise, which the differences above magnify.
-        const auto off = [&](size_t link) {
-            const auto& a = imus[link].accel;
-            const auto& e = expected[link].accel;
-            return ((a[0] * e[1]) - (a[1] * e[0])) / (kGravity * kGravity);
-        };
-        float below = off(1); // the house: a slope that the machine stands on leans every link alike, and drops out
-        for (size_t j = boom; j <= bucket; ++j) {
-            const float link = off(j + 1);
-            pose_.update_joint(j, q[j] + link - below, kLevelVariance);
-            below = link;
-        }
-    }
-
     [[nodiscard]] constexpr Speeds drive(const Sticks& sticks, StickPattern pattern) {
         // A stick pulled back or to the left extends its cylinder: the boom goes up, the dipper comes in, and the bucket curls
         const bool    iso = pattern == StickPattern::iso;
@@ -241,9 +207,8 @@ private:
         return out;
     }
 
-    kinematics::SerialArmPoseFilter<4, float>          pose_{kPose.as<float>()};
-    Joints<>                                           rates_{}; // of the tick before
-    damp::array<trajectory::JerkLimitedAxis<float>, 4> axes_{swing_axis(), cylinder_axis(0.16F), cylinder_axis(0.22F), cylinder_axis(0.26F)};
+    decltype(kinematics::SerialArmPoseFilter{kPose.as<float>()}) pose_{kPose.as<float>()};
+    damp::array<trajectory::JerkLimitedAxis<float>, 4>           axes_{swing_axis(), cylinder_axis(0.16F), cylinder_axis(0.22F), cylinder_axis(0.26F)};
 };
 
 } // namespace damp::examples_excavator
