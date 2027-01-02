@@ -109,7 +109,7 @@ private:
     }
 
     Excavator                                 firmware_{};
-    kinematics::SerialArmPoseFilter<4, float> gyros_{kPose.as<float>()};
+    kinematics::SerialArmPoseFilter<4, float> gyros_{design::serial_arm_pose(damp::as<float>(kChain), design::ArmPoseNoise<float>{})};
     sim::RandomSource                         random_{2027};
     std::array<IMUSample<double>, 5>          bias_{};
 

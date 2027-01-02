@@ -136,6 +136,7 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
 struct Require {};               ///< Require: the margins a law's loop must have on the plant it was designed on, or the design is refused
 struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
 struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
+struct LinkLevels {};            ///< LinkLevels: each link's accelerometer as a level in an arm-pose filter
 struct IMUMounts {};             ///< IMUMounts: each IMU's orientation on its link in an arm-pose filter
 struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
 struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
@@ -1098,10 +1099,10 @@ consteval bool refuse_known_option() {
             "Separation is an option of design::cascade, which holds both loops, not of this design: design::cascade(outer, close_loop(plant, inner), Separation{5}) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::IMUMounts>) {
+    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::LinkLevels> || damp::is_same_v<K, kind::IMUMounts>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "LinkAttitude and IMUMounts are options of design::serial_arm_pose, not of this design "
+            "LinkAttitude, LinkLevels, and IMUMounts are options of design::serial_arm_pose, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (

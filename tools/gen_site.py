@@ -315,7 +315,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("System identification", ["LimitCycle", "Timeout"]),
         ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "JointLimits", "Times", "Waypoints", "PathSpeeds", "SnapLimit"]),
-        ("Robot kinematics", ["LinkAttitude", "IMUMounts"]),
+        ("Robot kinematics", ["LinkAttitude", "LinkLevels", "IMUMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
     "spec": [
