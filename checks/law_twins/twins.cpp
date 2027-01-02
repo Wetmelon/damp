@@ -93,6 +93,15 @@ static constexpr auto kRes = design::state_feedback(kSpring, kTs, kCost, kNoise,
 namespace feedforward {
 static constexpr auto kRes = design::state_feedforward(StateSpace{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {pick(1.0, 3.0)}}, .C = {{1.0, 0.0}}}, kTs);
 }
+struct Lever { // a model without members, and one with: another number in the other file
+    template<typename T>
+    constexpr ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const { return {x[1], damp::sin(x[0]) + u[0]}; }
+};
+namespace nonlinear {
+static constexpr auto kRes = design::nmpc<6>(
+    Lever{}, 0.05, design::LQRCost{.Q = diag(pick(1.0, 50.0), 1.0), .R = 0.1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = 0.0}, design::ActuatorLimits{.lower = -2.0, .upper = pick(2.0, 1.0)}
+);
+}
 namespace allocation {
 static constexpr auto kRes = design::control_allocation(Matrix{{1.0, pick(1.0, 2.0)}}, design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}});
 }
@@ -320,6 +329,7 @@ TwinRun run_all() {
     TWIN_CASE(lqgi, loop);
     TWIN_CASE(lqg_disturbance, loop);
     TWIN_CASE(feedforward, ([](auto& ff, int k) { return ff.control(ColVec{wave(k), wave(k + 1)}, ColVec{wave(k + 1), wave(k + 2)}); }));
+    TWIN_CASE(nonlinear, ([](auto& law, int k) { return law.step(ColVec{wave(k), 0.1F}); }));
     TWIN_CASE(allocation, ([](auto& share, int k) { return share.step(ColVec{wave(k)})(0); }));
     TWIN_CASE(inverse, ([](auto& inv, int k) { return inv.step(damp::array{ColVec{wave(k)}, ColVec{wave(k + 1)}, ColVec{wave(k + 2)}}).u[0]; }));
     TWIN_CASE(mpc_state, state);

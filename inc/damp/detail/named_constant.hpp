@@ -41,7 +41,7 @@ struct FeedMembers {
 /**
  * @brief Feeds @p sink every number of @p v, as law_crc defines them: a floating-point number its bit
  *        pattern, a matrix its size and then its entries row by row, an array and a complex number each
- *        part in order, a struct each member in declaration order, and any other scalar its value
+ *        part in order, a struct each member in declaration order, none for one without members, and any other scalar its value
  *
  * A type it cannot walk does not compile, so no number is left out.
  *
@@ -73,6 +73,8 @@ constexpr void feed_constants(Sink& sink, const V& v) {
         for (size_t i = 0; i < ArrayParts<V>::size; ++i) {
             feed_constants(sink, v[i]);
         }
+    } else if constexpr (damp::is_empty_v<V>) {
+        static_cast<void>(v); // a model written as a struct without members, or a lambda that captures nothing: its type says it all
     } else if constexpr (requires { v.law_values(); }) {
         feed_constants(sink, v.law_values()); // a class whose members are private names them
     } else {

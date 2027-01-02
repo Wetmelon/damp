@@ -190,7 +190,8 @@
         // finds eso before ExtendedKalmanFilter). None: Infinity.
         const phrased = (e, px, head) => px.test(e.parts) || head.test(e.lede) ? 0.5 : px.test(e.lede) ? 0.75 : px.test(e.tasks) ? 1 : px.test(e.text) ? 1.5 : Infinity;
         const find = query => {
-            const ws = query.toLowerCase().split(/\s+/).filter(Boolean), rx = ws.map(starts), hits = [];
+            const text = query.replace(/^.*?static assertion failed(?: due to requirement '.*?')?[:\s]+"?/i, ""); // a compiler's line, pasted whole
+            const ws = text.toLowerCase().split(/\s+/).filter(Boolean), rx = ws.map(starts), hits = [];
             const phrase = ws.map(quote).join("[\\s_-]+"); // first-order, first_order
             const px = new RegExp("(?:^|[^\\p{L}\\p{N}])" + phrase, "u"), head = new RegExp("^(?:\\S+\\s+){0,3}" + phrase, "u");
             all.forEach((e, i) => {

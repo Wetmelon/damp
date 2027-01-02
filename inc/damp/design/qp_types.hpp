@@ -238,10 +238,11 @@ namespace design {
  * the plan is feasible, and otherwise holds its input. An MHE takes the estimate the solve reached,
  * clamped into its hard limits.
  *
- * With an `IntegerInputs`, an iteration is one relaxation of the branch and bound, a whole QP. A search
- * that runs out of them applies the best integer plan it found. A relaxation of a QP with `n` variables
- * (the moves, and the slack of soft limits) and `m` rows changes the active set at most `10·(3n + 2m)`
- * times, so the tick's worst case is `max_iterations` times that.
+ * With an `IntegerInputs`, an iteration is a step of the search, and a search that runs out of them
+ * applies the best integer plan it found. Where every input is an integer, a step is a node of the sphere
+ * decoder, a few products. Beside a continuous input it is a relaxation of the branch and bound, a whole
+ * QP: with `n` variables (the moves, and the slack of soft limits) and `m` rows, it changes the active set
+ * at most `10·(3n + 2m)` times, so the tick's worst case is `max_iterations` times that.
  *
  * A budget of 0 is refused with `DesignStatus::invalid_parameter`.
  */

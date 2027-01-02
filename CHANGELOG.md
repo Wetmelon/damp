@@ -11,6 +11,12 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 ### Added
 
+- The docs have a [gallery](https://wetmelon.github.io/damp/gallery.html) of the examples' 3D animations: an excavator, a flight simulator, a welding arm, and others, played in the browser (#929).
+- The guide says [what a tick costs](https://wetmelon.github.io/damp/guide.html#what-a-tick-costs): the instructions that ten laws and filters execute on a Cortex-M4F, with their stack and RAM. `tools/run_ticks.py` counts a tick of your own (#380).
+- A design report has each loop as matrices too, and `tools/check_report.py` checks its poles and margins again in python-control. `tools/run_ticks.py` compares the commands of a tick built for a Cortex-M4F with those of your PC's build (#565).
+- `analysis::write_report` checks the loop at each point of a gain schedule and halfway between each two, its poles and its margins, on the plant that a function gives there, and names a nonlinear MPC's design (#565).
+- The docs have a page of [errors](https://wetmelon.github.io/damp/errors.html): every `DesignStatus`, and every call that Damp refuses at compile time with the same call put right. A compiler's message pasted into the search finds it (#179).
+- `design::nmpc<NP>` designs a nonlinear MPC, which plans on the plant's own equations inside its limits on every tick, in `float` and with a bounded amount of work (#458). `examples/control/swing_up/` swings a pendulum up with it.
 - The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
 - `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and at `Times` of your own a polynomial, or a spline through `Waypoints`. `Trajectory` plays it on a clock (#462).
 - A move under limits brakes within its `DecelerationLimit` and speeds up within its `AccelerationLimit` on every ramp, one that stops and turns back included (#499).
@@ -129,6 +135,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 
 - **Breaking:** an inverter's modulation is in `damp/power/modulation.hpp`, in `damp::power`, and `damp/motor/modulation.hpp` is gone. Its schemes are `PWMScheme::SVPWM` and on, and `Modulator` is `ThreePhaseVSI` ([migrating_0.8](docs/migrating_0.8.md)) (#468).
 - **Breaking:** `damp/motor/spm.hpp` is gone: `motor::PMSMModel` in `damp/motor/pmsm.hpp` has its formulas, for motors with and without saliency, with a shaft's speed in turns/s. `motor::constant_power_torque_limit` is gone too ([migrating_0.8](docs/migrating_0.8.md)) (#472).
+- An MPC whose every input takes integer values (`IntegerInputs`) finds its best plan about 40 times faster, and keeps no room for the search in the law. One of its `QPIterations` is now a node of a sphere decoder in place of a whole QP, and left out they are 256 for each move in place of 16: a design that gives its own needs a larger number (#456).
 - **Breaking:** acronyms in a type's name are in capitals, `FIRFilter`, `INSNavigator`, and `LQShape`, and `mat::eigenvalues`, `mat::lu`, `mat::qr`, `FrictionSpec`, and a FIR's `.taps` have the names their siblings had ([migrating_0.8](docs/migrating_0.8.md)) (#838).
 - **Breaking:** `InnovationGate` is `design::InnovationGate`, as every option is; braces after a reading, `{.max_nis = 9.21F}`, stay as they are ([migrating_0.8](docs/migrating_0.8.md)) (#590).
 - **Breaking:** an `AdaptationGate` takes its settings by name, `AdaptationGateSpec{.max_step, .min_confidence}`, and can also wait for a set that has settled, `.settled_count`, and that is worth a new design, `.worthwhile_share` ([migrating_0.8](docs/migrating_0.8.md)) (#817).
