@@ -24,7 +24,7 @@
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils reports \
         refs docs site site-test site-check doc-examples site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check nodiscard-check constexpr-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
-        codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
+        codegen-check codegen-release-check codegen-budget run-ticks clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -308,6 +308,11 @@ codegen-release-check:
 codegen-budget:
 	@$(TUP) checks/codegen release-checks/codegen
 	@$(PYTHON) tools/codegen_budget.py --write
+
+# What each reference tick executes on a Cortex-M4F, in an emulator (pip install unicorn capstone): loops and a QP's iterations as often
+# as they run, where the budget counts them once. By hand: nothing compares it.
+run-ticks:
+	@$(PYTHON) tools/run_ticks.py
 
 # Every internal in the detail of the side that calls it (AGENTS.md, `detail` namespaces): no
 # ::damp::detail:: in the designs (or mat, sim, ...) but the using-declarations that name a shared
