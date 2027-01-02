@@ -134,19 +134,33 @@ using ::damp::detail::flux_observer_set; ///< The observer's set under the desig
  * // each tick: const auto theta = observer.step(v_ab, i_ab); // v_ab as applied since the last tick
  * @endcode
  *
- * It needs the motor to turn, since only the back-EMF shows the angle. At standstill nothing corrects the angle that it had, and an error
- * ΔV of the voltage turns it away at ΔV/λ rad/s, so a start needs another source of the angle. A reversal passes through the same
- * speeds: a quick one is over before the angle has moved far, and a slow one under load can lose it.
  * While the motor turns, the errors of the model move the angle by about these amounts, with ω the electrical speed and g the `.flux_bandwidth`:
  *
  * | What is wrong | The angle's error [rad] |
  * | --- | --- |
- * | The voltage along q by ΔV: a resistance ΔR too high with the current i_q is ΔR·i_q, and the inverter's dead time the same with the other sign | (g/ω)·ΔV/(ωλ) |
+ * | The voltage along q by ΔV: ΔR·i_q for a resistance off by ΔR, and 4/π of the voltage that the dead time takes of a leg | (g/ω)·ΔV/(ωλ) |
  * | The flux λ by Δλ | (g/ω)·Δλ/λ |
  * | The voltage, taken a period too late | ω·Ts |
  *
- * So choose g no higher than the lowest electrical speed the observer has to work at, and lower where the resistance is not well known. A
- * lower g takes longer to find the angle, about 9/g at ω above g/2 and 4.6·g/ω² below it, and lets more of a constant offset in the readings through.
+ * Choose g no higher than the lowest electrical speed the observer has to work at. At ω = g it holds the angle with a voltage that is
+ * wrong by a fifth of the back-EMF ωλ, or a λ that is wrong by 30 %. With errors of half of them it loses the angle, if the resistance or
+ * λ is too high while the motor drives. A lower g takes longer to find the angle, about 9/g at ω above g/2 and 4.6·g/ω² below it, and lets
+ * more of a constant offset in the readings through.
+ *
+ * It needs the motor to turn, since only the back-EMF shows the angle. At standstill an error ΔV of the voltage turns the angle away
+ * at ΔV/λ rad/s, and nothing corrects it, so a start needs another source of the angle. A reversal passes through the same speeds.
+ * Compensate the dead time (`power::DeadTime`), and have the resistance right, before you rely on one. In simulation, a motor with
+ * λ = 0.01 Wb reversed under a load of 6.7 A at 30 turns/s²:
+ *
+ * | The voltage | What the reversal did to the angle |
+ * | --- | --- |
+ * | Dead time compensated, R right | Kept it within 2° |
+ * | Dead time of 0.24 V a leg, not compensated | Lost it by half a turn, and found it again as the speed rose |
+ * | Dead time compensated, R 20 % too low | The same |
+ * | Dead time compensated, R 20 % too high | Moved it by 50°. With a load that drives the shaft, the reversal stalled, with the angle 70° off |
+ *
+ * Without a load the current is too small for its sign to be known, and a reversal slower than about 30 turns/s² lost the angle with the
+ * compensation too.
  *
  * A salient motor is covered with its L_d and L_q. Under a torque it then has a lowest speed of its own,
  * @f$ |\omega| > g\,|L_d - L_q|\,|i_q| / (\lambda + (L_d - L_q)\,i_d) @f$, below which the angle runs away while driving.
@@ -159,22 +173,28 @@ using ::damp::detail::flux_observer_set; ///< The observer's set under the desig
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: an entry of the spec is not finite and positive, or its pair of poles oscillates at or above the Nyquist
- *   frequency; or the motor has an L_d, an L_q, or a λ that is not positive, a negative R, or no pole pairs. A synchronous reluctance
- *   motor, without magnets, is refused.
+ *   frequency; or the motor has an L_d, an L_q, or a λ that is not positive, a negative R, or no pole pairs. So a synchronous reluctance
+ *   motor is refused, whose λ is 0: its flux along d is the current's alone, (L_d − L_q)·i_d, and has no length that the observer knows
+ *   without the angle it is after.
  *
  * @par Algorithm
  * With @f$ \psi @f$ the flux along d, in the stator's αβ frame,
  * @f[
  *   \dot\psi = v - R\,i - L_q\,\frac{di}{dt} + \frac{g}{2}\Big(1 - \frac{|\psi|^2}{\lambda_a^2}\Big)\psi, \qquad \lambda_a = \lambda + (L_d - L_q)\,i_d .
  * @f]
- * For @f$ L_d = L_q @f$ this is the observer of Lee et al., whose gain is @f$ \gamma = g/\lambda^2 @f$. With saliency @f$ \psi @f$ is Boldea's active flux, which
- * lies along d at any current, and @f$ i_d @f$ is the current's part along the estimated flux. The voltage is constant over a period,
- * the current is taken by the trapezoidal rule, and the correction alone is solved in closed form, so that no gain is too high for `Ts`.
+ * For @f$ L_d = L_q @f$ this is the observer of Lee et al., whose gain is @f$ \gamma = g/\lambda^2 @f$. Those equations do not carry over to a salient
+ * motor, whose windings' flux less @f$ L\,i @f$ has a part along q for @f$ L = L_d @f$, and a length that is not λ for @f$ L = L_q @f$. Less
+ * @f$ L_q\,i @f$ it is Boldea's active flux, @f$ (\lambda + (L_d - L_q)\,i_d) @f$ along d at any current. That is the length used here, with @f$ i_d @f$ the
+ * current's part along the estimated flux. The voltage is constant over a period, the current is taken by the trapezoidal rule, and the
+ * correction alone is solved in closed form, so that no gain is too high for `Ts`.
  * In the rotor's frame the error of the flux has the characteristic polynomial @f$ s^2 + g s + \omega^2 @f$: nothing corrects it along q at standstill.
  *
  * @see "Sensorless Control of Surface-Mount Permanent-Magnet Synchronous Motors Based on a Nonlinear Observer" (Lee, Hong, Nam,
- *      Ortega, Praly & Astolfi, 2010), IEEE Trans. Power Electron. 25(2), https://doi.org/10.1109/TPEL.2009.2027894
- * @see "Active Flux Concept for Motion-Sensorless Unified AC Drives" (Boldea, Paicu & Andreescu, 2008), IEEE Trans. Power Electron. 23(5)
+ *      Ortega, Praly & Astolfi, 2010), IEEE Trans. Power Electron. 25(2), https://doi.org/10.1109/TPEL.2009.2025276
+ * @see "Active Flux Concept for Motion-Sensorless Unified AC Drives" (Boldea, Paicu & Andreescu, 2008), IEEE Trans. Power Electron. 23(5),
+ *      https://doi.org/10.1109/TPEL.2008.2002394
+ * @see "A Globally Exponentially Stable Position Observer for Interior Permanent Magnet Synchronous Motors" (Ortega, Yi, Vukosavić,
+ *      Nam & Choi, 2020), eqs. (3) and (5) to (7), https://arxiv.org/abs/1905.00833, which restates both
  */
 template<typename T>
     requires damp::floating_point<T>

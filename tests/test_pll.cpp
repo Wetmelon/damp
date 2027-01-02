@@ -606,8 +606,10 @@ TEST_SUITE("design::pll") {
             CHECK(design::pll(loop_spec(T{50}), Ts, design::SinglePhase{}, limits).status == design::DesignStatus::invalid_parameter);
             CHECK(design::pll(loop_spec(T{50}), Ts, design::PositiveSequence{}, limits).status == design::DesignStatus::invalid_parameter);
         }
-        CHECK(design::pll(loop_spec(T{50}), Ts, design::FrequencyLimits{.lower = T{-1}, .upper = T{60}}).success); // three phases can turn either way
-        for (const T bad : {T{0}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+        for (const T low : {T{0}, T{-1}}) { // three phases can stand still and turn either way
+            CHECK(design::pll(loop_spec(T{50}), Ts, design::FrequencyLimits{.lower = low, .upper = T{60}}).success);
+        }
+        for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
             CHECK(design::pll(loop_spec(T{50}), Ts, design::FrequencyLimits{.lower = bad, .upper = T{60}}).status == design::DesignStatus::invalid_parameter);
         }
 
@@ -752,7 +754,15 @@ TEST_SUITE("design::pll") {
         CHECK(static_cast<double>(pll.frequency()) == doctest::Approx(-200.0).epsilon(1e-3));
         CHECK(worst < 1.1 * 2000.0 / (400.0 * 400.0)); // a ramp of a [Hz/s] lags by a/ωn²
 
+        // A period that varies, handed over with each step
         const T kept = pll.frequency();
+        for (int k = 0; k < 500; ++k) {
+            const double dt = (k % 2 == 0) ? 0.8e-4 : 1.2e-4;
+            turns -= 200.0 * dt;
+            const AlphaBeta<T> v_ab{static_cast<T>(std::cos(2.0 * pi * turns)), static_cast<T>(std::sin(2.0 * pi * turns))};
+            CHECK(std::abs(pll.step(v_ab, static_cast<T>(dt)).template as<double>() - TurnPhase<double>{turns}) < 5e-3);
+        }
+        REQUIRE(pll.reset(TurnPhase<T>{}, kept));
         CHECK_FALSE(pll.reset(TurnPhase<T>{}, T{301}));
         CHECK_FALSE(pll.reset(TurnPhase<T>{}, damp::test::runtime_nan<T>()));
         CHECK_FALSE(ThreePhasePLL<T>{}.reset(TurnPhase<T>{}, T{0}));

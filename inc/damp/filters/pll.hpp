@@ -66,7 +66,7 @@ namespace design {
  */
 template<typename T = double>
 struct PLLSpec {
-    T                        frequency{};         ///< Nominal frequency f [Hz], finite and > 0, or any inside a band that goes below 0: the loop starts at it, and Δf is the offset from it
+    T                        frequency{};         ///< Nominal frequency f [Hz], finite and > 0, or any in a band that reaches 0 Hz or below: the loop starts at it, and Δf is the offset from it
     damp::type_identity_t<T> omega_n{};           ///< Linearized phase-loop natural frequency ωn [rad/s], finite and > 0
     damp::type_identity_t<T> damping_ratio{T{1}}; ///< Linearized phase-loop damping ratio ζ, finite and > 0 (default 1)
 
@@ -308,12 +308,12 @@ template<typename T, typename Input>
 }
 
 /**
- * @brief The same of a three-phase input, which has no quadrature generator to tune, so the vector may turn either way: a band
- *        whose lower end is negative holds the frequency within ± @p highest, and the nominal one is any in it, 0 too
+ * @brief The same of a three-phase input, which has no quadrature generator to tune, so the vector may stand still or turn either
+ *        way: a band whose lower end is 0 or below holds the frequency within ± @p highest, and the nominal one is any in it
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> pll_band(const design::FrequencyLimits<T>& limits, T frequency, const design::ThreePhase<T>& /*input*/, T highest) {
-    if (!limits.valid() || limits.lower >= T{0}) {
+    if (!limits.valid() || limits.lower > T{0}) {
         return tracked_band(limits, frequency, highest);
     }
     const T lower = damp::max(limits.lower, -highest);
@@ -410,18 +410,19 @@ struct pll_result<T, Input<U>> {
  *   this option the limits are half the nominal frequency either side of it, 25 to 75 Hz about
  *   50 Hz. The upper end is held to the highest frequency the input's front end runs at: 90 % of a
  *   quadrature generator's stability bound, or half the sample rate on a `ThreePhase` input. With a
- *   lower end below 0, a `ThreePhase` PLL follows a signal that turns either way, such as a motor's,
- *   and the nominal frequency may be 0.
+ *   lower end of 0 or below, which only a `ThreePhase` input takes, the PLL follows a signal that
+ *   stands still or turns either way, such as a motor's, and the nominal frequency may be 0.
  * - `ThreePhase`: the default, a balanced three-phase input.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `frequency`, `omega_n`, or `damping_ratio` is not finite and positive, or
  *   the pair they set oscillates at or above the Nyquist frequency;
- *   `FrequencyLimits` has an end that is not finite, nothing between its ends, or a lower end that is
- *   not positive, which only a `ThreePhase` input takes; the nominal frequency is above the upper end,
- *   above what the front end runs at, or, with a lower end below 0, outside the limits; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
- *   and positive.
+ *   `FrequencyLimits` has an end that is not finite, or nothing between its ends; a `SinglePhase` or a
+ *   `PositiveSequence` has a lower limit of 0 Hz or below, where its quadrature generator cannot run;
+ *   the nominal frequency is above the upper end or above what the front end runs at, or outside limits
+ *   that reach 0 Hz or below; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a
+ *   `sogi_gain` is not finite and positive.
  *
  * @par Algorithm
  * The loop filter is a PI from the per-unit phase error @f$e = \sin(\theta - \hat\theta)@f$ to the
@@ -977,6 +978,14 @@ public:
         const T Ts = this->sample_time();
         if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
             tick<detail::TickRate::fixed>(v_ab, Ts);
+        }
+        return this->phase_;
+    }
+
+    /** @brief The same step over the measured @p Ts [s], for a sample that varies, as `step(v_abc, Ts)` takes it. */
+    constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab, const T Ts) {
+        if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
+            tick<detail::TickRate::measured>(v_ab, Ts);
         }
         return this->phase_;
     }

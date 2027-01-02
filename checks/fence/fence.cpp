@@ -39,6 +39,7 @@ consteval int fence_site() {
 #include "damp/identification/parameter_estimator.hpp"
 #include "damp/identification/rls.hpp"
 #include "damp/kinematics/serial_arm_pose.hpp"
+#include "damp/motor/flux_observer.hpp"
 
 using namespace damp;
 
@@ -89,6 +90,7 @@ void tick__mahony_imu(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<f
 void tick__pll_single__2(SinglePhasePLL<float>& f, float v) { f.step(v); }
 void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.step(v); }
 void tick__pll_dsogi__2(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
+void tick__flux_observer__2(motor::FluxObserver<float>& f, const AlphaBeta<float>& v, const AlphaBeta<float>& i) { f.step(v, i); }
 void tick__sogi(SOGI<float>& f, float v, float frequency, float Ts) { static_cast<void>(f.step(v, {.frequency = frequency}, Ts)); }
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }

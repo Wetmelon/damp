@@ -524,8 +524,9 @@ struct SOGIFLLSpec {
  * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
  * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
  *
- * A three-phase signal can turn either way, a motor's for one. A `.lower` below 0 lets a `ThreePhase` PLL follow it
- * through 0 Hz, and then the nominal frequency may be 0 too. The other PLLs and the SOGI-FLL refuse one.
+ * A three-phase signal can stand still and turn either way, a motor's for one. With a `.lower` of 0 or below, a
+ * `ThreePhase` PLL follows it there, and the nominal frequency may be 0 too. The other PLLs and the SOGI-FLL refuse such a
+ * limit: their quadrature generators need a frequency to run at.
  */
 template<typename T = double>
 struct FrequencyLimits {
@@ -533,7 +534,7 @@ struct FrequencyLimits {
 
     detail::NamedEnds<damp::type_identity_t<T>> named{}; ///< Refuses an end without its name; nothing to set. Its T is not deduced from one
 
-    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0, or < 0 on a `ThreePhase` PLL (default 0.5 Hz)
+    T lower{static_cast<T>(0.5)};            ///< Lower frequency bound [Hz], > 0 but on a `ThreePhase` PLL (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()}; ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
     /** @brief Returns whether the limits are a band: its ends finite, and the lower below the upper. */

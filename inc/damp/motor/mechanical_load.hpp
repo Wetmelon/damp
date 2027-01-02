@@ -38,6 +38,11 @@ namespace damp::motor {
  *     kLoad.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-9}, design::InputDisturbance{.walk = 0.1}
  * );
  * @endcode
+ *
+ * The estimate, `disturbance_estimate()`, is the torque that adds to the motor's, so a load that holds the shaft back reads < 0. It
+ * lags a change of the load by about
+ * @f$ 2\,\big(2\pi J\big)^{1/3} \big(R\,T_s/q\big)^{1/6} @f$, with q the `.walk`, 2.2 ms here at 10 kHz: a walk 64 times as large halves it. A large
+ * `.Q` on the speed lengthens it, as the filter then takes a change for the speed's own noise.
  */
 template<typename T = double>
 struct RigidLoad {
@@ -76,6 +81,18 @@ struct RigidLoad {
  *
  * y has both encoders. With the motor's alone, take the model's first row of C: the load's states are still observable through the twist,
  * but weakly with a stiff shaft.
+ *
+ * A load torque acts on the load's side, and twists the shaft. So an estimator of it is a `CustomDisturbance` there. An `InputDisturbance` is
+ * a torque at the motor, which twists nothing: with both encoders it settles at the wrong value, less than half of the torque on this drive:
+ *
+ * @code
+ * constexpr motor::TwoMassLoad kDrive{.J_motor = 1e-4, .J_load = 1e-4, .stiffness = 50.0, .B_shaft = 1e-3};
+ * constexpr Matrix kAtLoad{{0.0}, {0.0}, {0.0}, {1.0 / (2.0 * damp::numbers::pi_v<double> * kDrive.J_load)}};
+ * constexpr auto kFilter = design::kalman(
+ *     kDrive.to_state_space(), kTs, design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 1e-2), .R = diag(1e-9, 1e-9)},
+ *     design::CustomDisturbance{.Bd = kAtLoad, .walk = 0.1}
+ * );
+ * @endcode
  */
 template<typename T = double>
 struct TwoMassLoad {
@@ -131,7 +148,8 @@ struct TwoMassLoad {
  * `(theta - shaft.phase().electrical(p)) / p`.
  *
  * @param filter    Filter with `state()` and `set_state(x)`, such as a `KalmanFilter`, a `FixedGainObserver`, or a law's `.estimator`
- * @param positions The states that are positions, which all move alike: {0, 2} on `TwoMassLoad`, whose two sides share one origin
+ * @param positions The states that are positions, which all move alike: {0, 2} on `TwoMassLoad`, whose two sides share one origin. The states
+ *                  of an `OutputDelay` are earlier readings of a position, after the plant's own: {0, 2, 3} on `RigidLoad` with two of them
  * @return The first position, for the shaft's `MultiTurn`. 0, with nothing changed, when the filter refuses its own state
  */
 template<typename Filter, size_t N = 1>
