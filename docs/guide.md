@@ -29,7 +29,7 @@ You call the same `design::` functions in every case. The line that declares the
   - Use it for a retune that changes the structure (a PI becomes a PID, an entry of `K` becomes nonzero), for a member that a redesign assigns, or for an array of laws.
   - A `constexpr` design is still checked when the program is built, and every tick pays for the dense matrices.
 - **Designed on the MCU at startup.** Use this for a plant that is measured or identified at startup.
-  - Every design caps its iterations and reports `success` and a `DesignStatus`. Check `success` before the first tick, and keep `design::` calls out of the ISR.
+  - Every design caps its iterations and reports `success` and a `DesignStatus`. Check `success` before the first tick, and keep `design::` calls out of the ISR. [Errors](https://wetmelon.github.io/damp/errors.html) lists every status, and every call that Damp refuses at compile time with the call put right.
   - A design made at run time has no constants to fold, so its `Law<kRes, float>` does not compile. The message names the runtime it deploys as, `Law<kRes, float>::Dense law{kRes.as<float>()};`. The runtime's own name works too, `LQR law{res.as<float>()};`.
   - You can assign a new design of the same shape to that law. [`examples/control/pendulum/`](../examples/control/pendulum/) starts upright and redesigns at startup for an angle it learns then.
   - A repetitive controller's design takes its buffer size as a template argument, `design::repetitive<MaxPeriod>(spec, Ts)`. A `constexpr` design that names one gives its `Law` that buffer too, so `set_frequency()` can lengthen its period.
