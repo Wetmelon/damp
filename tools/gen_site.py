@@ -156,8 +156,8 @@ BLOCKS: dict[str, list[str]] = {
 # first kind's. A kind of several types is a choice among them, one of; one not listed goes in More.
 BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
-    "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "ParameterWalk", "InnovationDeadband", "ArrivalCost"],
+    "Disturbance model": ["Disturbance"],  # after the estimator, which it needs
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
     "Joints": ["JointLimits"],
     "Ends of the path": ["PathSpeeds"],
