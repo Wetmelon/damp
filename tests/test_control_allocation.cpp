@@ -154,9 +154,9 @@ TEST_SUITE("Control allocation") {
         ControlAllocation       force_first{control_allocation(kStage, kMotors, AllocationCost{.Qy = diag(1e2, 1.0, 1.0)})};
         REQUIRE(moment_first.valid());
         REQUIRE(force_first.valid());
-        plain.step(w);
-        moment_first.step(w);
-        force_first.step(w);
+        static_cast<void>(plain.step(w));
+        static_cast<void>(moment_first.step(w));
+        static_cast<void>(force_first.step(w));
         CHECK(std::abs(moment_first.achieved()(2) - 5.0) < 0.02);
         CHECK(force_first.achieved()(0) > 39.9);
         CHECK(moment_first.achieved()(0) <= force_first.achieved()(0) + 1e-9);
