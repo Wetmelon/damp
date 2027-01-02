@@ -32,6 +32,7 @@
 #include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/cascade.hpp"
+#include "damp/controllers/control_allocation.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/lead_lag.hpp"
@@ -323,6 +324,8 @@ static_assert(takes_exactly<detail::loop_margins_options, kind::InputDelay, kind
 
 static_assert(takes_exactly<detail::state_feedforward_options, kind::InputDelay, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs, kind::InputDelay, kind::OperatingPoint>); // the controlled outputs, the delayed plant and its point
+
+static_assert(takes_exactly<detail::control_allocation_options, kind::ActuatorLimits, kind::AllocationCost, kind::QPIterations>); // the limits are not optional
 
 // ---------------------------------------------------------------------------------------------
 // Estimators
