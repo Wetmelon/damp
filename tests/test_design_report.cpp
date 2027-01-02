@@ -214,6 +214,24 @@ TEST_SUITE("Design report") {
         CHECK(again.str() == r);
     }
 
+    TEST_CASE("a loop is written as matrices too, which another tool closes again") {
+        std::ostringstream   os;
+        constexpr StateSpace kStore{.A = Matrix{{1.0}}, .B = Matrix{{0.5}}, .C = Matrix{{1.0}}, .Ts = 0.25};
+        CHECK(analysis::write_report<double>(os, "gain", design::state_feedback(kStore, design::LQRCost{.Q = 1.0, .R = 0.0}), kStore));
+        const std::string r = os.str();
+        CHECK(line_of(r, "this loop as matrices") == "this loop as matrices, at a period of 0.25 s:");
+        CHECK(line_of(r, "plant [A B; C 0]") == "plant [A B; C 0], states 1 = [[1, 0.5], [1, 0]]");
+        CHECK(line_of(r, "law [A B; C D]") == "law [A B; C D], states 0, references 0 = [[-2]]"); // R = 0: deadbeat, K = A/B
+    }
+
+    TEST_CASE("a law without a period closes on the continuous plant as it is") {
+        std::ostringstream os;
+        CHECK(analysis::write_report<double>(os, "servo", design::state_feedback(kMotor, design::LQRCost{.Q = diag(100.0, 1.0), .R = 1.0}), kMotor));
+        CHECK(line_of(os.str(), "closed-loop poles on the plant") == "closed-loop poles on the plant (2):");
+        CHECK(line_of(os.str(), "PASS closed-loop") == "PASS closed-loop poles in the left half-plane");
+        CHECK(line_of(os.str(), "plant [A B; C 0]").rfind("plant [A B; C 0], states 2 = [[0, 1, 0], [0, -10, 20], ", 0) == 0);
+    }
+
     TEST_CASE("A margin the loop misses fails its check, and the report says so") {
         std::ostringstream os;
         CHECK_FALSE(analysis::write_report<float>(os, "speed", kPi, kLag, design::Require{.phase_margin = 80}));
