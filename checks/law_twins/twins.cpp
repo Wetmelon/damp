@@ -19,7 +19,7 @@
 
 using namespace damp;
 
-constexpr size_t kMaxCases = 64;
+constexpr size_t kMaxCases = 128;
 
 /// What a file's laws gave: how many are not their design's, and what each design's ::Dense gave, for main to see that the twins differ
 struct TwinRun {
@@ -287,6 +287,11 @@ float total(L law, const Tick& tick) {
 /// Adds the case @p name to @p run: the Law's total and the ::Tunable's against the ::Dense's
 template<typename L, typename M, typename D, typename Tick>
 void add(TwinRun& run, const char* name, L law, M tunable, D dense, const Tick& tick) {
+    if (run.cases == kMaxCases) {
+        std::printf("FAIL: no room for %s: raise kMaxCases\n", name);
+        ++run.wrong;
+        return;
+    }
     const float want = total(dense, tick);
     const float room = 1e-3F * (1.0F + std::fabs(want));
     const float got[] = {total(law, tick), total(tunable, tick)};
