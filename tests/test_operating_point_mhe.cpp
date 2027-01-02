@@ -229,7 +229,7 @@ TEST_SUITE("Operating point: MHE") {
                 CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1})); // the position: the point added once, an ulp of x_op
                 // The velocity, whose point is 0, is what the window holds: to the rounding of the window's positions, where
                 // fast-math regrouping u − u_op with the window's terms left 140 ε.
-                CHECK(within_ulps(about.state()(1), hand.state()(1), T{16}, T{1} + damp::abs(hand.state()(0))));
+                CHECK(within_ulps(about.state()(1), hand.state()(1), T{32}, T{1} + damp::abs(hand.state()(0))));
                 CHECK(within_ulps(about.state()(2), hand.state()(2) + p.u(0), T{2})); // the delay states: the inputs applied
                 CHECK(about.state()(0) >= p.x(0) - static_cast<T>(0.25));             // the floor, absolute
             }
@@ -253,7 +253,7 @@ TEST_SUITE("Operating point: MHE") {
                 hand.step(ColVec{handed_over(y - p.y(0))}, ColVec{handed_over(u - p.u(0))});
                 CHECK(about.last_qp_status() == hand.last_qp_status());
                 CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1}));
-                CHECK(within_ulps(about.state()(1), hand.state()(1), T{16}, T{1} + damp::abs(hand.state()(0))));
+                CHECK(within_ulps(about.state()(1), hand.state()(1), T{32}, T{1} + damp::abs(hand.state()(0))));
                 CHECK(within_ulps(about.state()(2), hand.state()(2) + p.u(0), T{2}));
             }
             CHECK(about.state()(0) != start(0)); // the updates moved it

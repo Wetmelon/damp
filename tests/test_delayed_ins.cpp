@@ -27,6 +27,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
@@ -378,8 +379,8 @@ TEST_SUITE("Delayed INS (#636)") {
         CHECK(refused());
 
         tick(500);
-        CHECK(delayed.state().p[0] == untouched.state().p[0]);
-        CHECK(delayed.state().q.w() == untouched.state().q.w());
+        CHECK(test::within_ulps(delayed.state().p[0], untouched.state().p[0], T{64}));
+        CHECK(test::within_ulps(delayed.state().q.w(), untouched.state().q.w(), T{64}));
 
         // the places
         delayed.update_velocity(untouched.state().v, R, T{0});

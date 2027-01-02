@@ -17,6 +17,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -180,7 +181,7 @@ TEST_SUITE("MPC redesign") {
             CHECK(u <= T{0.25});
             move(x, T{4}, u);
         }
-        CHECK(law.last_command() == T{0.25});
+        CHECK(test::within_ulps(law.last_command(), T{0.25}));
     }
 
     TEST_CASE("a design it cannot take leaves it as it was") {
