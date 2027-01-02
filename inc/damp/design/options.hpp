@@ -98,6 +98,7 @@ struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each p
 struct SwitchHysteresis {};      ///< SwitchHysteresis: how far past a boundary a table of MPC designs switches
 struct DisturbancePreview {};    ///< DisturbancePreview: an MPC's tick takes its measured disturbance over the horizon
 struct SlackWeight {};           ///< SlackWeight: the price of an MPC's soft limits
+struct AllocationCost {};        ///< AllocationCost: which axis gives way first, and each actuator's share of the work, in a control allocation
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
@@ -404,6 +405,8 @@ consteval void at_most_one() {
         );
     } else if constexpr (damp::is_same_v<Kind, kind::SlackWeight>) {
         static_assert(N <= 1, "One SlackWeight prices every soft limit: SlackWeight{1e6}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::AllocationCost>) {
+        static_assert(N <= 1, "One AllocationCost weighs every axis and every actuator: AllocationCost{.Qy = ..., .Ru = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::QPIterations>) {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegerInputs>) {
@@ -817,7 +820,7 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
-            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a repetitive controller runs under design::augment's, "
+            "relay_test, series, augment, feedforward, actuator_map, and control_allocation, not of this design; a repetitive controller runs under design::augment's, "
             "and a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
@@ -959,7 +962,13 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::QPIterations>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "QPIterations is an option of design::mpc and mhe, the designs that solve a QP, not of this design "
+            "QPIterations is an option of design::mpc, mhe, and control_allocation, the designs that solve a QP, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::AllocationCost>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "AllocationCost is an option of design::control_allocation, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter>) {

@@ -20,23 +20,22 @@ namespace {
 // #include "damp/motion_pack.hpp" beside control.hpp, for the arm
 
 // A stage on four linear motors: a column holds what 1 N from that motor does, along x, along y, and as a moment
-constexpr Matrix kB{{1.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f}, {-0.2f, 0.2f, -0.2f, 0.2f}};
+constexpr Matrix kB{{1.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 1.0}, {-0.2, 0.2, -0.2, 0.2}};
 
-// The least effort that gives the force asked for: min |u|² + 10⁴·|B·u − w|², inside each motor's limits
-constexpr float                     kExact = 1e4f;
-constexpr Matrix                    kH = (kB.transpose() * kB) * kExact + Matrix<4, 4, float>::identity();
-constexpr TwoSidedRows<4, 4, float> kEach{.A = Matrix<4, 4, float>::identity()};
+constexpr auto kShare = design::control_allocation(kB, design::ActuatorLimits{.lower = {-20.0, -20.0, -20.0, -20.0}, .upper = {20.0, 20.0, 20.0, 20.0}});
 
-struct MotorShare {
-    Bounds<4, float>                          limits{.lower = {-20.0f, -20.0f, -20.0f, -20.0f}, .upper = {20.0f, 20.0f, 20.0f, 20.0f}};
-    WarmStartActiveSetSolver::On<4, 4, float> solver{};
+static constinit Law<kShare, float>::Tunable share; // ::Tunable holds the limits as members, for a motor that fails
 
-    // Each tick, w from the law of the stage's three axes: the motors' forces
-    ColVec<4, float> operator()(const ColVec<3, float>& w) {
-        const auto share = solver.solve_active_set(kH, kB.transpose() * w * -kExact, kEach, limits, 20);
-        return limits.saturate(share.x);
-    }
-};
+// Each tick, w from the law of the stage's three axes: the motors' forces. Then law.back_calculate(share.achieved())
+ColVec<4, float> motors(const ColVec<3, float>& w) { return share.step(w); }
+
+// A motor that is lost is one with no room: the three others take over
+bool lose_motor(size_t i) {
+    auto limits = share.actuator_limits();
+    limits.lower[i] = 0.0f;
+    limits.upper[i] = 0.0f;
+    return share.set_limits(limits);
+}
 
 // A six-axis arm on a 4 m rail: seven joints, for a tool with six coordinates. The base frame's z axis is along the rail
 constexpr auto    kSixAxis = design::arm_spherical_wrist(SphericalWristGeometry{.base_height = 0.5, .upper_arm = 0.6, .forearm = 0.55, .tool = 0.2});
@@ -58,30 +57,32 @@ auto plan_line() {
 } // namespace
 
 TEST_CASE("Topic example: overactuated systems") {
-    MotorShare             share{};
+    constexpr Matrix       B = kB.as<float>();
     const ColVec<3, float> w{12.0f, -6.0f, 1.0f};
-    const auto             u = share(w);
-    const ColVec<3, float> got = kB * u;
+    const auto             u = motors(w);
+    const ColVec<3, float> got = B * u;
     for (size_t i = 0; i < 3; ++i) {
-        CHECK(damp::abs(got(i) - w(i)) < 2e-3f);
+        CHECK(damp::abs(got(i) - w(i)) < 1e-5f);
     }
     // The least effort: no command along the one combination that moves nothing, [1, −1, −1, 1]
-    CHECK(damp::abs(u(0) - u(1) - u(2) + u(3)) < 1e-2f);
+    CHECK(damp::abs(u(0) - u(1) - u(2) + u(3)) < 1e-5f);
 
-    // A motor that is lost is one with no room: the three others give the same force
-    share.limits.lower(2) = 0.0f;
-    share.limits.upper(2) = 0.0f;
-    const auto without = share(w);
+    CHECK(lose_motor(2));
+    const auto without = motors(w);
     CHECK(without(2) == 0.0f);
-    const ColVec<3, float> still = kB * without;
+    const ColVec<3, float> still = B * without;
     for (size_t i = 0; i < 3; ++i) {
-        CHECK(damp::abs(still(i) - w(i)) < 5e-3f);
+        CHECK(damp::abs(still(i) - w(i)) < 1e-3f);
     }
+    CHECK(share.achieved() == w);
 
-    // More than the motors have: every one stays inside its limits, and the force is the nearest
-    const auto most = share({60.0f, 0.0f, 0.0f});
-    CHECK(damp::abs(most(0) - 20.0f) < 1e-3f);
-    CHECK(damp::abs(most(1) - 20.0f) < 1e-3f);
+    // More than the motors have: every one stays inside its limits, and the law hears what they gave
+    const auto most = motors({60.0f, 0.0f, 0.0f});
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(damp::abs(most(i)) <= 20.0f);
+    }
+    CHECK(share.achieved()(0) < 41.0f);
+    CHECK(share.achieved()(0) > 30.0f);
 
     auto move = plan_line();
     REQUIRE(move.valid());

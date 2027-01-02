@@ -228,6 +228,19 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `OperatingPoint` | ✓ | ✓ |
 <!-- /option-matrix -->
 
+### Overactuated systems
+
+<!-- option-matrix: control_allocation -->
+| Option | `control_allocation` |
+| --- | --- |
+| `ActuatorLimits` | ✓ |
+| `AllocationCost` | ✓ |
+| `QPIterations` | ✓ |
+<!-- /option-matrix -->
+
+- The first argument is the matrix from the actuators' commands to the axes' forces, a row per axis. There is no plant and no `Ts`.
+- The `ActuatorLimits` are not optional: a call without them, or with an end left out, is refused.
+
 ### Estimators
 
 <!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_estimator parameter_drift_monitor dob innovation_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
