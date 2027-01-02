@@ -227,7 +227,7 @@ public:
      * @f$ \dot L = u \cdot \dot r @f$ and @f$ \ddot L = u \cdot \ddot r + (\|\dot r\|^2 - \dot L^2)/L @f$, whose last term is the
      * leg's own turning.
      */
-    [[nodiscard]] constexpr Solution<damp::array<TrajectoryState<T>, kStewartLegs>, T> inverse(const PlatformMotion<T>& motion) const {
+    constexpr Solution<damp::array<TrajectoryState<T>, kStewartLegs>, T> inverse(const PlatformMotion<T>& motion) const {
         Solution<damp::array<TrajectoryState<T>, kStewartLegs>, T> out{};
         if (!valid_ || !detail::pose_finite(motion.pose) || !detail::all_finite(motion.velocity) || !detail::all_finite(motion.angular_velocity)
             || !detail::all_finite(motion.acceleration) || !detail::all_finite(motion.angular_acceleration)) {
