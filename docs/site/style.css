@@ -241,3 +241,4 @@ details:target>summary,tr:has(:target)>td{animation:flash 1.6s ease-out}  /* a l
 @keyframes flash{from{background:color-mix(in srgb,var(--red) 30%,transparent)}}
 @media(prefers-reduced-motion:reduce){summary::before{transition:none}details:target>summary,tr:has(:target)>td{animation:none}}
 td code.spell{white-space:nowrap;font-variant-ligatures:none}  /* a member's spelling on one line, and != as two characters */
+.md td:first-child code.hl{white-space:nowrap}  /* a call that names its row stays on one line */

@@ -1,6 +1,6 @@
 # API at a glance
 
-Every design function, the options they share, and the calls you make while the controller runs, on one page.
+Every design function, and the calls you make while the controller runs, on one page.
 
 ## The shape
 
@@ -25,7 +25,7 @@ static constinit Law<kLqi, float> lqi;
 - **The plant** comes first: a `StateSpace`, or your own equations through `design::linearize`. A PID also takes a `TransferFunction` or a step test's `FOPDT`, and some designs take no plant.
 - **`Ts`** is the sample time in seconds. Give it with a continuous plant, and the design samples the plant, the cost, and the noise itself. A call with `[Ts,]` in brackets also takes a plant you have sampled, without it.
 - **The spec** says what you want: a cost, poles, a tuning rule, a noise, or gains you already have.
-- **The options**, `opts...`, are everything else, such as limits, integral action, and delays. Give them in any order, one of each kind at most. One that the design doesn't take is a compile error that names the designs that do.
+- **The options**, `opts...`, are everything else, such as limits, integral action, and delays. Give them in any order, one of each kind at most. One that the design doesn't take is a compile error that names the designs that do. Each design's page lists the ones it takes, and [Options](https://wetmelon.github.io/damp/options.html) has them all.
 
 ## Design functions
 
@@ -35,12 +35,6 @@ These are in `damp::design`, and the runtimes, the objects you call every sample
 - The extended and the unscented Kalman filters have no design function. Build one from its model: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, opts...};`.
 
 {designs}
-
-## Main options
-
-These are the limits, and every option that designs of several topics take. Each has one name and one meaning on all of them. An option that only one topic's designs take, such as an `IntegralAction`, is on that topic's page, and [Options](https://wetmelon.github.io/damp/options.html) has them all.
-
-{options}
 
 ## Deploying a design
 
@@ -63,7 +57,8 @@ These are the limits, and every option that designs of several topics take. Each
 | State feedback or MPC with a reference | `u = law.step(y_ref, m)` |
 | The same, with a disturbance you measure | `u = law.step(y_ref, d, m)` |
 | A cascade | `u = law.step(r, m_outer, m_inner)`, at the inner loop's rate |
-| A Kalman filter or an observer | `kf.update(y)`, then `kf.state()`, then `kf.predict(u)` with the input you applied |
+| A Kalman filter or an observer | `x_hat = kf.step(y, u)`: predicts with `u`, the input applied since the last sample, then updates with the reading `y`, and returns the estimated state |
+| The same, where some samples have no reading | `kf.predict(u)` on every sample, `kf.update(y)` when there is a reading, and `x_hat = kf.state()` for the estimate |
 | A filter | `y = filter.step(x)` |
 | A test signal | `u = signal.step()`, until `signal.done()` |
 
