@@ -515,7 +515,7 @@ class TopicTypes(unittest.TestCase):
 
 
 class Glance(unittest.TestCase):
-    """at-a-glance.html: a row for each design call, and the options that several topics share."""
+    """at-a-glance.html: a row for each design call, its calls highlighted."""
 
     CATS = {"design": [("A", ["one", "two", "helper"]), ("B", ["three"]), ("Empty", [])], "option": [("A", ["Noise"]), ("Limits", ["Limits"])],
             "spec": [("A", ["Cost", "RuleA", "RuleB", "BandSpec"])], "runtime": [("A", ["Runner"])], "block": []}
@@ -557,11 +557,10 @@ class Glance(unittest.TestCase):
         ])
         self.assertIn("More functions: helper.", gen_site.plain_text(page))
 
-    def test_options(self) -> None:
-        """A limit whoever takes it, and another option where designs of several topics do, in the topics' order, not one a design takes by position alone."""
-        row = lambda takers: [[gen_site.plain_text(td) for td in re.findall(r"<td[^>]*>(.*?)</td>", tr)] for tr in re.findall(r"<tr>(.*?)</tr>", gen_site.glance_options(takers, self.c)) if "<td" in tr]  # noqa: E731
-        self.assertEqual(row({"Noise": {"three": "", "one": ""}, "Limits": {"two": ""}}), [["Noise", "one, three"], ["Limits", "two"]])
-        self.assertEqual(row({"Noise": {"two": "", "one": "", "three": "noise"}, "Limits": {"three": "given"}}), [])
+    def test_highlight_calls(self) -> None:
+        """A call is highlighted, with a link on its name or a template argument too, and a name alone is not."""
+        got = gen_site.highlight_calls('<code>kTs</code> <code><a href="x">mpc</a>&lt;NP&gt;(sys)</code> <code><a title="An MPC (QP)">res</a></code> <code>Law&lt;kRes&gt;</code> <pre><code class=hl>f(x)</code></pre>')
+        self.assertEqual(got, '<code>kTs</code> <code class=hl><a href="x">mpc</a>&lt;NP&gt;(sys)</code> <code><a title="An MPC (QP)">res</a></code> <code class=hl>Law&lt;kRes&gt;</code> <pre><code class=hl>f(x)</code></pre>')
 
     def test_sample(self) -> None:
         """A sample is compiled where checks/llms_sample.cpp holds its code, however it is commented and broken into lines."""
