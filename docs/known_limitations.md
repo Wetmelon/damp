@@ -7,7 +7,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle. [A
 | API stability | 0.x: breaking renames allowed. From 1.0 [the policy](stability.md) covers everything but power electronics and motor control (FOC) |
 | Example coverage | The demos teach the main paths. There is not one example per `REFERENCE.md` entry |
 | H∞ synthesis / `mixsyn`, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins are included |
-| Motor pack | Models, estimators, current references, and the current loop, without iron losses or saturation. `design::flux_observer` needs the motor to turn, and refuses a synchronous reluctance motor. The drive around them is still to come (#474) |
+| Motor pack | Models, estimators, current references, and the current loop, without iron losses or saturation. `design::flux_observer` needs the motor to turn, and refuses a synchronous reluctance motor (#920). The drive around them is still to come (#474) |
 | No C++ standard headers | The core compiles without them; `damp/workbench.hpp` does not: [below](#no-c-standard-headers) |
 | Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
 | Limits and anti-windup | One contract for every law, with the gaps [below](#limits-and-anti-windup) |
