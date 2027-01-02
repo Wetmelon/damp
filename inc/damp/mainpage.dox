@@ -210,7 +210,7 @@
 
 /**
  * @dir motor
- * @brief Motor models, the currents for a torque, FOC, Hall commutation, and cogging (the motor pack, opt-in).
+ * @brief Motor models, estimators, the currents for a torque, FOC, Hall commutation, and cogging (the motor pack, opt-in).
  */
 
 /**

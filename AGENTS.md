@@ -201,6 +201,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A PWM's frequency | `pwm_frequency`, in Hz, on a `power::DeadTime` and a `power::FETLossModel` (#468) | `f_sw` |
 | A motor shaft's speed and angle | `speed`, in turns/s, and `position`, in turns: a `TurnPhase` on one turn, a `MultiTurn` over many. rad/s only inside the motor pack, as an `omega…`. An arm's joints and a trajectory stay in rad and rad/s (#472) | `omega_mech`, `omega_rad` |
 | A motor's electrical angle and frequency | A `TurnPhase`, `shaft.electrical(pole_pairs)`, and a `frequency` in Hz, as `slip_frequency` (#472) | a slip or an electrical speed in rad/s |
+| How fast a flux observer pulls its flux to the known length | `flux_bandwidth`, in rad/s. The loop that follows the flux's angle is a pair of poles, `omega_n` and `damping_ratio` (#473) | |
 | A motor's nameplate | SI, as datasheets give it: `R`, `L`, `lambda`, `Kt`, `J`, and `B`, whose comments say what a speed-related one is per (#472) | |
 | Where a model rests | `rest_point(…)`, a `design::OperatingPoint` for `design::linearize`: of the speed for a motor | |
 | The voltage and the current that a drive has | `motor::DriveLimit{.v_max, .i_max}`, in a motor's `current_reference` and `peak_torque` (#472) | |
